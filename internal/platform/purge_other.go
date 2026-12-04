@@ -5,8 +5,6 @@ package platform
 import (
 	"errors"
 	"os"
-
-	"github.com/gofrs/flock"
 )
 
 func plainPurgeEntry(path string) bool {
@@ -19,13 +17,12 @@ func tryPurgeFileLease(path string, dryRun bool) (*purgeFileLease, bool, error) 
 	if !dryRun {
 		flags |= os.O_CREATE
 	}
-	lock := flock.New(path, flock.SetFlag(flags))
-	acquired, err := lock.TryLock()
+	release, acquired, err := tryFileLease(path, ExclusiveLease, flags)
 	if dryRun && errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil || !acquired {
 		return nil, err == nil, err
 	}
-	return &purgeFileLease{close: lock.Close, remove: func() error { return Remove(path) }}, false, nil
+	return &purgeFileLease{close: release, remove: func() error { return Remove(path) }}, false, nil
 }

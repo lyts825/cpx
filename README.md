@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **0.3.0**，清单和锁文件沿用格式 1。Windows x64 使用 LLVM-MinGW 和 UCRT，Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前软件版本为 **0.4.0**，清单和锁文件沿用格式 1。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-本地发行文件统一放在 `dist/<软件版本>/`。二进制、精选离线套件和校验清单由制作脚本或 CI 生成，Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.3.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.3.0/cpx-linux-amd64) · [macOS ARM64](dist/0.3.0/cpx-darwin-arm64) · [精选离线套件](dist/0.3.0/cpx-offline-registry.zip) · [SHA-256](dist/0.3.0/SHA256SUMS)
+制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.4.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.4.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.4.0/cpx-linux-amd64) · [macOS ARM64](dist/0.4.0/cpx-darwin-arm64) · [精选离线套件](dist/0.4.0/cpx-offline-registry.zip) · [SHA-256](dist/0.4.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -48,7 +48,21 @@ cpx add "curated/nlohmann-json@=3.12.0" --offline --registry-dir ../cpx-offline-
 cpx add "curated/zlib@=1.4.0" --offline --registry-dir ../cpx-offline-registry.zip
 cpx add "curated/cjson@=1.7.19" --offline --registry-dir ../cpx-offline-registry.zip
 cpx install --locked --offline --registry-dir ../cpx-offline-registry.zip
+```
+
+`cpx add` 将依赖写入 `cpx.toml` 并更新锁文件。构建时，cpx 按锁取得配方和源码，并将声明的头文件路径、宏和链接输入传给对应目标。要在上例的 `hello` 使用 fmt，可将 `src/main.cpp` 改为以下内容。
+
+```cpp
+#include <fmt/format.h>
+
+int main() {
+    fmt::print("Hello from fmt!\n");
+}
+```
+
+```sh
 cpx build --locked --offline --bundle
+cpx run --locked --offline
 cpx why fmt --locked --offline
 ```
 
@@ -69,7 +83,7 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 运行测试组 | `cpx test` 逐个运行选中的测试，汇总通过数、失败数和耗时。`cpx test --fail-fast` 在首次失败后结束 |
 | 传递程序参数 | `cpx run 目标名 -- 参数`。程序的输入、输出和退出状态传给当前终端 |
 | 交付应用 | `cpx build --bundle`。复制整个 `.cpx/dist/<三元组>/<目标名>/`，其中含入口、运行依赖、许可和 `bundle.json` |
-| 交付库给其他构建系统 | `cpx export --locked --offline --output ../sdk`。可用 `--format cmake,cps,pkgconfig` 选择格式，用 `--name` 选择根目标 |
+| 导出库及安装清单 | `cpx export --locked --offline --output ../sdk`。用 `--name` 选择根目标 |
 | 接入编辑器 | `cpx sync` 生成 `.cpx/ide/compile_commands.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`。使用 Zig 的目标会导出标准 Clang 命令以及内置头文件的绝对路径 |
 | 检查重编译原因 | `cpx abi-explain 包名` |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
@@ -172,11 +186,17 @@ release = { handle_new = "handle_free" }
 
 只提供借用值的库可写 `ownership = "borrowed"`。构建器检查源码与依赖、公开 C 头的函数声明，以及链接后的导出符号。通过检查的纯 C 边界可以独立链接，使用 C++ 异常、RTTI 或标准库对象的动态库沿用对应平台的共享 C++ 运行库策略。分配和释放的行为仍须由库的实现及运行测试保证。
 
-### 把锁定的库交给 CMake 或 pkg-config
+## 导出库与安装清单
 
-从含有库目标或库依赖的工程运行 `cpx export --locked --offline --output ../sdk`。`../sdk` 用于存放导出的各个版本，命令会在标准输出打印本次安装前缀的绝对路径。内容有变化时会得到新前缀，正在使用旧版的消费者可继续从原路径读取。未传 `--output` 时，cpx 将版本保存在 `.cpx/export/<三元组>/<配置>/` 下。默认同时输出三种格式。复制命令实际打印的整个前缀即可搬移，消费者应选择与库兼容的目标 ABI 和运行库。
+在含有库目标或库依赖的工程中运行以下命令。用 `--name 包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
 
-使用 CMake 的工程可在 `CMakeLists.txt` 中写 `find_package(fmt CONFIG REQUIRED)` 和 `target_link_libraries(app PRIVATE fmt::fmt)`。配置时用 `-DCMAKE_PREFIX_PATH=<实际安装前缀>` 使传递依赖也能找到相同前缀。CMake 4.3 及以上还能读取其中的 `share/cps/fmt/fmt.cps`。使用 pkg-config 时，将 `<实际安装前缀>/lib/pkgconfig` 加入 `PKG_CONFIG_PATH`，按所需链接方式运行 `pkg-config --cflags --libs fmt` 或 `pkg-config --cflags --static --libs fmt`。这两个工具只供消费项目使用。[CMake 包查找](https://cmake.org/cmake/help/v4.3/command/find_package.html) · [pkg-config 指南](https://people.freedesktop.org/~dbn/pkg-config-guide.html)
+```sh
+cpx export --locked --offline --output ../sdk
+```
+
+命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。省略 `--output` 时，输出目录为 `.cpx/export/<三元组>/<配置>/`。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
+
+安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。将依赖用于其他 cpx 工程时，在工程清单中声明本地包路径或注册表依赖，由 cpx 按该工程的锁定配置构建。
 
 ## 从源码重建发行文件
 
@@ -194,4 +214,6 @@ python3 scripts/package.py
 
 上游工具归档位于 `.bootstrap/`。上述命令读取 `internal/version/VERSION`，将三个单文件、离线 ZIP 和 `SHA256SUMS` 放在对应的 `dist/<软件版本>/`。可用 `--platform windows-amd64`、`--platform linux-amd64` 或 `--platform darwin-arm64` 单独打包。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，在 Linux x86_64 上执行 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 可从同一份 Zig 源材料重建。
 
-制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。质量检查依次运行 `go mod verify`、`go vet ./...` 和 `go test -race -count=1 ./...`。开发机运行竞态检测需要支持 cgo 的编译器。直接 `go build ./cmd/cpx` 生成便于开发的管理器，构建 C++ 工程应使用打包脚本嵌入工具链后的文件。
+制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
+
+常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`，再用生成的管理器创建工程、离线求解并重放锁文件。发行 CI 使用打包后的 Linux 文件，在隔离环境中验证原生构建和库导出。已有本地 Go 测试可用 `go test -race -count=1 ./...` 运行，竞态检测需要支持 cgo 的编译器。构建 C++ 工程时使用打包脚本嵌入工具链后的发行文件。

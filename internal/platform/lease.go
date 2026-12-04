@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
-
-	"github.com/gofrs/flock"
 )
 
 // LeaseMode selects shared use or exclusive mutation of a resource.
@@ -84,55 +83,45 @@ func cacheLeasePath(cacheDir string) (string, error) {
 // LeaseFile waits for a lease or context cancellation. The parent must exist.
 // Keep the lock file at the same path while other processes may be using it.
 func LeaseFile(ctx context.Context, path string, mode LeaseMode) (func() error, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	return LeaseFileWithFlags(ctx, path, mode, os.O_RDONLY|os.O_CREATE)
+}
+
+// LeaseFileWithFlags lets callers require an existing file or write access.
+// The flags select access and creation, as in os.OpenFile.
+func LeaseFileWithFlags(ctx context.Context, path string, mode LeaseMode, flags int) (func() error, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		release, acquired, err := tryFileLease(path, mode, flags)
+		if err != nil || acquired {
+			return release, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(leaseInterval):
+		}
 	}
-	lock, err := fileLease(path)
-	if err != nil {
-		return nil, err
-	}
-	acquire := lock.TryRLockContext
-	if mode == ExclusiveLease {
-		acquire = lock.TryLockContext
-	}
-	acquired, err := acquire(ctx, leaseInterval)
-	if err != nil {
-		return nil, fmt.Errorf("lock %s: %w", path, err)
-	}
-	if !acquired {
-		return nil, fmt.Errorf("could not acquire lock %s", path)
-	}
-	return lock.Close, nil
 }
 
 // TryLeaseFile attempts a lease once, reporting contention separately from
 // errors. It uses the same stable lock file as LeaseFile.
 func TryLeaseFile(path string, mode LeaseMode) (release func() error, acquired bool, err error) {
-	lock, err := fileLease(path)
-	if err != nil {
-		return nil, false, err
-	}
-	acquire := lock.TryRLock
-	if mode == ExclusiveLease {
-		acquire = lock.TryLock
-	}
-	acquired, err = acquire()
-	if err != nil {
-		return nil, false, fmt.Errorf("lock %s: %w", path, err)
-	}
-	if !acquired {
-		return nil, false, nil
-	}
-	return lock.Close, true, nil
+	return tryFileLease(path, mode, os.O_RDONLY|os.O_CREATE)
 }
 
-func fileLease(path string) (*flock.Flock, error) {
+func tryFileLease(path string, mode LeaseMode, flags int) (func() error, bool, error) {
 	info, err := os.Lstat(path)
 	if err == nil && !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("expected a regular lock file at %s", path)
+		return nil, false, fmt.Errorf("expected a regular lock file at %s", path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, false, err
 	}
-	return flock.New(path), nil
+	release, acquired, err := tryLockFile(path, mode, flags)
+	if acquired {
+		release = sync.OnceValue(release)
+	}
+	return release, acquired, err
 }

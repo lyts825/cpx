@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"cpx/internal/platform"
-
-	"github.com/gofrs/flock"
 )
 
 const journalName = "resolve-transaction.json"
@@ -30,6 +28,7 @@ func lockWorkspace(root string, readOnly bool) (func(), error) {
 	}
 	path := filepath.Join(dir, "resolve.lock")
 	flags := os.O_CREATE | os.O_RDWR
+	mode := platform.ExclusiveLease
 	if readOnly {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			return func() {}, nil
@@ -37,23 +36,15 @@ func lockWorkspace(root string, readOnly bool) (func(), error) {
 			return nil, err
 		}
 		flags = os.O_RDONLY
+		mode = platform.SharedLease
 	}
-	lock := flock.New(path, flock.SetFlag(flags))
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	acquire := lock.TryLockContext
-	if readOnly {
-		acquire = lock.TryRLockContext
-	}
-	ok, err := acquire(ctx, 35*time.Millisecond)
-	if err != nil || !ok {
-		if err == nil {
-			err = errors.New("lock could not be acquired")
-		}
-		_ = lock.Close()
+	release, err := platform.LeaseFileWithFlags(ctx, path, mode, flags)
+	if err != nil {
 		return nil, fmt.Errorf("WORKSPACE_BUSY: %s: %w", path, err)
 	}
-	return func() { _ = lock.Close() }, nil
+	return func() { _ = release() }, nil
 }
 
 type journal struct {

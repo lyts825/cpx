@@ -41,13 +41,10 @@ func tryPurgeFileLease(path string, dryRun bool) (*purgeFileLease, bool, error) 
 		}
 		return nil, false, &os.PathError{Op: "verify cache lock", Path: path, Err: err}
 	}
-	// This is the same one-byte range used by the 0.2.0 flock lease. Opening
-	// with DELETE allows us to mark the original lock file delete-pending
-	// on the same handle, after clearing all the cache contents.
-	var offset windows.Overlapped
-	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset); err != nil {
+	acquired, err := tryWindowsFileLock(handle, ExclusiveLease)
+	if !acquired {
 		_ = windows.CloseHandle(handle)
-		if sharingConflict(err) || errors.Is(err, windows.ERROR_IO_PENDING) {
+		if err == nil {
 			return nil, true, nil
 		}
 		return nil, false, &os.PathError{Op: "lock cache", Path: path, Err: err}

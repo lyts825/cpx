@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/exportmeta"
 	"cpx/internal/model"
 )
 
@@ -33,7 +32,7 @@ var commands = []command{
 	{"test", "test [--name 目标] [--fail-fast] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " name jobs fail-fast"},
 	{"run", "run [目标] [-- 参数...]", "构建并运行一个可执行目标", buildFlags + " name jobs"},
 	{"sync", "sync", "生成 IDE 编译数据库", buildFlags},
-	{"export", "export [--format cmake,cps,pkgconfig] [--output 目录]", "导出可搬移的库、公开头文件及消费端元数据", buildFlags + " name jobs format output"},
+	{"export", "export [--output 目录] [--name 目标]", "导出库、公开头文件和 cpx 安装清单", buildFlags + " name jobs output"},
 	{"why", "why <包名>", "解释依赖路径、版本要求与启用的特性", projectFlags + matrixFlags + " locked"},
 	{"abi-explain", "abi-explain <包或目标>", "查看动作缓存的命中和失效原因", "project cache-dir"},
 	{"gc", "gc [--dry-run] [--max-age 30d | --purge-cache]", "回收过期对象，或清空指定的本地缓存", "project cache-dir dry-run max-age purge-cache"},
@@ -44,7 +43,6 @@ var commands = []command{
 type options struct {
 	values     map[string]string
 	features   []string
-	formats    []exportmeta.Format
 	conditions map[string]string
 	positional []string
 	forward    []string
@@ -208,13 +206,6 @@ func parse(cmd command, args []string) (options, error) {
 	}
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
-	}
-	if cmd.name == "export" {
-		formats, err := exportmeta.ParseFormats(o.values["format"])
-		if err != nil {
-			return o, usageError("--format 参数有误，%v", err)
-		}
-		o.formats = formats
 	}
 	if err := model.ValidateMatrixConditions(o.conditions); err != nil {
 		return o, usageError("矩阵条件无效，%v", err)

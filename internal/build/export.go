@@ -8,13 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
-	"cpx/internal/exportmeta"
 	"cpx/internal/platform"
 )
 
@@ -48,9 +47,9 @@ type installOwnerFile struct {
 	Files  []installFile `json:"files"`
 }
 
-// ExportContext returns an immutable, relocatable installation prefix for a
-// build requested with Options.Export. The build lease must remain open.
-func ExportContext(ctx context.Context, products []Product, base string, formats []exportmeta.Format) (prefix string, resultErr error) {
+// ExportContext returns an immutable, relocatable cpx installation prefix for
+// a build requested with Options.Export. The build lease must remain open.
+func ExportContext(ctx context.Context, products []Product, base string) (prefix string, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -96,7 +95,7 @@ func ExportContext(ctx context.Context, products []Product, base string, formats
 	if err := os.Chmod(stage, 0o755); err != nil {
 		return "", err
 	}
-	if err := stageInstallation(ctx, stage, view, formats); err != nil {
+	if err := stageInstallation(ctx, stage, view); err != nil {
 		return "", err
 	}
 	name, err := verifyInstallGeneration(ctx, stage)
@@ -240,8 +239,8 @@ func checkExportBase(base string) (bool, error) {
 	return true, nil
 }
 
-func stageInstallation(ctx context.Context, stage string, view *exportView, formats []exportmeta.Format) error {
-	expected := make(map[string]productFile, len(view.snapshot.installFiles))
+func stageInstallation(ctx context.Context, stage string, view *exportView) error {
+	owner := installOwnerFile{Format: 1, Files: make([]installFile, 0, len(view.snapshot.installFiles))}
 	for _, input := range view.snapshot.installFiles {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -258,52 +257,12 @@ func stageInstallation(ctx context.Context, stage string, view *exportView, form
 		}); err != nil {
 			return err
 		}
-		expected[input.destination] = input.file
+		owner.Files = append(owner.Files, installFile{Path: input.destination, SHA256: input.file.digest, Mode: input.file.mode})
 	}
-	if err := exportmeta.Write(stage, view.snapshot.packages, formats); err != nil {
-		return err
-	}
-	owner := installOwnerFile{Format: 1}
-	seen := make(map[string]bool)
-	err := filepath.WalkDir(stage, func(file string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(stage, file)
-		if err != nil {
-			return err
-		}
-		name := filepath.ToSlash(rel)
-		key := strings.ToLower(name)
-		if !exportRelative(name) || strings.EqualFold(name, installOwner) || seen[key] {
-			return fmt.Errorf("unsafe or duplicate install file %q", name)
-		}
-		seen[key] = true
-		sum, mode, err := readProduct(file)
-		if err != nil {
-			return err
-		}
-		if want, ok := expected[name]; ok {
-			if sum != want.digest || mode != want.mode {
-				return fmt.Errorf("install file %q does not match the verified build view", name)
-			}
-			delete(expected, name)
-		}
-		owner.Files = append(owner.Files, installFile{Path: name, SHA256: sum, Mode: mode})
-		return nil
+	// Preserve the ownership record's directory walk order across exports.
+	slices.SortFunc(owner.Files, func(a, b installFile) int {
+		return slices.Compare(strings.Split(a.Path, "/"), strings.Split(b.Path, "/"))
 	})
-	if err != nil {
-		return err
-	}
-	if len(expected) != 0 {
-		return fmt.Errorf("installation is missing %d verified files", len(expected))
-	}
 	data, err := json.MarshalIndent(owner, "", "  ")
 	if err != nil {
 		return err

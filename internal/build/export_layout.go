@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/exportmeta"
 	"cpx/internal/model"
 	"cpx/internal/platform"
 )
@@ -30,7 +29,6 @@ type exportSnapshot struct {
 	licenses     map[string][]string
 	inputs       map[string]stagedProduct
 	installFiles map[string]installCopy
-	packages     []exportmeta.Package
 }
 
 type exportHeaderTree struct {
@@ -61,7 +59,20 @@ type exportedComponent struct {
 	RuntimeFiles    []string          `json:"runtime_files,omitempty"`
 	Licenses        []string          `json:"licenses,omitempty"`
 	CompilerOptions exportedOptions   `json:"compiler_options"`
-	Interface       exportmeta.Target `json:"interface"`
+	Interface       exportedInterface `json:"interface"`
+}
+
+// Keep the format 1 manifest's field names and serialization order.
+type exportedInterface struct {
+	Name, Kind, Library, ImportLibrary                string
+	IncludeDirs, Defines, SystemLibraries, Frameworks []string
+	Public, Private                                   []exportedDependency
+	CXX                                               bool
+	CXXStandard                                       int
+}
+
+type exportedDependency struct {
+	Package, Target string
 }
 
 type exportedOptions struct {
@@ -78,17 +89,30 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[string][]string),
 		installFiles: make(map[string]installCopy)}
 	seenUnits := make(map[string]bool)
-	packageRoots := make(map[string]string)
+	type packageSource struct{ name, version, directory string }
+	packages := make(map[string]packageSource)
 	for _, p := range plans {
 		for _, u := range p.units {
-			if !library(u.kind) || seenUnits[u.key] {
+			if !library(u.kind) {
+				continue
+			}
+			key := strings.ToLower(u.pkg)
+			source := packageSource{u.pkg, u.packageVersion, u.dir}
+			if previous, ok := packages[key]; ok && previous != source {
+				switch {
+				case previous.directory != source.directory:
+					return nil, fmt.Errorf("export package name %q has multiple source roots", source.name)
+				case previous.name != source.name:
+					return nil, fmt.Errorf("export packages %q and %q have the same name", previous.name, source.name)
+				default:
+					return nil, fmt.Errorf("multiple installed versions of package %q", source.name)
+				}
+			}
+			packages[key] = source
+			if seenUnits[u.key] {
 				continue
 			}
 			seenUnits[u.key] = true
-			if previous, ok := packageRoots[strings.ToLower(u.pkg)]; ok && previous != u.dir {
-				return nil, fmt.Errorf("export package name %q has multiple source roots", u.pkg)
-			}
-			packageRoots[strings.ToLower(u.pkg)] = u.dir
 			s.protected = append(s.protected, u.dir)
 			for i, dir := range u.publicIncludes {
 				tree := exportHeaderTree{packageDir: u.dir, directory: dir, destination: exportIncludeDir(u, strconv.Itoa(i))}
@@ -282,18 +306,8 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	var last *exportmeta.Package
 	for _, id := range ids {
-		component := components[id]
-		manifest.Components = append(manifest.Components, component)
-		if last == nil || last.Name != component.Package {
-			s.packages = append(s.packages, exportmeta.Package{Name: component.Package, Version: component.Version, Target: s.opt.Target})
-			last = &s.packages[len(s.packages)-1]
-		}
-		if last.Version != component.Version {
-			return nil, fmt.Errorf("multiple installed versions of package %q", last.Name)
-		}
-		last.Targets = append(last.Targets, component.Interface)
+		manifest.Components = append(manifest.Components, components[id])
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -326,7 +340,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 }
 
 func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtimeFiles []string) (exportedComponent, error) {
-	target := exportmeta.Target{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx,
+	target := exportedInterface{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx,
 		CXXStandard: model.CXXLevel(u.publicStandard), Defines: slices.Clone(u.publicDefines)}
 	if header := u.publicGeneratedHeader(); header != "" {
 		dir := exportIncludeDir(u, "generated")
@@ -353,18 +367,23 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	for _, dep := range u.dependencies {
-		dependency := exportmeta.Dependency{Package: dep.unit.pkg, Target: dep.unit.name}
+		dependency := exportedDependency{Package: dep.unit.pkg, Target: dep.unit.name}
 		if dep.public {
 			target.Public = append(target.Public, dependency)
 		} else {
 			target.Private = append(target.Private, dependency)
 		}
 	}
+	definitions := make(map[string]string)
 	for _, define := range target.Defines {
-		_, value, _ := strings.Cut(define, "=")
+		name, value, _ := strings.Cut(define, "=")
+		if previous, ok := definitions[name]; ok && previous != define {
+			return exportedComponent{}, fmt.Errorf("public definitions %q and %q on %s/%s assign the same macro", previous, define, u.pkg, u.name)
+		}
+		definitions[name] = define
 		value = strings.Trim(value, `"' `)
 		if strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) || len(value) >= 3 && value[1] == ':' && (value[2] == '/' || value[2] == '\\') {
-			return exportedComponent{}, fmt.Errorf("public definition %q on %s/%s contains an absolute path", strings.SplitN(define, "=", 2)[0], u.pkg, u.name)
+			return exportedComponent{}, fmt.Errorf("public definition %q on %s/%s contains an absolute path", name, u.pkg, u.name)
 		}
 	}
 	var notices []string

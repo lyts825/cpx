@@ -461,7 +461,7 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 		if err != nil {
 			return err
 		}
-		installed, err := build.ExportContext(ctx, products, prefix, o.formats)
+		installed, err := build.ExportContext(ctx, products, prefix)
 		if err != nil {
 			return phase("BUILD_FAILED", err)
 		}

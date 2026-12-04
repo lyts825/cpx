@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -24,15 +23,10 @@ func tryDirectoryLease(path string, followLinks bool) (func() error, bool, error
 	if err != nil {
 		return nil, false, &os.PathError{Op: "open directory", Path: path, Err: err}
 	}
-	for {
-		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
-	}
-	if err != nil {
+	acquired, err := tryFlock(fd, ExclusiveLease)
+	if !acquired {
 		_ = unix.Close(fd)
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		if err == nil {
 			return nil, false, nil
 		}
 		return nil, false, &os.PathError{Op: "lock directory", Path: path, Err: err}

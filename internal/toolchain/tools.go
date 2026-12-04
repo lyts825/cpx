@@ -238,6 +238,9 @@ func readIndex(target string) (*index, error) {
 		return nil, errors.New("toolchain tree SHA-256 does not match the release index")
 	}
 	names := []string{metadata.CC.Path, metadata.CXX.Path, metadata.AR.Path}
+	if metadata.Flavor == "llvm-mingw" {
+		names = append(names, "bin/ld.lld.exe")
+	}
 	for _, name := range names {
 		if indexed, ok := metadata.CriticalFiles[name]; !ok || indexed.Size <= 0 {
 			return nil, fmt.Errorf("toolchain index has no SHA-256 for required tool %q", name)

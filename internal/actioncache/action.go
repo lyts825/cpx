@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Input describes a file that a native command reads. LogicalPath identifies a
@@ -132,11 +131,11 @@ func runAction(ctx context.Context, a Action) (Result, error) {
 		return Result{}, err
 	}
 	if a.CacheDir != "" && a.session == nil {
-		cache, err := (store{a.CacheDir}).lease(ctx, true)
+		release, err := (store{a.CacheDir}).lease(ctx, true)
 		if err != nil {
 			return Result{}, err
 		}
-		defer cache.Close()
+		defer release()
 	}
 	staged := actionStage{destinations: a.Outputs, prepare: a.PrepareStage}
 	defer staged.cleanup()
@@ -254,11 +253,11 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	}
 	preliminary := fingerprint(declaredKeyDomain, before)
 	s := store{a.CacheDir}
-	lock, err := s.lock(ctx, preliminary)
+	release, err := s.lock(ctx, preliminary)
 	if err != nil {
 		return Result{}, err
 	}
-	defer lock.Close()
+	defer release()
 
 	result := Result{Reason: "verified action unavailable", declaredKey: preliminary}
 	current := evidence{Base: before}
@@ -428,7 +427,5 @@ func verifyInputs(a Action, want string, reads []fileInput) error {
 	}
 	return nil
 }
-
-const lockInterval = 40 * time.Millisecond
 
 const declaredKeyDomain = "action-declared/v2"

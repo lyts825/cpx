@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,8 +13,6 @@ import (
 	"strings"
 
 	"cpx/internal/platform"
-
-	"github.com/gofrs/flock"
 )
 
 func digestBytes(data []byte) string {
@@ -100,11 +99,11 @@ func publishWithCleanup(destination string, verify, create func(string) error, c
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return err
 	}
-	lock := flock.New(destination + ".lock")
-	if err := lock.Lock(); err != nil {
+	release, err := platform.LeaseFile(context.Background(), destination+".lock", platform.ExclusiveLease)
+	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer release()
 	if exists, err := verifyObject(destination, verify); exists || err != nil {
 		return err
 	}
@@ -143,11 +142,11 @@ func writeReference(destination string, content []byte) error {
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return err
 	}
-	lock := flock.New(destination + ".lock")
-	if err := lock.Lock(); err != nil {
+	release, err := platform.LeaseFile(context.Background(), destination+".lock", platform.ExclusiveLease)
+	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer release()
 	if old, err := readRegular(filepath.Dir(destination), filepath.Base(destination)); err == nil && string(old) == string(content) {
 		return nil
 	}

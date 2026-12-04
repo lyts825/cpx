@@ -27,11 +27,11 @@ func OpenSession(ctx context.Context, cacheDir string) (*Session, error) {
 		return nil, err
 	}
 	s := store{dir}
-	lock, err := s.lease(ctx, true)
+	release, err := s.lease(ctx, true)
 	if err != nil {
 		return nil, err
 	}
-	return &Session{store: s, release: lock.Close}, nil
+	return &Session{store: s, release: release}, nil
 }
 
 func (s *Session) Close() error {

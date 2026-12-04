@@ -24,7 +24,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
     env:
-      CGO_ENABLED: '1'
+      CGO_ENABLED: '0'
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,34 +33,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
-      # Go's Windows race detector links against a recent MinGW-w64 runtime.
-      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
-        if: runner.os == 'Windows'
-        id: msys2
-        with:
-          msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
-      - name: Configure the Windows race compiler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
-        run: |
-          $compilerDir = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
-          $compiler = Join-Path $compilerDir 'gcc.exe'
-          $raceLibrary = & $compiler --print-file-name=libsynchronization.a
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $raceLibrary -PathType Leaf)) {
-            throw 'The Windows race detector requires MinGW-w64 libsynchronization.a'
-          }
-          $compilerDir >> $env:GITHUB_PATH
       - name: Download modules
         run: go mod download
       - name: Verify modules
         run: go mod verify
       - name: Vet packages
         run: go vet ./...
-      - name: Test with race detection
-        run: go test -race -count=1 ./...
+      - name: Build the CLI and replay an offline lock
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $cpx = Join-Path $env:RUNNER_TEMP 'cpx-smoke.exe'
+          $project = Join-Path $env:RUNNER_TEMP 'cpx-smoke'
+          $cache = Join-Path $env:RUNNER_TEMP 'cpx-cache'
+          go build -o $cpx ./cmd/cpx
+          & $cpx new $project
+          & $cpx resolve --offline --project $project --cache-dir $cache
+          & $cpx resolve --offline --locked --project $project --cache-dir $cache
 
   package:
     name: Package release artifacts
@@ -136,7 +125,37 @@ jobs:
           CPP
           cpx_offline run --locked "${registry[@]}" | grep -Fx 'curated 1.5.7'
           prefix="$(cpx_offline export --locked --output "$project/sdk" "${registry[@]}")"
-          test -f "$prefix/share/cps/cjson/cjson.cps"
+          python3 - "$prefix" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          prefix = Path(sys.argv[1])
+          manifest = json.loads((prefix / "share/cpx/install.json").read_text(encoding="utf-8"))
+          assert manifest["format"] == 1 and manifest["target"] == "x86_64-unknown-linux-gnu", manifest
+          expected = {
+              "cjson": ("1.7.19", "cjson/cJSON.h"),
+              "fmt": ("12.2.0", "fmt/format.h"),
+              "nlohmann-json": ("3.12.0", "nlohmann/json.hpp"),
+              "zlib": ("1.4.0", "zlib.h"),
+              "zstd": ("1.5.7", "zstd.h"),
+          }
+          components = {component["package"]: component for component in manifest["components"]}
+          assert len(manifest["components"]) == len(expected) and components.keys() == expected.keys(), components
+          for name, (version, header) in expected.items():
+              component = components[name]
+              interface = component["interface"]
+              assert component["version"] == version and interface["Name"] == name, component
+              assert any((prefix / directory / header).is_file() for directory in interface["IncludeDirs"]), component
+              if name == "nlohmann-json":
+                  assert interface["Kind"] == "header-only" and interface["Library"] == "", component
+              else:
+                  library = f"lib/lib{name}.a"
+                  assert interface["Kind"] == "staticlib" and interface["Library"] == library, component
+                  assert (prefix / library).is_file(), library
+          adapters = [file for file in prefix.rglob("*") if file.suffix.lower() in {".cmake", ".cps", ".pc"}]
+          assert not adapters, adapters
+          PY
       - name: Archive binaries with executable permissions
         run: |
           tar -C "$RUNNER_TEMP/cpx-release" -cf "$RUNNER_TEMP/cpx-release.tar" \

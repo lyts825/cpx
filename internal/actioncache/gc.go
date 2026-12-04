@@ -31,7 +31,7 @@ func GC(cacheDir, workspace string, dry bool, maxAge time.Duration) (string, err
 	if err != nil {
 		return "", err
 	}
-	defer lease.Unlock()
+	defer lease()
 
 	refs, err := s.gcReferences()
 	if err != nil {

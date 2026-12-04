@@ -14,8 +14,6 @@ import (
 	"slices"
 
 	"cpx/internal/platform"
-
-	"github.com/gofrs/flock"
 )
 
 const digestPrefix = "sha256:"
@@ -142,37 +140,31 @@ func fileDigest(path string) (string, error) {
 	return digestPrefix + hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (s store) lease(ctx context.Context, shared bool) (*flock.Flock, error) {
+func (s store) lease(ctx context.Context, shared bool) (func() error, error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return nil, err
 	}
-	lock := flock.New(filepath.Join(s.dir, "action-store.lock"))
-	var ok bool
-	var err error
+	mode := platform.ExclusiveLease
 	if shared {
-		ok, err = lock.TryRLockContext(ctx, lockInterval)
-	} else {
-		ok, err = lock.TryLockContext(ctx, lockInterval)
+		mode = platform.SharedLease
 	}
-	if err != nil || !ok {
-		lock.Close()
-		return nil, fmt.Errorf("lease action cache: %w", errors.Join(err, ctx.Err()))
+	release, err := platform.LeaseFile(ctx, filepath.Join(s.dir, "action-store.lock"), mode)
+	if err != nil {
+		return nil, fmt.Errorf("lease action cache: %w", err)
 	}
-	return lock, nil
+	return release, nil
 }
 
-func (s store) lock(ctx context.Context, key string) (*flock.Flock, error) {
+func (s store) lock(ctx context.Context, key string) (func() error, error) {
 	dir := filepath.Join(s.dir, "leases", "actions")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	lock := flock.New(filepath.Join(dir, digestName(key)+".lock"))
-	ok, err := lock.TryLockContext(ctx, lockInterval)
-	if err != nil || !ok {
-		lock.Close()
-		return nil, fmt.Errorf("lock action %s: %w", key, errors.Join(err, ctx.Err()))
+	release, err := platform.LeaseFile(ctx, filepath.Join(dir, digestName(key)+".lock"), platform.ExclusiveLease)
+	if err != nil {
+		return nil, fmt.Errorf("lock action %s: %w", key, err)
 	}
-	return lock, nil
+	return release, nil
 }
 
 func newStage(outputs []string) (stage, error) {

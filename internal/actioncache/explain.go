@@ -48,11 +48,11 @@ func (s store) record(a Action, result Result, value evidence) error {
 	if previous, ok := loadMatchingDiagnostic(path, a); ok && previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
 		return nil
 	}
-	lock, err := s.lock(context.Background(), id)
+	release, err := s.lock(context.Background(), id)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer release()
 	record := diagnosticRecord{Workspace: a.Workspace, Package: a.Package, Name: a.Name, Kind: a.Kind, Current: current}
 	if previous, ok := loadMatchingDiagnostic(path, a); ok {
 		if previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
