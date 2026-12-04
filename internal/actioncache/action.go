@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"cpx/internal/platform"
 )
 
 // Input describes a file that a native command reads. LogicalPath identifies a
@@ -131,7 +133,7 @@ func runAction(ctx context.Context, a Action) (Result, error) {
 		return Result{}, err
 	}
 	if a.CacheDir != "" && a.session == nil {
-		release, err := (store{a.CacheDir}).lease(ctx, true)
+		release, err := (store{a.CacheDir}).lease(ctx, platform.SharedLease)
 		if err != nil {
 			return Result{}, err
 		}

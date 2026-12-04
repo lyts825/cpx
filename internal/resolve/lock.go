@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 	"cpx/internal/registry"
 	"github.com/pelletier/go-toml/v2"
 )
+
+const lockFormat = 2
 
 type lockFile struct {
 	Format         int            `toml:"format"`
@@ -38,6 +41,7 @@ type solutionLock struct {
 	RootFeatures []string          `toml:"root-features"`
 	Selector     string            `toml:"selector-sha256"`
 	Conditions   map[string]string `toml:"conditions,omitempty"`
+	EdgesFrom    *int              `toml:"edges-from,omitempty"`
 	Edges        []edgeLock        `toml:"edge,omitempty"`
 }
 
@@ -60,7 +64,7 @@ func parseLock(data []byte) (*lockFile, error) {
 	if err := toml.Unmarshal(data, &lock); err != nil {
 		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock: %w", err)
 	}
-	if lock.Format != 1 || !digestValid(lock.ManifestSHA256) {
+	if (lock.Format != 1 && lock.Format != lockFormat) || !digestValid(lock.ManifestSHA256) {
 		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock has an unsupported format or invalid manifest SHA-256")
 	}
 	names := make(map[string]bool)
@@ -87,14 +91,68 @@ func parseLock(data []byte) (*lockFile, error) {
 		packages[p.ID] = true
 	}
 	solutions := make(map[string]bool)
-	for _, solution := range lock.Solutions {
+	for i, solution := range lock.Solutions {
 		key := canonical([]string{solution.Domain, solution.Host, solution.Target, solution.Selector})
 		if solution.Domain == "" || solution.Host == "" || solution.Target == "" || !digestValid(solution.Selector) || solutions[key] {
 			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid solution for %s host=%s target=%s", solution.Domain, solution.Host, solution.Target)
 		}
 		solutions[key] = true
+		if solution.EdgesFrom == nil {
+			continue
+		}
+		if lock.Format == 1 {
+			return nil, fmt.Errorf("LOCK_INVALID: solution %d uses edges-from in lock format 1", i+1)
+		}
+		ref := *solution.EdgesFrom
+		if solution.Edges != nil {
+			return nil, fmt.Errorf("LOCK_INVALID: solution %d has both edges-from and inline edges", i+1)
+		}
+		if ref < 1 || ref > i {
+			return nil, fmt.Errorf("LOCK_INVALID: solution %d edges-from %d must refer to an earlier solution", i+1, ref)
+		}
+		anchor := lock.Solutions[ref-1]
+		if anchor.EdgesFrom != nil || len(anchor.Edges) == 0 {
+			return nil, fmt.Errorf("LOCK_INVALID: solution %d edges-from %d must refer to nonempty inline edges", i+1, ref)
+		}
+	}
+	// Expand only after checking every original reference for chains.
+	for i := range lock.Solutions {
+		solution := &lock.Solutions[i]
+		if solution.EdgesFrom != nil {
+			solution.Edges = lock.Solutions[*solution.EdgesFrom-1].Edges
+			solution.EdgesFrom = nil
+		}
 	}
 	return &lock, nil
+}
+
+func marshalLock(lock *lockFile) ([]byte, error) {
+	document := *lock
+	document.Solutions = slices.Clone(lock.Solutions)
+	firstByEdges := make(map[string]int)
+	for i := range document.Solutions {
+		solution := &document.Solutions[i]
+		if len(solution.Edges) == 0 {
+			continue
+		}
+		key := canonical(solution.Edges)
+		if ref, exists := firstByEdges[key]; exists {
+			solution.EdgesFrom = &ref
+			solution.Edges = nil
+		} else {
+			firstByEdges[key] = i + 1
+		}
+	}
+	return toml.Marshal(document)
+}
+
+func (s solutionLock) equal(other solutionLock) bool {
+	return s.Domain == other.Domain && s.Host == other.Host && s.Target == other.Target && s.Selector == other.Selector &&
+		slices.Equal(s.RootFeatures, other.RootFeatures) && maps.Equal(s.Conditions, other.Conditions) &&
+		slices.EqualFunc(s.Edges, other.Edges, func(a, b edgeLock) bool {
+			return a.From == b.From && a.To == b.To && a.Name == b.Name && a.Context == b.Context &&
+				a.Public == b.Public && a.Request == b.Request && a.Override == b.Override && slices.Equal(a.Features, b.Features)
+		})
 }
 
 func digestValid(value string) bool {

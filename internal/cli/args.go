@@ -14,10 +14,9 @@ type command struct {
 	flags, examples                 string
 }
 
-const projectFlags = "project cache-dir registry-dir target offline"
+const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features no-default-features condition"
-const lockFlags = " locked frozen"
-const graphFlags = projectFlags + matrixFlags + lockFlags
+const graphFlags = projectFlags + matrixFlags + " frozen offline"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet"
 
 // Each command opts in to the options it actually implements.
@@ -30,9 +29,9 @@ var commandGroups = []struct {
 		{"init", "", "init [目录] [--lib | --bin]", "在已有目录初始化工程", "lib bin", "cpx init . --lib"},
 	}},
 	{"依赖", []command{
-		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " profile package public optional features path", "cpx add curated/fmt curated/zlib --offline\ncpx add util --path ../util -p app"},
-		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " profile package", "cpx remove fmt zlib -p app"},
-		{"resolve", "", "resolve [选项]", "为工作区声明的目标矩阵生成锁文件", graphFlags + " profile", "cpx resolve --offline"},
+		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " profile package public optional features path offline", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
+		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " profile package offline", "cpx remove fmt zlib -p app"},
+		{"resolve", "", "resolve [选项]", "生成或检查工作区目标矩阵的锁文件", graphFlags + " profile", "cpx resolve\ncpx resolve --frozen"},
 		{"install", "", "install [选项]", "准备已解析的依赖及其构建产物", buildFlags + " jobs", "cpx install --frozen"},
 		{"tree", "", "tree [选项]", "查看当前目标图的依赖关系", graphFlags, "cpx tree --frozen"},
 		{"why", "", "why <包名> [选项]", "解释依赖路径、版本要求与启用的特性", graphFlags + " profile", "cpx why fmt --frozen"},
@@ -170,13 +169,17 @@ func parse(cmd command, args []string) (options, error) {
 			return o, usageError("未知选项 %s", a)
 		}
 		k, v, assigned := strings.Cut(a[2:], "=")
-		if !slices.Contains(allowed, k) {
+		declared := k
+		if k == "locked" {
+			declared = "frozen"
+		}
+		if !slices.Contains(allowed, declared) {
 			return o, usageError("%s 不支持选项 --%s", cmd.name, k)
 		}
 		if _, exists := o.values[k]; exists && k != "condition" {
 			return o, usageError("选项 --%s 重复", k)
 		}
-		if optionSpecs[k].value == "" {
+		if optionSpecs[declared].value == "" {
 			if assigned {
 				return o, usageError("--%s 是无值开关", k)
 			}
@@ -233,7 +236,7 @@ func parse(cmd command, args []string) (options, error) {
 		o.values["profile"] = "release"
 	}
 	if o.values["frozen"] != "" {
-		o.values["locked"], o.values["offline"] = "true", "true"
+		o.values["locked"] = "true"
 	}
 	if err := model.ValidateMatrixConditions(o.conditions); err != nil {
 		return o, usageError("矩阵条件无效，%v", err)

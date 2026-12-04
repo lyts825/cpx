@@ -20,12 +20,11 @@ var optionSpecs = map[string]optionSpec{
 	"registry-dir":        {value: "PATH", description: "指定离线注册表的目录或归档文件"},
 	"target":              {short: 't', value: "TRIPLE", description: "选择目标平台三元组"},
 	"profile":             {short: 'p', value: "PROFILE", description: "选择构建配置，例如 debug 或 release"},
-	"offline":             {description: "在离线模式下读取本地依赖对象"},
 	"features":            {value: "NAME[,NAME...]", description: "启用逗号分隔的工作区根特性"},
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
-	"locked":              {description: "要求使用一致的现有锁文件"},
-	"frozen":              {description: "等同于 --locked --offline"},
+	"frozen":              {description: "要求使用匹配的现有锁文件，保持锁文件内容不变"},
+	"offline":             {description: "兼容旧命令，cpx 默认离线"},
 	"release":             {description: "使用 release 配置，与 --profile 互斥"},
 	"verify-toolchain":    {description: "完整校验发行文件中的工具链载荷"},
 	"verbose":             {short: 'v', description: "显示详细构建进度"},
@@ -87,6 +86,8 @@ func commandHelp(w io.Writer, cmd command) {
 			label += " <" + spec.value + ">"
 		}
 		switch {
+		case key == "frozen":
+			label += ", --locked"
 		case key == "features" && cmd.name == "add":
 			spec.description = "为这次添加的每个依赖启用逗号分隔的特性"
 		case key == "profile" && !slices.Contains(flags, "release"):

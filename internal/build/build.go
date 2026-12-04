@@ -111,9 +111,13 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err := os.MkdirAll(opt.Root, 0o755); err != nil {
 		return nil, nil, err
 	}
-	workspaceRelease, err := workspaceLease(ctx, opt.Root, platform.SharedLease)
+	ctx, cacheRelease, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
 	if err != nil {
 		return nil, nil, err
+	}
+	workspaceRelease, err := workspaceLease(ctx, opt.Root, platform.SharedLease)
+	if err != nil {
+		return nil, nil, errors.Join(err, cacheRelease())
 	}
 	var viewRelease func() error
 	var install *exportView
@@ -128,6 +132,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return errors.Join(err, workspaceRelease())
 	}
 	defer func() {
+		resultErr = errors.Join(resultErr, cacheRelease())
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, closeBuild())
 			release = nil

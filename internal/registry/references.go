@@ -56,7 +56,7 @@ func (lock *LockReferences) objects() ([]string, error) {
 	if lock == nil {
 		return nil, nil
 	}
-	if lock.Format != 1 || !validDigest(lock.ManifestSHA256) {
+	if (lock.Format != 1 && lock.Format != 2) || !validDigest(lock.ManifestSHA256) {
 		return nil, fmt.Errorf("unsupported lock format or invalid resolution input digest")
 	}
 	objects := make([]string, 0, len(lock.Registries)+3*len(lock.Packages))

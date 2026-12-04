@@ -237,7 +237,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if err != nil {
 		return err
 	}
-	release, err := platform.LeaseCache(ctx, cache)
+	ctx, release, err := platform.LeaseCacheContext(ctx, cache, platform.SharedLease)
 	if err != nil {
 		return phase("CACHE_FAILED", err)
 	}
@@ -249,7 +249,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 	opt := resolve.Options{
 		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
-		Profile: o.values["profile"], Locked: o.values["locked"] != "", Offline: o.values["offline"] != "",
+		Profile: o.values["profile"], Locked: o.values["locked"] != "",
 		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
 	}
 	if name != "add" {
@@ -344,7 +344,7 @@ func collectCache(ctx context.Context, cache string, o options, out io.Writer) (
 	if err := ctx.Err(); err != nil {
 		return phase("CACHE_FAILED", err)
 	}
-	release, acquired, err := platform.TryCollectCache(cache)
+	ctx, release, acquired, err := platform.TryCollectCacheContext(ctx, cache)
 	if err != nil {
 		return phase("CACHE_FAILED", err)
 	}
@@ -354,7 +354,7 @@ func collectCache(ctx context.Context, cache string, o options, out io.Writer) (
 	}
 	defer releaseAfter(&resultErr, release)
 	cutoff := time.Now().Add(-age)
-	report, err := actioncache.GC(cache, root, dry, age)
+	report, err := actioncache.GCContext(ctx, cache, root, dry, age)
 	if err := writeResult(out, report, phase("CACHE_FAILED", err)); err != nil {
 		return err
 	}

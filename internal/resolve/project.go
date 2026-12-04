@@ -13,7 +13,6 @@ import (
 
 	"cpx/internal/model"
 	"cpx/internal/registry"
-	"github.com/pelletier/go-toml/v2"
 )
 
 type Options struct {
@@ -22,7 +21,6 @@ type Options struct {
 	CacheDir          string
 	Profile           string
 	Locked            bool
-	Offline           bool
 	Features          []string
 	NoDefaultFeatures bool
 	Conditions        map[string]string
@@ -199,7 +197,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		}
 	} else {
 		if !readOnly {
-			body, err := toml.Marshal(fresh)
+			body, err := marshalLock(fresh)
 			if err != nil {
 				return nil, err
 			}
@@ -288,7 +286,7 @@ func hasSolutions(old *lockFile, jobs []job) bool {
 
 func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile, locked bool) ([]resolved, *lockFile, error) {
 	var results []resolved
-	next := &lockFile{Format: 1, ManifestSHA256: w.hash}
+	next := &lockFile{Format: lockFormat, ManifestSHA256: w.hash}
 	snapshots := make(map[string]*registry.Snapshot)
 	recipes := make(map[string]*registry.Recipe)
 	packages := make(map[string]packageLock)
@@ -308,10 +306,8 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			return nil, nil, err
 		}
 		solution := lockedSolution(j, nodes, state)
-		if locked {
-			if canonical(solution) != canonical(*previous) {
-				return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges or features differ from verified metadata", j.domain, j.row.Host, j.row.Target)
-			}
+		if locked && !solution.equal(*previous) {
+			return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges or features differ from verified metadata", j.domain, j.row.Host, j.row.Target)
 		}
 		for _, c := range nodes {
 			if c.snapshot == nil {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"cpx/internal/platform"
 )
 
 // Session keeps the action cache leased while a build verifies deferred outputs,
@@ -27,7 +29,7 @@ func OpenSession(ctx context.Context, cacheDir string) (*Session, error) {
 		return nil, err
 	}
 	s := store{dir}
-	release, err := s.lease(ctx, true)
+	release, err := s.lease(ctx, platform.SharedLease)
 	if err != nil {
 		return nil, err
 	}

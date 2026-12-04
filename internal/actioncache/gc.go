@@ -17,6 +17,11 @@ import (
 // GC collects aged, unreferenced action mappings and content objects. The
 // exclusive cache lease protects in-progress restores and publications.
 func GC(cacheDir, workspace string, dry bool, maxAge time.Duration) (string, error) {
+	return GCContext(context.Background(), cacheDir, workspace, dry, maxAge)
+}
+
+// GCContext waits for an exclusive cache lease or reuses one held by the caller.
+func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge time.Duration) (summary string, resultErr error) {
 	if maxAge < 0 {
 		return "", errors.New("action cache GC age cannot be negative")
 	}
@@ -25,13 +30,13 @@ func GC(cacheDir, workspace string, dry bool, maxAge time.Duration) (string, err
 		return "", err
 	}
 	s := store{cacheDir}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	lease, err := s.lease(ctx, false)
+	lease, err := s.lease(ctx, platform.ExclusiveLease)
 	if err != nil {
 		return "", err
 	}
-	defer lease()
+	defer func() { resultErr = errors.Join(resultErr, lease()) }()
 
 	refs, err := s.gcReferences()
 	if err != nil {

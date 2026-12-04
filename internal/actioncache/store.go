@@ -140,15 +140,8 @@ func fileDigest(path string) (string, error) {
 	return digestPrefix + hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (s store) lease(ctx context.Context, shared bool) (func() error, error) {
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return nil, err
-	}
-	mode := platform.ExclusiveLease
-	if shared {
-		mode = platform.SharedLease
-	}
-	release, err := platform.LeaseFile(ctx, filepath.Join(s.dir, "action-store.lock"), mode)
+func (s store) lease(ctx context.Context, mode platform.LeaseMode) (func() error, error) {
+	_, release, err := platform.LeaseCacheContext(ctx, s.dir, mode)
 	if err != nil {
 		return nil, fmt.Errorf("lease action cache: %w", err)
 	}
