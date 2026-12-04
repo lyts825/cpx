@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,12 +129,16 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) error
 
 func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (resultErr error) {
 	args := inv.Args
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 {
+		indexHelp(out)
+		return nil
+	}
+	name := args[0]
+	switch name {
+	case "-h", "--help":
 		switch len(args) {
-		case 0:
-			indexHelp(out, false)
 		case 1:
-			indexHelp(out, args[0] == "help")
+			indexHelp(out)
 		case 2:
 			cmd, found := lookup(args[1])
 			if !found {
@@ -141,19 +146,23 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			}
 			commandHelp(out, cmd)
 		default:
-			return usageError("help 仅接受一个命令名")
+			return usageError("%s 最多接受一个命令名", name)
 		}
 		return nil
-	}
-	name := args[0]
-	if name == "--version" || name == "-V" {
-		name = "version"
+	case "--version", "-V", "--licenses":
+		if len(args) != 1 {
+			return usageError("%s 不接受其他参数", name)
+		}
+		if name == "--licenses" {
+			return notices.Write(out)
+		}
+		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
+		return err
 	}
 	cmd, found := lookup(name)
 	if !found {
-		return usageError("未知命令 %q；使用 cpx help 查看命令", name)
+		return usageError("未知命令 %q；使用 cpx --help 查看命令", name)
 	}
-	name = cmd.name
 	o, err := parse(cmd, args[1:])
 	if err != nil {
 		return err
@@ -166,8 +175,6 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	n := len(o.positional)
 	valid := n == 0
 	switch name {
-	case "why", "abi-explain":
-		valid = n == 1
 	case "remove":
 		valid = n >= 1
 	case "add":
@@ -175,43 +182,24 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["path"] != "" && n > 1 {
 			return usageError("--path 一次只能添加一个本地包")
 		}
-	case "new", "init", "tree":
+	case "new", "tree", "build", "run", "test":
 		valid = n <= 1
-	case "build", "run", "test", "export":
-		valid = n <= 1
-		if n == 1 {
-			if o.positional[0] == "" {
-				return usageError("%s 需要非空目标名", name)
+		if n == 1 && strings.TrimSpace(o.positional[0]) == "" {
+			if name == "tree" {
+				return usageError("tree 需要非空包名")
 			}
-			if o.values["name"] != "" {
-				return usageError("%s 的位置目标和 --name 只能指定一个", name)
-			}
-			o.values["name"] = o.positional[0]
+			return usageError("%s 需要非空位置参数", name)
 		}
 	}
 	if !valid {
 		return usageError("用法  cpx %s", cmd.usage)
 	}
-	if (name == "tree" || name == "why") && n == 1 && strings.TrimSpace(o.positional[0]) == "" {
-		return usageError("%s 需要非空包名", name)
-	}
+	var mode string
 	switch name {
-	case "version":
-		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
-		return err
-	case "licenses":
-		return notices.Write(out)
-	case "new", "init":
-		if o.values["lib"] != "" && o.values["bin"] != "" {
-			return usageError("--lib 和 --bin 只能选择一个")
-		}
-		path := "."
+	case "new":
+		path, create := ".", initProject
 		if n == 1 {
-			path = o.positional[0]
-		}
-		create := initProject
-		if name == "new" && n == 1 {
-			create = createProject
+			path, create = o.positional[0], createProject
 		}
 		dir, err := create(path, o.values["lib"] != "")
 		if err != nil {
@@ -219,23 +207,16 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		_, err = fmt.Fprintf(out, "已创建 %s\n", dir)
 		return err
-	}
-	if name == "gc" {
-		cache, err := cacheDirectory(o.values["cache-dir"])
+	case "clean":
+		return cleanCommand(ctx, o, out)
+	case "build":
+		mode, err = buildMode(o)
 		if err != nil {
 			return err
 		}
-		return collectCache(ctx, cache, o, out)
 	}
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
-		return err
-	}
-	if name == "clean" {
-		if err := build.Clean(ctx, root); err != nil {
-			return phase("CACHE_FAILED", err)
-		}
-		_, err := fmt.Fprintf(out, "已清理 %s 的构建视图、工作目录和 IDE 输出。\n", root)
 		return err
 	}
 	cache, err := cacheDirectory(o.values["cache-dir"])
@@ -247,14 +228,13 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
-	switch name {
-	case "abi-explain":
+	if mode == "explain" {
 		s, err := actioncache.Explain(cache, root, o.positional[0])
 		return writeResult(out, s, err)
 	}
 	opt := resolve.Options{
 		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
-		Profile: o.values["profile"], Locked: o.values["locked"] != "",
+		Profile: o.values["profile"], Locked: o.values["frozen"] != "",
 		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
 	}
 	if name != "add" {
@@ -272,25 +252,17 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if opt.Target != "" && !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
+	lock := filepath.Join(root, "cpx.lock")
 	switch name {
-	case "resolve", "add", "remove":
-		switch name {
-		case "add":
-			err = resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
-				Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
-				Optional: o.values["optional"] != "", Features: o.features,
-			})
-		case "remove":
-			err = resolve.RemoveDependencies(root, o.positional, opt, o.values["package"])
-		default:
-			err = resolve.Refresh(root, opt)
-		}
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(out, filepath.Join(root, "cpx.lock"))
-		return err
-	case "why", "tree":
+	case "add":
+		err := resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
+			Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
+			Optional: o.values["optional"] != "", Features: o.features,
+		})
+		return writeResult(out, lock, err)
+	case "remove":
+		return writeResult(out, lock, resolve.RemoveDependencies(root, o.positional, opt, o.values["package"]))
+	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
 			return err
@@ -300,7 +272,47 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		return printWhy(out, graphs, o.positional[0])
 	}
-	return buildCommand(ctx, name, root, o, opt, out, errOut)
+	if mode == "lock-only" {
+		return writeResult(out, lock, resolve.Refresh(root, opt))
+	}
+	return buildCommand(ctx, name, mode, root, o, opt, out, errOut)
+}
+
+func buildMode(o options) (string, error) {
+	mode := ""
+	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "explain", "bundle"} {
+		if o.values[key] == "" {
+			continue
+		}
+		if mode != "" {
+			return "", usageError("--%s 和 --%s 只能选择一个", mode, key)
+		}
+		mode = key
+	}
+	var allowed []string
+	switch mode {
+	case "lock-only":
+		if len(o.positional) != 0 {
+			return "", usageError("--lock-only 不接受位置目标")
+		}
+		allowed = []string{"lock-only", "project", "cache-dir", "registry-dir", "frozen"}
+	case "explain":
+		if len(o.positional) != 1 {
+			return "", usageError("--explain 需要一个包或目标名")
+		}
+		allowed = []string{"explain", "project", "cache-dir"}
+	default:
+		return mode, nil
+	}
+	if o.values["release"] != "" {
+		return "", usageError("--%s 不接受 --release", mode)
+	}
+	for _, key := range slices.Sorted(maps.Keys(o.values)) {
+		if !slices.Contains(allowed, key) {
+			return "", usageError("--%s 不接受 --%s", mode, key)
+		}
+	}
+	return mode, nil
 }
 
 func writeResult(out io.Writer, s string, err error) error {
@@ -317,12 +329,45 @@ func releaseAfter(result *error, release func() error) {
 	}
 }
 
-func collectCache(ctx context.Context, cache string, o options, out io.Writer) (resultErr error) {
+func cleanCommand(ctx context.Context, o options, out io.Writer) error {
+	collect := o.values["cache"] != ""
+	purge := o.values["purge-cache"] != ""
+	if collect && purge {
+		return usageError("--cache 和 --purge-cache 只能选择一个")
+	}
+	if collect || purge {
+		if purge && (o.values["max-age"] != "" || o.values["project"] != "") {
+			return usageError("--purge-cache 不接受 --max-age 或 --project")
+		}
+		age, err := maxAge(o.values["max-age"])
+		if err != nil {
+			return err
+		}
+		cache, err := cacheDirectory(o.values["cache-dir"])
+		if err != nil {
+			return err
+		}
+		return collectCache(ctx, cache, o, age, out)
+	}
+	for _, key := range []string{"dry-run", "max-age", "cache-dir"} {
+		if o.values[key] != "" {
+			return usageError("--%s 需要同时指定 --cache 或 --purge-cache", key)
+		}
+	}
+	root, err := projectRoot(o.values["project"])
+	if err != nil {
+		return err
+	}
+	if err := build.Clean(ctx, root); err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	_, err = fmt.Fprintf(out, "已清理 %s 的构建视图、工作目录和 IDE 输出。\n", root)
+	return err
+}
+
+func collectCache(ctx context.Context, cache string, o options, age time.Duration, out io.Writer) (resultErr error) {
 	dry := o.values["dry-run"] != ""
 	if o.values["purge-cache"] != "" {
-		if o.values["max-age"] != "" {
-			return usageError("--purge-cache 和 --max-age 只能选择一个")
-		}
 		count, busy, err := platform.PurgeCache(ctx, cache, dry, registry.RemoveCacheTree)
 		if err != nil {
 			return phase("CACHE_FAILED", err)
@@ -335,10 +380,6 @@ func collectCache(ctx context.Context, cache string, o options, out io.Writer) (
 			action = "预计清理"
 		}
 		_, err = fmt.Fprintf(out, "%s %s 中的 %d 个顶层缓存项。\n", action, cache, count)
-		return err
-	}
-	age, err := maxAge(o.values["max-age"])
-	if err != nil {
 		return err
 	}
 	start := o.values["project"]
@@ -402,7 +443,7 @@ func maxAge(value string) (time.Duration, error) {
 	return duration * multiplier, nil
 }
 
-func buildCommand(ctx context.Context, name, root string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
+func buildCommand(ctx context.Context, name, mode, root string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
 	started := time.Now()
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
@@ -410,7 +451,10 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 	if opt.Profile == "" {
 		opt.Profile = "debug"
 	}
-	selected := o.values["name"]
+	selected := ""
+	if len(o.positional) != 0 {
+		selected = o.positional[0]
+	}
 	var sourceLeases []func() error
 	opt.HoldSource = func(close func() error) { sourceLeases = append(sourceLeases, close) }
 	defer func() {
@@ -422,7 +466,7 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 	if err != nil {
 		return err
 	}
-	graphs = selectGraphs(graphs, name, selected)
+	graphs = selectGraphs(graphs, name, mode, selected)
 	if len(graphs) == 0 {
 		if name == "test" && selected == "" {
 			if o.values["quiet"] == "" {
@@ -463,7 +507,7 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 	defer releaseAfter(&resultErr, tools.Close)
 	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, build.Options{
 		Root: root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
-		SyncOnly: name == "sync", DependenciesOnly: name == "install", Export: name == "export", Jobs: o.jobs, Progress: o.progress(errOut),
+		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)
@@ -471,13 +515,9 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
 	}
-	switch name {
+	switch mode {
 	case "export":
-		prefix := o.values["output"]
-		if prefix == "" {
-			prefix = filepath.Join(root, ".cpx", "export", target, opt.Profile)
-		}
-		prefix, err := filepath.Abs(prefix)
+		prefix, err := filepath.Abs(o.values["export"])
 		if err != nil {
 			return err
 		}
@@ -487,13 +527,13 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 		}
 		_, err = fmt.Fprintln(out, installed)
 		return err
-	case "install":
+	case "deps-only":
 		if o.values["quiet"] != "" {
 			return nil
 		}
 		_, err := fmt.Fprintf(out, "依赖已就绪  %s  %s\n", target, opt.Profile)
 		return err
-	case "sync":
+	case "compile-commands":
 		_, err := fmt.Fprintln(out, filepath.Join(root, ".cpx", "ide", "compile_commands.json"))
 		return err
 	}
@@ -508,7 +548,7 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 			}
 			key := strings.ToLower(p.Name)
 			if seen[key] {
-				return usageError("分发目录中存在同名目标 %s，请用 --name 包名/目标名 选择一个", p.Name)
+				return usageError("分发目录中存在同名目标 %s，请用 包名/目标名 选择一个", p.Name)
 			}
 			seen[key] = true
 		}
@@ -622,8 +662,9 @@ func nativeFailureCode(name string) string {
 	}
 }
 
-func selectGraphs(graphs []model.Graph, command, selected string) []model.Graph {
+func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
 	result := make([]model.Graph, 0, len(graphs))
+	skipTests := command == "build" && mode != "deps-only" && mode != "compile-commands" && selected == ""
 	for _, graph := range graphs {
 		root := graph.Nodes[graph.Root]
 		if root == nil || root.Manifest == nil {
@@ -633,7 +674,7 @@ func selectGraphs(graphs []model.Graph, command, selected string) []model.Graph 
 			if t.Name != graph.TargetName || selected != "" && selected != t.Name && selected != root.Manifest.Package.Name+"/"+t.Name {
 				continue
 			}
-			if command == "run" && t.Kind != "bin" || command == "test" && t.Kind != "test" || (command == "build" || command == "export") && t.Kind == "test" && selected == "" {
+			if command == "run" && t.Kind != "bin" || command == "test" && t.Kind != "test" || skipTests && t.Kind == "test" {
 				continue
 			}
 			result = append(result, graph)

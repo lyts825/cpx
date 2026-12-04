@@ -157,7 +157,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	oldLock, lockErr := parseLock(beforeLock)
 	if lockErr == nil && oldLock.ManifestSHA256 != w.hash {
-		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx resolve")
+		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx build --lock-only")
 	}
 	jobs := w.jobs
 	if action == buildProject || action == inspectProject {
@@ -296,7 +296,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		previous := old.matching(j)
 		if locked {
 			if previous == nil {
-				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run cpx resolve", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
+				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run cpx build --lock-only", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
 			}
 			s.pinned = old
 		}

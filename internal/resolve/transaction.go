@@ -66,7 +66,7 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 		return err
 	}
 	if readOnly {
-		return fmt.Errorf("WORKSPACE_TRANSACTION_PENDING: run cpx resolve to recover the interrupted dependency update")
+		return fmt.Errorf("WORKSPACE_TRANSACTION_PENDING: run cpx build --lock-only to recover the interrupted dependency update")
 	}
 	var record journal
 	if err := json.Unmarshal(data, &record); err != nil {

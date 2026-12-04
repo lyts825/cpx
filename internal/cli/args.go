@@ -10,49 +10,25 @@ import (
 )
 
 type command struct {
-	name, alias, usage, description string
-	flags, examples                 string
+	name, usage, description string
+	flags, examples          string
 }
 
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features no-default-features condition"
-const graphFlags = projectFlags + matrixFlags + " frozen offline"
-const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet"
+const graphFlags = projectFlags + matrixFlags + " frozen"
+const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet jobs"
 
-// Each command declares its options in help order. The first option with a
-// given short spelling wins, so add and remove put package before profile.
-var commandGroups = []struct {
-	title    string
-	commands []command
-}{
-	{"工程", []command{
-		{"new", "", "new [目录] [--lib | --bin]", "在当前目录或新目录创建带测试目标的 C++20 工程", "lib bin", "cpx new hello\ncpx new --lib"},
-		{"init", "", "init [目录] [--lib | --bin]", "在已有目录初始化工程", "lib bin", "cpx init . --lib"},
-	}},
-	{"依赖", []command{
-		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " package profile public optional features path offline", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
-		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package profile offline", "cpx remove fmt zlib -p app"},
-		{"resolve", "", "resolve [选项]", "生成或检查工作区目标矩阵的锁文件", graphFlags + " profile", "cpx resolve\ncpx resolve --frozen"},
-		{"install", "", "install [选项]", "准备已解析的依赖及其构建产物", buildFlags + " jobs", "cpx install --frozen"},
-		{"tree", "", "tree [包名] [选项]", "显示依赖树或指定包的引入路径", graphFlags, "cpx tree --frozen\ncpx tree fmt --frozen"},
-		{"why", "", "why <包名> [选项]", "解释依赖路径、版本要求与启用的特性", graphFlags + " profile", "cpx why fmt --frozen"},
-	}},
-	{"开发与交付", []command{
-		{"build", "b", "build [目标] [选项]", "编译原生目标，可生成应用分发目录", buildFlags + " name bundle jobs", "cpx build app --release --bundle"},
-		{"test", "t", "test [目标] [选项] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " name jobs fail-fast", "cpx test app-test --frozen"},
-		{"run", "r", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags + " name jobs", "cpx run app -- --help"},
-		{"sync", "", "sync [选项]", "生成 IDE 编译数据库", buildFlags, "cpx sync --frozen"},
-		{"export", "", "export [目标] [选项]", "导出库、公开头文件和 cpx 安装清单", buildFlags + " name jobs output", "cpx export lib --output ../sdk"},
-	}},
-	{"维护", []command{
-		{"clean", "", "clean [--project <PATH>]", "清理项目的构建视图、工作目录和 IDE 输出", "project", "cpx clean"},
-		{"gc", "", "gc [选项]", "回收过期对象或清空本地缓存", "project cache-dir dry-run max-age purge-cache", "cpx gc --dry-run --max-age 30d"},
-		{"abi-explain", "", "abi-explain <包或目标> [选项]", "查看动作缓存的命中和失效原因", "project cache-dir", "cpx abi-explain app"},
-	}},
-	{"信息", []command{
-		{"version", "", "version", "显示软件版本和主机目标", "", "cpx version"},
-		{"licenses", "", "licenses", "显示管理器内置组件的第三方许可", "", "cpx licenses"},
-	}},
+// Each command declares its options in help order.
+var commands = []command{
+	{"new", "new [目录] [--lib]", "在当前目录或新目录创建带测试目标的 C++20 工程", "lib", "cpx new hello\ncpx new --lib"},
+	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " package public optional features path", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
+	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package", "cpx remove fmt zlib -p app"},
+	{"tree", "tree [包名] [选项]", "显示依赖树或指定包的引入路径", graphFlags, "cpx tree --frozen\ncpx tree fmt --frozen"},
+	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only deps-only compile-commands export explain bundle", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build app --explain"},
+	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
+	{"test", "test [目标] [选项] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " fail-fast", "cpx test app-test --frozen"},
+	{"clean", "clean [--project <PATH>]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物或回收本地缓存", "project cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --cache --dry-run --max-age 30d"},
 }
 
 type options struct {
@@ -159,17 +135,13 @@ func parse(cmd command, args []string) (options, error) {
 			return o, usageError("未知选项 %s", a)
 		}
 		k, v, assigned := strings.Cut(a[2:], "=")
-		declared := k
-		if k == "locked" {
-			declared = "frozen"
-		}
-		if !slices.Contains(allowed, declared) {
+		if !slices.Contains(allowed, k) {
 			return o, usageError("%s 不支持选项 --%s", cmd.name, k)
 		}
 		if _, exists := o.values[k]; exists && k != "condition" {
 			return o, usageError("选项 --%s 重复", k)
 		}
-		if optionSpecs[declared].value == "" {
+		if optionSpecs[k].value == "" {
 			if assigned {
 				return o, usageError("--%s 是无值开关", k)
 			}
@@ -225,9 +197,6 @@ func parse(cmd command, args []string) (options, error) {
 		}
 		o.values["profile"] = "release"
 	}
-	if o.values["frozen"] != "" {
-		o.values["locked"] = "true"
-	}
 	if err := model.ValidateMatrixConditions(o.conditions); err != nil {
 		return o, usageError("矩阵条件无效，%v", err)
 	}
@@ -235,11 +204,9 @@ func parse(cmd command, args []string) (options, error) {
 }
 
 func lookup(name string) (command, bool) {
-	for _, group := range commandGroups {
-		for _, cmd := range group.commands {
-			if cmd.name == name || cmd.alias != "" && cmd.alias == name {
-				return cmd, true
-			}
+	for _, cmd := range commands {
+		if cmd.name == name {
+			return cmd, true
 		}
 	}
 	return command{}, false

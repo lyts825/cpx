@@ -1,5 +1,19 @@
 # 软件版本记录
 
+## 1.0.0 · 2026-12-04
+
+cpx 的一级命令从 18 个减到 8 个，分别是 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean`。解析器已移除其余一级命令、旧命令简写及 `help` 入口。用 `cpx --help` 查看完整列表，`cpx build --help` 查看构建用法。`--version` 和 `--licenses` 可直接查询版本和许可。
+
+- 单独生成锁文件用 `cpx build --lock-only`，只校验现有锁可加 `--frozen`。工程清单沿用格式 1，依赖锁可读取格式 1 和 2。
+- 依赖预构建、IDE 编译数据库、库导出和动作缓存诊断分别使用 `build --deps-only`、`build --compile-commands`、`build --export <目录>` 和 `build <目标> --explain`。
+- `cpx clean` 清理当前工程的生成文件。`cpx clean --cache` 回收过期缓存，`cpx clean --purge-cache` 清空指定缓存。两种缓存操作均支持 `--dry-run` 预演。
+
+升级前需迁移调用旧命令或已移除选项的脚本。[命令迁移表](README.md#从-070-迁移脚本)
+
+Windows 与断网 WSL2 都验证了 8 个命令。10 个旧业务和信息命令、旧帮助命令和 4 个命令简写均返回 `USAGE`，退出码为 2。Windows 另验证了旧清理脚本报错后保留原缓存。WSL2 从空缓存预构建五库项目，生成编译数据库，导出五个组件并完成运行和测试。
+
+Windows 全包竞态测试和 `go vet ./...` 通过。三个平台的单文件与离线 ZIP 均已核对 SHA-256。macOS ARM64 已检查文件架构，真机运行待验。本版对应本地标签 `v1.0.0`。[校验清单](dist/1.0.0/SHA256SUMS)
+
 ## 0.7.0 · 2026-12-04
 
 - `cpx` 和 `cpx --help` 展示 8 个日常命令。用 `cpx help` 查看全部 18 个命令，用 `cpx help <命令>` 查看参数、兼容写法和示例。

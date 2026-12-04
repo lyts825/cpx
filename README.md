@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **0.7.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前软件版本为 **1.0.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.7.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.7.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.7.0/cpx-linux-amd64) · [macOS ARM64](dist/0.7.0/cpx-darwin-arm64) · [精选离线套件](dist/0.7.0/cpx-offline-registry.zip) · [SHA-256](dist/0.7.0/SHA256SUMS)
+制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/1.0.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/1.0.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.0.0/cpx-linux-amd64) · [macOS ARM64](dist/1.0.0/cpx-darwin-arm64) · [精选离线套件](dist/1.0.0/cpx-offline-registry.zip) · [SHA-256](dist/1.0.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -33,7 +33,7 @@ cd hello
 
 首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --frozen` 重放有效的锁。
 
-cpx 0.6.0 及后续版本可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx resolve`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+cpx 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx build --lock-only`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
 
 ## 使用精选依赖
 
@@ -65,42 +65,61 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 ## 常用操作
 
-`cpx`、`cpx --help` 和 `cpx -h` 显示 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean` 这 8 个常用命令。`cpx help` 列出全部 18 个命令。用 `cpx help build` 或 `cpx build --help` 查看单条命令的参数。`b`、`r`、`t` 和 `rm` 分别是 `build`、`run`、`test` 和 `remove` 的别名。
+`cpx`、`cpx --help` 和 `cpx -h` 列出全部 8 个命令，分别是 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean`。用 `cpx build --help` 查看单条命令的参数。
 
 | 任务 | 命令或路径 |
 | --- | --- |
-| 在当前目录创建工程 | `cpx new` 或 `cpx new --lib`。`cpx init` 也可用于已有目录。cpx 会检查并保留已有文件 |
-| 选择目标和配置 | `cpx build 目标名 --release`，或 `cpx build --name 包名/目标名 --profile release`。默认配置为 `debug` |
+| 在当前目录创建工程 | `cpx new` 或 `cpx new --lib`。cpx 会检查并保留已有文件 |
+| 选择目标和配置 | `cpx build 包名/目标名 --release`。默认配置为 `debug` |
 | 选择锁文件中的特性组合 | `cpx build --frozen --features threading --condition mode=fast`。可重复指定不同的 `--condition`，用 `--no-default-features` 关闭默认特性 |
 | 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
 | 批量移除直接依赖 | `cpx remove fmt zstd -p app`。同一事务更新成员清单和工作区锁文件 |
-| 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性，与 `cpx why fmt` 等同 |
+| 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性 |
 | 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
 | 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
 | 运行测试组 | `cpx test` 逐个运行选中的测试，汇总通过数、失败数和耗时。`cpx test --fail-fast` 在首次失败后结束 |
 | 传递程序参数 | `cpx run 目标名 -- 参数`。程序的输入、输出和退出状态传给当前终端 |
 | 交付应用 | `cpx build --bundle`。复制整个 `.cpx/dist/<三元组>/<目标名>/`，其中含入口、运行依赖、许可和 `bundle.json` |
-| 导出库及安装清单 | `cpx export --frozen --output ../sdk`。可用位置参数或 `--name` 选择根目标 |
-| 接入编辑器 | `cpx sync` 生成 `.cpx/ide/compile_commands.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`。使用 Zig 的目标会导出标准 Clang 命令以及内置头文件的绝对路径 |
-| 检查重编译原因 | `cpx abi-explain 包名` |
+| 导出库及安装清单 | `cpx build --frozen --export ../sdk`。可在 `build` 后写根目标名 |
+| 接入编辑器 | `cpx build --compile-commands` 生成 `.cpx/ide/compile_commands.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`。使用 Zig 的目标会导出标准 Clang 命令以及内置头文件的绝对路径 |
+| 检查重编译原因 | `cpx build 包名 --explain` |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
-| 查看可回收缓存 | `cpx gc --dry-run --max-age 30d`。核对结果后运行 `cpx gc --max-age 30d` |
-| 清空专用缓存 | `cpx gc --purge-cache --cache-dir ./cpx-cache --dry-run` 预演。去掉 `--dry-run` 后清除该缓存中的工具链、源码、注册表和构建动作。活动命令退出后可重试 |
-| 完整复核工具链 | `cpx sync --verify-toolchain`。按内嵌载荷检查工具、头文件、库以及额外或缺失的文件 |
-| 查看版本与管理器的第三方许可 | `cpx version`、`cpx licenses` |
+| 查看可回收缓存 | `cpx clean --cache --dry-run --max-age 30d`。核对结果后运行 `cpx clean --cache --max-age 30d` |
+| 清空专用缓存 | `cpx clean --purge-cache --cache-dir ./cpx-cache --dry-run` 预演。去掉 `--dry-run` 后清除该缓存中的工具链、源码、注册表和构建动作。用 `--cache-dir` 定位专用缓存 |
+| 完整复核工具链 | `cpx build --compile-commands --verify-toolchain`。按内嵌载荷检查工具、头文件、库以及额外或缺失的文件 |
+| 查看版本与管理器的第三方许可 | `cpx --version`（或 `cpx -V`）和 `cpx --licenses` |
 | 在脚本中判断失败原因 | `cpx build --frozen --diagnostic-format=json` 将错误码、命令和原因写入标准错误流。也可将该选项放在命令前。子进程失败时附带退出状态 |
 
 `add` 和 `remove` 都可以一次处理多个直接依赖。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。`add` 的 `--public`、`--optional` 和 `--features` 作用于本批全部依赖。`--path` 每次只添加一个依赖。
 
-`build`、`test`、`export` 和 `run` 都可用一个位置参数或 `--name` 选择目标。一次命令只用一种写法。`build`、`test`、`run`、`install`、`sync` 和 `export` 支持 `--release`，等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
+`build`、`test` 和 `run` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。该选项等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
 
-cpx 从本地材料解析和构建。`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。适用于上述六个构建类命令，以及 `resolve`、`why` 和 `tree`。`--locked` 与 `--frozen` 同义。已有脚本可以继续传入 `--offline`。单独使用该选项时，命令按默认规则读取或更新锁文件。`run` 和 `test` 启动的项目程序继承操作系统的网络权限。
+cpx 从本地材料解析和构建。`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。`run` 和 `test` 启动的项目程序继承操作系统的网络权限。
 
 `--project` 指定工程目录或清单。`--cache-dir` 覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。
 
-Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $cache -Recurse -Force` 删除 0.2.1 新建的闲置缓存，`$cache` 指向专用缓存目录。清理 0.2.0 遗留的受保护源码，或上次删除只完成了一部分时，使用上表的 `gc --purge-cache`。该命令保留缓存根目录，活动命令占用缓存时返回 `WORKSPACE_BUSY` 和退出码 2。
+Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $cache -Recurse -Force` 删除 0.2.1 新建的闲置缓存，`$cache` 指向专用缓存目录。清理 0.2.0 遗留的受保护源码，或上次删除只完成了一部分时，使用上表的 `cpx clean --purge-cache`。该命令保留缓存根目录，活动命令占用缓存时返回 `WORKSPACE_BUSY` 和退出码 2。
 
 `-t` 选择目标三元组。构建类命令的 `-p` 选择配置，`add` 和 `remove` 的 `-p` 选择包。向应用透传参数时写在 `--` 之后，例如 `cpx run hello -- --quiet`。
+
+## 从 0.7.0 迁移脚本
+
+升级到 1.0.0 前，请按下表改写旧脚本。已移除的命令、别名和选项会返回 `USAGE`，退出码为 2。
+
+| 0.7.0 | 1.0.0 |
+| --- | --- |
+| `cpx init [目录]` | 进入要初始化的目录，运行 `cpx new` |
+| `cpx why 包名` | `cpx tree 包名` |
+| `cpx resolve` | `cpx build --lock-only`。处理完整矩阵，省略目标、特性、条件和配置筛选 |
+| `cpx install`、`cpx sync` | 分别改用 `cpx build --deps-only` 和 `cpx build --compile-commands` |
+| `cpx export [目标] --output 目录` | `cpx build [目标] --export 目录`。原脚本使用默认路径时，补上输出目录 |
+| `cpx abi-explain 包名` | `cpx build 包名 --explain` |
+| `cpx gc`、`cpx gc --purge-cache` | 分别改用 `cpx clean --cache` 和 `cpx clean --purge-cache`。清空时用 `--cache-dir` 指定缓存，省略 `--project` 和 `--max-age` |
+| `cpx help`、`cpx help 命令` | 分别改用 `cpx --help` 和 `cpx 命令 --help` |
+| `cpx version`、`cpx licenses` | 分别改用 `cpx --version` 和 `cpx --licenses` |
+| `b`、`r`、`t`、`rm` | 分别改用 `build`、`run`、`test` 和 `remove` |
+| `--locked`、`--name 目标` | 分别改用 `--frozen` 和位置参数 `目标` |
+| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。cpx 默认离线，`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
 
 ## 编译条件与接口
 
@@ -138,7 +157,7 @@ when = { feature = "threading", mode = "fast" }
 defines = ["APP_THREADS=1"]
 ```
 
-运行 `cpx resolve` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
+运行 `cpx build --lock-only` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
 
 同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。`.S` 由预处理汇编器处理，`.s` 按普通汇编处理。对于汇编器自己的包含指令，cpx 每次重新汇编，再按实际对象内容复用下游归档和链接动作。
 
@@ -173,7 +192,7 @@ header = "stdio.h"
 symbol = "puts"
 ```
 
-`kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx sync --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
+`kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx build --compile-commands --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
 
 ### 声明纯 C 动态库接口
 
@@ -191,13 +210,13 @@ release = { handle_new = "handle_free" }
 
 ## 导出库与安装清单
 
-在含有库目标或库依赖的工程中运行以下命令。可在命令后写目标名，也可用 `--name 包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
+在含有库目标或库依赖的工程中运行以下命令。可在 `build` 后写 `包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
 
 ```sh
-cpx export --frozen --output ../sdk
+cpx build --frozen --export ../sdk
 ```
 
-命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。省略 `--output` 时，输出目录为 `.cpx/export/<三元组>/<配置>/`。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
+用 `--export` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。将依赖用于其他 cpx 工程时，在工程清单中声明本地包路径或注册表依赖，由 cpx 按该工程的锁定配置构建。
 

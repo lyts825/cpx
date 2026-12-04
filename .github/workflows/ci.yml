@@ -48,8 +48,8 @@ jobs:
           $cache = Join-Path $env:RUNNER_TEMP 'cpx-cache'
           go build -o $cpx ./cmd/cpx
           & $cpx new $project
-          & $cpx resolve --offline --project $project --cache-dir $cache
-          & $cpx resolve --frozen --project $project --cache-dir $cache
+          & $cpx build --lock-only --project $project --cache-dir $cache
+          & $cpx build --lock-only --frozen --project $project --cache-dir $cache
           & $cpx tree --frozen --project $project --cache-dir $cache
 
   package:
@@ -98,7 +98,7 @@ jobs:
           cd "$project/smoke"
           registry=(--cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
           cpx_offline add 'curated/fmt@=12.2.0' 'curated/zstd@=1.5.7' 'curated/nlohmann-json@=3.12.0' \
-            'curated/zlib@=1.4.0' 'curated/cjson@=1.7.19' --offline "${registry[@]}"
+            'curated/zlib@=1.4.0' 'curated/cjson@=1.7.19' "${registry[@]}"
           cat > src/main.cpp <<'CPP'
           #include <cjson/cJSON.h>
           #include <fmt/format.h>
@@ -122,7 +122,7 @@ jobs:
           }
           CPP
           cpx_offline run smoke --frozen "${registry[@]}" | grep -Fx 'curated 1.5.7'
-          prefix="$(cpx_offline export smoke --frozen --output "$project/sdk" "${registry[@]}")"
+          prefix="$(cpx_offline build smoke --frozen --export "$project/sdk" "${registry[@]}")"
           python3 - "$prefix" <<'PY'
           import json
           import sys
