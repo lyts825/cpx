@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **0.4.0**，清单和锁文件沿用格式 1。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前软件版本为 **0.5.0**，清单和锁文件沿用格式 1。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.4.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.4.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.4.0/cpx-linux-amd64) · [macOS ARM64](dist/0.4.0/cpx-darwin-arm64) · [精选离线套件](dist/0.4.0/cpx-offline-registry.zip) · [SHA-256](dist/0.4.0/SHA256SUMS)
+制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.5.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.5.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.5.0/cpx-linux-amd64) · [macOS ARM64](dist/0.5.0/cpx-darwin-arm64) · [精选离线套件](dist/0.5.0/cpx-offline-registry.zip) · [SHA-256](dist/0.5.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -42,15 +42,11 @@ cd hello
 `cpx-offline-registry.zip` 可直接传给 cpx，程序在用户缓存内校验并展开。也可提供同内容的 `offline-registry` 目录。将 ZIP 放在工程的上级目录，再在工程根目录运行以下命令。示例假设已将对应可执行文件命名为 `cpx` 并可直接调用，PowerShell 也可以沿用上例的 `& $cpx`。
 
 ```sh
-cpx add "curated/fmt@=12.2.0" --offline --registry-dir ../cpx-offline-registry.zip
-cpx add "curated/zstd@=1.5.7" --offline --registry-dir ../cpx-offline-registry.zip
-cpx add "curated/nlohmann-json@=3.12.0" --offline --registry-dir ../cpx-offline-registry.zip
-cpx add "curated/zlib@=1.4.0" --offline --registry-dir ../cpx-offline-registry.zip
-cpx add "curated/cjson@=1.7.19" --offline --registry-dir ../cpx-offline-registry.zip
-cpx install --locked --offline --registry-dir ../cpx-offline-registry.zip
+cpx add "curated/fmt@=12.2.0" "curated/zstd@=1.5.7" "curated/nlohmann-json@=3.12.0" "curated/zlib@=1.4.0" "curated/cjson@=1.7.19" --offline --registry-dir ../cpx-offline-registry.zip
+cpx install --frozen --registry-dir ../cpx-offline-registry.zip
 ```
 
-`cpx add` 将依赖写入 `cpx.toml` 并更新锁文件。构建时，cpx 按锁取得配方和源码，并将声明的头文件路径、宏和链接输入传给对应目标。要在上例的 `hello` 使用 fmt，可将 `src/main.cpp` 改为以下内容。
+`cpx add` 在同一事务中将这批依赖写入 `cpx.toml` 并更新锁文件。构建时，cpx 按锁取得配方和源码，并将声明的头文件路径、宏和链接输入传给对应目标。要在上例的 `hello` 使用 fmt，可将 `src/main.cpp` 改为以下内容。
 
 ```cpp
 #include <fmt/format.h>
@@ -61,9 +57,10 @@ int main() {
 ```
 
 ```sh
-cpx build --locked --offline --bundle
-cpx run --locked --offline
-cpx why fmt --locked --offline
+cpx build hello --release --frozen --bundle
+cpx run hello --release --frozen
+cpx tree --frozen
+cpx why fmt --frozen
 ```
 
 `fmt` 提供 `<fmt/format.h>`，`zstd` 提供 `<zstd.h>`，`nlohmann-json` 提供 `<nlohmann/json.hpp>`。`zlib` 提供 `<zlib.h>`，`cjson` 提供 `<cjson/cJSON.h>`。第一次在新机器构建已有锁定工程时，同时提供包含对应快照、配方和源码的 `--registry-dir`。导入缓存后可直接离线复用。保存旧锁时，也应保存对应版本的离线输入。[配方、许可证与重建方法](ports/README.md)
@@ -72,18 +69,22 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 ## 常用操作
 
+`cpx --help` 按用途列出命令。`cpx help build` 和 `cpx build --help` 都可查看单条命令的参数。可用 `b`、`r`、`t` 和 `rm` 分别调用 `build`、`run`、`test` 和 `remove`。
+
 | 任务 | 命令或路径 |
 | --- | --- |
 | 在现有目录创建工程 | `cpx init` 或 `cpx init . --lib`。已存在的清单、锁、源文件和头文件受到保护 |
-| 选择目标和配置 | `cpx build --name 包名/目标名 --profile release`。默认配置为 `debug` |
+| 选择目标和配置 | `cpx build 目标名 --release`，或 `cpx build --name 包名/目标名 --profile release`。默认配置为 `debug` |
 | 选择锁文件中的特性组合 | `cpx build --locked --features threading --condition mode=fast`。可重复指定不同的 `--condition`，用 `--no-default-features` 关闭默认特性 |
-| 修改工作区成员的直接依赖 | `cpx add util -p app --path ../util --public --features small`；移除时用 `cpx remove util -p app`。可选依赖使用 `--optional`，本地依赖路径相对于所选成员 |
+| 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
+| 批量移除直接依赖 | `cpx remove fmt zstd -p app`。同一事务更新成员清单和工作区锁文件 |
+| 查看依赖关系 | `cpx tree --frozen` 按根目标展开依赖。用 `cpx why fmt --frozen` 查看引入 fmt 的路径、版本约束和特性 |
 | 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
 | 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
 | 运行测试组 | `cpx test` 逐个运行选中的测试，汇总通过数、失败数和耗时。`cpx test --fail-fast` 在首次失败后结束 |
 | 传递程序参数 | `cpx run 目标名 -- 参数`。程序的输入、输出和退出状态传给当前终端 |
 | 交付应用 | `cpx build --bundle`。复制整个 `.cpx/dist/<三元组>/<目标名>/`，其中含入口、运行依赖、许可和 `bundle.json` |
-| 导出库及安装清单 | `cpx export --locked --offline --output ../sdk`。用 `--name` 选择根目标 |
+| 导出库及安装清单 | `cpx export --frozen --output ../sdk`。可用位置参数或 `--name` 选择根目标 |
 | 接入编辑器 | `cpx sync` 生成 `.cpx/ide/compile_commands.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`。使用 Zig 的目标会导出标准 Clang 命令以及内置头文件的绝对路径 |
 | 检查重编译原因 | `cpx abi-explain 包名` |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
@@ -93,7 +94,13 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 查看版本与管理器的第三方许可 | `cpx version`、`cpx licenses` |
 | 在脚本中判断失败原因 | `cpx build --locked --offline --diagnostic-format=json` 将错误码、命令和原因写入标准错误流。也可将该选项放在命令前。子进程失败时附带退出状态 |
 
-支持 `--project` 显式指定工程目录或清单。`--cache-dir` 可覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 可覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。`--locked` 要求当前矩阵存在且锁定输入仍然匹配，`--offline` 从本地材料构建。`run` 和 `test` 启动的项目程序继承操作系统的网络权限。
+`add` 和 `remove` 都可以一次处理多个直接依赖。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。`add` 的 `--public`、`--optional` 和 `--features` 作用于本批全部依赖。`--path` 每次只添加一个依赖。
+
+`build`、`test`、`export` 和 `run` 都可用一个位置参数或 `--name` 选择目标。一次命令只用一种写法。`build`、`test`、`run`、`install`、`sync` 和 `export` 支持 `--release`，等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
+
+`--frozen` 等价于 `--locked --offline`。适用于上述六个构建类命令，以及 `resolve`、`why` 和 `tree`。`--locked` 要求现有锁能满足本次请求。`--offline` 从本地材料解析和构建。`run` 和 `test` 启动的项目程序继承操作系统的网络权限。
+
+`--project` 指定工程目录或清单。`--cache-dir` 覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。
 
 Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $cache -Recurse -Force` 删除 0.2.1 新建的闲置缓存，`$cache` 指向专用缓存目录。清理 0.2.0 遗留的受保护源码，或上次删除只完成了一部分时，使用上表的 `gc --purge-cache`。该命令保留缓存根目录，活动命令占用缓存时返回 `WORKSPACE_BUSY` 和退出码 2。
 
@@ -188,10 +195,10 @@ release = { handle_new = "handle_free" }
 
 ## 导出库与安装清单
 
-在含有库目标或库依赖的工程中运行以下命令。用 `--name 包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
+在含有库目标或库依赖的工程中运行以下命令。可在命令后写目标名，也可用 `--name 包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
 
 ```sh
-cpx export --locked --offline --output ../sdk
+cpx export --frozen --output ../sdk
 ```
 
 命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。省略 `--output` 时，输出目录为 `.cpx/export/<三元组>/<配置>/`。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
@@ -216,4 +223,4 @@ python3 scripts/package.py
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
 
-常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`，再用生成的管理器创建工程、离线求解并重放锁文件。发行 CI 使用打包后的 Linux 文件，在隔离环境中验证原生构建和库导出。已有本地 Go 测试可用 `go test -race -count=1 ./...` 运行，竞态检测需要支持 cgo 的编译器。构建 C++ 工程时使用打包脚本嵌入工具链后的发行文件。
+常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`。随后用生成的管理器创建工程、离线求解、重放锁文件并显示依赖树。发行 CI 使用打包后的 Linux 文件，在隔离环境中验证批量添加依赖、原生构建和库导出。已有本地 Go 测试可用 `go test -race -count=1 ./...` 运行，竞态检测需要支持 cgo 的编译器。构建 C++ 工程时使用打包脚本嵌入工具链后的发行文件。

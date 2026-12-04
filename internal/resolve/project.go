@@ -70,19 +70,38 @@ func Add(root, spec string, opt Options) error {
 
 // AddDependency edits the selected package and solves the complete workspace matrix.
 func AddDependency(root, spec string, opt Options, dep DependencyOptions) error {
+	return AddDependencies(root, []string{spec}, opt, dep)
+}
+
+// AddDependencies adds all requested dependencies in one workspace transaction.
+func AddDependencies(root string, specs []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked {
 		return fmt.Errorf("LOCK_INVALID: cpx add requires a writable lock file")
 	}
-	_, err := run(root, opt, addDependency, dependencyMutation{spec: spec, opt: dep})
+	if len(specs) == 0 && edit.Path == "" {
+		return fmt.Errorf("USAGE: cpx add requires at least one package or --path")
+	}
+	if len(specs) > 1 && edit.Path != "" {
+		return fmt.Errorf("USAGE: --path can add only one dependency")
+	}
+	_, err := run(root, opt, addDependency, dependencyMutation{specs: specs, opt: edit})
 	return err
 }
 
 // Remove removes a dependency from the selected package and refreshes its workspace lock.
 func Remove(root, name string, opt Options, packageName string) error {
+	return RemoveDependencies(root, []string{name}, opt, packageName)
+}
+
+// RemoveDependencies removes all requested dependencies in one workspace transaction.
+func RemoveDependencies(root string, names []string, opt Options, pkg string) error {
 	if opt.Locked {
 		return fmt.Errorf("LOCK_INVALID: cpx remove requires a writable lock file")
 	}
-	_, err := run(root, opt, removeDependency, dependencyMutation{spec: name, opt: DependencyOptions{Package: packageName}})
+	if len(names) == 0 {
+		return fmt.Errorf("USAGE: cpx remove requires at least one dependency name")
+	}
+	_, err := run(root, opt, removeDependency, dependencyMutation{specs: names, opt: DependencyOptions{Package: pkg}})
 	return err
 }
 

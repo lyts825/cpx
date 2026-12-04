@@ -49,7 +49,8 @@ jobs:
           go build -o $cpx ./cmd/cpx
           & $cpx new $project
           & $cpx resolve --offline --project $project --cache-dir $cache
-          & $cpx resolve --offline --locked --project $project --cache-dir $cache
+          & $cpx resolve --frozen --project $project --cache-dir $cache
+          & $cpx tree --frozen --project $project --cache-dir $cache
 
   package:
     name: Package release artifacts
@@ -95,12 +96,9 @@ jobs:
           }
           cpx_offline new "$project/smoke"
           cd "$project/smoke"
-          registry=(--offline --cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
-          cpx_offline add 'curated/fmt@=12.2.0' "${registry[@]}"
-          cpx_offline add 'curated/zstd@=1.5.7' "${registry[@]}"
-          cpx_offline add 'curated/nlohmann-json@=3.12.0' "${registry[@]}"
-          cpx_offline add 'curated/zlib@=1.4.0' "${registry[@]}"
-          cpx_offline add 'curated/cjson@=1.7.19' "${registry[@]}"
+          registry=(--cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
+          cpx_offline add 'curated/fmt@=12.2.0' 'curated/zstd@=1.5.7' 'curated/nlohmann-json@=3.12.0' \
+            'curated/zlib@=1.4.0' 'curated/cjson@=1.7.19' --offline "${registry[@]}"
           cat > src/main.cpp <<'CPP'
           #include <cjson/cJSON.h>
           #include <fmt/format.h>
@@ -123,8 +121,8 @@ jobs:
               fmt::print("{} {}\n", package.get<std::string>(), ZSTD_versionString());
           }
           CPP
-          cpx_offline run --locked "${registry[@]}" | grep -Fx 'curated 1.5.7'
-          prefix="$(cpx_offline export --locked --output "$project/sdk" "${registry[@]}")"
+          cpx_offline run smoke --frozen "${registry[@]}" | grep -Fx 'curated 1.5.7'
+          prefix="$(cpx_offline export smoke --frozen --output "$project/sdk" "${registry[@]}")"
           python3 - "$prefix" <<'PY'
           import json
           import sys

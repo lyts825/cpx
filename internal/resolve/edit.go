@@ -4,19 +4,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"cpx/internal/model"
 	"cpx/internal/registry"
 )
 
 type dependencyMutation struct {
-	spec string
-	opt  DependencyOptions
+	specs []string
+	opt   DependencyOptions
 }
 
 type manifestEdit struct {
 	path          string
 	before, after []byte
+}
+
+func declaredDependencyNames(manifest *model.Manifest) map[string]string {
+	names := make(map[string]string, len(manifest.Dependencies))
+	for name := range manifest.Dependencies {
+		names[strings.ToLower(name)] = name
+	}
+	return names
 }
 
 func editDependency(root string, rootData []byte, store *registry.Store, mutation dependencyMutation, action projectAction) (*manifestEdit, error) {
@@ -25,22 +34,22 @@ func editDependency(root string, rootData []byte, store *registry.Store, mutatio
 		return nil, err
 	}
 	if action == removeDependency {
-		edit.after, err = removeFromManifest(edit.before, mutation.spec)
-	} else {
-		spec := mutation.spec
-		if spec == "" && mutation.opt.Path != "" {
-			dependencyPath, pathErr := cleanPath(filepath.Join(root, filepath.Dir(edit.path)), mutation.opt.Path)
-			if pathErr != nil {
-				return nil, pathErr
-			}
-			dependency, pathErr := model.LoadManifest(dependencyPath)
-			if pathErr != nil {
-				return nil, fmt.Errorf("MANIFEST_INVALID: read path dependency %s: %w", mutation.opt.Path, pathErr)
-			}
-			spec = dependency.Package.Name
-		}
-		edit.after, err = addManifestDependency(edit.before, store, spec, mutation.opt)
+		edit.after, err = removeManifestDependencies(edit.before, mutation.specs)
+		return edit, err
 	}
+	specs := mutation.specs
+	if mutation.opt.Path != "" && (len(specs) == 0 || len(specs) == 1 && specs[0] == "") {
+		dependencyPath, err := cleanPath(filepath.Join(root, filepath.Dir(edit.path)), mutation.opt.Path)
+		if err != nil {
+			return nil, err
+		}
+		dependency, err := model.LoadManifest(dependencyPath)
+		if err != nil {
+			return nil, fmt.Errorf("MANIFEST_INVALID: read path dependency %s: %w", mutation.opt.Path, err)
+		}
+		specs = []string{dependency.Package.Name}
+	}
+	edit.after, err = addManifestDependencies(edit.before, store, specs, mutation.opt)
 	return edit, err
 }
 

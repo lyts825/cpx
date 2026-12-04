@@ -1,5 +1,18 @@
 # 软件版本记录
 
+## 0.5.0 · 2026-12-04
+
+- `cpx add` 和 `cpx remove` 可一次处理多个包。cpx 对整批依赖求解，通过后一起写入清单和锁文件。`--path` 仍用于单个本地包。
+- `cpx tree` 按工程目标列出直接依赖和传递依赖。同一个目标中再次出现的包标为 `(*)`。`cpx why <包名>` 可进一步解释引入路径及版本要求。
+- `build`、`test`、`run` 和 `export` 可以直接写目标名。例如 `cpx build hello --release --frozen` 使用 release 配置，按已有锁文件离线构建。仍可使用 `--name`、`--profile release` 和 `--locked --offline`。
+- `cpx help` 按任务列出命令，子命令帮助包含选项说明和示例。`b`、`r`、`t` 和 `rm` 分别对应 `build`、`run`、`test` 和 `remove`。
+
+清单和锁文件沿用格式 1。直接 Go 模块依赖仍为 5 个。本版对应标签 `v0.5.0`。[命令用法](README.md)
+
+Windows 的发行文件通过批量增删、失败回滚、目标选择和参数透传验证。WSL2 的普通用户在空 PATH、空缓存和独立网络命名空间内，一次添加五个精选包，完成 release 构建、运行和指定目标测试。冻结操作前后的锁文件字节一致。
+
+`go vet ./...` 及 CLI、解析器的竞态测试通过。三个平台的单文件和离线 ZIP 均已复核 SHA-256。macOS ARM64 通过 Mach-O 架构检查，真机运行待验。[本版校验清单](dist/0.5.0/SHA256SUMS)
+
 ## 0.4.0 · 2026-12-04
 
 库导出统一使用 cpx 的安装清单。原先使用 `cpx export --format ...` 的脚本需去掉 `--format`。命令会输出安装目录，其中的 `share/cpx/install.json` 记录库、公开头目录、编译接口和依赖。此版本移除了 CMake、CPS 和 pkg-config 元数据生成器。要在另一个 cpx 工程使用库，可以用 `cpx add` 添加本地源码包或离线注册表依赖。

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,33 +10,49 @@ import (
 )
 
 type command struct {
-	name, usage, description string
-	flags                    string
+	name, alias, usage, description string
+	flags, examples                 string
 }
 
-const projectFlags = "project cache-dir registry-dir target profile offline"
+const projectFlags = "project cache-dir registry-dir target offline"
 const matrixFlags = " features no-default-features condition"
-const buildFlags = projectFlags + matrixFlags + " locked verify-toolchain verbose quiet"
+const lockFlags = " locked frozen"
+const graphFlags = projectFlags + matrixFlags + lockFlags
+const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet"
 
 // Each command opts in to the options it actually implements.
-var commands = []command{
-	{"new", "new <目录> [--lib | --bin]", "创建带测试目标的 C++20 工程", "lib bin"},
-	{"init", "init [目录] [--lib | --bin]", "在已有目录初始化工程", "lib bin"},
-	{"resolve", "resolve", "为工作区声明的目标矩阵生成锁文件", projectFlags + matrixFlags + " locked"},
-	{"add", "add [注册表/]包名[@约束]", "给工作区成员添加依赖并更新锁文件", projectFlags + " package public optional features path"},
-	{"remove", "remove <包名> [--package 成员]", "移除直接依赖并更新整个工作区的锁文件", projectFlags + " package"},
-	{"clean", "clean [--project 目录]", "清理项目的构建视图、工作目录和 IDE 输出", "project"},
-	{"install", "install", "准备已解析的依赖及其构建产物", buildFlags + " jobs"},
-	{"build", "build [--name 目标] [--bundle]", "编译原生目标，可生成应用分发目录", buildFlags + " name bundle jobs"},
-	{"test", "test [--name 目标] [--fail-fast] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " name jobs fail-fast"},
-	{"run", "run [目标] [-- 参数...]", "构建并运行一个可执行目标", buildFlags + " name jobs"},
-	{"sync", "sync", "生成 IDE 编译数据库", buildFlags},
-	{"export", "export [--output 目录] [--name 目标]", "导出库、公开头文件和 cpx 安装清单", buildFlags + " name jobs output"},
-	{"why", "why <包名>", "解释依赖路径、版本要求与启用的特性", projectFlags + matrixFlags + " locked"},
-	{"abi-explain", "abi-explain <包或目标>", "查看动作缓存的命中和失效原因", "project cache-dir"},
-	{"gc", "gc [--dry-run] [--max-age 30d | --purge-cache]", "回收过期对象，或清空指定的本地缓存", "project cache-dir dry-run max-age purge-cache"},
-	{"version", "version", "显示软件版本和主机目标", ""},
-	{"licenses", "licenses", "显示管理器内置组件的第三方许可", ""},
+var commandGroups = []struct {
+	title    string
+	commands []command
+}{
+	{"工程", []command{
+		{"new", "", "new <目录> [--lib | --bin]", "创建带测试目标的 C++20 工程", "lib bin", "cpx new hello"},
+		{"init", "", "init [目录] [--lib | --bin]", "在已有目录初始化工程", "lib bin", "cpx init . --lib"},
+	}},
+	{"依赖", []command{
+		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " profile package public optional features path", "cpx add curated/fmt curated/zlib --offline\ncpx add util --path ../util -p app"},
+		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " profile package", "cpx remove fmt zlib -p app"},
+		{"resolve", "", "resolve [选项]", "为工作区声明的目标矩阵生成锁文件", graphFlags + " profile", "cpx resolve --offline"},
+		{"install", "", "install [选项]", "准备已解析的依赖及其构建产物", buildFlags + " jobs", "cpx install --frozen"},
+		{"tree", "", "tree [选项]", "查看当前目标图的依赖关系", graphFlags, "cpx tree --frozen"},
+		{"why", "", "why <包名> [选项]", "解释依赖路径、版本要求与启用的特性", graphFlags + " profile", "cpx why fmt --frozen"},
+	}},
+	{"开发与交付", []command{
+		{"build", "b", "build [目标] [选项]", "编译原生目标，可生成应用分发目录", buildFlags + " name bundle jobs", "cpx build app --release --bundle"},
+		{"test", "t", "test [目标] [选项] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " name jobs fail-fast", "cpx test app-test --frozen"},
+		{"run", "r", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags + " name jobs", "cpx run app -- --help"},
+		{"sync", "", "sync [选项]", "生成 IDE 编译数据库", buildFlags, "cpx sync --frozen"},
+		{"export", "", "export [目标] [选项]", "导出库、公开头文件和 cpx 安装清单", buildFlags + " name jobs output", "cpx export lib --output ../sdk"},
+	}},
+	{"维护", []command{
+		{"clean", "", "clean [--project <PATH>]", "清理项目的构建视图、工作目录和 IDE 输出", "project", "cpx clean"},
+		{"gc", "", "gc [选项]", "回收过期对象或清空本地缓存", "project cache-dir dry-run max-age purge-cache", "cpx gc --dry-run --max-age 30d"},
+		{"abi-explain", "", "abi-explain <包或目标> [选项]", "查看动作缓存的命中和失效原因", "project cache-dir", "cpx abi-explain app"},
+	}},
+	{"信息", []command{
+		{"version", "", "version", "显示软件版本和主机目标", "", "cpx version"},
+		{"licenses", "", "licenses", "显示管理器内置组件的第三方许可", "", "cpx licenses"},
+	}},
 }
 
 type options struct {
@@ -89,33 +104,38 @@ func ParseInvocation(args []string) (Invocation, error) {
 	return inv, problem
 }
 
+func shortOptionKey(cmd string, short byte) string {
+	switch short {
+	case 'v':
+		return "verbose"
+	case 'q':
+		return "quiet"
+	case 'j':
+		return "jobs"
+	case 'p':
+		if cmd == "add" || cmd == "remove" {
+			return "package"
+		}
+		return "profile"
+	case 't':
+		return "target"
+	default:
+		return ""
+	}
+}
+
 func shortOption(cmd, arg string) string {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
 		return arg
 	}
-	var key string
-	switch arg[1] {
-	case 'v', 'q':
-		if len(arg) != 2 {
-			return arg
-		}
-		if arg == "-v" {
-			return "--verbose"
-		}
-		return "--quiet"
-	case 'j':
-		key = "jobs"
-	case 'p':
-		key = "profile"
-		if cmd == "add" || cmd == "remove" {
-			key = "package"
-		}
-	case 't':
-		key = "target"
-	default:
+	key := shortOptionKey(cmd, arg[1])
+	if key == "" {
 		return arg
 	}
 	if len(arg) > 2 {
+		if optionSpecs[key].value == "" {
+			return arg
+		}
 		return "--" + key + "=" + strings.TrimPrefix(arg[2:], "=")
 	}
 	return "--" + key
@@ -156,13 +176,12 @@ func parse(cmd command, args []string) (options, error) {
 		if _, exists := o.values[k]; exists && k != "condition" {
 			return o, usageError("选项 --%s 重复", k)
 		}
-		switch k {
-		case "lib", "bin", "locked", "offline", "bundle", "dry-run", "purge-cache", "verify-toolchain", "no-default-features", "public", "optional", "verbose", "quiet", "fail-fast":
+		if optionSpecs[k].value == "" {
 			if assigned {
 				return o, usageError("--%s 是无值开关", k)
 			}
 			v = "true"
-		default:
+		} else {
 			if !assigned {
 				i++
 				if i == len(args) || strings.HasPrefix(args[i], "-") {
@@ -207,6 +226,15 @@ func parse(cmd command, args []string) (options, error) {
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
 	}
+	if o.values["release"] != "" {
+		if o.values["profile"] != "" {
+			return o, usageError("--release 和 --profile 只能选择一个")
+		}
+		o.values["profile"] = "release"
+	}
+	if o.values["frozen"] != "" {
+		o.values["locked"], o.values["offline"] = "true", "true"
+	}
 	if err := model.ValidateMatrixConditions(o.conditions); err != nil {
 		return o, usageError("矩阵条件无效，%v", err)
 	}
@@ -214,48 +242,12 @@ func parse(cmd command, args []string) (options, error) {
 }
 
 func lookup(name string) (command, bool) {
-	for _, cmd := range commands {
-		if cmd.name == name {
-			return cmd, true
+	for _, group := range commandGroups {
+		for _, cmd := range group.commands {
+			if cmd.name == name || cmd.alias != "" && cmd.alias == name {
+				return cmd, true
+			}
 		}
 	}
 	return command{}, false
-}
-
-func help(w io.Writer, cmd *command) {
-	if cmd != nil {
-		fmt.Fprintf(w, "cpx %s\n%s\n", cmd.usage, cmd.description)
-		if cmd.flags != "" {
-			fmt.Fprint(w, "选项")
-			for _, k := range strings.Fields(cmd.flags) {
-				switch k {
-				case "jobs":
-					fmt.Fprint(w, "  -j/--jobs <N>")
-				case "target":
-					fmt.Fprint(w, "  -t/--target")
-				case "profile":
-					if cmd.name == "add" || cmd.name == "remove" {
-						fmt.Fprint(w, "  --profile")
-					} else {
-						fmt.Fprint(w, "  -p/--profile")
-					}
-				case "package":
-					fmt.Fprint(w, "  -p/--package")
-				case "verbose":
-					fmt.Fprint(w, "  -v/--verbose")
-				case "quiet":
-					fmt.Fprint(w, "  -q/--quiet")
-				default:
-					fmt.Fprintf(w, "  --%s", k)
-				}
-			}
-			fmt.Fprintln(w)
-		}
-		return
-	}
-	fmt.Fprintln(w, "cpx  ·  离线 C++ 包管理与构建\n\n用法  cpx <命令> [选项]")
-	for _, c := range commands {
-		fmt.Fprintf(w, "  %-13s %s\n", c.name, c.description)
-	}
-	fmt.Fprintln(w, "\n使用 cpx help <命令> 查看用法。可在命令前后加 --diagnostic-format=json 读取 JSON 错误。")
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,6 +151,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if !found {
 		return usageError("未知命令 %q；使用 cpx help 查看命令", name)
 	}
+	name = cmd.name
 	o, err := parse(cmd, args[1:])
 	if err != nil {
 		return err
@@ -159,19 +161,33 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return nil
 	}
 	o.structured = inv.JSON
-	minArgs, maxArgs := 0, 0
+	n := len(o.positional)
+	valid := n == 0
 	switch name {
-	case "new", "remove", "why", "abi-explain":
-		minArgs, maxArgs = 1, 1
+	case "new", "why", "abi-explain":
+		valid = n == 1
+	case "remove":
+		valid = n >= 1
 	case "add":
-		maxArgs = 1
-		if o.values["path"] == "" {
-			minArgs = 1
+		valid = n >= 1 || o.values["path"] != ""
+		if o.values["path"] != "" && n > 1 {
+			return usageError("--path 一次只能添加一个本地包")
 		}
-	case "run", "init":
-		maxArgs = 1
+	case "init":
+		valid = n <= 1
+	case "build", "run", "test", "export":
+		valid = n <= 1
+		if n == 1 {
+			if o.positional[0] == "" {
+				return usageError("%s 需要非空目标名", name)
+			}
+			if o.values["name"] != "" {
+				return usageError("%s 的位置目标和 --name 只能指定一个", name)
+			}
+			o.values["name"] = o.positional[0]
+		}
 	}
-	if len(o.positional) < minArgs || len(o.positional) > maxArgs {
+	if !valid {
 		return usageError("用法  cpx %s", cmd.usage)
 	}
 	switch name {
@@ -255,16 +271,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	case "resolve", "add", "remove":
 		switch name {
 		case "add":
-			var spec string
-			if len(o.positional) != 0 {
-				spec = o.positional[0]
-			}
-			err = resolve.AddDependency(root, spec, opt, resolve.DependencyOptions{
+			err = resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
 				Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
 				Optional: o.values["optional"] != "", Features: o.features,
 			})
 		case "remove":
-			err = resolve.Remove(root, o.positional[0], opt, o.values["package"])
+			err = resolve.RemoveDependencies(root, o.positional, opt, o.values["package"])
 		default:
 			err = resolve.Refresh(root, opt)
 		}
@@ -273,10 +285,13 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		_, err = fmt.Fprintln(out, filepath.Join(root, "cpx.lock"))
 		return err
-	case "why":
+	case "why", "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
 			return err
+		}
+		if name == "tree" {
+			return printTree(out, graphs)
 		}
 		return printWhy(out, graphs, o.positional[0])
 	}
@@ -391,12 +406,6 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 		opt.Profile = "debug"
 	}
 	selected := o.values["name"]
-	if len(o.positional) != 0 {
-		if selected != "" {
-			return usageError("run 的目标名只能指定一次")
-		}
-		selected = o.positional[0]
-	}
 	var sourceLeases []func() error
 	opt.HoldSource = func(close func() error) { sourceLeases = append(sourceLeases, close) }
 	defer func() {
@@ -419,7 +428,13 @@ func buildCommand(ctx context.Context, name, root string, o options, opt resolve
 		return usageError("%s 没有匹配的目标 %q", name, selected)
 	}
 	if len(graphs) > 1 && (name == "run" || selected != "") {
-		return usageError("多个目标匹配，请用 --name 包名/目标名 选择一个")
+		var targets []string
+		for _, graph := range graphs {
+			pkg := graph.Nodes[graph.Root].Manifest.Package.Name
+			targets = append(targets, pkg+"/"+graph.TargetName)
+		}
+		slices.Sort(targets)
+		return usageError("多个目标匹配（%s），请指定完整目标名，例如 cpx %s %s", strings.Join(slices.Compact(targets), "、"), name, targets[0])
 	}
 	target := graphs[0].Target
 	defer func() {
