@@ -1,0 +1,582 @@
+#!/usr/bin/env python3
+"""Build cpx release executables from the pinned toolchain archives in .bootstrap."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import posixpath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RELEASE_GO_VERSION = "go1.27.4"
+ENCODER = ROOT / "scripts" / "packzstd"
+PAYLOAD_NAME = "toolchain.tar.zst"
+INDEX_NAME = "cpx-toolchain.json"
+TREE_NAME = "cpx-toolchain-tree.json.zst"
+READY_NAME = ".cpx-complete"
+LEASE_NAME = ".cpx-lease-v1"
+CRITICAL_CHUNK_SIZE = 4 * 1024 * 1024
+COPY_SIZE = 1024 * 1024
+DERIVED_RUNTIME_PATH = "cpx-runtime/libcpx-cxx.so"
+DERIVED_RUNTIME_SOURCE = "runtime/linux-amd64/libcpx-cxx.so"
+PLATFORMS = {
+    "windows-amd64": ("x86_64-w64-windows-gnu", ""),
+    "linux-amd64": ("x86_64-unknown-linux-gnu", "x86_64-linux-gnu.2.17"),
+    "darwin-arm64": ("arm64-apple-macos", "aarch64-macos.11.0"),
+}
+
+
+@dataclass(frozen=True)
+class Entry:
+    source: tarfile.TarInfo | zipfile.ZipInfo
+    mode: int
+    kind: int
+    link: str = ""
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return stream_sha256(stream)
+
+
+def stream_sha256(stream):
+    checksum = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        checksum.update(block)
+    return checksum.hexdigest()
+
+
+class HashingReader:
+    def __init__(self, stream, critical):
+        self.stream = stream
+        self.checksum = hashlib.sha256()
+        self.chunk = hashlib.sha256() if critical else None
+        self.chunk_bytes = 0
+        self.chunks = []
+
+    def read(self, size):
+        data = self.stream.read(size)
+        self.checksum.update(data)
+        if self.chunk is not None:
+            remaining = memoryview(data)
+            while remaining:
+                count = min(CRITICAL_CHUNK_SIZE - self.chunk_bytes, len(remaining))
+                self.chunk.update(remaining[:count])
+                self.chunk_bytes += count
+                remaining = remaining[count:]
+                if self.chunk_bytes == CRITICAL_CHUNK_SIZE:
+                    self.chunks.append(self.chunk.hexdigest())
+                    self.chunk = hashlib.sha256()
+                    self.chunk_bytes = 0
+        return data
+
+    def chunk_hashes(self):
+        if self.chunk_bytes:
+            return [*self.chunks, self.chunk.hexdigest()]
+        return self.chunks
+
+
+@contextmanager
+def zstd_writer(path, encoder, *, metadata=False):
+    command = [encoder, "tree" if metadata else "payload"]
+    with path.open("wb") as output, subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=output, env=dict(os.environ, GOMAXPROCS="2"),
+    ) as process:
+        with process.stdin as stream:
+            yield stream
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def safe_path(name):
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in {".", ".."}
+        and not name.startswith(("/", "../"))
+        and not any(ch in name for ch in "\\:\x00")
+        and posixpath.normpath(name) == name
+    )
+
+
+def compiler_index(platform, provenance):
+    target, compiler_target = PLATFORMS[platform]
+    if provenance["platform"] != platform or provenance["target"] != target:
+        raise ValueError("release manifest must describe the selected platform and target")
+    if provenance["compiler_target"] != (compiler_target or target):
+        raise ValueError("release manifest has an unexpected compiler_target")
+    result = {
+        "format": 2,
+        "target": target,
+        "flavor": "zig" if compiler_target else "llvm-mingw",
+        "licenses": provenance["licenses"],
+        "runtime_dirs": provenance.get("runtime_dirs", []),
+        "source": provenance,
+    }
+    for role in ("cc", "cxx", "ar"):
+        command = provenance["tools"][role]
+        if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
+            raise ValueError(f"release manifest tools.{role} must be a command array")
+        name, *args = command
+        if compiler_target and role in ("cc", "cxx"):
+            args.extend(["-target", compiler_target])
+        result[role] = {"path": name, "args": args}
+    return result
+
+
+def path_patterns(rules, key):
+    if not isinstance(rules, list) or any(
+        not isinstance(rule, str) or not safe_path(rule.removesuffix("/")) for rule in rules
+    ):
+        raise ValueError(f"release manifest {key} must contain exact paths or directory prefixes")
+    return rules
+
+
+def matches(name, rules):
+    return any(
+        name == rule.removesuffix("/") or rule.endswith("/") and name.startswith(rule)
+        for rule in rules
+    )
+
+
+def source_entries(source, provenance, windows):
+    is_zip = isinstance(source, zipfile.ZipFile)
+    entries = {}
+    keys = set()
+    prefix = None
+    included = path_patterns(provenance["include"], "include") if "include" in provenance else None
+    excluded = path_patterns(provenance.get("exclude", []), "exclude")
+    for item in source.infolist() if is_zip else source.getmembers():
+        original = (item.filename if is_zip else item.name).rstrip("/")
+        top, _, name = original.partition("/")
+        if not safe_path(top) or prefix is not None and prefix != top:
+            raise ValueError("upstream archive must have a single root directory")
+        prefix = top
+        if not name:
+            continue
+        if not safe_path(name) or name.lower() in {INDEX_NAME, TREE_NAME, READY_NAME, LEASE_NAME}:
+            raise ValueError(f"invalid upstream archive path {original!r}")
+        if included is not None and not matches(name, included) or matches(name, excluded):
+            continue
+        key = name.casefold() if windows else name
+        if key in keys:
+            raise ValueError(f"duplicate upstream archive path {original!r}")
+        keys.add(key)
+        if is_zip:
+            mode = (item.external_attr >> 16) & 0o777 if item.create_system == 3 else 0
+            kind = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0
+            if not kind:
+                kind = stat.S_IFDIR if item.is_dir() else stat.S_IFREG
+            if item.create_system != 3 or not item.external_attr >> 16:
+                mode = 0o755 if item.is_dir() or name.lower().endswith(".exe") else 0o644
+            link = ""
+            if kind == stat.S_IFLNK:
+                if item.file_size > 4096:
+                    raise ValueError(f"oversized upstream link {original!r}")
+                link = source.read(item).decode("utf-8")
+        else:
+            mode = item.mode & 0o777
+            kind = stat.S_IFDIR if item.isdir() else stat.S_IFREG
+            link = item.linkname
+            if item.issym() or item.islnk():
+                kind = stat.S_IFLNK
+            elif not item.isdir() and not item.isfile():
+                raise ValueError(f"unsupported upstream archive entry {original!r}")
+        if kind not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}:
+            raise ValueError(f"unsupported upstream archive entry {original!r}")
+        entries[name] = Entry(item, mode, kind, link)
+    return prefix, entries
+
+
+def link_target(name, entry, prefix):
+    if entry.link.startswith("/") or any(ch in entry.link for ch in "\\:\x00") or not entry.link:
+        raise ValueError(f"invalid upstream archive link {name!r} to {entry.link!r}")
+    if isinstance(entry.source, tarfile.TarInfo) and entry.source.islnk():
+        target = entry.link.removeprefix(prefix + "/")
+        if target == entry.link:
+            raise ValueError(f"hard link {name!r} has a target outside the upstream root")
+    else:
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(name), entry.link))
+    if not safe_path(target) and target != ".":
+        raise ValueError(f"invalid upstream archive link {name!r} to {entry.link!r}")
+    return target
+
+
+def regular_target(name, entries, prefix):
+    seen = set()
+    while name not in seen:
+        seen.add(name)
+        entry = entries.get(name)
+        if entry and entry.kind == stat.S_IFREG:
+            return name
+        if not entry or entry.kind != stat.S_IFLNK:
+            break
+        name = link_target(name, entry, prefix)
+    raise ValueError(f"archive link has no regular file target {name!r}")
+
+
+def licensed_framework_stubs(platform, provenance, licenses):
+    declared = provenance.get("framework_stubs", [])
+    if not isinstance(declared, list) or (declared and platform != "darwin-arm64"):
+        raise ValueError("framework stubs require a macOS release manifest")
+    paths = set()
+    pattern = re.compile(r"lib/libc/darwin/System/Library/Frameworks/([A-Za-z][A-Za-z0-9_]*)\.framework/\1\.tbd")
+    for entry in declared:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not pattern.fullmatch(entry["path"]) \
+            or entry.get("license") not in licenses or entry["path"] in paths:
+            raise ValueError("framework stubs require unique private SDK paths and declared release licenses")
+        paths.add(entry["path"])
+    return paths
+
+
+def payload_directories(entries, additional):
+    directories = {name: entry.mode for name, entry in entries.items() if entry.kind == stat.S_IFDIR}
+    for name in (*entries, *additional):
+        parent = posixpath.dirname(name)
+        while parent and parent not in directories:
+            if parent in entries or parent in additional:
+                raise ValueError(f"archive member {name!r} has a nondirectory ancestor {parent!r}")
+            directories[parent] = 0o755
+            parent = posixpath.dirname(parent)
+    return directories
+
+
+def emit_member(tar, tree, name, mode, kind, *, stream=None, size=0, target="", critical=False):
+    header = tarfile.TarInfo(name)
+    header.mode = mode
+    record = {"path": name, "type": kind, "mode": mode}
+    if kind == "file":
+        header.size = size
+        reader = HashingReader(stream, critical)
+        tar.addfile(header, reader)
+        record.update(size=size, sha256=reader.checksum.hexdigest())
+        tree.append(record)
+        if critical:
+            return {"size": size, "chunks": reader.chunk_hashes()}
+        return None
+    header.type = {"dir": tarfile.DIRTYPE, "symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE}[kind]
+    if kind != "dir":
+        header.linkname = target
+        record["link"] = target
+    tar.addfile(header)
+    tree.append(record)
+    return None
+
+
+def normalize_archive(upstream, workspace, platform, provenance, supplements, runtime, encoder):
+    windows = platform.startswith("windows-")
+    index = compiler_index(platform, provenance)
+    opener = zipfile.ZipFile if upstream.suffix == ".zip" else tarfile.open
+    with opener(upstream) as source:
+        prefix, entries = source_entries(source, provenance, windows)
+        licenses = index["licenses"]
+        if not isinstance(licenses, list) or not licenses or any(not safe_path(name) for name in licenses):
+            raise ValueError("release manifest licenses must contain relative file paths")
+        tools = {index[role]["path"] for role in ("cc", "cxx", "ar")}
+        tools.update(licensed_framework_stubs(platform, provenance, licenses))
+        if windows:
+            tools.add(provenance["tools"]["linker"][0])
+            tools.update(name for name in entries if name.lower().endswith((".exe", ".dll", ".cfg")))
+        if any(name in entries or name not in licenses for name in supplements):
+            raise ValueError("release license supplements must be unique entries listed in licenses")
+        for name in sorted(tools | (set(licenses) - supplements.keys())):
+            if not safe_path(name):
+                raise ValueError(f"invalid required archive file path {name!r}")
+            regular_target(name, entries, prefix)
+        for name in index["runtime_dirs"]:
+            if not safe_path(name) or not any(path.startswith(name + "/") for path in entries):
+                raise ValueError(f"required runtime directory {name!r} is missing")
+
+        resolved = {name: name if windows else regular_target(name, entries, prefix) for name in tools}
+        additional = set(supplements)
+        if runtime:
+            if DERIVED_RUNTIME_PATH in entries or DERIVED_RUNTIME_PATH in additional:
+                raise ValueError(f"upstream archive already contains {DERIVED_RUNTIME_PATH}")
+            index["runtime_dirs"] = [*index["runtime_dirs"], posixpath.dirname(DERIVED_RUNTIME_PATH)]
+            additional.add(DERIVED_RUNTIME_PATH)
+            resolved[DERIVED_RUNTIME_PATH] = DERIVED_RUNTIME_PATH
+        critical_names = set(resolved.values())
+        audited = {}
+        tree = []
+        hardlinks = {}
+        directories = payload_directories(entries, additional)
+        with zstd_writer(workspace / PAYLOAD_NAME, encoder) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT, copybufsize=COPY_SIZE) as tar:
+                for name, mode in sorted(directories.items()):
+                    emit_member(tar, tree, name, mode, "dir")
+                for name, entry in entries.items():
+                    if entry.kind == stat.S_IFDIR:
+                        continue
+                    if entry.kind == stat.S_IFLNK:
+                        link_target(name, entry, prefix)
+                        if windows:
+                            entry = entries[regular_target(name, entries, prefix)]
+                        elif isinstance(entry.source, tarfile.TarInfo) and entry.source.islnk():
+                            hardlinks[name] = regular_target(name, entries, prefix)
+                            continue
+                        else:
+                            emit_member(tar, tree, name, entry.mode, "symlink", target=entry.link)
+                            continue
+                    if isinstance(source, zipfile.ZipFile):
+                        stream, size = source.open(entry.source), entry.source.file_size
+                    else:
+                        stream, size = source.extractfile(entry.source), entry.source.size
+                    with stream:
+                        record = emit_member(tar, tree, name, entry.mode, "file", stream=stream, size=size,
+                                             critical=name in critical_names)
+                    if record is not None:
+                        audited[name] = record
+                for name, data in sorted(supplements.items()):
+                    emit_member(tar, tree, name, 0o644, "file", stream=io.BytesIO(data), size=len(data))
+                if runtime:
+                    with runtime.open("rb") as stream:
+                        audited[DERIVED_RUNTIME_PATH] = emit_member(
+                            tar, tree, DERIVED_RUNTIME_PATH, 0o755, "file", stream=stream,
+                            size=runtime.stat().st_size, critical=True,
+                        )
+                    if tree[-1]["sha256"] != provenance["derived_runtime"]["sha256"]:
+                        raise ValueError("normalized archive contains an unexpected Linux runtime SHA-256")
+                for name, target in sorted(hardlinks.items()):
+                    emit_member(tar, tree, name, entries[target].mode, "hardlink", target=target)
+
+    with zstd_writer(workspace / TREE_NAME, encoder, metadata=True) as compressed:
+        compressed.write(json.dumps({"format": 1, "entries": tree}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    index["tree_sha256"] = sha256(workspace / TREE_NAME)
+    index["critical_files"] = {
+        name: audited[target] if name == target else dict(audited[target], resolved=target)
+        for name, target in sorted(resolved.items())
+    }
+    data = json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8") + b"\n"
+    (workspace / INDEX_NAME).write_bytes(data)
+
+
+def artifact_name(platform):
+    return f"cpx-{platform}" + (".exe" if platform.startswith("windows-") else "")
+
+
+def publish(source, destination):
+    for attempt in range(7):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 6:
+                raise
+            time.sleep(0.05 * 2 ** attempt)
+
+
+def license_supplements(provenance):
+    supplements = {}
+    for license_file in provenance.get("license_supplements", []):
+        source, name = license_file["source"], license_file["path"]
+        if (not safe_path(source) or not source.startswith("licenses/")
+                or not safe_path(name) or not name.startswith("licenses/") or name in supplements):
+            raise ValueError("release license supplements require unique licenses/ paths")
+        content = (ROOT / "release" / source).read_bytes()
+        if not content or hashlib.sha256(content).hexdigest() != license_file["sha256"]:
+            raise ValueError(f"license supplement failed SHA-256 verification: {source}")
+        supplements[name] = content
+    return supplements
+
+
+def fetch_windows(archive, upstream):
+    print(f"Downloading {upstream.name}...", flush=True)
+    with tempfile.TemporaryDirectory(prefix=".download-windows-", dir=upstream.parent) as directory:
+        download = Path(directory) / upstream.name
+        subprocess.run(
+            ["curl", "--fail", "--location", "--retry", "1", "--connect-timeout", "12",
+             "--max-time", "240", "--silent", "--show-error", "--output", str(download), archive["url"]],
+            check=True,
+        )
+        if download.stat().st_size != archive["size"] or sha256(download) != archive["sha256"]:
+            raise ValueError(f"downloaded Windows archive failed verification: {archive['url']}")
+        os.replace(download, upstream)
+
+
+def prepared_digests(directory):
+    names = {PAYLOAD_NAME, INDEX_NAME, TREE_NAME}
+    try:
+        records = (directory / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+        hashes = {name: checksum for checksum, name in (line.split(maxsplit=1) for line in records)}
+        if len(records) != len(names) or hashes.keys() != names:
+            return None
+        if all(sha256(directory / name) == expected for name, expected in hashes.items()):
+            return hashes
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def prepare_bundle(platform, cache, download_windows, encoder):
+    config = (ROOT / "release" / f"{platform}.json").read_bytes()
+    provenance = json.loads(config.decode("utf-8-sig"))
+    supplements = license_supplements(provenance)
+    runtime = None
+    if "derived_runtime" in provenance:
+        metadata = provenance["derived_runtime"]
+        if (platform != "linux-amd64" or metadata["path"] != DERIVED_RUNTIME_PATH
+                or metadata["source"] != DERIVED_RUNTIME_SOURCE):
+            raise ValueError("the derived libcpx-cxx.so runtime is only supported on Linux")
+        runtime = ROOT / "release" / DERIVED_RUNTIME_SOURCE
+        if not runtime.is_file() or sha256(runtime) != metadata["sha256"]:
+            raise ValueError(f"put the verified derived runtime at {runtime}")
+    archive = provenance["archive"]
+    filename = archive["filename"]
+    if not safe_path(filename) or "/" in filename or not filename.endswith((".zip", ".tar.xz")):
+        raise ValueError("upstream archive filename must be a local ZIP or tar.xz name")
+    upstream = cache / filename
+    if not upstream.is_file() and download_windows and platform == "windows-amd64":
+        cache.mkdir(parents=True, exist_ok=True)
+        fetch_windows(archive, upstream)
+    if not upstream.is_file():
+        raise ValueError(f"put the pinned upstream archive at {upstream} (source {archive['url']})")
+    actual_digest = sha256(upstream)
+    if actual_digest != archive["sha256"].lower():
+        raise ValueError(f"upstream archive SHA-256 mismatch for {upstream}")
+    key = hashlib.sha256(config + actual_digest.encode("ascii"))
+    for material in (Path(__file__), ENCODER / "main.go", ROOT / "go.mod", ROOT / "go.sum"):
+        key.update(material.read_bytes())
+    identity = key.hexdigest()
+    bundles = cache / "bundles"
+    bundles.mkdir(parents=True, exist_ok=True)
+    destination = bundles / f"{platform}-{identity}"
+    digests = prepared_digests(destination)
+    if digests is not None:
+        return destination, digests
+    print(f"Preparing {platform} from {filename}...", flush=True)
+    with tempfile.TemporaryDirectory(prefix=f".prepare-{platform}-", dir=bundles) as directory:
+        work = Path(directory)
+        normalize_archive(upstream, work, platform, provenance, supplements, runtime, encoder)
+        digests = {name: sha256(work / name) for name in sorted((PAYLOAD_NAME, INDEX_NAME, TREE_NAME))}
+        (work / "SHA256SUMS").write_text(
+            "".join(f"{digest}  {name}\n" for name, digest in digests.items()), encoding="ascii", newline="\n",
+        )
+        destination.mkdir(exist_ok=True)
+        for name in (*digests, "SHA256SUMS"):
+            publish(work / name, destination / name)
+    return destination, digests
+
+
+def package(platform, bundle, digests, args):
+    go_os, go_arch = platform.split("-")
+    with tempfile.TemporaryDirectory(prefix=f"package-{platform}-", dir=args.cache) as directory:
+        work = Path(directory)
+        virtual = ROOT / "internal" / "toolchain" / "bundles"
+        overlay = work / "overlay.json"
+        overlay.write_text(json.dumps({"Replace": {
+            str(virtual / name): str(bundle / name) for name in digests
+        }}), encoding="utf-8")
+        env = go_environment()
+        env.update(GOOS=go_os, GOARCH=go_arch)
+        print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
+        with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
+            artifact = Path(out) / artifact_name(platform)
+            subprocess.run(
+                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=cpx_bundle",
+                 f"-overlay={overlay}", f"-ldflags=-s -w -X cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]} "
+                 f"-X cpx/internal/toolchain.indexSHA256={digests[INDEX_NAME]} "
+                 f"-X cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
+                 "-o", str(artifact), "./cmd/cpx"],
+                cwd=ROOT, env=env, check=True,
+            )
+            artifact.chmod(0o755)
+            destination = args.dist / artifact.name
+            publish(artifact, destination)
+        print(f"Built {destination}", flush=True)
+
+
+def go_environment():
+    env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1", GOARM64="v8.0",
+               GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off")
+    env.pop("GOOS", None)
+    env.pop("GOARCH", None)
+    return env
+
+
+def build_encoder(go, work):
+    encoder = work / ("packzstd.exe" if os.name == "nt" else "packzstd")
+    subprocess.run(
+        [go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", str(encoder), "./scripts/packzstd"],
+        cwd=ROOT, env=go_environment(), check=True,
+    )
+    return encoder
+
+
+def write_checksums(dist):
+    paths = [dist / artifact_name(platform) for platform in PLATFORMS]
+    paths.append(dist / "cpx-offline-registry.zip")
+    with tempfile.TemporaryDirectory(prefix=".checksums-", dir=dist) as directory:
+        checksums = Path(directory) / "SHA256SUMS"
+        with checksums.open("w", encoding="ascii", newline="\n") as stream:
+            for path in sorted(paths):
+                if path.is_file():
+                    stream.write(f"{sha256(path)}  {path.name}\n")
+        publish(checksums, dist / checksums.name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", action="append", choices=PLATFORMS,
+                        help="build only this platform (repeat to select multiple, default is all)")
+    parser.add_argument("--go", help=f"path to the release toolchain {RELEASE_GO_VERSION} (.bootstrap/go or PATH)")
+    parser.add_argument("--prepare", action="store_true", help="prepare the internal toolchain archives without linking")
+    parser.add_argument("--fetch-windows", action="store_true", help="download the pinned Windows archive if missing")
+    parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
+    version = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist" / version, help="artifact output directory")
+    args = parser.parse_args()
+    args.cache = args.cache.resolve()
+    args.dist = args.dist.resolve()
+    local = args.cache / "go" / "bin" / ("go.exe" if os.name == "nt" else "go")
+    args.go = args.go or (str(local) if local.is_file() else shutil.which("go"))
+    if not args.go:
+        parser.error(f"{RELEASE_GO_VERSION} is required to match the release notices; run scripts/bootstrap_go.py")
+    if args.go and Path(args.go).is_file():
+        args.go = str(Path(args.go).resolve())
+    try:
+        version = subprocess.check_output(
+            [args.go, "version"], text=True, cwd=ROOT, env=go_environment(),
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        parser.error(f"could not check release Go toolchain: {error}")
+    if version.split()[2:3] != [RELEASE_GO_VERSION]:
+        parser.error(f"expected {RELEASE_GO_VERSION} to match the release notices, found {version}")
+    if not args.prepare:
+        args.dist.mkdir(parents=True, exist_ok=True)
+    args.cache.mkdir(parents=True, exist_ok=True)
+    failed = False
+    with tempfile.TemporaryDirectory(prefix=".encoder-", dir=args.cache) as directory:
+        try:
+            encoder = build_encoder(args.go, Path(directory))
+        except (OSError, subprocess.CalledProcessError) as error:
+            parser.error(f"cannot build the offline release encoder: {error}. Populate the pinned Go module cache first")
+        for platform in dict.fromkeys(args.platform or PLATFORMS):
+            try:
+                bundle, digests = prepare_bundle(platform, args.cache, args.fetch_windows, encoder)
+                if args.prepare:
+                    print(bundle / PAYLOAD_NAME, flush=True)
+                else:
+                    package(platform, bundle, digests, args)
+                    write_checksums(args.dist)
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError,
+                    zipfile.BadZipFile) as error:
+                print(f"{platform}: {error}", file=sys.stderr)
+                failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,27 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "nlohmann-json"
+version = "3.12.0"
+revision = 2
+abi = "cxx"
+edition = "c++11"
+
+[source]
+kind = "archive"
+sha256 = "0c6d7380d8e8d3cff80026825989d3c3eee6b8091004bc256fb05ed1ff2cf793"
+tree-sha256 = "7071d873518a4eea9667e1b4628155af8350791123a1433b5fb2ae6ae88a9c33"
+patches = []
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "nlohmann-json"
+kind = "header-only"
+public-headers = ["single_include"]

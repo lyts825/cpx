@@ -1,0 +1,213 @@
+package resolve
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
+
+	"cpx/internal/model"
+	"cpx/internal/registry"
+	"github.com/pelletier/go-toml/v2"
+)
+
+type lockFile struct {
+	Format         int            `toml:"format"`
+	ManifestSHA256 string         `toml:"manifest-sha256"`
+	Registries     []registryLock `toml:"registry,omitempty"`
+	Packages       []packageLock  `toml:"package,omitempty"`
+	Solutions      []solutionLock `toml:"solution"`
+}
+
+type registryLock = registry.LockRegistryReference
+
+type packageLock struct {
+	ID                        string   `toml:"id"`
+	ArchiveSHA256             string   `toml:"archive-sha256"`
+	SourceTreeSHA256          string   `toml:"source-tree-sha256"`
+	PortTreeSHA256            string   `toml:"port-tree-sha256"`
+	PatchSHA256               []string `toml:"patch-sha256"`
+	EffectiveSourceTreeSHA256 string   `toml:"effective-source-tree-sha256,omitempty"`
+}
+
+type solutionLock struct {
+	Domain       string            `toml:"domain"`
+	Host         string            `toml:"host"`
+	Target       string            `toml:"target"`
+	RootFeatures []string          `toml:"root-features"`
+	Selector     string            `toml:"selector-sha256"`
+	Conditions   map[string]string `toml:"conditions,omitempty"`
+	Edges        []edgeLock        `toml:"edge,omitempty"`
+}
+
+type edgeLock struct {
+	From     string   `toml:"from"`
+	To       string   `toml:"to"`
+	Name     string   `toml:"name"`
+	Context  string   `toml:"context"`
+	Public   bool     `toml:"public"`
+	Features []string `toml:"features"`
+	Request  string   `toml:"request"`
+	Override string   `toml:"override,omitempty"`
+}
+
+func parseLock(data []byte) (*lockFile, error) {
+	var lock lockFile
+	if len(data) == 0 {
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock is absent or empty; run cpx resolve")
+	}
+	if err := toml.Unmarshal(data, &lock); err != nil {
+		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock: %w", err)
+	}
+	if lock.Format != 1 || !digestValid(lock.ManifestSHA256) {
+		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock has an unsupported format or invalid manifest SHA-256")
+	}
+	names := make(map[string]bool)
+	for _, snapshot := range lock.Registries {
+		if snapshot.Name == "" || names[snapshot.Name] || !digestValid(snapshot.SHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid registry snapshot %q", snapshot.Name)
+		}
+		names[snapshot.Name] = true
+	}
+	packages := make(map[string]bool)
+	for _, p := range lock.Packages {
+		if p.ID == "" || packages[p.ID] || !digestValid(p.PortTreeSHA256) || !digestValid(p.SourceTreeSHA256) || !digestValid(p.ArchiveSHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid package record %q", p.ID)
+		}
+		for _, digest := range p.PatchSHA256 {
+			if !digestValid(digest) {
+				return nil, fmt.Errorf("LOCK_INVALID: invalid patch SHA-256 for %q", p.ID)
+			}
+		}
+		if len(p.PatchSHA256) == 0 && p.EffectiveSourceTreeSHA256 != "" ||
+			len(p.PatchSHA256) != 0 && !digestValid(p.EffectiveSourceTreeSHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: effective source tree SHA-256 for %q must accompany its patch hashes", p.ID)
+		}
+		packages[p.ID] = true
+	}
+	solutions := make(map[string]bool)
+	for _, solution := range lock.Solutions {
+		key := canonical([]string{solution.Domain, solution.Host, solution.Target, solution.Selector})
+		if solution.Domain == "" || solution.Host == "" || solution.Target == "" || !digestValid(solution.Selector) || solutions[key] {
+			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid solution for %s host=%s target=%s", solution.Domain, solution.Host, solution.Target)
+		}
+		solutions[key] = true
+	}
+	return &lock, nil
+}
+
+func digestValid(value string) bool {
+	if len(value) != sha256.Size*2 {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *lockFile) matching(j job) *solutionLock {
+	if f == nil {
+		return nil
+	}
+	for i := range f.Solutions {
+		entry := &f.Solutions[i]
+		if entry.Domain == j.domain && entry.Host == j.row.Host && entry.Target == j.row.Target && entry.Selector == selector(j) {
+			return entry
+		}
+	}
+	return nil
+}
+
+func (f *lockFile) pkg(id string) *packageLock {
+	for i := range f.Packages {
+		if f.Packages[i].ID == id {
+			return &f.Packages[i]
+		}
+	}
+	return nil
+}
+
+func (f *lockFile) snapshot(name string) string {
+	for _, snapshot := range f.Registries {
+		if snapshot.Name == name {
+			return snapshot.SHA256
+		}
+	}
+	return ""
+}
+
+func selector(j job) string {
+	digest := sha256.Sum256([]byte(canonical(j.row)))
+	return hex.EncodeToString(digest[:])
+}
+
+func (p packageLock) matches(version registry.Version) bool {
+	return p.PortTreeSHA256 == version.PortTreeSHA256 &&
+		p.SourceTreeSHA256 == version.SourceTreeSHA256 &&
+		p.ArchiveSHA256 == version.ArchiveSHA256
+}
+
+func (f *lockFile) references() *registry.LockReferences {
+	if f == nil {
+		return nil
+	}
+	references := &registry.LockReferences{Format: f.Format, ManifestSHA256: f.ManifestSHA256, Registries: f.Registries}
+	for _, p := range f.Packages {
+		references.Packages = append(references.Packages, registry.LockPackageReference{
+			Archive: p.ArchiveSHA256, Port: p.PortTreeSHA256, Source: p.SourceTreeSHA256,
+			EffectiveSourceTreeSHA256: p.EffectiveSourceTreeSHA256,
+			PatchSHA256:               p.PatchSHA256,
+		})
+	}
+	return references
+}
+
+func fromChoice(c *choice, patches []model.Patch) packageLock {
+	p := packageLock{
+		ID: c.id, ArchiveSHA256: c.versionRecord.ArchiveSHA256,
+		SourceTreeSHA256: c.versionRecord.SourceTreeSHA256, PortTreeSHA256: c.versionRecord.PortTreeSHA256,
+		PatchSHA256: append([]string{}, c.manifest.Source.Patches...),
+	}
+	for _, patch := range patches {
+		p.PatchSHA256 = append(p.PatchSHA256, patch.SHA256)
+	}
+	return p
+}
+
+func (s *solutionLock) preferences() map[packageKey]string {
+	preferred := make(map[packageKey]string)
+	if s == nil {
+		return preferred
+	}
+	for _, edge := range s.Edges {
+		if edge.Name != "" {
+			preferred[packageKey{edge.Context, edge.Name}] = strings.TrimPrefix(edge.To, "host:")
+		}
+	}
+	return preferred
+}
+
+func lockedSolution(j job, nodes map[packageKey]*choice, state *solutionState) solutionLock {
+	locked := solutionLock{
+		Domain: j.domain, Host: j.row.Host, Target: j.row.Target, Selector: selector(j),
+		Conditions: j.row.Conditions, RootFeatures: state.features[state.root],
+	}
+	for _, parent := range orderedPackages(state.edges) {
+		from := nodes[parent].nodeID(parent)
+		for _, edge := range state.edges[parent] {
+			locked.Edges = append(locked.Edges, edgeLock{
+				From: from, To: nodes[edge.child].nodeID(edge.child), Name: edge.alias,
+				Context: edge.child.context, Public: edge.public, Features: edge.features,
+				Request: edge.original, Override: edge.override,
+			})
+		}
+	}
+	slices.SortFunc(locked.Edges, func(a, b edgeLock) int {
+		return strings.Compare(canonical([]string{a.From, a.Context, a.Name, a.To}), canonical([]string{b.From, b.Context, b.Name, b.To}))
+	})
+	return locked
+}

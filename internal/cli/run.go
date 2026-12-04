@@ -1,0 +1,624 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"cpx/internal/actioncache"
+	"cpx/internal/build"
+	"cpx/internal/bundle"
+	"cpx/internal/model"
+	"cpx/internal/notices"
+	"cpx/internal/platform"
+	"cpx/internal/registry"
+	"cpx/internal/resolve"
+	"cpx/internal/toolchain"
+	"cpx/internal/version"
+)
+
+type phaseError struct {
+	code string
+	err  error
+}
+
+// TargetError preserves the selected native target and requested build target
+// for diagnostics after resolution.
+type TargetError struct {
+	Triple, Subject string
+	cause           error
+}
+
+func (e *TargetError) Error() string { return e.cause.Error() }
+func (e *TargetError) Unwrap() error { return e.cause }
+
+func (e *phaseError) Error() string { return e.err.Error() }
+func (e *phaseError) Unwrap() error { return e.err }
+
+func phase(code string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &phaseError{code, err}
+}
+
+var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
+
+// Classify maps a diagnostic to the published process exit status. The inner
+// package can provide a more specific cause, e.g. a bad archive during build.
+func Classify(err error) (string, int) {
+	code := "CONFIG_INVALID"
+	var e *phaseError
+	if errors.As(err, &e) {
+		code = e.code
+	}
+	for _, fields := range diagnostic.FindAllStringSubmatch(err.Error(), -1) {
+		if status := statusFor(fields[1]); status != 0 {
+			return fields[1], status
+		}
+	}
+	return code, statusFor(code)
+}
+
+func statusFor(code string) int {
+	switch code {
+	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING":
+		return 3
+	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID":
+		return 4
+	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED":
+		return 5
+	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
+		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
+		"TARGET_UNSUPPORTED", "RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
+		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING":
+		return 2
+	default:
+		return 0
+	}
+}
+
+// DiagnosticSummary supplies a consistent heading while preserving the original
+// diagnostic code and compiler, operating system or resolver detail.
+func DiagnosticSummary(code string) string {
+	switch code {
+	case "USAGE":
+		return "命令参数有误"
+	case "RUN_FAILED":
+		return "程序运行失败"
+	case "TEST_FAILED":
+		return "测试失败"
+	case "CACHE_FAILED":
+		return "缓存操作失败"
+	case "BUNDLE_FAILED":
+		return "应用打包失败"
+	}
+	switch statusFor(code) {
+	case 3:
+		return "缺少离线对象或目标资源"
+	case 4:
+		return "完整性校验失败"
+	case 5:
+		return "构建失败"
+	default:
+		return "配置或依赖解析失败"
+	}
+}
+
+func Run(args []string, out, errOut io.Writer) error {
+	return RunContext(context.Background(), args, out, errOut)
+}
+
+// RunContext executes a CLI command with cancellation for native work.
+func RunContext(ctx context.Context, args []string, out, errOut io.Writer) error {
+	inv, err := ParseInvocation(args)
+	if err != nil {
+		return err
+	}
+	return inv.RunContext(ctx, out, errOut)
+}
+
+func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (resultErr error) {
+	args := inv.Args
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		switch len(args) {
+		case 0, 1:
+			help(out, nil)
+		case 2:
+			cmd, found := lookup(args[1])
+			if !found {
+				return usageError("未知命令 %q", args[1])
+			}
+			help(out, &cmd)
+		default:
+			return usageError("help 仅接受一个命令名")
+		}
+		return nil
+	}
+	name := args[0]
+	if name == "--version" || name == "-V" {
+		name = "version"
+	}
+	cmd, found := lookup(name)
+	if !found {
+		return usageError("未知命令 %q；使用 cpx help 查看命令", name)
+	}
+	o, err := parse(cmd, args[1:])
+	if err != nil {
+		return err
+	}
+	if o.help {
+		help(out, &cmd)
+		return nil
+	}
+	o.structured = inv.JSON
+	minArgs, maxArgs := 0, 0
+	switch name {
+	case "new", "remove", "why", "abi-explain":
+		minArgs, maxArgs = 1, 1
+	case "add":
+		maxArgs = 1
+		if o.values["path"] == "" {
+			minArgs = 1
+		}
+	case "run", "init":
+		maxArgs = 1
+	}
+	if len(o.positional) < minArgs || len(o.positional) > maxArgs {
+		return usageError("用法  cpx %s", cmd.usage)
+	}
+	switch name {
+	case "version":
+		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
+		return err
+	case "licenses":
+		return notices.Write(out)
+	case "new", "init":
+		if o.values["lib"] != "" && o.values["bin"] != "" {
+			return usageError("--lib 和 --bin 只能选择一个")
+		}
+		path := "."
+		if len(o.positional) != 0 {
+			path = o.positional[0]
+		}
+		create := createProject
+		if name == "init" {
+			create = initProject
+		}
+		dir, err := create(path, o.values["lib"] != "")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "已创建 %s\n", dir)
+		return err
+	}
+	if name == "gc" {
+		cache, err := cacheDirectory(o.values["cache-dir"])
+		if err != nil {
+			return err
+		}
+		return collectCache(ctx, cache, o, out)
+	}
+	root, err := projectRoot(o.values["project"])
+	if err != nil {
+		return err
+	}
+	if name == "clean" {
+		if err := build.Clean(ctx, root); err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		_, err := fmt.Fprintf(out, "已清理 %s 的构建视图、工作目录和 IDE 输出。\n", root)
+		return err
+	}
+	cache, err := cacheDirectory(o.values["cache-dir"])
+	if err != nil {
+		return err
+	}
+	release, err := platform.LeaseCache(ctx, cache)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	defer releaseAfter(&resultErr, release)
+	switch name {
+	case "abi-explain":
+		s, err := actioncache.Explain(cache, root, o.positional[0])
+		return writeResult(out, s, err)
+	}
+	opt := resolve.Options{
+		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
+		Profile: o.values["profile"], Locked: o.values["locked"] != "", Offline: o.values["offline"] != "",
+		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
+	}
+	if name != "add" {
+		opt.Features = o.features
+	}
+	if opt.RegistryDir == "" {
+		opt.RegistryDir = os.Getenv("CPX_REGISTRY_DIR")
+	}
+	if opt.RegistryDir != "" {
+		opt.RegistryDir, err = filepath.Abs(opt.RegistryDir)
+		if err != nil {
+			return err
+		}
+	}
+	if opt.Target != "" && !model.SupportedTarget(opt.Target) {
+		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
+	}
+	switch name {
+	case "resolve", "add", "remove":
+		switch name {
+		case "add":
+			var spec string
+			if len(o.positional) != 0 {
+				spec = o.positional[0]
+			}
+			err = resolve.AddDependency(root, spec, opt, resolve.DependencyOptions{
+				Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
+				Optional: o.values["optional"] != "", Features: o.features,
+			})
+		case "remove":
+			err = resolve.Remove(root, o.positional[0], opt, o.values["package"])
+		default:
+			err = resolve.Refresh(root, opt)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, filepath.Join(root, "cpx.lock"))
+		return err
+	case "why":
+		graphs, err := resolve.Inspect(root, opt)
+		if err != nil {
+			return err
+		}
+		return printWhy(out, graphs, o.positional[0])
+	}
+	return buildCommand(ctx, name, root, o, opt, out, errOut)
+}
+
+func writeResult(out io.Writer, s string, err error) error {
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, strings.TrimSuffix(s, "\n"))
+	return err
+}
+
+func releaseAfter(result *error, release func() error) {
+	if err := release(); err != nil {
+		*result = errors.Join(*result, phase("CACHE_FAILED", err))
+	}
+}
+
+func collectCache(ctx context.Context, cache string, o options, out io.Writer) (resultErr error) {
+	dry := o.values["dry-run"] != ""
+	if o.values["purge-cache"] != "" {
+		if o.values["max-age"] != "" {
+			return usageError("--purge-cache 和 --max-age 只能选择一个")
+		}
+		count, busy, err := platform.PurgeCache(ctx, cache, dry, registry.RemoveCacheTree)
+		if err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		if busy {
+			return fmt.Errorf("WORKSPACE_BUSY: 缓存 %s 正在使用中，等待活动命令退出后可重新清空", cache)
+		}
+		action := "已清理"
+		if dry {
+			action = "预计清理"
+		}
+		_, err = fmt.Fprintf(out, "%s %s 中的 %d 个顶层缓存项。\n", action, cache, count)
+		return err
+	}
+	age, err := maxAge(o.values["max-age"])
+	if err != nil {
+		return err
+	}
+	start := o.values["project"]
+	root, err := projectRoot(start)
+	if err != nil && (start != "" || !errors.Is(err, errNoProject)) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	release, acquired, err := platform.TryCollectCache(cache)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	if !acquired {
+		_, err := fmt.Fprintln(out, "缓存正在使用中，本次回收已跳过。")
+		return err
+	}
+	defer releaseAfter(&resultErr, release)
+	cutoff := time.Now().Add(-age)
+	report, err := actioncache.GC(cache, root, dry, age)
+	if err := writeResult(out, report, phase("CACHE_FAILED", err)); err != nil {
+		return err
+	}
+	for _, prune := range []func(string, time.Time, bool) (string, error){registry.Prune, toolchain.Prune} {
+		if err := ctx.Err(); err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		report, err := prune(cache, cutoff, dry)
+		if err := writeResult(out, report, phase("CACHE_FAILED", err)); err != nil {
+			return err
+		}
+	}
+	if root != "" {
+		count, err := build.PruneViews(ctx, root, dry)
+		if err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		verb := "已回收"
+		if dry {
+			verb = "可回收"
+		}
+		_, err = fmt.Fprintf(out, "%s %d 个历史构建视图。\n", verb, count)
+		return err
+	}
+	return nil
+}
+
+func maxAge(value string) (time.Duration, error) {
+	if value == "" {
+		return 30 * 24 * time.Hour, nil
+	}
+	multiplier := time.Duration(1)
+	if days, ok := strings.CutSuffix(value, "d"); ok {
+		value, multiplier = days+"h", 24
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration < 0 || duration > time.Duration(1<<63-1)/multiplier {
+		return 0, usageError("--max-age 需要非负时长，例如 30d 或 24h")
+	}
+	return duration * multiplier, nil
+}
+
+func buildCommand(ctx context.Context, name, root string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
+	started := time.Now()
+	if err := ctx.Err(); err != nil {
+		return phase("BUILD_FAILED", err)
+	}
+	if opt.Profile == "" {
+		opt.Profile = "debug"
+	}
+	selected := o.values["name"]
+	if len(o.positional) != 0 {
+		if selected != "" {
+			return usageError("run 的目标名只能指定一次")
+		}
+		selected = o.positional[0]
+	}
+	var sourceLeases []func() error
+	opt.HoldSource = func(close func() error) { sourceLeases = append(sourceLeases, close) }
+	defer func() {
+		for i := len(sourceLeases) - 1; i >= 0; i-- {
+			releaseAfter(&resultErr, sourceLeases[i])
+		}
+	}()
+	graphs, err := resolve.Project(root, opt)
+	if err != nil {
+		return err
+	}
+	graphs = selectGraphs(graphs, name, selected)
+	if len(graphs) == 0 {
+		if name == "test" && selected == "" {
+			if o.values["quiet"] == "" {
+				_, err = fmt.Fprintf(out, "测试通过 0，失败 0，耗时 %s。\n", time.Since(started).Round(time.Millisecond))
+			}
+			return err
+		}
+		return usageError("%s 没有匹配的目标 %q", name, selected)
+	}
+	if len(graphs) > 1 && (name == "run" || selected != "") {
+		return usageError("多个目标匹配，请用 --name 包名/目标名 选择一个")
+	}
+	target := graphs[0].Target
+	defer func() {
+		if resultErr != nil {
+			resultErr = &TargetError{Triple: target, Subject: selected, cause: resultErr}
+		}
+	}()
+	if target != toolchain.HostTarget() {
+		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
+	}
+	if err := ctx.Err(); err != nil {
+		return phase("BUILD_FAILED", err)
+	}
+	tools, err := toolchain.OpenContext(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "")
+	if err != nil {
+		if errors.Is(err, toolchain.ErrUntrusted) {
+			return phase("ARTIFACT_UNTRUSTED", err)
+		}
+		return phase("TOOLCHAIN_MISSING", err)
+	}
+	defer releaseAfter(&resultErr, tools.Close)
+	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, build.Options{
+		Root: root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
+		SyncOnly: name == "sync", DependenciesOnly: name == "install", Export: name == "export", Jobs: o.jobs, Progress: o.progress(errOut),
+	})
+	if err != nil {
+		return phase("BUILD_FAILED", err)
+	}
+	if releaseView != nil {
+		defer releaseAfter(&resultErr, releaseView)
+	}
+	switch name {
+	case "export":
+		prefix := o.values["output"]
+		if prefix == "" {
+			prefix = filepath.Join(root, ".cpx", "export", target, opt.Profile)
+		}
+		prefix, err := filepath.Abs(prefix)
+		if err != nil {
+			return err
+		}
+		installed, err := build.ExportContext(ctx, products, prefix, o.formats)
+		if err != nil {
+			return phase("BUILD_FAILED", err)
+		}
+		_, err = fmt.Fprintln(out, installed)
+		return err
+	case "install":
+		if o.values["quiet"] != "" {
+			return nil
+		}
+		_, err := fmt.Fprintf(out, "依赖已就绪  %s  %s\n", target, opt.Profile)
+		return err
+	case "sync":
+		_, err := fmt.Fprintln(out, filepath.Join(root, ".cpx", "ide", "compile_commands.json"))
+		return err
+	}
+	// Bundle directories are keyed by application name. Reject ambiguous
+	// workspace names before any directory can replace another's output.
+	publishAll := name == "run" || name == "test" || o.values["bundle"] != ""
+	if publishAll {
+		seen := make(map[string]bool)
+		for _, p := range products {
+			if p.Kind != "bin" && p.Kind != "test" {
+				continue
+			}
+			key := strings.ToLower(p.Name)
+			if seen[key] {
+				return usageError("分发目录中存在同名目标 %s，请用 --name 包名/目标名 选择一个", p.Name)
+			}
+			seen[key] = true
+		}
+		if o.values["bundle"] != "" && len(seen) == 0 {
+			return usageError("--bundle 需要一个可执行目标")
+		}
+	}
+	var firstFailure error
+	var firstSubject string
+	passed, failed := 0, 0
+	for _, p := range products {
+		selected = p.Name
+		if err := ctx.Err(); err != nil {
+			return phase(nativeFailureCode(name), err)
+		}
+		err := useProduct(ctx, p, name, root, target, tools, o, out, errOut)
+		if name != "test" {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		status := "PASS"
+		if err == nil {
+			passed++
+		} else {
+			failed++
+			status = "FAIL"
+			if firstFailure == nil {
+				firstFailure, firstSubject = err, p.Name
+			}
+		}
+		if o.values["quiet"] == "" {
+			fmt.Fprintf(out, "%s  %s\n", status, p.Name)
+		}
+		if err != nil && (o.values["fail-fast"] != "" || ctx.Err() != nil) {
+			break
+		}
+	}
+	if name == "test" && o.values["quiet"] == "" {
+		fmt.Fprintf(out, "测试通过 %d，失败 %d，耗时 %s。\n", passed, failed, time.Since(started).Round(time.Millisecond))
+	}
+	if firstFailure != nil {
+		selected = firstSubject
+	}
+	return firstFailure
+}
+
+func useProduct(ctx context.Context, p build.Product, name, root, target string, tools *toolchain.Tools, o options, out, errOut io.Writer) (resultErr error) {
+	file := p.Path
+	run := name == "run" || name == "test"
+	if (run || o.values["bundle"] != "") && (p.Kind == "bin" || p.Kind == "test") {
+		path, release, err := bundle.CreateLeasedContext(ctx, root, target, p, tools)
+		if err != nil {
+			return phase("BUNDLE_FAILED", err)
+		}
+		defer releaseAfter(&resultErr, release)
+		file = path
+	}
+	if run {
+		child := exec.CommandContext(ctx, file, o.forward...)
+		child.Dir, child.Stdin = root, os.Stdin
+		child.Stdout, child.Stderr = out, errOut
+		child.Env = bundle.RunEnvironment(os.Environ(), target)
+		releasePaths, err := platform.PrepareProcessPaths(child, "")
+		if err != nil {
+			return phase(nativeFailureCode(name), err)
+		}
+		if releasePaths != nil {
+			defer releaseAfter(&resultErr, releasePaths)
+		}
+		if err := platform.RunCommand(ctx, child); err != nil {
+			return phase(nativeFailureCode(name), fmt.Errorf("%s (%s): %w", p.Name, file, err))
+		}
+	} else if o.values["quiet"] == "" {
+		_, resultErr = fmt.Fprintf(out, "%s  %s  %s\n", p.Kind, p.Name, file)
+	}
+	return resultErr
+}
+
+func (o options) progress(w io.Writer) func(build.Event) {
+	if o.structured || o.values["quiet"] != "" {
+		return nil
+	}
+	hits := 0
+	return func(e build.Event) {
+		if e.Hit {
+			hits++
+		}
+		if !e.Hit || o.values["verbose"] != "" {
+			suffix := ""
+			if e.Hit {
+				suffix = "（缓存命中）"
+			}
+			fmt.Fprintf(w, "[%d/%d] %s %s%s\n", e.Completed, e.Total, e.Kind, e.Name, suffix)
+		}
+		if e.Completed == e.Total {
+			fmt.Fprintf(w, "缓存命中 %d/%d，执行 %d 个动作。\n", hits, e.Total, e.Total-hits)
+		}
+	}
+}
+
+func nativeFailureCode(name string) string {
+	switch name {
+	case "run":
+		return "RUN_FAILED"
+	case "test":
+		return "TEST_FAILED"
+	default:
+		return "BUILD_FAILED"
+	}
+}
+
+func selectGraphs(graphs []model.Graph, command, selected string) []model.Graph {
+	result := make([]model.Graph, 0, len(graphs))
+	for _, graph := range graphs {
+		root := graph.Nodes[graph.Root]
+		if root == nil || root.Manifest == nil {
+			continue
+		}
+		for _, t := range root.Manifest.Targets {
+			if t.Name != graph.TargetName || selected != "" && selected != t.Name && selected != root.Manifest.Package.Name+"/"+t.Name {
+				continue
+			}
+			if command == "run" && t.Kind != "bin" || command == "test" && t.Kind != "test" || (command == "build" || command == "export") && t.Kind == "test" && selected == "" {
+				continue
+			}
+			result = append(result, graph)
+			break
+		}
+	}
+	return result
+}

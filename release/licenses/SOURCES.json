@@ -1,0 +1,90 @@
+{
+  "apple-apsl-1.1": {
+    "source": "https://github.com/apple-oss-distributions/Libcurses/blob/fc65992abf54a403bd2cd5aa1a0b24531b214f02/APPLE_LICENSE",
+    "files": [
+      {
+        "path": "apple-apsl-1.1/APPLE_LICENSE",
+        "sha256": "b7b332e2d6a493cb94f79fa49ac7daf38df43ea8e2fdcedf0567446b085d69b9"
+      }
+    ]
+  },
+  "apple-apsl-2.0": {
+    "source": "https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/APPLE_LICENSE",
+    "files": [
+      {
+        "path": "apple-apsl-2.0/APPLE_LICENSE",
+        "sha256": "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b"
+      }
+    ]
+  },
+  "glibc-2.41": {
+    "archive": "https://ftp.gnu.org/gnu/libc/glibc-2.41.tar.xz",
+    "mirror": "https://mirrors.kernel.org/gnu/libc/glibc-2.41.tar.xz",
+    "archive_sha256": "a5a26b22f545d6b7d7b3dd828e11e428f24f4fac43c934fb071b6a7d0828e901",
+    "files": [
+      {
+        "path": "glibc-2.41/COPYING",
+        "source_path": "glibc-2.41/COPYING",
+        "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+      },
+      {
+        "path": "glibc-2.41/COPYING.LIB",
+        "source_path": "glibc-2.41/COPYING.LIB",
+        "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+      }
+    ],
+    "zig_archive_cross_check": {
+      "path": "lib/libc/glibc/LICENSES",
+      "source_path": "glibc-2.41/LICENSES",
+      "sha256": "b22a69aa3f80a5201818c66cb0df0f25f9fa13cf5861b0093a058dbd12d50dce"
+    }
+  },
+  "llvm-19.1.7": {
+    "source": "https://github.com/llvm/llvm-project/tree/llvmorg-19.1.7",
+    "zig_reference": "https://ziglang.org/download/0.14.0/release-notes.html#LLVM-19",
+    "files": [
+      {
+        "path": "llvm-19.1.7/llvm/LICENSE.TXT",
+        "source_path": "llvm/LICENSE.TXT",
+        "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee"
+      },
+      {
+        "path": "llvm-19.1.7/clang/LICENSE.TXT",
+        "source_path": "clang/LICENSE.TXT",
+        "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47"
+      },
+      {
+        "path": "llvm-19.1.7/lld/LICENSE.TXT",
+        "source_path": "lld/LICENSE.TXT",
+        "sha256": "f7891568956e34643eb6a0db1462db30820d40d7266e2a78063f2fe233ece5a0"
+      },
+      {
+        "path": "llvm-19.1.7/compiler-rt/LICENSE.TXT",
+        "source_path": "compiler-rt/LICENSE.TXT",
+        "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+      },
+      {
+        "path": "llvm-19.1.7/llvm/BLAKE3-LICENSE",
+        "source_path": "llvm/lib/Support/BLAKE3/LICENSE",
+        "also_verified_against": "https://github.com/llvm/llvm-project/blob/llvmorg-23.1.7/llvm/lib/Support/BLAKE3/LICENSE",
+        "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e"
+      }
+    ]
+  },
+  "zig-bootstrap-0.14.1": {
+    "source": "https://github.com/ziglang/zig-bootstrap/tree/0.14.1",
+    "build_recipe": "https://github.com/ziglang/zig-bootstrap/blob/0.14.1/build",
+    "files": [
+      {
+        "path": "zlib-1.3.1/LICENSE",
+        "source_path": "zlib/LICENSE",
+        "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+      },
+      {
+        "path": "zstd-1.5.2/LICENSE",
+        "source_path": "zstd/LICENSE",
+        "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b"
+      }
+    ]
+  }
+}

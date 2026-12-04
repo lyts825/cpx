@@ -1,0 +1,113 @@
+package model
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/Masterminds/semver/v3"
+)
+
+func validateDependencies(field string, deps map[string]Dependency, port bool) error {
+	names := make(map[string]string, len(deps))
+	for _, name := range sortedKeys(deps) {
+		if !ValidName(name) {
+			return fmt.Errorf("%s: invalid dependency name %q", field, name)
+		}
+		key := strings.ToLower(name)
+		if previous, ok := names[key]; ok {
+			return fmt.Errorf("%s: names %q and %q differ only by case", field, previous, name)
+		}
+		names[key] = name
+		dep := deps[name]
+		if err := validateDependency(dep, port); err != nil {
+			return fmt.Errorf("%s.%s: %w", field, name, err)
+		}
+		if field == "overrides" {
+			if dep.Registry == "" && dep.Version == "" && dep.Path == "" {
+				return fmt.Errorf("overrides.%s: expected registry, version or path", name)
+			}
+			if dep.Public || dep.Optional || dep.Features != nil || dep.When != nil {
+				return fmt.Errorf("overrides.%s: only registry, version and path may be overridden", name)
+			}
+		}
+	}
+	return nil
+}
+
+func validateDependency(dep Dependency, port bool) error {
+	if dep.Registry != "" && !ValidName(dep.Registry) {
+		return fmt.Errorf("invalid registry name %q", dep.Registry)
+	}
+	if dep.Version != "" {
+		if strings.ContainsFunc(dep.Version, unicode.IsControl) {
+			return fmt.Errorf("invalid version constraint %q", dep.Version)
+		}
+		if _, err := semver.NewConstraint(dep.Version); err != nil {
+			return fmt.Errorf("invalid version constraint %q: %w", dep.Version, err)
+		}
+	}
+	if dep.Path != "" {
+		if port {
+			return fmt.Errorf("path dependencies are unsupported in port.toml")
+		}
+		if dep.Registry != "" {
+			return fmt.Errorf("path and registry cannot both be set")
+		}
+		if err := validatePath(dep.Path, false, true); err != nil {
+			return fmt.Errorf("path: %w", err)
+		}
+	}
+	if err := validateNames(dep.Features); err != nil {
+		return fmt.Errorf("features: %w", err)
+	}
+	if err := validateConditions(dep.When, false); err != nil {
+		return fmt.Errorf("when: %w", err)
+	}
+	return nil
+}
+
+func validateFeatures(m *Manifest) error {
+	for _, name := range sortedKeys(m.Features) {
+		if !ValidName(name) {
+			return fmt.Errorf("invalid feature name %q", name)
+		}
+		for _, entry := range m.Features[name] {
+			if dep, ok := strings.CutPrefix(entry, "dep:"); ok {
+				if !definesDependency(m, dep) {
+					return fmt.Errorf("features.%s: unknown dependency %q", name, dep)
+				}
+				continue
+			}
+			if dep, feature, ok := strings.Cut(entry, "/"); ok {
+				if !definesDependency(m, dep) || !ValidName(feature) {
+					return fmt.Errorf("features.%s: invalid dependency feature %q", name, entry)
+				}
+				continue
+			}
+			if _, ok := m.Features[entry]; !ok {
+				return fmt.Errorf("features.%s: unknown feature %q", name, entry)
+			}
+		}
+	}
+	for i, group := range m.MutexFeatures {
+		if len(group) < 2 {
+			return fmt.Errorf("mutex-features[%d]: at least two features are required", i)
+		}
+		if err := validateNames(group); err != nil {
+			return fmt.Errorf("mutex-features[%d]: %w", i, err)
+		}
+		for _, feature := range group {
+			if _, ok := m.Features[feature]; !ok {
+				return fmt.Errorf("mutex-features[%d]: unknown feature %q", i, feature)
+			}
+		}
+	}
+	return nil
+}
+
+func definesDependency(m *Manifest, name string) bool {
+	_, target := m.Dependencies[name]
+	_, host := m.BuildDependencies[name]
+	return target || host
+}

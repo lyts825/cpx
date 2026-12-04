@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "curated",
+  "versions": [
+    {
+      "name": "fmt",
+      "version": "12.2.0",
+      "revision": 2,
+      "archive-sha256": "8ced244bb10f4867296d3c3eae0de1bbc7502655cf3d5cc3510edb85e72e76b4",
+      "source-tree-sha256": "acda0ea8ba19a35bd0100e77dfcd901fc23d6ef7d6b0173c47a61fa174ffc15e",
+      "port-tree-sha256": "d6b125c7e3783cb2be1a3f27ff86034ad5a921e33cc9a4a0ac3bfe477fb092ec"
+    },
+    {
+      "name": "nlohmann-json",
+      "version": "3.12.0",
+      "revision": 2,
+      "archive-sha256": "0c6d7380d8e8d3cff80026825989d3c3eee6b8091004bc256fb05ed1ff2cf793",
+      "source-tree-sha256": "7071d873518a4eea9667e1b4628155af8350791123a1433b5fb2ae6ae88a9c33",
+      "port-tree-sha256": "b14f845a95ebf0603566bb89428db67daf3fd39b1637e800d51b77a52fdf73a5"
+    },
+    {
+      "name": "zstd",
+      "version": "1.5.7",
+      "revision": 1,
+      "archive-sha256": "2d9dcffc2fc1e44ba51bc15d78a4372766b9b509de06df08730954cf925c63e0",
+      "source-tree-sha256": "7db95db98759bec9e1128b7a0e8e3d7d48860544916eb6764fc08a6fbdb5b422",
+      "port-tree-sha256": "d75405572d18a3abc1f6a190c6bb59f4ff36a252062a8dcfbe8de68dd486cf2b"
+    }
+  ]
+}

@@ -1,0 +1,162 @@
+package model
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"cpx/internal/platform"
+)
+
+func validateTargets(m *Manifest, port bool) error {
+	names := make(map[string]string, len(m.Targets))
+	libraries := make(map[string]bool)
+	for i, t := range m.Targets {
+		if !ValidName(t.Name) {
+			return fmt.Errorf("targets[%d].name %q is invalid", i, t.Name)
+		}
+		key := strings.ToLower(t.Name)
+		if previous, ok := names[key]; ok {
+			return fmt.Errorf("targets[%d].name %q conflicts with %q", i, t.Name, previous)
+		}
+		names[key] = t.Name
+		switch t.Kind {
+		case "bin", "test":
+		case "staticlib", "sharedlib", "header-only", "lib":
+			libraries[t.Name] = true
+		default:
+			return fmt.Errorf("targets.%s.kind %q is unsupported", t.Name, t.Kind)
+		}
+	}
+	for _, t := range m.Targets {
+		if err := ValidateCABI(m.Port.ABI, t); err != nil {
+			return err
+		}
+		if err := validateTarget(t, m.Dependencies, libraries); err != nil {
+			return fmt.Errorf("targets.%s: %w", t.Name, err)
+		}
+		if port && m.Build.Driver == "header-only" && t.Kind != "header-only" {
+			return fmt.Errorf("targets.%s: the header-only driver requires kind = %q", t.Name, "header-only")
+		}
+	}
+	return nil
+}
+
+func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool) error {
+	if err := validateConfigure(t.Configure); err != nil {
+		return fmt.Errorf("configure: %w", err)
+	}
+	if err := validateConditions(t.When, false); err != nil {
+		return fmt.Errorf("when: %w", err)
+	}
+	if err := validatePaths("sources", t.Sources, true); err != nil {
+		return err
+	}
+	if err := validatePaths("exclude", t.Exclude, true); err != nil {
+		return err
+	}
+	if err := validateCompileOptions(t.CStandard, t.DebugInfo); err != nil {
+		return err
+	}
+	if err := validatePaths("public-headers", t.PublicHeaders, false); err != nil {
+		return err
+	}
+	if err := validateIncludesAndFlags(t.IncludeDirs, t.Defines, t.PublicDefines, t.SystemLibraries); err != nil {
+		return err
+	}
+	if err := validateTargetDeps(t.Name, t.Dependencies, t.LocalDependencies, deps, libraries); err != nil {
+		return err
+	}
+	sourceCount := len(t.Sources)
+	for i, platform := range t.Platform {
+		if err := validatePlatform(t.Name, platform, deps, libraries); err != nil {
+			return fmt.Errorf("platform[%d]: %w", i, err)
+		}
+		sourceCount += len(platform.Sources)
+	}
+	if t.Kind == "header-only" && sourceCount != 0 {
+		return fmt.Errorf("header-only targets cannot have sources")
+	}
+	if t.Kind != "header-only" && sourceCount == 0 {
+		return fmt.Errorf("a target of kind %q requires sources", t.Kind)
+	}
+	return nil
+}
+
+func validatePlatform(name string, p Platform, deps map[string]Dependency, libraries map[string]bool) error {
+	if len(p.When) == 0 {
+		return fmt.Errorf("when must specify at least one condition")
+	}
+	if err := validateConditions(p.When, false); err != nil {
+		return fmt.Errorf("when: %w", err)
+	}
+	if err := validatePaths("sources", p.Sources, true); err != nil {
+		return err
+	}
+	if err := validatePaths("exclude", p.Exclude, true); err != nil {
+		return err
+	}
+	if err := validateIncludesAndFlags(p.IncludeDirs, p.Defines, p.PublicDefines, p.SystemLibraries); err != nil {
+		return err
+	}
+	return validateTargetDeps(name, p.Dependencies, p.LocalDependencies, deps, libraries)
+}
+
+func validateTargetDeps(target string, refs []string, local map[string]bool, deps map[string]Dependency, libraries map[string]bool) error {
+	if err := validateNames(refs); err != nil {
+		return fmt.Errorf("dependencies: %w", err)
+	}
+	for _, ref := range refs {
+		_, external := deps[ref]
+		if _, table := local[ref]; table && !libraries[ref] {
+			return fmt.Errorf("dependencies: table for %q must name a library in the same package", ref)
+		}
+		if libraries[ref] && external {
+			return fmt.Errorf("dependencies: %q matches a local library and a package dependency", ref)
+		}
+		if libraries[ref] && ref == target {
+			return fmt.Errorf("dependencies: target %q cannot link itself", ref)
+		}
+		if !libraries[ref] && !external {
+			return fmt.Errorf("dependencies: %q is not a library target or package dependency", ref)
+		}
+	}
+	return nil
+}
+
+func validatePaths(field string, paths []string, glob bool) error {
+	for i, p := range paths {
+		if err := validatePath(p, glob, false); err != nil {
+			return fmt.Errorf("%s[%d]: %w", field, i, err)
+		}
+	}
+	return nil
+}
+
+func validateIncludesAndFlags(includes, defines, publicDefines, libraries []string) error {
+	if err := validatePaths("includes", includes, false); err != nil {
+		return err
+	}
+	if err := validateDefines("defines", defines); err != nil {
+		return err
+	}
+	if err := validateDefines("public-defines", publicDefines); err != nil {
+		return err
+	}
+	for i, library := range libraries {
+		if _, _, ok := platform.ParseSystemLibrary(library); !ok {
+			return fmt.Errorf("system-libraries[%d]: invalid library name %q", i, library)
+		}
+	}
+	return nil
+}
+
+func validateDefines(field string, defines []string) error {
+	for i, define := range defines {
+		name, _, _ := strings.Cut(define, "=")
+		if !macroName.MatchString(name) || strings.ContainsFunc(define, unicode.IsControl) {
+			return fmt.Errorf("%s[%d]: invalid preprocessor definition %q", field, i, define)
+		}
+	}
+	return nil
+}

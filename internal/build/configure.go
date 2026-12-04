@@ -1,0 +1,147 @@
+package build
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"cpx/internal/actioncache"
+	"cpx/internal/model"
+	"cpx/internal/platform"
+)
+
+func (b executor) configureTasks(plans []*plan) ([]*nativeTask, map[*unit]*nativeTask) {
+	byUnit := make(map[*unit]*nativeTask)
+	byKey := make(map[string]*nativeTask)
+	var tasks []*nativeTask
+	for _, p := range plans {
+		for _, u := range p.units {
+			if u.configure == nil {
+				continue
+			}
+			key := b.configureKey(p, u)
+			u.generatedDir = filepath.Join(b.stage, "g", key[:20])
+			task := byKey[key]
+			if task == nil {
+				task = &nativeTask{kind: "configure", name: u.pkg + "/" + u.name}
+				afterConfigure(task, u, byUnit)
+				task.run = func(ctx context.Context) (bool, error) { return b.configure(ctx, p, u) }
+				byKey[key] = task
+				tasks = append(tasks, task)
+			}
+			byUnit[u] = task
+		}
+	}
+	return tasks, byUnit
+}
+
+func afterConfigure(task *nativeTask, u *unit, configured map[*unit]*nativeTask) {
+	seen := make(map[*nativeTask]bool)
+	add := func(used *unit) {
+		if prerequisite := configured[used]; prerequisite != nil && !seen[prerequisite] {
+			seen[prerequisite] = true
+			task.after(prerequisite)
+		}
+	}
+	add(u)
+	u.visitCompileDependencies(func(used *unit) {
+		if used.publicGeneratedHeader() != "" {
+			add(used)
+		}
+	})
+}
+
+func (b executor) configureKey(p *plan, u *unit) string {
+	// This key groups identical configurations in one invocation and gives
+	// their generated files a stable logical directory for all downstream keys.
+	config, _ := json.Marshal(u.configure)
+	value := []string{u.key, b.opt.Target, b.opt.Profile, p.runtime, string(config)}
+	value = append(value, u.compileFeatures...)
+	for _, language := range []string{"c", "c++"} {
+		tool, flags := b.probeCompiler(p, u, language)
+		args := append([]string{u.dir, tool}, flags...)
+		value = append(value, actioncache.LogicalArguments(actioncache.Action{
+			Workspace: b.opt.Root, CacheDir: b.opt.CacheDir, StagingRoot: b.stage,
+			ImmutableRoots: b.compileRoots(u), Args: args,
+		})...)
+	}
+	return digest(strings.Join(value, "\x00"))
+}
+
+func (b executor) configure(ctx context.Context, p *plan, u *unit) (bool, error) {
+	if err := b.scratch.prepare(); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(u.generatedDir, 0o755); err != nil {
+		return false, err
+	}
+	probes := slices.Clone(u.configure.Probes)
+	slices.SortFunc(probes, func(a, b model.Probe) int { return cmp.Compare(a.Macro, b.Macro) })
+	guard := "CPX_CONFIG_" + strings.ToUpper(filepath.Base(u.generatedDir)) + "_H"
+	var contents strings.Builder
+	fmt.Fprintf(&contents, "#ifndef %s\n#define %s\n", guard, guard)
+	allHits := true
+	for _, probe := range probes {
+		value, hit, err := b.runProbe(ctx, p, u, probe)
+		if err != nil {
+			return false, fmt.Errorf("configure %s %s (%s): %w", u.key, probe.Macro, probe.Kind, err)
+		}
+		allHits = allHits && hit
+		fmt.Fprintf(&contents, "#define %s %s\n", probe.Macro, value)
+	}
+	contents.WriteString("#endif\n")
+	file := filepath.Join(u.generatedDir, u.configure.Header)
+	return allHits, os.WriteFile(file, []byte(contents.String()), 0o644)
+}
+
+func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans []*plan) (resultErr error) {
+	if !slices.ContainsFunc(plans, func(p *plan) bool {
+		return slices.ContainsFunc(p.units, func(u *unit) bool { return u.configure != nil })
+	}) {
+		return nil
+	}
+	scratch := newNativeStage(work)
+	defer func() { resultErr = errors.Join(resultErr, scratch.close()) }()
+	cache, err := actioncache.OpenSession(ctx, opt.CacheDir)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, cache.Close()) }()
+	env, err := cleanEnvironment(opt)
+	if err != nil {
+		return err
+	}
+	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
+		scratch: scratch, cache: cache, outputs: new(sync.Map)}
+	tasks, _ := b.configureTasks(plans)
+	if err := runNativeTasks(ctx, tasks, opt.Jobs, opt.Progress); err != nil {
+		return err
+	}
+	for _, p := range plans {
+		for _, u := range p.units {
+			if u.generatedDir == "" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(u.generatedDir, u.configure.Header))
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(opt.Root, ".cpx", "ide", "generated", opt.Target, opt.Profile, filepath.Base(u.generatedDir), digest(string(data)))
+			name := filepath.Join(dir, u.configure.Header)
+			if current, err := os.ReadFile(name); err != nil || !slices.Equal(current, data) {
+				if err := platform.WriteFile(name, data, 0o644); err != nil {
+					return err
+				}
+			}
+			u.generatedDir = dir
+		}
+	}
+	return nil
+}

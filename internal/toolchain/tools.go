@@ -1,0 +1,314 @@
+// Package toolchain installs and locates the toolchain embedded in a cpx release.
+package toolchain
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"cpx/internal/platform"
+)
+
+const (
+	indexName    = "cpx-toolchain.json"
+	readyName    = ".cpx-complete"
+	leaseName    = ".cpx-lease-v1"
+	chunkSize    = 4 << 20
+	maxIndexSize = 1 << 20
+)
+
+// These hashes are linked into the release, independently of the embedded data.
+var bundleSHA256 string
+var indexSHA256 string
+var treeSHA256 string
+
+// ErrUntrusted reports a mismatch between the embedded release and its files.
+var ErrUntrusted = errors.New("ARTIFACT_UNTRUSTED")
+
+// Tools exposes paths and arguments for a private toolchain. Close releases the
+// shared lease when the caller has finished using the tools and runtime files.
+type Tools struct {
+	CC, CXX, AR              string
+	CCArgs, CXXArgs, ARArgs  []string
+	Target, ID, Root, Flavor string
+	CompilerTarget           string
+	RuntimeDirs              []string
+	LicenseFiles             []string
+	verifiedFiles            map[string]criticalFile
+	release                  func() error
+}
+
+// VerifiedFile returns an installed file certified by the embedded release
+// index and already verified during Open. A file added to the cache locally
+// cannot become a trusted release resource through this lookup.
+func (tools *Tools) VerifiedFile(relative string) (string, bool) {
+	file, ok := tools.verifiedFiles[relative]
+	if !ok || file.Size <= 0 {
+		return "", false
+	}
+	return filepath.Join(tools.Root, filepath.FromSlash(relative)), true
+}
+
+func (tools *Tools) Close() error {
+	if tools.release == nil {
+		return nil
+	}
+	return tools.release()
+}
+
+type tool struct {
+	Path string   `json:"path"`
+	Args []string `json:"args"`
+}
+
+type criticalFile struct {
+	Size     int64    `json:"size"`
+	Chunks   []string `json:"chunks"`
+	Resolved string   `json:"resolved,omitempty"`
+}
+
+func (file criticalFile) target(name string) string {
+	if file.Resolved != "" {
+		return file.Resolved
+	}
+	return name
+}
+
+type index struct {
+	Format        int                     `json:"format"`
+	Target        string                  `json:"target"`
+	Flavor        string                  `json:"flavor"`
+	CC            tool                    `json:"cc"`
+	CXX           tool                    `json:"cxx"`
+	AR            tool                    `json:"ar"`
+	RuntimeDirs   []string                `json:"runtime_dirs"`
+	Licenses      []string                `json:"licenses"`
+	TreeSHA256    string                  `json:"tree_sha256"`
+	CriticalFiles map[string]criticalFile `json:"critical_files"`
+	Source        struct {
+		CompilerTarget   string `json:"compiler_target"`
+		MinimumHostMacOS string `json:"minimum_host_macos"`
+	} `json:"source"`
+}
+
+// HostTarget returns the native target triple on a supported host.
+func HostTarget() string {
+	return platform.HostTarget()
+}
+
+// Open acquires a lease after verifying the critical files. An empty target
+// selects the native target.
+func Open(cacheDir, target string) (*Tools, error) {
+	return OpenContext(context.Background(), cacheDir, target, false)
+}
+
+// OpenContext acquires a shared lease on an installed and verified toolchain.
+// verifyFull additionally authenticates the archive and checks the complete
+// installed tree against the authenticated member index.
+func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) (*Tools, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	host := HostTarget()
+	if host == "" {
+		return nil, fmt.Errorf("toolchain is unavailable for host %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	if target == "" {
+		target = host
+	}
+	if target != host {
+		return nil, fmt.Errorf("toolchain target %q is unavailable on %s", target, host)
+	}
+	if embeddedBundle == "" && embeddedIndex == "" && embeddedTree == "" {
+		return nil, errors.New("this cpx build has no embedded C/C++ toolchain. Use the cpx release executable for your platform")
+	}
+	metadata, err := readIndex(target)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUntrusted, err)
+	}
+	if err := checkHost(metadata); err != nil {
+		return nil, err
+	}
+	if cacheDir == "" {
+		return nil, errors.New("toolchain cache path is empty")
+	}
+	base, err := filepath.Abs(filepath.Join(cacheDir, "toolchains"))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return nil, fmt.Errorf("create toolchain cache: %w", err)
+	}
+	root := filepath.Join(base, bundleSHA256)
+	lockPath := root + ".lock"
+	retryDelay := 10 * time.Millisecond
+	for {
+		release, err := platform.LeaseFile(ctx, lockPath, platform.SharedLease)
+		if err != nil {
+			return nil, fmt.Errorf("lock toolchain for reading: %w", err)
+		}
+		if !published(root, bundleSHA256) {
+			if err := release(); err != nil {
+				return nil, err
+			}
+			// Recheck with a read lease after a concurrent install. Waiting on a
+			// write lease could instead block on that installer's entire build.
+			write, acquired, err := platform.TryLeaseFile(lockPath, platform.ExclusiveLease)
+			if err != nil {
+				return nil, fmt.Errorf("lock toolchain for installation: %w", err)
+			}
+			if acquired {
+				err := ensureInstalled(ctx, root, metadata)
+				if err := errors.Join(err, write()); err != nil {
+					return nil, err
+				}
+			} else {
+				// Other readers can hold the lock even though installation is
+				// still pending. Pause before trying to acquire another lease.
+				timer := time.NewTimer(retryDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, ctx.Err()
+				case <-timer.C:
+				}
+				retryDelay = min(2*retryDelay, 50*time.Millisecond)
+			}
+			continue
+		}
+		if err := verifyInstalled(ctx, root, metadata, verifyFull); err != nil {
+			_ = release()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("%w: %v. Remove the damaged toolchain directory %s to reinstall", ErrUntrusted, err, root)
+		}
+		tools := metadata.tools(root)
+		tools.release = release
+		return tools, nil
+	}
+}
+
+func ensureInstalled(ctx context.Context, root string, metadata *index) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if published(root, bundleSHA256) {
+		return nil
+	}
+	hasDest, err := platform.RecoverDirectory(root, root+".previous")
+	if err != nil {
+		return fmt.Errorf("recover toolchain %s: %w", bundleSHA256, err)
+	}
+	if hasDest && published(root, bundleSHA256) {
+		return nil
+	}
+	if err := install(ctx, metadata, root, hasDest); err != nil {
+		return fmt.Errorf("install toolchain %s: %w", bundleSHA256, err)
+	}
+	return nil
+}
+
+func readIndex(target string) (*index, error) {
+	if !validDigest(bundleSHA256) || !validDigest(indexSHA256) || !validDigest(treeSHA256) || len(embeddedIndex) > maxIndexSize {
+		return nil, errors.New("invalid embedded toolchain identifiers")
+	}
+	checksum := sha256.Sum256([]byte(embeddedIndex))
+	if hex.EncodeToString(checksum[:]) != indexSHA256 {
+		return nil, errors.New("embedded toolchain index SHA-256 does not match the release")
+	}
+	var metadata index
+	if err := json.Unmarshal([]byte(embeddedIndex), &metadata); err != nil {
+		return nil, fmt.Errorf("parse embedded toolchain index: %w", err)
+	}
+	if metadata.Format != 2 || metadata.Target != target ||
+		(metadata.Flavor != "llvm-mingw" && metadata.Flavor != "zig") || len(metadata.Licenses) == 0 {
+		return nil, errors.New("embedded toolchain index does not describe the requested platform")
+	}
+	if metadata.TreeSHA256 != treeSHA256 {
+		return nil, errors.New("toolchain tree SHA-256 does not match the release index")
+	}
+	names := []string{metadata.CC.Path, metadata.CXX.Path, metadata.AR.Path}
+	for _, name := range names {
+		if indexed, ok := metadata.CriticalFiles[name]; !ok || indexed.Size <= 0 {
+			return nil, fmt.Errorf("toolchain index has no SHA-256 for required tool %q", name)
+		}
+	}
+	if len(metadata.CriticalFiles) > 256 {
+		return nil, errors.New("too many critical toolchain files")
+	}
+	byTarget := make(map[string]criticalFile)
+	for name, file := range metadata.CriticalFiles {
+		parts := file.Size / chunkSize
+		if file.Size%chunkSize != 0 {
+			parts++
+		}
+		target := file.target(name)
+		if !validPath(name) || !validPath(target) || file.Size < 0 || file.Size > maxMemberSize || int64(len(file.Chunks)) != parts {
+			return nil, fmt.Errorf("invalid critical file entry for %q", name)
+		}
+		if previous, ok := byTarget[target]; ok && (previous.Size != file.Size || !slices.Equal(previous.Chunks, file.Chunks)) {
+			return nil, fmt.Errorf("inconsistent critical file metadata for %q", target)
+		}
+		byTarget[target] = file
+		for _, digest := range file.Chunks {
+			if !validDigest(digest) {
+				return nil, fmt.Errorf("invalid critical file digest for %q", name)
+			}
+		}
+	}
+	names = append(names, metadata.RuntimeDirs...)
+	names = append(names, metadata.Licenses...)
+	for _, name := range names {
+		if !validPath(name) {
+			return nil, fmt.Errorf("invalid path %q in embedded toolchain index", name)
+		}
+	}
+	return &metadata, nil
+}
+
+func validDigest(value string) bool {
+	return len(value) == sha256.Size*2 && strings.Trim(value, "0123456789abcdef") == ""
+}
+
+func (metadata *index) tools(root string) *Tools {
+	tools := &Tools{
+		Root: root, ID: bundleSHA256, Target: metadata.Target, Flavor: metadata.Flavor,
+		CompilerTarget: metadata.Source.CompilerTarget,
+		verifiedFiles:  metadata.CriticalFiles,
+		CC:             filepath.Join(root, filepath.FromSlash(metadata.CC.Path)), CCArgs: metadata.CC.Args,
+		CXX: filepath.Join(root, filepath.FromSlash(metadata.CXX.Path)), CXXArgs: metadata.CXX.Args,
+		AR: filepath.Join(root, filepath.FromSlash(metadata.AR.Path)), ARArgs: metadata.AR.Args,
+	}
+	for _, dir := range metadata.RuntimeDirs {
+		tools.RuntimeDirs = append(tools.RuntimeDirs, filepath.Join(root, filepath.FromSlash(dir)))
+	}
+	for _, license := range metadata.Licenses {
+		tools.LicenseFiles = append(tools.LicenseFiles, filepath.Join(root, filepath.FromSlash(license)))
+	}
+	return tools
+}
+
+func marker(root, name, content string) bool {
+	file := filepath.Join(root, name)
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
+		return false
+	}
+	value, err := os.ReadFile(file)
+	return err == nil && string(value) == content
+}
+
+func published(root, identity string) bool {
+	info, err := os.Lstat(root)
+	return err == nil && info.IsDir() && marker(root, readyName, identity+"\n")
+}

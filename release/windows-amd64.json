@@ -1,0 +1,98 @@
+{
+  "platform": "windows-amd64",
+  "target": "x86_64-w64-windows-gnu",
+  "compiler_target": "x86_64-w64-windows-gnu",
+  "cpu": "baseline",
+  "toolchain": "LLVM-MinGW UCRT",
+  "version": "20261202",
+  "archive": {
+    "filename": "llvm-mingw-20261202-ucrt-x86_64.zip",
+    "sha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "size": 190692164,
+    "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip"
+  },
+  "checksum_source": "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/823083224",
+  "source": {
+    "release": "https://github.com/mstorsjo/llvm-mingw/releases/tag/20261202",
+    "recipe": "https://github.com/mstorsjo/llvm-mingw/tree/10242c0ae0aa9b25d29b26065d04165da17d1f90",
+    "workflow": "https://github.com/mstorsjo/llvm-mingw/blob/10242c0ae0aa9b25d29b26065d04165da17d1f90/.github/workflows/build.yml"
+  },
+  "tools": {
+    "cc": ["bin/clang-23.exe", "--target=x86_64-w64-windows-gnu"],
+    "cxx": ["bin/clang-23.exe", "--driver-mode=g++", "--target=x86_64-w64-windows-gnu"],
+    "ar": ["bin/llvm-ar.exe"],
+    "linker": ["bin/ld.lld.exe"]
+  },
+  "sysroot": ".",
+  "runtime_dirs": ["x86_64-w64-mingw32/bin"],
+  "include": [
+    "LICENSE.TXT",
+    "bin/clang-23.exe",
+    "bin/ld.lld.exe",
+    "bin/libLLVM-23.dll",
+    "bin/libc++.dll",
+    "bin/libclang-cpp.dll",
+    "bin/libunwind.dll",
+    "bin/llvm-ar.exe",
+    "bin/mingw32-common.cfg",
+    "bin/x86_64-w64-windows-gnu.cfg",
+    "include/",
+    "lib/clang/23/include/",
+    "lib/clang/23/lib/windows/libclang_rt.builtins-x86_64.a",
+    "share/libc++/",
+    "x86_64-w64-mingw32/bin/libc++.dll",
+    "x86_64-w64-mingw32/bin/libunwind.dll",
+    "x86_64-w64-mingw32/bin/libwinpthread-1.dll",
+    "x86_64-w64-mingw32/lib/",
+    "x86_64-w64-mingw32/share/mingw32/"
+  ],
+  "exclude": [
+    "include/dmodshow.h",
+    "include/dmodshow.idl",
+    "include/medparam.h",
+    "include/medparam.idl",
+    "include/qnetwork.h",
+    "include/qnetwork.idl",
+    "include/stdarg.h"
+  ],
+  "licenses": [
+    "LICENSE.TXT",
+    "licenses/llvm-23.1.7/llvm/BLAKE3-LICENSE",
+    "x86_64-w64-mingw32/share/mingw32/COPYING",
+    "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt",
+    "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64.txt",
+    "x86_64-w64-mingw32/share/mingw32/COPYING.winpthreads.txt",
+    "x86_64-w64-mingw32/share/mingw32/COPYING.winstorecompat.txt"
+  ],
+  "license_supplements": [
+    {
+      "source": "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+      "path": "licenses/llvm-23.1.7/llvm/BLAKE3-LICENSE",
+      "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e"
+    }
+  ],
+  "components": {
+    "llvm": {
+      "version": "23.1.7",
+      "source": "https://github.com/llvm/llvm-project/tree/6532c21545b74e8dbc62183785d397da73e2442e",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "notice": "LLVM、Clang、LLD、compiler-rt、libc++、libc++abi 与 libunwind 沿用上游许可证及原始声明。"
+    },
+    "mingw_w64": {
+      "revision": "44440eafbd82db5accf0d0adb7ae07caf405a816",
+      "source": "https://github.com/mingw-w64/mingw-w64/tree/44440eafbd82db5accf0d0adb7ae07caf405a816",
+      "notice": "头文件、导入库和运行库沿用上游许可清单与逐文件声明。载荷限于本机 x64 构建材料，排除 GCC 的 stdarg.h 及不需要的 KDE IDL 和生成头文件。"
+    },
+    "ucrt": {
+      "system_provided": true,
+      "reference": "https://github.com/mstorsjo/llvm-mingw/blob/20261202/README.md#releases"
+    }
+  },
+  "validation": {
+    "host_tested": "Windows 11 25H2 x64 (build 26200.9168)",
+    "minimum_host_tested": false,
+    "signed_release_tested": false,
+    "native_runtime_tested": true,
+    "summary": "使用含中文和空格的工作区及仅含 Windows 系统路径的 PATH，编译并运行标准 C++20 程序。静态程序依赖系统 DLL。两级自定义 DLL 共享 libc++ 和 libunwind，标准库字符串及异常跨 DLL 边界传递成功。"
+  }
+}

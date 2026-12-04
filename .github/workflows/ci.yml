@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Build and test release artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  go-checks:
+    name: Go checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      CGO_ENABLED: '1'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+      # Go's Windows race detector links against a recent MinGW-w64 runtime.
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        if: runner.os == 'Windows'
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Configure the Windows race compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $compilerDir = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
+          $compiler = Join-Path $compilerDir 'gcc.exe'
+          $raceLibrary = & $compiler --print-file-name=libsynchronization.a
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $raceLibrary -PathType Leaf)) {
+            throw 'The Windows race detector requires MinGW-w64 libsynchronization.a'
+          }
+          $compilerDir >> $env:GITHUB_PATH
+      - name: Download modules
+        run: go mod download
+      - name: Verify modules
+        run: go mod verify
+      - name: Vet packages
+        run: go vet ./...
+      - name: Test with race detection
+        run: go test -race -count=1 ./...
+
+  package:
+    name: Package release artifacts
+    needs: go-checks
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+      - name: Prepare verified Go modules for offline packaging
+        run: |
+          go mod download
+          go mod verify
+      - name: Build the registry and three packaged binaries
+        run: |
+          output="$RUNNER_TEMP/cpx-release"
+          mkdir -p "$output"
+          python3 scripts/fetch_posix.py all
+          python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
+          python3 scripts/package.py --fetch-windows --dist "$output"
+          cd "$output"
+          sha256sum -c SHA256SUMS
+      - name: Run the packaged Linux binary with the offline registry
+        run: |
+          output="$RUNNER_TEMP/cpx-release"
+          project="$(mktemp -d)"
+          mkdir "$project/empty-bin"
+          qa_uid="$(id -u)"
+          qa_gid="$(id -g)"
+          cpx_offline() {
+            sudo unshare --net -- setpriv --reuid "$qa_uid" --regid "$qa_gid" \
+              --clear-groups --no-new-privs /usr/bin/env -i PATH="$project/empty-bin" LANG=C.UTF-8 \
+              "$output/cpx-linux-amd64" "$@"
+          }
+          cpx_offline new "$project/smoke"
+          cd "$project/smoke"
+          registry=(--offline --cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
+          cpx_offline add 'curated/fmt@=12.2.0' "${registry[@]}"
+          cpx_offline add 'curated/zstd@=1.5.7' "${registry[@]}"
+          cpx_offline add 'curated/nlohmann-json@=3.12.0' "${registry[@]}"
+          cpx_offline add 'curated/zlib@=1.4.0' "${registry[@]}"
+          cpx_offline add 'curated/cjson@=1.7.19' "${registry[@]}"
+          cat > src/main.cpp <<'CPP'
+          #include <cjson/cJSON.h>
+          #include <fmt/format.h>
+          #include <nlohmann/json.hpp>
+          #include <zlib.h>
+          #include <zstd.h>
+
+          int main() {
+              nlohmann::json package = "curated";
+              Bytef compressed[64], restored[1];
+              const Bytef input[] = {42};
+              uLongf written = sizeof compressed, length = sizeof restored;
+              if (compress(compressed, &written, input, sizeof input) != Z_OK ||
+                  uncompress(restored, &length, compressed, written) != Z_OK ||
+                  length != 1 || restored[0] != 42) return 1;
+              cJSON* value = cJSON_Parse("1.25");
+              const bool valid = cJSON_IsNumber(value) && value->valuedouble == 1.25;
+              cJSON_Delete(value);
+              if (!valid) return 1;
+              fmt::print("{} {}\n", package.get<std::string>(), ZSTD_versionString());
+          }
+          CPP
+          cpx_offline run --locked "${registry[@]}" | grep -Fx 'curated 1.5.7'
+          prefix="$(cpx_offline export --locked --output "$project/sdk" "${registry[@]}")"
+          test -f "$prefix/share/cps/cjson/cjson.cps"
+      - name: Archive binaries with executable permissions
+        run: |
+          tar -C "$RUNNER_TEMP/cpx-release" -cf "$RUNNER_TEMP/cpx-release.tar" \
+            cpx-linux-amd64 cpx-windows-amd64.exe cpx-darwin-arm64 cpx-offline-registry.zip SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cpx-release
+          path: ${{ runner.temp }}/cpx-release.tar
+          if-no-files-found: error
+          compression-level: 0
