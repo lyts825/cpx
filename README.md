@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **0.6.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前软件版本为 **0.7.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.6.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.6.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.6.0/cpx-linux-amd64) · [macOS ARM64](dist/0.6.0/cpx-darwin-arm64) · [精选离线套件](dist/0.6.0/cpx-offline-registry.zip) · [SHA-256](dist/0.6.0/SHA256SUMS)
+制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/0.7.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/0.7.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/0.7.0/cpx-linux-amd64) · [macOS ARM64](dist/0.7.0/cpx-darwin-arm64) · [精选离线套件](dist/0.7.0/cpx-offline-registry.zip) · [SHA-256](dist/0.7.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -14,15 +14,12 @@ Windows 在存放发行文件的目录中打开 PowerShell。下列命令使用�
 $cpx = (Resolve-Path .\cpx-windows-amd64.exe).Path
 & $cpx new hello
 Set-Location hello
-& $cpx resolve
-& $cpx build --frozen
-& $cpx test --frozen
-& $cpx run --frozen
+& $cpx run
 ```
 
-最后一条命令输出 `Hello from hello!`。如要创建静态库，可从上级目录执行 `& $cpx new greeter --lib`。进入 `greeter` 后执行 `& $cpx resolve` 和 `& $cpx test --frozen`。生成的测试会调用库函数。
+最后一条命令输出 `Hello from hello!`。可继续执行 `& $cpx test` 运行模板中的测试。如要试用静态库模板，从上级目录执行 `& $cpx new greeter --lib`，进入 `greeter` 后运行 `& $cpx test`。
 
-构建进度默认写入标准错误流。Windows PowerShell 5.1 脚本若将 `$ErrorActionPreference` 设为 `'Stop'` 并用 `2>&1` 合并输出流，进度行可能使脚本停止。可用 `& $cpx build --frozen -q` 关闭进度，或用 `2> build.stderr.log` 单独保存错误流，再检查 `$LASTEXITCODE`。
+构建进度默认写入标准错误流。Windows PowerShell 5.1 脚本若将 `$ErrorActionPreference` 设为 `'Stop'` 并用 `2>&1` 合并输出流，进度行可能使脚本停止。可用 `& $cpx run -q` 关闭进度，或用 `2> run.stderr.log` 单独保存错误流，再检查 `$LASTEXITCODE`。
 
 Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`，其验证状态见版本记录。
 
@@ -31,15 +28,12 @@ chmod +x ./cpx-linux-amd64
 cpx="$PWD/cpx-linux-amd64"
 "$cpx" new hello
 cd hello
-"$cpx" resolve
-"$cpx" build --frozen
-"$cpx" test --frozen
-"$cpx" run --frozen
+"$cpx" run
 ```
 
-`resolve` 为整个目标矩阵生成或刷新 `cpx.lock`。模板声明三个原生平台，一个程序目标和一个测试目标共得到六个锁定解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地平台的 `cpx build --frozen` 复用同一份锁。
+首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --frozen` 重放有效的锁。
 
-cpx 0.6.0 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要写入格式 2，运行 `cpx resolve`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+cpx 0.6.0 及后续版本可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx resolve`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
 
 ## 使用精选依赖
 
@@ -47,7 +41,6 @@ cpx 0.6.0 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始�
 
 ```sh
 cpx add "curated/fmt@=12.2.0" "curated/zstd@=1.5.7" "curated/nlohmann-json@=3.12.0" "curated/zlib@=1.4.0" "curated/cjson@=1.7.19" --registry-dir ../cpx-offline-registry.zip
-cpx install --frozen --registry-dir ../cpx-offline-registry.zip
 ```
 
 `cpx add` 在同一事务中将这批依赖写入 `cpx.toml` 并更新锁文件。构建时，cpx 按锁取得配方和源码，并将声明的头文件路径、宏和链接输入传给对应目标。要在上例的 `hello` 使用 fmt，可将 `src/main.cpp` 改为以下内容。
@@ -61,10 +54,9 @@ int main() {
 ```
 
 ```sh
-cpx build hello --release --frozen --bundle
-cpx run hello --release --frozen
+cpx run --registry-dir ../cpx-offline-registry.zip
 cpx tree --frozen
-cpx why fmt --frozen
+cpx tree fmt --frozen
 ```
 
 `fmt` 提供 `<fmt/format.h>`，`zstd` 提供 `<zstd.h>`，`nlohmann-json` 提供 `<nlohmann/json.hpp>`。`zlib` 提供 `<zlib.h>`，`cjson` 提供 `<cjson/cJSON.h>`。第一次在新机器构建已有锁定工程时，同时提供包含对应快照、配方和源码的 `--registry-dir`。导入缓存后可直接离线复用。保存旧锁时，也应保存对应版本的离线输入。[配方、许可证与重建方法](ports/README.md)
@@ -73,16 +65,16 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 ## 常用操作
 
-`cpx --help` 按用途列出命令。`cpx help build` 和 `cpx build --help` 都可查看单条命令的参数。可用 `b`、`r`、`t` 和 `rm` 分别调用 `build`、`run`、`test` 和 `remove`。
+`cpx`、`cpx --help` 和 `cpx -h` 显示 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean` 这 8 个常用命令。`cpx help` 列出全部 18 个命令。用 `cpx help build` 或 `cpx build --help` 查看单条命令的参数。`b`、`r`、`t` 和 `rm` 分别是 `build`、`run`、`test` 和 `remove` 的别名。
 
 | 任务 | 命令或路径 |
 | --- | --- |
-| 在现有目录创建工程 | `cpx init` 或 `cpx init . --lib`。已存在的清单、锁、源文件和头文件受到保护 |
+| 在当前目录创建工程 | `cpx new` 或 `cpx new --lib`。`cpx init` 也可用于已有目录。cpx 会检查并保留已有文件 |
 | 选择目标和配置 | `cpx build 目标名 --release`，或 `cpx build --name 包名/目标名 --profile release`。默认配置为 `debug` |
 | 选择锁文件中的特性组合 | `cpx build --frozen --features threading --condition mode=fast`。可重复指定不同的 `--condition`，用 `--no-default-features` 关闭默认特性 |
 | 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
 | 批量移除直接依赖 | `cpx remove fmt zstd -p app`。同一事务更新成员清单和工作区锁文件 |
-| 查看依赖关系 | `cpx tree --frozen` 按根目标展开依赖。用 `cpx why fmt --frozen` 查看引入 fmt 的路径、版本约束和特性 |
+| 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性，与 `cpx why fmt` 等同 |
 | 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
 | 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
 | 运行测试组 | `cpx test` 逐个运行选中的测试，汇总通过数、失败数和耗时。`cpx test --fail-fast` 在首次失败后结束 |
@@ -159,7 +151,7 @@ defines = ["APP_THREADS=1"]
 "curated/zlib" = [{ path = "patches/fix.patch", sha256 = "<补丁文件的 SHA-256>" }]
 ```
 
-运行 `cpx resolve` 更新锁，再用 `cpx why zlib --frozen` 查看生效顺序和源码树摘要。cpx 先应用配方的补丁，再按数组顺序应用工作区补丁。补丁中的路径相对于解包后的源码根，每个 hunk 的行号和上下文都必须匹配。迁移工程时一并复制根清单引用的补丁文件。
+运行 `cpx tree zlib` 查看生效顺序和源码树摘要。cpx 先应用配方的补丁，再按数组顺序应用工作区补丁。补丁中的路径相对于解包后的源码根，每个 hunk 的行号和上下文都必须匹配。迁移工程时一并复制根清单引用的补丁文件。
 
 ### 从目标工具链生成配置头
 

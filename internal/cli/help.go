@@ -14,7 +14,7 @@ type optionSpec struct {
 
 var optionSpecs = map[string]optionSpec{
 	"lib":                 {description: "生成静态库工程"},
-	"bin":                 {description: "生成可执行程序工程（默认）"},
+	"bin":                 {description: "默认生成可执行程序工程"},
 	"project":             {value: "PATH", description: "指定工程目录或 cpx.toml 路径"},
 	"cache-dir":           {value: "DIR", description: "指定本地缓存目录"},
 	"registry-dir":        {value: "PATH", description: "指定离线注册表的目录或归档文件"},
@@ -24,7 +24,7 @@ var optionSpecs = map[string]optionSpec{
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
 	"frozen":              {description: "要求使用匹配的现有锁文件，保持锁文件内容不变"},
-	"offline":             {description: "兼容旧命令，cpx 默认离线"},
+	"offline":             {description: "默认离线"},
 	"release":             {description: "使用 release 配置，与 --profile 互斥"},
 	"verify-toolchain":    {description: "完整校验发行文件中的工具链载荷"},
 	"verbose":             {short: 'v', description: "显示详细构建进度"},
@@ -34,7 +34,7 @@ var optionSpecs = map[string]optionSpec{
 	"optional":            {description: "将新增依赖标记为可选"},
 	"path":                {value: "DIR", description: "从所选成员的相对路径添加单个依赖"},
 	"jobs":                {short: 'j', value: "N", description: "限制并行构建任务数，须为正整数"},
-	"name":                {value: "TARGET", description: "选择目标，重名时可用包名/目标名"},
+	"name":                {value: "TARGET", description: "同位置目标，可用包名/目标名"},
 	"bundle":              {description: "生成可执行程序的分发目录"},
 	"fail-fast":           {description: "遇到第一个失败的测试就结束"},
 	"output":              {value: "DIR", description: "指定原生导出目录"},
@@ -46,20 +46,22 @@ var optionSpecs = map[string]optionSpec{
 const diagnosticOption = "--diagnostic-format <json>"
 const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
 
-func help(w io.Writer, cmd *command) {
-	if cmd != nil {
-		commandHelp(w, *cmd)
+func indexHelp(w io.Writer, full bool) {
+	fmt.Fprintln(w, "cpx  ·  离线 C++ 包管理与构建\n\n用法  cpx <命令> [选项]")
+	if !full {
+		fmt.Fprintln(w, "\n常用命令")
+		for _, name := range []string{"new", "add", "remove", "tree", "build", "run", "test", "clean"} {
+			if cmd, ok := lookup(name); ok {
+				writeCommandSummary(w, cmd)
+			}
+		}
+		fmt.Fprintln(w, "\n使用 cpx help 查看全部命令，使用 cpx help <命令> 查看选项和示例。")
 		return
 	}
-	fmt.Fprintln(w, "cpx  ·  离线 C++ 包管理与构建\n\n用法  cpx <命令> [选项]")
 	for _, group := range commandGroups {
 		fmt.Fprintf(w, "\n%s\n", group.title)
 		for _, c := range group.commands {
-			label := c.name
-			if c.alias != "" {
-				label += " (" + c.alias + ")"
-			}
-			fmt.Fprintf(w, "  %-14s %s\n", label, c.description)
+			writeCommandSummary(w, c)
 		}
 	}
 	fmt.Fprintln(w, "\n全局选项")
@@ -69,6 +71,14 @@ func help(w io.Writer, cmd *command) {
 	fmt.Fprintln(w, "\n使用 cpx help <命令> 或 cpx <命令> --help 查看选项和示例。")
 }
 
+func writeCommandSummary(w io.Writer, cmd command) {
+	label := cmd.name
+	if cmd.alias != "" {
+		label += " (" + cmd.alias + ")"
+	}
+	fmt.Fprintf(w, "  %-14s %s\n", label, cmd.description)
+}
+
 func commandHelp(w io.Writer, cmd command) {
 	fmt.Fprintf(w, "用法  cpx %s\n\n%s\n", cmd.usage, cmd.description)
 	if cmd.alias != "" {
@@ -76,10 +86,11 @@ func commandHelp(w io.Writer, cmd command) {
 	}
 	fmt.Fprintln(w, "\n选项")
 	flags := strings.Fields(cmd.flags)
+	var notes []string
 	for _, key := range flags {
 		spec := optionSpecs[key]
 		label := "--" + key
-		if spec.short != 0 && shortOptionKey(cmd.name, spec.short) == key {
+		if spec.short != 0 && shortOptionKey(cmd, spec.short) == key {
 			label = fmt.Sprintf("-%c, %s", spec.short, label)
 		}
 		if spec.value != "" {
@@ -91,7 +102,11 @@ func commandHelp(w io.Writer, cmd command) {
 		case key == "features" && cmd.name == "add":
 			spec.description = "为这次添加的每个依赖启用逗号分隔的特性"
 		case key == "profile" && !slices.Contains(flags, "release"):
-			spec.description = "兼容旧命令行参数，依赖图由目标平台、条件和特性决定"
+			notes = append(notes, label+"（仅兼容旧参数）")
+			continue
+		case key == "offline" || key == "name" || key == "bin":
+			notes = append(notes, label+"（"+spec.description+"）")
+			continue
 		}
 		fmt.Fprintf(w, "  %-31s %s\n", label, spec.description)
 	}
@@ -100,5 +115,8 @@ func commandHelp(w io.Writer, cmd command) {
 	fmt.Fprintln(w, "\n示例")
 	for line := range strings.SplitSeq(cmd.examples, "\n") {
 		fmt.Fprintln(w, "  "+line)
+	}
+	if len(notes) != 0 {
+		fmt.Fprintln(w, "\n其他选项  "+strings.Join(notes, "  "))
 	}
 }

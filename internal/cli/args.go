@@ -19,21 +19,22 @@ const matrixFlags = " features no-default-features condition"
 const graphFlags = projectFlags + matrixFlags + " frozen offline"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet"
 
-// Each command opts in to the options it actually implements.
+// Each command declares its options in help order. The first option with a
+// given short spelling wins, so add and remove put package before profile.
 var commandGroups = []struct {
 	title    string
 	commands []command
 }{
 	{"工程", []command{
-		{"new", "", "new <目录> [--lib | --bin]", "创建带测试目标的 C++20 工程", "lib bin", "cpx new hello"},
+		{"new", "", "new [目录] [--lib | --bin]", "在当前目录或新目录创建带测试目标的 C++20 工程", "lib bin", "cpx new hello\ncpx new --lib"},
 		{"init", "", "init [目录] [--lib | --bin]", "在已有目录初始化工程", "lib bin", "cpx init . --lib"},
 	}},
 	{"依赖", []command{
-		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " profile package public optional features path offline", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
-		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " profile package offline", "cpx remove fmt zlib -p app"},
+		{"add", "", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " package profile public optional features path offline", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
+		{"remove", "rm", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package profile offline", "cpx remove fmt zlib -p app"},
 		{"resolve", "", "resolve [选项]", "生成或检查工作区目标矩阵的锁文件", graphFlags + " profile", "cpx resolve\ncpx resolve --frozen"},
 		{"install", "", "install [选项]", "准备已解析的依赖及其构建产物", buildFlags + " jobs", "cpx install --frozen"},
-		{"tree", "", "tree [选项]", "查看当前目标图的依赖关系", graphFlags, "cpx tree --frozen"},
+		{"tree", "", "tree [包名] [选项]", "显示依赖树或指定包的引入路径", graphFlags, "cpx tree --frozen\ncpx tree fmt --frozen"},
 		{"why", "", "why <包名> [选项]", "解释依赖路径、版本要求与启用的特性", graphFlags + " profile", "cpx why fmt --frozen"},
 	}},
 	{"开发与交付", []command{
@@ -103,27 +104,16 @@ func ParseInvocation(args []string) (Invocation, error) {
 	return inv, problem
 }
 
-func shortOptionKey(cmd string, short byte) string {
-	switch short {
-	case 'v':
-		return "verbose"
-	case 'q':
-		return "quiet"
-	case 'j':
-		return "jobs"
-	case 'p':
-		if cmd == "add" || cmd == "remove" {
-			return "package"
+func shortOptionKey(cmd command, short byte) string {
+	for key := range strings.FieldsSeq(cmd.flags) {
+		if optionSpecs[key].short == short {
+			return key
 		}
-		return "profile"
-	case 't':
-		return "target"
-	default:
-		return ""
 	}
+	return ""
 }
 
-func shortOption(cmd, arg string) string {
+func shortOption(cmd command, arg string) string {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
 		return arg
 	}
@@ -164,7 +154,7 @@ func parse(cmd command, args []string) (options, error) {
 			o.positional = append(o.positional, a)
 			continue
 		}
-		a = shortOption(cmd.name, a)
+		a = shortOption(cmd, a)
 		if !strings.HasPrefix(a, "--") {
 			return o, usageError("未知选项 %s", a)
 		}

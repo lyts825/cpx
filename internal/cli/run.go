@@ -130,14 +130,16 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	args := inv.Args
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		switch len(args) {
-		case 0, 1:
-			help(out, nil)
+		case 0:
+			indexHelp(out, false)
+		case 1:
+			indexHelp(out, args[0] == "help")
 		case 2:
 			cmd, found := lookup(args[1])
 			if !found {
 				return usageError("未知命令 %q", args[1])
 			}
-			help(out, &cmd)
+			commandHelp(out, cmd)
 		default:
 			return usageError("help 仅接受一个命令名")
 		}
@@ -157,14 +159,14 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return err
 	}
 	if o.help {
-		help(out, &cmd)
+		commandHelp(out, cmd)
 		return nil
 	}
 	o.structured = inv.JSON
 	n := len(o.positional)
 	valid := n == 0
 	switch name {
-	case "new", "why", "abi-explain":
+	case "why", "abi-explain":
 		valid = n == 1
 	case "remove":
 		valid = n >= 1
@@ -173,7 +175,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["path"] != "" && n > 1 {
 			return usageError("--path 一次只能添加一个本地包")
 		}
-	case "init":
+	case "new", "init", "tree":
 		valid = n <= 1
 	case "build", "run", "test", "export":
 		valid = n <= 1
@@ -190,6 +192,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if !valid {
 		return usageError("用法  cpx %s", cmd.usage)
 	}
+	if (name == "tree" || name == "why") && n == 1 && strings.TrimSpace(o.positional[0]) == "" {
+		return usageError("%s 需要非空包名", name)
+	}
 	switch name {
 	case "version":
 		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
@@ -201,12 +206,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return usageError("--lib 和 --bin 只能选择一个")
 		}
 		path := "."
-		if len(o.positional) != 0 {
+		if n == 1 {
 			path = o.positional[0]
 		}
-		create := createProject
-		if name == "init" {
-			create = initProject
+		create := initProject
+		if name == "new" && n == 1 {
+			create = createProject
 		}
 		dir, err := create(path, o.values["lib"] != "")
 		if err != nil {
@@ -290,7 +295,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if err != nil {
 			return err
 		}
-		if name == "tree" {
+		if n == 0 {
 			return printTree(out, graphs)
 		}
 		return printWhy(out, graphs, o.positional[0])
