@@ -33,6 +33,13 @@ type Inventory struct {
 	Target, Profile, Toolchain, ToolchainFlavor string
 	Components                                  []Component
 	Roots                                       []string
+	WASIRuntime                                 *GeneratorRuntime
+}
+
+// GeneratorRuntime describes the interpreter used to build generated sources.
+// ModuleSum is the Go module tree checksum, not an archive or binary checksum.
+type GeneratorRuntime struct {
+	Module, Version, ModuleSum string
 }
 
 type Component struct {
@@ -192,6 +199,16 @@ func (inventory Inventory) document(output Output) document {
 		Packages:      []spdxPackage{distribution, toolchain},
 		Files:         []spdxFile{},
 		Relationships: []relationship{{documentID, "DESCRIBES", distributionID}, {toolchainID, "BUILD_TOOL_OF", distributionID}},
+	}
+	if runtime := inventory.WASIRuntime; runtime != nil {
+		pkg := newPackage("SPDXRef-WASIGeneratorRuntime", runtime.Module, runtime.Version, "LIBRARY")
+		pkg.LicenseDeclared = "Apache-2.0"
+		pkg.SourceInfo = "WASI generator interpreter embedded in cpx"
+		if runtime.ModuleSum != "" {
+			pkg.SourceInfo += ". Go module checksum: " + runtime.ModuleSum
+		}
+		doc.Packages = append(doc.Packages, pkg)
+		doc.Relationships = append(doc.Relationships, relationship{pkg.ID, "BUILD_TOOL_OF", distributionID})
 	}
 	components := slices.Clone(inventory.Components)
 	slices.SortFunc(components, func(a, b Component) int { return cmp.Compare(a.Key, b.Key) })

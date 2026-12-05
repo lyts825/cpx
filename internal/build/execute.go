@@ -18,14 +18,15 @@ import (
 )
 
 type executor struct {
-	opt      Options
-	stage    string
-	env      []string
-	snapshot *actioncache.SearchSnapshot
-	scratch  *nativeStage
-	cache    *actioncache.Session
-	outputs  *sync.Map
-	export   *exportTrace
+	opt             Options
+	stage           string
+	env             []string
+	snapshot        *actioncache.SearchSnapshot
+	scratch         *nativeStage
+	cache           *actioncache.Session
+	outputs         *sync.Map
+	export          *exportTrace
+	modulesPrepared bool
 }
 
 func (b executor) logical(p *plan, u *unit, file string) string {
@@ -84,6 +85,10 @@ func (b executor) artifact(file string) *actioncache.Artifact {
 }
 
 func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputDir, tool string, flags []string) (actioncache.Input, bool, error) {
+	return b.compileWithModules(ctx, p, u, source, outputDir, tool, flags, moduleReferences{})
+}
+
+func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, source, outputDir, tool string, flags []string, modules moduleReferences, pchInputs ...*nativePCH) (actioncache.Input, bool, error) {
 	name := u.objectName(source)
 	output := filepath.Join(outputDir, name)
 	logicalOutput := b.logical(p, u, name)
@@ -92,14 +97,39 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 	if synthetic {
 		sourceName = "synthesize/" + generated.file
 	}
-	a := b.action(tool, "compile", sourceName, p, u, compileArguments(flags, source, logicalOutput, ""))
-	a.Inputs = []actioncache.Input{{Path: source, Kind: "source"}}
+	declared, declaredGenerated := u.generatedSources[source]
+	if declaredGenerated {
+		sourceName = "generate/" + declared.generator + "/" + declared.relative
+	}
+	textual := append(slices.Clone(pchTextualFlags(u, source, flags)), modules.actual...)
+	logical := append(slices.Clone(pchTextualFlags(u, source, flags)), modules.logical...)
+	physical := textual
+	var pch *nativePCH
+	if len(pchInputs) != 0 {
+		pch = pchInputs[0]
+	}
+	if pch != nil {
+		logical = nativePCHFlags(u, flags, pch.input.LogicalPath)
+		physical = nativePCHFlags(u, flags, pch.input.Path)
+	}
+	a := b.action(tool, "compile", sourceName, p, u, compileArguments(logical, source, logicalOutput, ""))
+	a.Inputs = append([]actioncache.Input{{Path: source, Kind: "source"}}, modules.inputs...)
+	if pch != nil {
+		a.StagingRoot = b.stage
+		a.Inputs = append(a.Inputs, pch.input)
+	}
+	if declaredGenerated {
+		a.Inputs[0].Kind = "generated-source"
+	}
 	for _, header := range u.generatedHeaders() {
 		a.StagingRoot = b.stage
 		a.Inputs = append(a.Inputs, actioncache.Input{Path: header, Kind: "generated-header"})
 	}
 	includes, _ := u.compileInterface()
 	a.SearchRoots = unique(append([]string{u.dir}, includes...))
+	if u.pch != "" && pchLanguage(source) != "" {
+		a.SearchRoots = unique(append(a.SearchRoots, filepath.Dir(u.pch)))
+	}
 	a.ImmutableRoots = b.compileRoots(u)
 	if synthetic {
 		a.ImmutableRoots = append(a.ImmutableRoots, generated.root)
@@ -113,26 +143,22 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 	}
 	a.Outputs = []string{output}
 	language := sourceLanguage(source)
-	assembly := language == "assembler" || language == "assembler-with-cpp"
+	preprocessedAssembly := language == "assembler-with-cpp"
+	assembly := language == "assembler" || preprocessedAssembly
 	if assembly {
-		// The assembler can read .include and .incbin files after preprocessing.
-		a.UncachedReason = "assembler dependencies are not covered by the C dependency file"
-	} else {
+		a.Settings = append(a.Settings, actioncache.Setting{Name: "assembly.lexical-audit", Value: "v1"})
+		a.OmitUncachedDepfile = true
+	}
+	if language == "assembler" && a.UncachedReason == "" {
+		digest, reason := rawAssemblyDigest(source)
+		if reason != "" {
+			a.UncachedReason = assemblyAuditReason + ": " + reason
+		}
+		a.Inputs[0].ExpectedSHA256 = digest
+	}
+	if language != "assembler" {
 		a.Scan = func(ctx context.Context, dep string) error {
-			// -M suppresses warnings, including active date and time expansions.
-			args := append(scanFlags(flags), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", "-Wsystem-headers", "-Werror=date-time", source)
-			var audit datePragmaAudit
-			if err := b.commandOutput(ctx, u.dir, tool, args, &audit); err != nil {
-				if strings.Contains(err.Error(), "[-Werror,-Wdate-time]") {
-					return actioncache.ErrTimeMacro
-				}
-				return err
-			}
-			audit.finishLine()
-			if audit.suppressed {
-				return fmt.Errorf("%w: compiler input disables the diagnostic", actioncache.ErrTimeMacro)
-			}
-			return nil
+			return b.scanCompileInputs(ctx, u.dir, tool, textual, source, dep, preprocessedAssembly)
 		}
 	}
 	a.Execute = func(ctx context.Context, outputs []string, dep string) error {
@@ -146,7 +172,18 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 				"ZIG_LOCAL_CACHE_DIR="+filepath.Join(cache, "local"),
 			)
 		}
-		return runner.command(ctx, u.dir, tool, compileArguments(flags, source, outputs[0], dep))
+		if pch == nil {
+			return runner.command(ctx, u.dir, tool, compileArguments(physical, source, outputs[0], dep))
+		}
+		if err := runner.command(ctx, u.dir, tool, compileArguments(physical, source, outputs[0], "")); err != nil || dep == "" {
+			return err
+		}
+		// A native PCH's recorded file names can refer to the producer's
+		// private sandbox. Discover the current source and header lookup
+		// paths through Clang's equivalent textual forced include.
+		// The PCH producer's certified inputs are also checked after use.
+		args := append(scanFlags(textual), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", source)
+		return runner.commandOutput(ctx, u.dir, tool, args, io.Discard)
 	}
 	result, err := b.runAction(ctx, a)
 	if err != nil {

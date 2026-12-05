@@ -25,6 +25,7 @@ type Options struct {
 	Export, SBOM, CMakeBridge       bool
 	Jobs                            int
 	Progress                        func(Event)
+	AllowNativeTools                bool
 	// DeferView lets the caller finish consuming products before switching the
 	// current view. Activate the generation while its read lease is still held.
 	DeferView func(activate func() error)
@@ -146,6 +147,8 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 			release = nil
 		}
 	}()
+	ctx, closeNativeTools := ownNativeGeneratorTools(ctx)
+	defer func() { resultErr = errors.Join(resultErr, closeNativeTools()) }()
 	state := filepath.Join(opt.Root, ".cpx")
 	work := filepath.Join(state, "work")
 	if len(graphs) == 0 {
@@ -209,7 +212,8 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err != nil {
 		return nil, nil, err
 	}
-	if opt.SyncOnly {
+	moduleBuild := moduleBuildCandidate(plans)
+	if opt.SyncOnly && !moduleBuild {
 		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
 	}
 	scratch := newNativeStage(work)
@@ -229,8 +233,23 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if installation != nil {
 		b.export = &installation.trace
 	}
+	moduleHits := true
+	if moduleBuild {
+		moduleHits, err = b.prepareModules(ctx, plans)
+		if err != nil {
+			return nil, nil, err
+		}
+		b.modulesPrepared = true
+	}
+	if opt.SyncOnly {
+		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
+	}
 	outputs, allHits, err := b.executePlans(ctx, plans, stagedProducts)
 	if err != nil {
+		return nil, nil, err
+	}
+	allHits = allHits && moduleHits
+	if err := verifyModuleSources(plans); err != nil {
 		return nil, nil, err
 	}
 	for _, plan := range plans {

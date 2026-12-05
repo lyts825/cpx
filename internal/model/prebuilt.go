@@ -32,6 +32,16 @@ type PrebuiltComponent struct {
 	Options                           PrebuiltOptions
 	DefaultExport                     *bool
 	ProfileSettingsSHA256             string
+	Modules                          []PrebuiltModule
+}
+
+// PrebuiltModule describes a C++ interface source whose native object is
+// already included in the SDK component's library.
+type PrebuiltModule struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	SHA256 string `json:"sha256"`
+	Public bool   `json:"public"`
 }
 
 type PrebuiltDependency struct {

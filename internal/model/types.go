@@ -71,6 +71,7 @@ type ResolveTarget struct {
 
 type Target struct {
 	Name                  string            `toml:"name"`
+	PCH                   string            `toml:"pch,omitempty" json:",omitempty"`
 	Kind                  string            `toml:"kind"`
 	DefaultExport         *bool             `toml:"default-export,omitempty" json:",omitempty"`
 	When                  map[string]string `toml:"when"`
@@ -89,6 +90,7 @@ type Target struct {
 	PublicHeaders         []string          `toml:"public-headers"`
 	PublicHeaderMap       map[string]string `toml:"public-header-map" json:",omitempty"`
 	Synthesize            []Synthesis       `toml:"synthesize" json:",omitempty"`
+	Generate              []Generator       `toml:"generate" json:",omitempty"`
 	IncludeDirs           []string          `toml:"includes"`
 	Defines               []string          `toml:"defines"`
 	PublicDefines         []string          `toml:"public-defines"`
@@ -188,12 +190,13 @@ type Graph struct {
 }
 
 type Node struct {
-	ID            string
-	Dir           string
-	Manifest      *Manifest
-	Deps          []Edge
-	Features      []string
-	SourcePatches *SourcePatches
+	ID              string
+	Dir             string
+	Manifest        *Manifest
+	Deps            []Edge
+	Features        []string
+	SourcePatches   *SourcePatches
+	WorkspaceMember bool `json:"-"`
 	// Prebuilt identifies the validated SDK package selected for this graph node.
 	Prebuilt *PrebuiltPackage
 
@@ -211,6 +214,7 @@ type Edge struct {
 	Override   string
 	Public     bool
 	Dev        bool `json:",omitempty"`
+	BuildOnly  bool `json:"-"`
 	Features   []string
 	Components []string `json:",omitempty"`
 }

@@ -2,10 +2,12 @@ package build
 
 import (
 	"cmp"
+	"runtime/debug"
 	"slices"
 
 	"cpx/internal/model"
 	"cpx/internal/sbom"
+	"cpx/internal/wasigen"
 )
 
 // Use the units selected for the build, which can be a subset of the lock's
@@ -20,6 +22,9 @@ func inventoryForBuild(opt Options, graphs []model.Graph, plans []*plan) *sbom.I
 		for _, u := range p.units {
 			if opt.Export && !library(u.kind) {
 				continue
+			}
+			if inventory.WASIRuntime == nil && slices.ContainsFunc(u.generators, func(g model.Generator) bool { return g.Kind == "wasi" }) {
+				inventory.WASIRuntime = wasiRuntimeInventory()
 			}
 			component := components[u.nodeID]
 			if component == nil {
@@ -41,6 +46,19 @@ func inventoryForBuild(opt Options, graphs []model.Graph, plans []*plan) *sbom.I
 		inventory.Components = append(inventory.Components, *component)
 	}
 	return inventory
+}
+
+func wasiRuntimeInventory() *sbom.GeneratorRuntime {
+	runtime := &sbom.GeneratorRuntime{Module: "github.com/tetratelabs/wazero", Version: wasigen.RuntimeVersion}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == runtime.Module && dep.Replace == nil && dep.Version == runtime.Version {
+				runtime.ModuleSum = dep.Sum
+				break
+			}
+		}
+	}
+	return runtime
 }
 
 func sourceComponent(u *unit, node *model.Node) *sbom.Component {

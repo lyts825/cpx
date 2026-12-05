@@ -18,7 +18,7 @@ func (b executor) responseArguments(tool string, args []string) ([]string, []str
 	for _, arg := range args {
 		size += len(arg) + 1
 	}
-	if len(args) == 0 || size <= responseThreshold {
+	if len(args) == 0 || size <= responseThreshold || moduleScannerExecutable(tool) {
 		return args, nil, nil
 	}
 

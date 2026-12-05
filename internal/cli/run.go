@@ -75,11 +75,14 @@ func statusFor(code string) int {
 		return 3
 	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID":
 		return 4
-	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED":
+	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED",
+		"MODULE_SCAN_FAILED", "MODULE_DUPLICATE", "MODULE_MISSING", "MODULE_CYCLE", "PCH_FAILED",
+		"WASI_EXEC_FAILED", "WASI_FUEL_EXHAUSTED", "WASI_RESOURCE_LIMIT":
 		return 5
 	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
 		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
-		"TARGET_UNSUPPORTED", "RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
+		"TARGET_UNSUPPORTED", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED",
+		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING":
 		return 2
@@ -651,7 +654,8 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		DeferView: func(activate func() error) { activateView = activate },
 		Root:      root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
 		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
-		SBOM: o.values["sbom"] != "", CMakeBridge: o.values["cmake"] != "",
+		AllowNativeTools: o.values["allow-native-tools"] != "",
+		SBOM:             o.values["sbom"] != "", CMakeBridge: o.values["cmake"] != "",
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)

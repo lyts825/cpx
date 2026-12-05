@@ -32,6 +32,7 @@ type mappedInput struct {
 
 type generatedInputs struct {
 	inputs   []mappedInput
+	checks   []func(context.Context) error
 	roots    []actioncache.ImmutableRoot
 	releases []func() error
 }
@@ -90,6 +91,11 @@ func (g *generatedInputs) checkSources(ctx context.Context) error {
 			return fmt.Errorf("mapped header %q changed during the build", filepath.Join(input.dir, input.relative))
 		}
 	}
+	for _, check := range g.checks {
+		if err := check(ctx); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -109,7 +115,7 @@ func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans
 	var needed bool
 	for _, p := range plans {
 		for _, u := range p.units {
-			needed = needed || len(u.headerMap)+len(u.synthesis) != 0
+			needed = needed || len(u.headerMap)+len(u.synthesis)+len(u.generators) != 0
 		}
 	}
 	if !needed {
@@ -131,6 +137,7 @@ func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans
 		resultErr = errors.Join(resultErr, cache.Close(), scratch.close())
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, g.close())
+			generated = nil
 		}
 	}()
 	b := executor{opt: opt, stage: scratch.path, scratch: scratch, cache: cache, outputs: new(sync.Map), export: trace}
@@ -138,22 +145,26 @@ func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans
 	ready := make(map[unitIdentity]*unit)
 	for _, p := range plans {
 		for _, u := range p.units {
-			if len(u.headerMap)+len(u.synthesis) == 0 {
-				continue
-			}
-			key := unitIdentity{u.key, u.dir}
-			previous := ready[key]
-			if previous == nil {
-				if err := b.generateUnit(ctx, p, u, g, base); err != nil {
-					return nil, fmt.Errorf("generate inputs for %s: %w", u.key, err)
+			if len(u.headerMap)+len(u.synthesis) != 0 {
+				key := unitIdentity{u.key, u.dir}
+				previous := ready[key]
+				if previous == nil {
+					if err := b.generateUnit(ctx, p, u, g, base); err != nil {
+						return nil, fmt.Errorf("generate inputs for %s: %w", u.key, err)
+					}
+					ready[key] = u
+				} else {
+					u.mappedHeaders, u.syntheticSources = previous.mappedHeaders, previous.syntheticSources
+					for _, source := range previous.sources {
+						if _, synthetic := previous.syntheticSources[source]; synthetic {
+							u.sources = append(u.sources, source)
+						}
+					}
 				}
-				ready[key] = u
-				continue
 			}
-			u.mappedHeaders, u.syntheticSources = previous.mappedHeaders, previous.syntheticSources
-			for _, source := range previous.sources {
-				if _, synthetic := previous.syntheticSources[source]; synthetic {
-					u.sources = append(u.sources, source)
+			if len(u.generators) != 0 {
+				if err := b.generateDeclared(ctx, p, u, g, base, work); err != nil {
+					return nil, fmt.Errorf("generate inputs for %s: %w", u.key, err)
 				}
 			}
 		}

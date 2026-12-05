@@ -25,7 +25,7 @@ func sourceLanguage(file string) string {
 	switch strings.ToLower(ext) {
 	case ".c":
 		return "c"
-	case ".cc", ".cpp", ".cxx", ".c++", ".cp":
+	case ".cc", ".cpp", ".cxx", ".c++", ".cp", ".cppm", ".ixx":
 		return "c++"
 	case ".m":
 		return "objective-c"

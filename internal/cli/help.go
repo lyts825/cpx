@@ -31,6 +31,7 @@ var optionSpecs = map[string]optionSpec{
 	"fetch":               {description: "补齐缺失的缓存对象。与 --frozen 同用时只按锁文件的摘要获取对象，且不刷新索引"},
 	"release":             {description: "使用 release 配置，与 --profile 互斥"},
 	"verify-toolchain":    {description: "完整校验发行文件中的工具链载荷"},
+	"allow-native-tools":  {description: "允许经过隔离校验的工作区原生生成器运行"},
 	"verbose":             {short: 'v', description: "显示详细构建进度"},
 	"quiet":               {short: 'q', description: "隐藏常规构建和下载进度"},
 	"package":             {short: 'p', value: "PACKAGE", description: "选择要修改依赖的工作区成员包名"},

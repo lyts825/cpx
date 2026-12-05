@@ -41,6 +41,14 @@ func RunToolCommand(ctx context.Context, _ *exec.Cmd) error {
 // Run starts a native tool only inside this session's AppContainer. A job
 // owns the child and its descendants from before the child's initial resume.
 func (s *WindowsToolSandbox) Run(ctx context.Context, cmd *exec.Cmd) error {
+	return s.run(ctx, cmd, false)
+}
+
+func (s *WindowsToolSandbox) runGenerator(ctx context.Context, cmd *exec.Cmd) error {
+	return s.run(ctx, cmd, true)
+}
+
+func (s *WindowsToolSandbox) run(ctx context.Context, cmd *exec.Cmd, generator bool) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.ctx.Err(); err != nil {
@@ -65,10 +73,15 @@ func (s *WindowsToolSandbox) Run(ctx context.Context, cmd *exec.Cmd) error {
 	if cmd.Stdin != nil {
 		return toolSandboxUnavailable("prepare Windows tool standard streams", errors.New("Windows native tools require empty standard input"))
 	}
-	return s.runToolProcess(running, cmd, dir)
+	if generator {
+		for _, name := range []string{"LOCALAPPDATA", "APPDATA", "USERPROFILE"} {
+			cmd.Env = append(cmd.Env, name+"="+dir)
+		}
+	}
+	return s.runToolProcess(running, cmd, dir, generator)
 }
 
-func (s *WindowsToolSandbox) runToolProcess(ctx context.Context, cmd *exec.Cmd, dir string) error {
+func (s *WindowsToolSandbox) runToolProcess(ctx context.Context, cmd *exec.Cmd, dir string, generator bool) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return toolSandboxUnavailable("create Windows tool job", err)
@@ -76,6 +89,10 @@ func (s *WindowsToolSandbox) runToolProcess(ctx context.Context, cmd *exec.Cmd, 
 	defer windows.CloseHandle(job)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if generator {
+		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+		limits.BasicLimitInformation.ActiveProcessLimit = 1
+	}
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return toolSandboxUnavailable("configure Windows tool job", err)

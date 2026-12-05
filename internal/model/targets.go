@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"maps"
+	"path"
 	"strings"
 	"unicode"
 
@@ -62,6 +63,17 @@ func validateTargets(m *Manifest, port bool) error {
 }
 
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
+	if t.PCH != "" {
+		if t.Kind == "header-only" || prebuilt {
+			return fmt.Errorf("pch requires a native target that compiles sources")
+		}
+		if err := validatePath(t.PCH, false, false); err != nil {
+			return fmt.Errorf("pch: %w", err)
+		}
+		if t.PCH == "." || path.Clean(t.PCH) != t.PCH || strings.ContainsAny(t.PCH, "[]") {
+			return fmt.Errorf("pch must name a single package-relative header")
+		}
+	}
 	if err := validateConfigurations(t.Configure); err != nil {
 		return err
 	}
@@ -69,6 +81,9 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 		return err
 	}
 	if err := validateSynthesis(t.Kind, t.Synthesize); err != nil {
+		return err
+	}
+	if err := validateGenerators(t); err != nil {
 		return err
 	}
 	if err := validateConditions(t.When, false); err != nil {
@@ -107,6 +122,13 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 		return err
 	}
 	sourceCount := len(t.Sources) + len(t.Synthesize)
+	for _, generator := range t.Generate {
+		for _, output := range generator.Outputs {
+			if GeneratedSource(output) {
+				sourceCount++
+			}
+		}
+	}
 	for i, platform := range t.Platform {
 		if err := validatePlatform(t.Name, platform, deps, libraries); err != nil {
 			return fmt.Errorf("platform[%d]: %w", i, err)
@@ -116,8 +138,8 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if t.Kind == "header-only" && sourceCount != 0 {
 		return fmt.Errorf("header-only targets cannot have sources")
 	}
-	if prebuilt && (sourceCount != 0 || len(t.Configure) != 0) {
-		return fmt.Errorf("prebuilt targets cannot compile sources or configure headers")
+	if prebuilt && (sourceCount != 0 || len(t.Configure) != 0 || len(t.Generate) != 0) {
+		return fmt.Errorf("prebuilt targets cannot compile sources or generate files")
 	}
 	if t.Kind != "header-only" && sourceCount == 0 && !prebuilt {
 		return fmt.Errorf("a target of kind %q requires sources", t.Kind)

@@ -580,12 +580,13 @@ func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, source
 			id := c.nodeID(key)
 			node := &model.Node{ID: id, Dir: dir, Manifest: c.graphManifest(),
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
+				WorkspaceMember:     c.local != nil && strings.HasPrefix(c.local.id, "workspace:"),
 				Prebuilt:            prebuilt,
 				SourceTreeImmutable: materialized && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || held)}
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{
 					ID: result.nodes[edge.child].nodeID(edge.child), Name: edge.alias,
-					Context: edge.child.context, Public: edge.public, Dev: edge.dev, Features: edge.features, Components: edge.components,
+					Context: edge.child.context, Public: edge.public, Dev: edge.dev, BuildOnly: edge.buildOnly, Features: edge.features, Components: edge.components,
 					Request: edge.original, Override: edge.override,
 				})
 			}

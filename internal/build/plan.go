@@ -42,9 +42,13 @@ type unit struct {
 	componentSelection                  []string
 	cABI                                *cABIPlan
 	configure                           []model.Configure
+	pch                                 string
 	generatedDir                        string
 	headerMap                           map[string]string
 	synthesis                           []model.Synthesis
+	generators                          []model.Generator
+	generatedGroups                     []generatedGroup
+	generatedSources                    map[string]generatedSource
 	mappedHeaders                       actioncache.ImmutableRoot
 	syntheticSources                    map[string]syntheticSource
 	cxx                                 bool
@@ -56,6 +60,7 @@ type unit struct {
 }
 
 type plan struct {
+	graph          model.Graph
 	root           *unit
 	units          []*unit
 	profile        model.Profile
@@ -64,6 +69,8 @@ type plan struct {
 	runtimeFile    string
 	useCXX, shared bool
 	licenseFiles   []string
+	modules        *moduleGraph
+	moduleProducts map[string]*builtModule
 }
 
 type planner struct {
@@ -96,7 +103,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 	if err != nil {
 		return nil, err
 	}
-	p := &plan{root: unit, units: planner.order, profile: profile}
+	p := &plan{graph: graph, root: unit, units: planner.order, profile: profile}
 	shared := false
 	sharedOutputs := map[string]string{}
 	licenseDirs := map[string]bool{}
@@ -298,7 +305,14 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		b.order = append(b.order, u)
 		return u, nil
 	}
+	if selected.PCH != "" {
+		u.pch, err = resolvePCH(u.dir, selected.PCH)
+		if err != nil {
+			return nil, fmt.Errorf("PCH_INVALID: %s: %w", key, err)
+		}
+	}
 	u.headerMap, u.synthesis = selected.PublicHeaderMap, selected.Synthesize
+	u.generators = selected.Generate
 	if len(u.synthesis) != 0 && u.kind != "staticlib" {
 		return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: %s synthesize requires effective static linkage", key)
 	}
@@ -310,7 +324,23 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	if err != nil {
 		return nil, fmt.Errorf("%s includes: %w", key, err)
 	}
-	if u.kind != "header-only" && (len(selectedSources) != 0 || len(u.synthesis) == 0) {
+	generatedSources, requiresModules := false, false
+	for _, generator := range u.generators {
+		for _, output := range generator.Outputs {
+			if !model.GeneratedSource(output) {
+				continue
+			}
+			generatedSources = true
+			language := sourceLanguage(output)
+			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
+				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s generated source %q requires Darwin Objective-C support", key, output)
+			}
+			u.objc = u.objc || objcLanguage(language)
+			u.cxx = u.cxx || cxxLanguage(language)
+			requiresModules = requiresModules || moduleExtension(output)
+		}
+	}
+	if u.kind != "header-only" && (len(selectedSources) != 0 || len(u.synthesis) == 0 && !generatedSources) {
 		u.sources, err = sourceFiles(dir, selectedSources, excludedSources)
 		if err != nil {
 			return nil, fmt.Errorf("%s sources: %w", key, err)
@@ -322,6 +352,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			}
 			u.objc = u.objc || objcLanguage(language)
 			u.cxx = u.cxx || cxxLanguage(language)
+			requiresModules = requiresModules || moduleExtension(source)
 		}
 	}
 	u.cxx = u.cxx || slices.ContainsFunc(u.synthesis, func(source model.Synthesis) bool { return source.Language == "c++" })
@@ -349,6 +380,9 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		if u.kind == "header-only" {
 			u.publicStandard = newerStandard(u.publicStandard, selected.CXXStandard)
 		}
+		if requiresModules {
+			u.publicStandard = newerStandard(u.publicStandard, "c++20")
+		}
 	}
 	minimum := u.publicStandard
 	for _, dep := range u.dependencies {
@@ -359,6 +393,9 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	}
 	if u.cxx {
 		configured := cmp.Or(selected.CXXStandard, b.profile.CXXStandard)
+		if requiresModules && configured != "" && model.CXXLevel(configured) < 2020 {
+			return nil, fmt.Errorf("MODULE_UNSUPPORTED: %s module interfaces require C++20 or newer", key)
+		}
 		if isPort && configured == "" {
 			// The compilation default is not part of the port's public minimum.
 			minimum = newerStandard(minimum, "c++20")
@@ -376,8 +413,9 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic, localWhole map[string]bool, buildOnlyDeps map[string]string, includeAll, allowDev bool) ([]dependency, error) {
 	var result []dependency
 	edges := make(map[string]model.Edge, len(node.Deps))
+	hostScope := strings.HasPrefix(id, "host:")
 	for _, edge := range node.Deps {
-		if edge.Context == "host" || edge.Dev && !allowDev {
+		if edge.BuildOnly || edge.Context == "host" && !hostScope || edge.Dev && !allowDev {
 			continue
 		}
 		other := b.graph.Nodes[edge.ID]
@@ -486,7 +524,7 @@ func (u *unit) compileInterface() (includes, defines []string) {
 
 func (u *unit) compilerInterface() compilationInterface {
 	inputs := compilationInterface{
-		local:   append(append(u.generatedIncludeDirs(), u.includes...), u.publicHeaderDirs()...),
+		local:   append(append(append(u.generatedIncludeDirs(), u.declaredIncludeDirs(false)...), u.includes...), u.publicHeaderDirs()...),
 		defines: append(slices.Clone(u.defines), u.publicDefines...),
 	}
 	u.visitCompileDependencies(func(used *unit) {
@@ -494,9 +532,20 @@ func (u *unit) compilerInterface() compilationInterface {
 			inputs.system = append(inputs.system, dir)
 		}
 		inputs.system = append(inputs.system, used.publicHeaderDirs()...)
+		inputs.system = append(inputs.system, used.declaredIncludeDirs(true)...)
 		inputs.defines = append(inputs.defines, used.publicDefines...)
 	})
 	return inputs.unique()
+}
+
+func (u *unit) declaredIncludeDirs(publicOnly bool) []string {
+	var dirs []string
+	for _, group := range u.generatedGroups {
+		if len(group.headers) != 0 && (!publicOnly || group.public) {
+			dirs = append(dirs, group.root.Path)
+		}
+	}
+	return dirs
 }
 
 func (u *unit) publicHeaderDirs() []string {
@@ -571,10 +620,24 @@ func (u *unit) generatedHeaders() []string {
 			paths = append(paths, u.generatedHeader(config))
 		}
 	}
+	paths = append(paths, u.declaredHeaders(false)...)
 	u.visitCompileDependencies(func(used *unit) {
 		paths = append(paths, used.publicGeneratedHeaders()...)
+		paths = append(paths, used.declaredHeaders(true)...)
 	})
 	return unique(paths)
+}
+
+func (u *unit) declaredHeaders(publicOnly bool) []string {
+	var files []string
+	for _, group := range u.generatedGroups {
+		if !publicOnly || group.public {
+			for _, name := range group.headers {
+				files = append(files, filepath.Join(group.root.Path, filepath.FromSlash(name)))
+			}
+		}
+	}
+	return files
 }
 
 func (u *unit) visitCompileDependencies(visit func(*unit)) {

@@ -43,8 +43,14 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 		unit                  *unit
 		output, importLibrary string
 	}
-	tasks, configure := b.configureTasks(plans)
+	var tasks []*nativeTask
+	var configure map[*unit]*nativeTask
+	if !b.modulesPrepared {
+		tasks, configure = b.configureTasks(plans)
+	}
 	compiled := make(map[string]*compiledObject)
+	pchByConfig := make(map[string]*nativePCH)
+	var pchChecks []*nativePCH
 	artifacts := make(map[string]*nativeArtifact)
 	assigned := make(map[*unit]*nativeArtifact)
 	destinations := make(map[string]string)
@@ -91,7 +97,27 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 			objects := make([]*compiledObject, 0, len(u.sources))
 			for _, source := range u.sources {
 				tool, flags := b.nativeCompileFlags(p, u, source)
+				module := p.moduleSource(u, source)
+				refs := p.moduleReferences(module)
+				var pch *nativePCH
+				if module == nil || module.provides == "" && len(module.requires) == 0 {
+					var created bool
+					pch, created = b.pchTask(p, u, source, tool, flags, configure, pchByConfig)
+					if created {
+						tasks = append(tasks, pch.task)
+						pchChecks = append(pchChecks, pch)
+					}
+				} else {
+					flags = pchTextualFlags(u, source, flags)
+				}
 				command := append([]string{u.dir, u.key, source, tool}, flags...)
+				command = append(command, refs.actual...)
+				if pch != nil {
+					command = append(command, pch.input.LogicalPath)
+				}
+				if module != nil && module.provides != "" {
+					command = append(command, p.moduleProducts[module.provides].input.Path)
+				}
 				signature := fmt.Sprintf("%q\n%q", command, u.compileFeatures)
 				if u.platformLinkage != "" {
 					signature += fmt.Sprintf("\nlinkage %q", u.platformLinkage)
@@ -109,13 +135,25 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 						name = "synthesize/" + generated.file
 					}
 					task := &nativeTask{kind: "compile", name: u.pkg + "/" + name}
-					task.run = func(ctx context.Context) (bool, error) {
-						input, hit, err := b.compile(ctx, p, u, source, directory, tool, flags)
-						object.input = input
-						return hit, err
+					if module != nil && module.provides != "" {
+						task.kind = "module-object"
+						task.run = func(ctx context.Context) (bool, error) {
+							input, hit, err := b.compileModuleObject(ctx, p, u, source, directory, tool, flags, module)
+							object.input = input
+							return hit, err
+						}
+					} else {
+						task.run = func(ctx context.Context) (bool, error) {
+							input, hit, err := b.compileWithModules(ctx, p, u, source, directory, tool, flags, refs, pch)
+							object.input = input
+							return hit, err
+						}
 					}
 					object.task = task
 					afterConfigure(task, u, configure)
+					if pch != nil {
+						task.after(pch.task)
+					}
 					compiled[key] = object
 					tasks = append(tasks, task)
 				}
@@ -175,6 +213,11 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 		}
 	}); err != nil {
 		return nil, false, err
+	}
+	for _, pch := range pchChecks {
+		if err := pch.verify(); err != nil {
+			return nil, false, fmt.Errorf("PCH_CHANGED: %s: %w", pch.task.name, err)
+		}
 	}
 	for _, placement := range placements {
 		placement.unit.output, placement.unit.importLibrary = placement.output, placement.importLibrary

@@ -49,6 +49,7 @@ type requirement struct {
 	components       []string
 	public           bool
 	dev              bool
+	buildOnly        bool
 	override         string
 	path             string
 	featureDependent bool

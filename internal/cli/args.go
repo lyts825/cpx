@@ -18,7 +18,7 @@ type command struct {
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
 const graphFlags = projectFlags + matrixFlags + " frozen fetch quiet workspace-package"
-const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs"
+const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools"
 
 // Each command declares its options in help order.
 var commands = []command{

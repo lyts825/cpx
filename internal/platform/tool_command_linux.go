@@ -26,6 +26,10 @@ const (
 // RunToolCommand applies network isolation to the tool and its descendants.
 // Compiler input, output and errors may still use files and local pipes.
 func RunToolCommand(ctx context.Context, cmd *exec.Cmd) error {
+	return runLinuxToolCommand(ctx, cmd, nil)
+}
+
+func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -57,7 +61,12 @@ func RunToolCommand(ctx context.Context, cmd *exec.Cmd) error {
 		argv = []string{tool}
 	}
 	cmd.Path = offlineToolSelf
-	cmd.Args = append([]string{offlineToolSelf, offlineToolArgument, tool}, argv...)
+	if len(generatorPaths) == 0 {
+		cmd.Args = append([]string{offlineToolSelf, offlineToolArgument, tool}, argv...)
+	} else {
+		cmd.Args = append([]string{offlineToolSelf, offlineGeneratorArgument}, generatorPaths...)
+		cmd.Args = append(append(cmd.Args, tool), argv...)
+	}
 	cmd.ExtraFiles = []*os.File{writer}
 	commandErr := RunCommand(ctx, cmd)
 	_ = writer.Close()
@@ -82,7 +91,7 @@ func RunToolCommand(ctx context.Context, cmd *exec.Cmd) error {
 }
 
 func init() {
-	if len(os.Args) < 4 || os.Args[1] != offlineToolArgument {
+	if len(os.Args) < 4 || os.Args[1] != offlineToolArgument && os.Args[1] != offlineGeneratorArgument {
 		return
 	}
 	var status unix.Stat_t
@@ -93,10 +102,21 @@ func init() {
 	// The compiler inherits the seccomp program, but never the startup pipe.
 	unix.CloseOnExec(offlineToolStatusFD)
 	runtime.LockOSThread()
-	if err := installOfflineToolFilter(); err != nil {
+	args := os.Args[2:]
+	generator := os.Args[1] == offlineGeneratorArgument
+	if generator {
+		if len(args) < 5 {
+			offlineToolStartupFailed('s', errors.New("invalid native generator sandbox arguments"))
+		}
+		if err := confineLinuxGenerator(args[3], args[0], args[1], args[2]); err != nil {
+			offlineToolStartupFailed('s', err)
+		}
+		args = args[3:]
+	}
+	if err := installLinuxToolFilter(generator); err != nil {
 		offlineToolStartupFailed('s', err)
 	}
-	if err := unix.Exec(os.Args[2], os.Args[3:], os.Environ()); err != nil {
+	if err := unix.Exec(args[0], args[1:], os.Environ()); err != nil {
 		offlineToolStartupFailed('x', err)
 	}
 }
@@ -108,6 +128,10 @@ func offlineToolStartupFailed(kind byte, err error) {
 }
 
 func installOfflineToolFilter() error {
+	return installLinuxToolFilter(false)
+}
+
+func installLinuxToolFilter(generator bool) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("set no_new_privs: %w", err)
 	}
@@ -135,7 +159,7 @@ func installOfflineToolFilter() error {
 			unix.SockFilter{Code: atLeast, K: 548, Jt: 1}, deny,
 		)
 	}
-	for _, nr := range []uint32{
+	blocked := []uint32{
 		unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_CONNECT, unix.SYS_ACCEPT, unix.SYS_ACCEPT4,
 		unix.SYS_BIND, unix.SYS_LISTEN, unix.SYS_SENDTO, unix.SYS_RECVFROM, unix.SYS_SENDMSG, unix.SYS_RECVMSG,
 		unix.SYS_SENDMMSG, unix.SYS_RECVMMSG, unix.SYS_SHUTDOWN, unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME,
@@ -143,7 +167,36 @@ func installOfflineToolFilter() error {
 		// io_uring can create and operate on sockets without a socket syscall.
 		// pidfd_getfd can duplicate a descriptor from another process.
 		unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER, unix.SYS_PIDFD_GETFD,
-	} {
+	}
+	if generator {
+		blocked = append(blocked, unix.SYS_SETSID, unix.SYS_SETPGID, unix.SYS_UNSHARE, unix.SYS_SETNS,
+			unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
+			unix.SYS_OPEN_BY_HANDLE_AT, unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_PIDFD_SEND_SIGNAL,
+			unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO)
+		if runtime.GOARCH == "amd64" {
+			const nativeFork, nativeVfork = 57, 58
+			blocked = append(blocked, nativeFork, nativeVfork)
+		}
+		// clone3 accepts a pointer whose flags seccomp cannot inspect. ENOSYS
+		// permits libc to use clone for threads with readable flag bits.
+		const argsLow = 16
+		const bitsSet = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
+		filter = append(filter,
+			unix.SockFilter{Code: equal, K: unix.SYS_CLONE3, Jf: 1},
+			unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},
+			unix.SockFilter{Code: equal, K: unix.SYS_CLONE, Jf: 4},
+			unix.SockFilter{Code: load, K: argsLow},
+			unix.SockFilter{Code: bitsSet, K: unix.CLONE_THREAD, Jt: 1},
+			deny,
+			unix.SockFilter{Code: load, K: 0},
+			unix.SockFilter{Code: equal, K: unix.SYS_TGKILL, Jf: 4},
+			unix.SockFilter{Code: load, K: argsLow},
+			unix.SockFilter{Code: equal, K: uint32(unix.Getpid()), Jt: 1},
+			deny,
+			unix.SockFilter{Code: load, K: 0},
+		)
+	}
+	for _, nr := range blocked {
 		filter = append(filter, unix.SockFilter{Code: equal, K: nr, Jf: 1}, deny)
 	}
 	filter = append(filter, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})

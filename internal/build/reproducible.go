@@ -33,7 +33,7 @@ func (b executor) toolchainRoot() []actioncache.ImmutableRoot {
 
 func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 	roots := b.toolchainRoot()
-	add := func(used *unit) {
+	add := func(used *unit, includePrivate bool) {
 		if prebuilt := used.prebuilt; prebuilt != nil && prebuilt.sdk.Immutable {
 			roots = append(roots, actioncache.ImmutableRoot{
 				Path: prebuilt.sdk.Root, Digest: prebuilt.sdk.SHA256, LogicalPath: actioncache.DependencyPath + "sdk/" + prebuilt.sdk.SHA256,
@@ -47,9 +47,14 @@ func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 		if used.mappedHeaders.Path != "" {
 			roots = append(roots, used.mappedHeaders)
 		}
+		for _, group := range used.generatedGroups {
+			if includePrivate || group.public {
+				roots = append(roots, group.root)
+			}
+		}
 	}
-	add(u)
-	u.visitCompileDependencies(add)
+	add(u, true)
+	u.visitCompileDependencies(func(used *unit) { add(used, false) })
 	return unique(roots)
 }
 
@@ -100,6 +105,9 @@ func (u *unit) objectName(source string) string {
 	// but its basename does. Use the source's package-relative spelling.
 	if generated, ok := u.syntheticSources[source]; ok {
 		return translationUnitPrefix + digest("\x00synthesize/" + generated.file)[:20] + ".o"
+	}
+	if generated, ok := u.generatedSources[source]; ok {
+		return translationUnitPrefix + digest("\x00generate/" + generated.generator + "/" + generated.relative)[:20] + ".o"
 	}
 	relative, err := filepath.Rel(u.dir, source)
 	if err != nil {

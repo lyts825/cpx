@@ -90,15 +90,18 @@ func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
 	seen := make(map[string]bool)
 	for _, p := range plans {
 		for _, u := range p.units {
-			if u.kind != "header-only" || u.mappedHeaders.Path == "" {
+			if u.kind != "header-only" {
 				continue
 			}
 			header := *u
 			header.standard = cmp.Or(u.publicStandard, p.profile.CXXStandard, "c++20")
+			paths := u.declaredHeaders(false)
 			for _, alias := range slices.Sorted(maps.Keys(u.headerMap)) {
-				source := filepath.Join(u.mappedHeaders.Path, filepath.FromSlash(alias))
+				paths = append(paths, filepath.Join(u.mappedHeaders.Path, filepath.FromSlash(alias)))
+			}
+			for _, source := range paths {
 				language := "c"
-				switch strings.ToLower(filepath.Ext(alias)) {
+				switch strings.ToLower(filepath.Ext(source)) {
 				case ".hh", ".hpp", ".hxx":
 					language = "c++"
 				case ".h":
@@ -248,6 +251,10 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				return nil, err
 			}
 			main, implib := outputNames(opt.Target, u)
+			if u.prebuilt != nil {
+				u.output, u.importLibrary = u.prebuilt.file(u.prebuilt.component.Library), u.prebuilt.file(u.prebuilt.component.ImportLibrary)
+				continue
+			}
 			if main == "" {
 				continue
 			}
@@ -264,6 +271,13 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 			inputs := make([]actioncache.Input, 0, len(u.sources))
 			for _, source := range u.sources {
 				tool, flags := compileFlags(opt, p, u, source, true)
+				module := p.moduleSource(u, source)
+				refs := p.moduleReferences(module)
+				flags = append(flags, refs.actual...)
+				if module != nil && module.provides != "" {
+					flags = append(flags, "-x", "c++-module")
+				}
+				flags = pchTextualFlags(u, source, flags)
 				key := strings.Join(append([]string{u.dir, source, tool}, flags...), "\x00")
 				object := objects[key]
 				if object == "" {

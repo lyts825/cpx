@@ -66,6 +66,7 @@ type exportedComponent struct {
 	Interface             exportedInterface `json:"interface"`
 	DefaultExport         *bool             `json:"default_export,omitempty"`
 	ProfileSettingsSHA256 string            `json:"profile_settings_sha256,omitempty"`
+	Modules               []model.PrebuiltModule `json:"modules,omitempty"`
 }
 
 // Keep the format 1 manifest's field names and serialization order.
@@ -442,6 +443,19 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 		target.IncludeDirs = append(target.IncludeDirs, dir)
 	}
+	for _, group := range u.generatedGroups {
+		if !group.public || len(group.headers) == 0 {
+			continue
+		}
+		dir := exportIncludeDir(u, "generate-"+group.name)
+		for _, header := range group.headers {
+			source := filepath.Join(group.root.Path, filepath.FromSlash(header))
+			if err := s.addInput(source, path.Join(dir, header), 0o644); err != nil {
+				return exportedComponent{}, err
+			}
+		}
+		target.IncludeDirs = append(target.IncludeDirs, dir)
+	}
 	for i := range u.publicIncludes {
 		dir := exportIncludeDir(u, strconv.Itoa(i))
 		if s.hasHeaders(dir) {
@@ -512,9 +526,13 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 			options.Sanitize = slices.Clone(prior.Options.Sanitize)
 		}
 	}
+	modules, err := s.exportModules(p, u)
+	if err != nil {
+		return exportedComponent{}, err
+	}
 	return exportedComponent{Package: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,
 		Features: exportReceiptValues(slices.Clone(u.features)), Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options,
-		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256}, nil
+		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256, Modules: modules}, nil
 }
 
 func (s *exportSnapshot) checkSources(ctx context.Context) error {

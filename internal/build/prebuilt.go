@@ -142,6 +142,19 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 	for _, dir := range component.Includes {
 		u.publicIncludes = append(u.publicIncludes, u.prebuilt.file(dir))
 	}
+	for _, module := range component.Modules {
+		source, err := u.prebuilt.verifiedFile(module.Source)
+		if err != nil || u.prebuilt.sdk.Files[module.Source].SHA256 != module.SHA256 {
+			return fmt.Errorf("ARTIFACT_UNTRUSTED: unverified SDK module source %q", module.Source)
+		}
+		u.sources = append(u.sources, source)
+	}
+	if len(component.Modules) != 0 {
+		u.standard = component.Options.CXXStandard
+		if u.standard == "" {
+			u.standard = "c++20"
+		}
+	}
 	u.systemLibraries = slices.Clone(component.SystemLibraries)
 	for _, framework := range component.Frameworks {
 		u.systemLibraries = append(u.systemLibraries, "framework:"+framework)

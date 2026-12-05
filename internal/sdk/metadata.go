@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,18 +42,19 @@ type installRecord struct {
 }
 
 type installComponent struct {
-	Package               string           `json:"package"`
-	Version               string           `json:"version"`
-	ABI                   string           `json:"abi,omitempty"`
-	Revision              int              `json:"revision,omitempty"`
-	Features              []string         `json:"features,omitempty"`
-	Runtime               string           `json:"cxx_runtime,omitempty"`
-	RuntimeFiles          []string         `json:"runtime_files,omitempty"`
-	Licenses              []string         `json:"licenses,omitempty"`
-	DefaultExport         *bool            `json:"default_export,omitempty"`
-	ProfileSettingsSHA256 string           `json:"profile_settings_sha256,omitempty"`
-	Options               installOptions   `json:"compiler_options"`
-	Interface             installInterface `json:"interface"`
+	Package               string                 `json:"package"`
+	Version               string                 `json:"version"`
+	ABI                   string                 `json:"abi,omitempty"`
+	Revision              int                    `json:"revision,omitempty"`
+	Features              []string               `json:"features,omitempty"`
+	Runtime               string                 `json:"cxx_runtime,omitempty"`
+	RuntimeFiles          []string               `json:"runtime_files,omitempty"`
+	Licenses              []string               `json:"licenses,omitempty"`
+	DefaultExport         *bool                  `json:"default_export,omitempty"`
+	ProfileSettingsSHA256 string                 `json:"profile_settings_sha256,omitempty"`
+	Modules               []model.PrebuiltModule `json:"modules,omitempty"`
+	Options               installOptions         `json:"compiler_options"`
+	Interface             installInterface       `json:"interface"`
 }
 
 type installInterface struct {
@@ -181,6 +183,7 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 			Includes: iface.IncludeDirs, Defines: iface.Defines, SystemLibraries: iface.SystemLibraries, Frameworks: iface.Frameworks,
 			RuntimeFiles: item.RuntimeFiles, Licenses: item.Licenses, Features: item.Features, Public: iface.Public, Private: iface.Private,
 			DefaultExport:         item.DefaultExport,
+			Modules:               item.Modules,
 			ProfileSettingsSHA256: item.ProfileSettingsSHA256,
 			Options: model.PrebuiltOptions{CStandard: item.Options.CStandard, CXXStandard: item.Options.CXXStandard,
 				CPU: item.Options.CPU, LTO: item.Options.LTO, Exceptions: item.Options.Exceptions, RTTI: item.Options.RTTI,
@@ -242,6 +245,7 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 }
 
 var macroName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+var moduleName = regexp.MustCompile(`^[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*(:[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*)?$`)
 
 func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item installComponent) error {
 	iface := item.Interface
@@ -294,6 +298,17 @@ func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item in
 				return fmt.Errorf("invalid SDK system interface name %q", name)
 			}
 		}
+	}
+	modules := make(map[string]bool)
+	for _, module := range item.Modules {
+		extension := strings.ToLower(path.Ext(module.Source))
+		if iface.Kind == "header-only" || !moduleName.MatchString(module.Name) || modules[module.Name] ||
+			module.Public && strings.Contains(module.Name, ":") ||
+			extension != ".cppm" && extension != ".ixx" && extension != ".mpp" ||
+			!digestValid(module.SHA256) || pkg.Files[module.Source].SHA256 != module.SHA256 {
+			return fmt.Errorf("invalid SDK module %q at %q", module.Name, module.Source)
+		}
+		modules[module.Name] = true
 	}
 	return nil
 }

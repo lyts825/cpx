@@ -21,6 +21,9 @@ type Input struct {
 	Kind        string
 	LogicalPath string
 	Artifact    *Artifact
+	// ExpectedSHA256 binds a caller's input audit to the bytes being keyed.
+	// It uses lowercase hexadecimal without the action cache's digest prefix.
+	ExpectedSHA256 string
 }
 
 // ImmutableRoot names a read-only toolchain or store tree whose contents and
@@ -70,6 +73,9 @@ type Action struct {
 	// MissingDepfileTarget identifies a dedicated Clang -M -MG scan. Its
 	// relative entries describe lookup failures covered by SearchRoots.
 	MissingDepfileTarget string
+	// OmitUncachedDepfile preserves a tool's ordinary invocation when
+	// dependency discovery cannot certify the action.
+	OmitUncachedDepfile bool
 	// DeferOutputs leaves cacheable outputs in the CAS and returns Artifacts.
 	// It requires Session.Run. Uncached outputs are installed immediately.
 	DeferOutputs bool
@@ -90,7 +96,10 @@ type Result struct {
 	Scanned bool
 	Reason  string
 	// Artifacts follows the order of Action.Outputs for a verified Session result.
-	Artifacts   []*Artifact
+	Artifacts []*Artifact
+	// Verify can recheck the certified inputs after dependent actions run.
+	// It is available for successful tracked actions in a session.
+	Verify      func() error
 	declaredKey string
 }
 
@@ -130,6 +139,9 @@ var errChanged = errors.New("action inputs changed during execution")
 // ErrTimeMacro identifies a dependency scan that cannot certify reproducible
 // date and time expansion.
 var ErrTimeMacro = errors.New("time-dependent preprocessor macro")
+
+// UnverifiedInput reports why a scanner must leave an action uncached.
+func UnverifiedInput(reason string) error { return fmt.Errorf("%w: %s", errUntracked, reason) }
 
 // Run looks up or executes a native action, verifies its inputs, and
 // materializes independent output copies.
@@ -296,7 +308,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 				if a.RequireTracked {
 					return result, err
 				}
-				if errors.Is(err, ErrTimeMacro) {
+				if errors.Is(err, ErrTimeMacro) || errors.Is(err, errUntracked) {
 					return executeUncached(ctx, a, staged, true, err.Error())
 				}
 				return executeUncached(ctx, a, staged, true, "dependency scan was unavailable")
@@ -338,6 +350,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		result.Hit = true
 		result.Reason = "verified action restored"
 		a.attachArtifacts(&result, manifest)
+		a.attachVerifier(&result, preliminary, current.Reads)
 		return result, s.finish(a, preliminary, result, current)
 	}
 	// Revalidate after waiting for the lock and before invoking the compiler.
@@ -399,9 +412,15 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		}
 	}
 	a.attachArtifacts(&result, manifest)
+	a.attachVerifier(&result, preliminary, current.Reads)
 	return result, s.finish(a, preliminary, result, current)
 }
 
+func (a Action) attachVerifier(result *Result, preliminary string, reads []fileInput) {
+	if a.RequireTracked && a.session != nil {
+		result.Verify = func() error { return verifyInputs(a, preliminary, reads) }
+	}
+}
 func executeUncached(ctx context.Context, a Action, staged *actionStage, scanned bool, reason string) (Result, error) {
 	result := Result{Reason: reason, Scanned: scanned}
 	if a.RequireTracked {
@@ -414,7 +433,7 @@ func executeUncached(ctx context.Context, a Action, staged *actionStage, scanned
 		return result, err
 	}
 	depfile := ""
-	if a.Scan != nil {
+	if a.Scan != nil && !a.OmitUncachedDepfile {
 		depfile = staged.depfile
 	}
 	if err := a.Execute(ctx, staged.outputs, depfile); err != nil {

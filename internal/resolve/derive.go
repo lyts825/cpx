@@ -109,6 +109,7 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 				req.featureDependent = dep.Optional || !explicitFeature && dep.When["feature"] != "" ||
 					componentVisibility || !list.build && featureVisibility
 				req.dev = list.dev
+				req.buildOnly = list.build
 				edges = append(edges, req)
 				if list.build {
 					aliases["host:"+name] = req.child
@@ -161,7 +162,7 @@ func (state *solutionState) addRequirement(req requirement) bool {
 	}
 	prior := state.requirements[req.child]
 	for i, existing := range prior {
-		if req.parent != existing.parent || req.alias != existing.alias {
+		if req.parent != existing.parent || req.alias != existing.alias || req.buildOnly != existing.buildOnly {
 			continue
 		}
 		changed := !slices.Equal(existing.features, req.features) || !slices.Equal(existing.components, req.components)

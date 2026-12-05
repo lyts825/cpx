@@ -2,8 +2,42 @@ package build
 
 import (
 	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
 	"strings"
+
+	"cpx/internal/actioncache"
 )
+
+func (b executor) scanCompileInputs(ctx context.Context, dir, tool string, flags []string, source, dep string, preprocessedAssembly bool) error {
+	var dates datePragmaAudit
+	var assembler assemblyAudit
+	var output io.Writer = &dates
+	if preprocessedAssembly {
+		source = filepath.ToSlash(source)
+		output = io.MultiWriter(&dates, &assembler)
+	}
+	// -M suppresses warnings, including active date and time expansions.
+	args := append(scanFlags(flags), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", "-Wsystem-headers", "-Werror=date-time", source)
+	if err := b.commandOutput(ctx, dir, tool, args, output); err != nil {
+		if strings.Contains(err.Error(), "[-Werror,-Wdate-time]") {
+			return actioncache.ErrTimeMacro
+		}
+		return err
+	}
+	dates.finishLine()
+	if dates.suppressed {
+		return fmt.Errorf("%w: compiler input disables the diagnostic", actioncache.ErrTimeMacro)
+	}
+	if preprocessedAssembly {
+		if reason := assembler.reason(); reason != "" {
+			return actioncache.UnverifiedInput(assemblyAuditReason + ": " + reason)
+		}
+	}
+	return nil
+}
 
 // Clang can lower -Werror=date-time from source, including through an
 // expanded _Pragma. Its preprocessed output prints the resulting pragma.

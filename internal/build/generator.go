@@ -1,0 +1,469 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"cpx/internal/actioncache"
+	"cpx/internal/model"
+	"cpx/internal/platform"
+	"cpx/internal/registry"
+	"cpx/internal/wasigen"
+)
+
+const maxGeneratorFile = 16 << 20
+const maxGeneratorFiles = 64 << 20
+
+type generatedGroup struct {
+	name    string
+	root    actioncache.ImmutableRoot
+	headers []string
+	public  bool
+}
+
+type generatedSource struct {
+	generator, relative string
+	root                actioncache.ImmutableRoot
+}
+
+type generatorRead struct {
+	directory, relative string
+	data                []byte
+	checksum            string
+	root                actioncache.ImmutableRoot
+}
+
+type generatorInvocation struct {
+	declaration     model.Generator
+	inputs, outputs map[string]string
+	directory       string
+	tool            *nativeGeneratorTool
+}
+
+func readGeneratorFile(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name = filepath.FromSlash(name)
+	for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
+		info, err := root.Lstat(parent)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("generator file parent %q is not an ordinary directory", parent)
+		}
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxGeneratorFile {
+		return nil, fmt.Errorf("%q must be a regular file of at most %d bytes", name, maxGeneratorFile)
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%q changed while opening", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxGeneratorFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxGeneratorFile {
+		return nil, fmt.Errorf("%q exceeds %d bytes", name, maxGeneratorFile)
+	}
+	return data, nil
+}
+
+func snapshotGeneratorRead(dir, name string, root actioncache.ImmutableRoot) (generatorRead, error) {
+	data, err := readGeneratorFile(dir, name)
+	if err != nil {
+		return generatorRead{}, fmt.Errorf("read generator input %q: %w", filepath.Join(dir, filepath.FromSlash(name)), err)
+	}
+	return generatorRead{directory: dir, relative: name, data: data, checksum: digest(string(data)), root: root}, nil
+}
+
+func (read generatorRead) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	data, err := readGeneratorFile(read.directory, read.relative)
+	if err != nil {
+		return err
+	}
+	if digest(string(data)) != read.checksum {
+		return fmt.Errorf("generator input %q changed during the build", filepath.Join(read.directory, filepath.FromSlash(read.relative)))
+	}
+	return nil
+}
+
+func sourceGeneratorRoot(directory, checksum string) actioncache.ImmutableRoot {
+	if checksum == "" {
+		return actioncache.ImmutableRoot{}
+	}
+	return actioncache.ImmutableRoot{Path: directory, Digest: checksum, LogicalPath: actioncache.DependencyPath + checksum}
+}
+
+func (b executor) generateDeclared(ctx context.Context, p *plan, u *unit, all *generatedInputs, base, work string) error {
+	ordered, err := model.OrderGenerators(u.generators)
+	if err != nil {
+		return err
+	}
+	produced := make(map[string]actioncache.ImmutableRoot)
+	producerDigests := make(map[string]string)
+	u.generatedSources = make(map[string]generatedSource)
+	for _, declaration := range ordered {
+		group, err := b.generateDeclaredAction(ctx, p, u, all, declaration, produced, producerDigests, base, work)
+		if err != nil {
+			return fmt.Errorf("generator %s: %w", declaration.Name, err)
+		}
+		u.generatedGroups = append(u.generatedGroups, group)
+		producerDigests[declaration.Name] = group.root.Digest
+		for _, name := range declaration.Outputs {
+			produced[name] = group.root
+			if model.GeneratedSource(name) {
+				filename := filepath.Join(group.root.Path, filepath.FromSlash(name))
+				u.sources = append(u.sources, filename)
+				u.generatedSources[filename] = generatedSource{declaration.Name, name, group.root}
+			}
+		}
+	}
+	return nil
+}
+
+func (b executor) generateDeclaredAction(ctx context.Context, p *plan, u *unit, all *generatedInputs, generator model.Generator,
+	produced map[string]actioncache.ImmutableRoot, producerDigests map[string]string, base, work string) (generatedGroup, error) {
+	if err := ctx.Err(); err != nil {
+		return generatedGroup{}, err
+	}
+	settings, err := json.Marshal(generator)
+	if err != nil {
+		return generatedGroup{}, err
+	}
+	a := b.action("cpx/"+generator.Kind, "generate", "generate/"+generator.Name, p, u, generator.Args)
+	a.ToolID = "cpx-generate/v1"
+	a.Settings = append(a.Settings, actioncache.Setting{Name: "generate.declaration", Value: string(settings)})
+	a.StagingRoot, a.RequireTracked, a.ImmutableRoots = b.stage, true, nil
+	for _, name := range generator.DependsOn {
+		a.Settings = append(a.Settings, actioncache.Setting{Name: "generate.producer." + name, Value: producerDigests[name]})
+	}
+	variables := maps.Clone(generator.Variables)
+	if generator.Kind == "template" {
+		if variables == nil {
+			variables = make(map[string]string)
+		}
+		for _, variable := range []actioncache.Setting{{Name: "PACKAGE_NAME", Value: u.pkg}, {Name: "PACKAGE_VERSION", Value: u.packageVersion},
+			{Name: "TARGET", Value: b.opt.Target}, {Name: "PROFILE", Value: p.profile.Name}} {
+			variables[variable.Name] = variable.Value
+			a.Settings = append(a.Settings, variable)
+		}
+	}
+	var tool *nativeGeneratorTool
+	if generator.Kind == "tool" {
+		if !b.opt.AllowNativeTools {
+			return generatedGroup{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: native generator %q requires --allow-native-tools", generator.Tool)
+		}
+		tool, err = prepareNativeGeneratorTool(ctx, p.graph, u.nodeID, generator.Tool, b.opt, work)
+		if err != nil {
+			return generatedGroup{}, err
+		}
+		a.ToolID = "cpx-native-generate/v1/" + b.opt.Tools.ID
+		a.Inputs = append(a.Inputs, tool.inputs...)
+		// A native program can observe time or randomness even inside the file
+		// and network sandbox. Only its verified output is reusable downstream.
+		a.RequireTracked, a.DeferOutputs = false, false
+		a.UncachedReason = "native generator can observe the host clock or randomness and must execute again"
+	}
+	var reads []generatorRead
+	var module []byte
+	if generator.Kind == "wasi" {
+		read, err := readGeneratorModule(p, u, generator)
+		if err != nil {
+			return generatedGroup{}, err
+		}
+		module = read.data
+		reads = append(reads, read)
+		addGeneratorInput(&a, "wasi-module", read)
+		a.ToolID = wasigen.PolicyVersion
+	}
+	inputs := make(map[string][]byte, len(generator.Inputs))
+	var total int
+	for _, name := range generator.Inputs {
+		dir := u.dir
+		root := sourceGeneratorRoot(dir, u.sourceTreeSHA256)
+		if prior, ok := produced[name]; ok {
+			dir, root = prior.Path, prior
+		}
+		read, err := snapshotGeneratorRead(dir, name, root)
+		if err != nil {
+			return generatedGroup{}, err
+		}
+		total += len(read.data)
+		if total > maxGeneratorFiles {
+			return generatedGroup{}, fmt.Errorf("combined generator inputs exceed %d bytes", maxGeneratorFiles)
+		}
+		inputs[name] = read.data
+		reads = append(reads, read)
+		addGeneratorInput(&a, "generator-input", read)
+	}
+	a.ImmutableRoots = unique(a.ImmutableRoots)
+	check := func(ctx context.Context) error {
+		for _, read := range reads {
+			if err := read.check(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, name := range generator.Outputs {
+		a.Outputs = append(a.Outputs, filepath.Join(b.stage, "declared", storageStem(u), generator.Name, filepath.FromSlash(name)))
+	}
+	a.Execute = func(ctx context.Context, outputs []string, _ string) error {
+		if err := check(ctx); err != nil {
+			return err
+		}
+		files, err := runDeclaredGenerator(ctx, generator, variables, inputs, module, tool, outputs)
+		if err != nil {
+			return err
+		}
+		return writeGeneratorResults(ctx, generator.Outputs, outputs, files)
+	}
+	if err := check(ctx); err != nil {
+		return generatedGroup{}, err
+	}
+	result, err := b.runAction(ctx, a)
+	if err != nil {
+		return generatedGroup{}, err
+	}
+	if err := check(ctx); err != nil {
+		return generatedGroup{}, err
+	}
+	// Cache hits defer materialization and may skip the action's stage setup.
+	if err := b.scratch.prepare(); err != nil {
+		return generatedGroup{}, err
+	}
+	files, err := recoverGeneratorResults(ctx, generator.Outputs, a.Outputs, result, a.DeferOutputs)
+	if err != nil {
+		return generatedGroup{}, err
+	}
+	if len(reads) != 0 {
+		// The final build check needs the digests, not a retained copy of the inputs.
+		for i := range reads {
+			reads[i].data = nil
+		}
+		all.checks = append(all.checks, check)
+	}
+	return b.sealGeneratorResults(ctx, u, all, base, generator, files)
+}
+
+func addGeneratorInput(a *actioncache.Action, kind string, read generatorRead) {
+	name := filepath.Join(read.directory, filepath.FromSlash(read.relative))
+	a.Inputs = append(a.Inputs, actioncache.Input{Kind: kind, Path: name})
+	a.Settings = append(a.Settings, actioncache.Setting{Name: "generate." + kind + ".sha256." + read.relative, Value: read.checksum})
+	if read.root.Path != "" {
+		a.ImmutableRoots = append(a.ImmutableRoots, read.root)
+	}
+}
+
+func readGeneratorModule(p *plan, u *unit, generator model.Generator) (generatorRead, error) {
+	directory, digest := u.dir, u.sourceTreeSHA256
+	if generator.Tool != "" {
+		node := p.graph.Nodes[u.nodeID]
+		var module *model.Node
+		if node != nil {
+			for _, edge := range node.Deps {
+				if edge.BuildOnly && edge.Context == "host" && edge.Name == generator.Tool {
+					if module != nil {
+						return generatorRead{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: ambiguous WASI build dependency %q", generator.Tool)
+					}
+					module = p.graph.Nodes[edge.ID]
+				}
+			}
+		}
+		if module == nil || module.Dir == "" || module.Prebuilt != nil {
+			return generatorRead{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: unresolved WASI build dependency %q", generator.Tool)
+		}
+		directory = module.Dir
+		digest = ""
+		if module.SourceTreeImmutable {
+			digest = module.SourceTreeSHA256
+		}
+	}
+	return snapshotGeneratorRead(directory, generator.Module, sourceGeneratorRoot(directory, digest))
+}
+
+func runDeclaredGenerator(ctx context.Context, g model.Generator, variables map[string]string, inputs map[string][]byte,
+	module []byte, tool *nativeGeneratorTool, paths []string) (map[string][]byte, error) {
+	switch g.Kind {
+	case "embed":
+		value, err := renderEmbedded(g, inputs[g.Inputs[0]])
+		return map[string][]byte{g.Outputs[0]: value}, err
+	case "template":
+		value, err := renderGeneratorTemplate(inputs[g.Inputs[0]], variables)
+		return map[string][]byte{g.Outputs[0]: value}, err
+	case "wasi":
+		args := make([]string, len(g.Args))
+		for i, arg := range g.Args {
+			kind, name, reference := model.GeneratorArgument(arg)
+			if reference {
+				arg = path.Join("/", strings.TrimSuffix(kind, "put"), name)
+			}
+			args[i] = arg
+		}
+		return wasigen.Run(ctx, module, args, inputs, g.Outputs)
+	case "tool":
+		return executeNativeDeclaration(ctx, g, inputs, tool, filepath.Dir(filepath.Dir(paths[0])))
+	default:
+		return nil, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: generator kind %q", g.Kind)
+	}
+}
+
+func executeNativeDeclaration(ctx context.Context, declaration model.Generator, inputs map[string][]byte, tool *nativeGeneratorTool, work string) (map[string][]byte, error) {
+	dir := filepath.Join(work, "generator")
+	invocation := generatorInvocation{declaration: declaration, directory: dir, tool: tool,
+		inputs: make(map[string]string, len(inputs)), outputs: make(map[string]string, len(declaration.Outputs))}
+	for _, group := range []string{"in", "out"} {
+		if err := os.MkdirAll(filepath.Join(dir, group), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range declaration.Inputs {
+		file := filepath.Join(dir, "in", filepath.FromSlash(name))
+		if err := platform.WriteFile(file, inputs[name], 0o444); err != nil {
+			return nil, err
+		}
+		invocation.inputs[name] = file
+	}
+	for _, name := range declaration.Outputs {
+		file := filepath.Join(dir, "out", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return nil, err
+		}
+		invocation.outputs[name] = file
+	}
+	if err := runNativeGenerator(ctx, invocation); err != nil {
+		return nil, err
+	}
+	return readGeneratorResults(filepath.Join(dir, "out"), declaration.Outputs)
+}
+
+func readGeneratorResults(dir string, outputs []string) (map[string][]byte, error) {
+	paths := map[string]bool{".": true}
+	for _, name := range outputs {
+		paths[name] = false
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			paths[parent] = true
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		isDir, declared := paths[name]
+		if declared && (isDir && entry.IsDir() || !isDir && entry.Type().IsRegular()) {
+			return nil
+		}
+		return fmt.Errorf("generator wrote an undeclared or non-regular output %q", name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return readBoundedOutputs(outputs, func(index int, name string) ([]byte, error) { return readGeneratorFile(dir, name) })
+}
+
+func readBoundedOutputs(outputs []string, read func(int, string) ([]byte, error)) (map[string][]byte, error) {
+	files := make(map[string][]byte, len(outputs))
+	total := 0
+	for i, name := range outputs {
+		data, err := read(i, name)
+		if err != nil {
+			return nil, fmt.Errorf("read generator output %q: %w", name, err)
+		}
+		total += len(data)
+		if len(data) > maxGeneratorFile || total > maxGeneratorFiles {
+			return nil, fmt.Errorf("generator output %q exceeds the file or total size limit", name)
+		}
+		files[name] = data
+	}
+	return files, nil
+}
+
+func writeGeneratorResults(ctx context.Context, outputs, destinations []string, files map[string][]byte) error {
+	if len(files) != len(outputs) {
+		return fmt.Errorf("generator returned an unexpected number of output files")
+	}
+	total := 0
+	for i, name := range outputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data, present := files[name]
+		if !present {
+			return fmt.Errorf("generator did not produce %q", name)
+		}
+		total += len(data)
+		if len(data) > maxGeneratorFile || total > maxGeneratorFiles {
+			return fmt.Errorf("generator output %q exceeds the file or total size limit", name)
+		}
+		if err := platform.WriteFile(destinations[i], data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func recoverGeneratorResults(ctx context.Context, outputs, paths []string, result actioncache.Result, cached bool) (map[string][]byte, error) {
+	if cached && len(result.Artifacts) != len(outputs) {
+		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: generator cache returned an incorrect number of files")
+	}
+	return readBoundedOutputs(outputs, func(i int, _ string) ([]byte, error) {
+		output := paths[i]
+		if cached {
+			if err := result.Artifacts[i].Materialize(ctx, output); err != nil {
+				return nil, err
+			}
+		}
+		data, err := readGeneratorFile(filepath.Dir(output), filepath.Base(output))
+		if err == nil && cached && "sha256:"+digest(string(data)) != result.Artifacts[i].Digest() {
+			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: staged generator output changed after materialization")
+		}
+		return data, err
+	})
+}
+
+func (b executor) sealGeneratorResults(ctx context.Context, u *unit, all *generatedInputs, base string, generator model.Generator, files map[string][]byte) (generatedGroup, error) {
+	directory, checksum, release, err := registry.MaterializeGeneratedTree(ctx, filepath.Join(base, "actions"), files)
+	if err != nil {
+		return generatedGroup{}, err
+	}
+	group := generatedGroup{name: generator.Name, public: generator.Public,
+		root: actioncache.ImmutableRoot{Path: directory, Digest: checksum, LogicalPath: generatedPath + "actions/" + checksum}}
+	all.roots = append(all.roots, group.root)
+	all.releases = append(all.releases, release)
+	for _, name := range generator.Outputs {
+		if model.GeneratedHeader(name) {
+			group.headers = append(group.headers, name)
+			if b.export != nil {
+				b.export.recordDeclaredHeader(u, group, name, digest(string(files[name])))
+			}
+		}
+	}
+	return group, nil
+}

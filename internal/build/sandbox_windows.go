@@ -79,6 +79,8 @@ type sandboxInvocation struct {
 	reads           []sandboxRead
 	outputs         []sandboxFile
 	dependencyLabel string
+	stablePCHPaths  bool
+	moduleScan      bool
 }
 
 func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []string, stdout, stderr io.Writer) (handled bool, resultErr error) {
@@ -104,7 +106,8 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 	defer func() { resultErr = errors.Join(resultErr, platform.RemoveAll(inputDir)) }()
 	call := sandboxInvocation{ctx: ctx, session: sandbox.session, root: callDir, directory: dir, inputs: inputDir,
 		toolchain: b.opt.Tools.Root, toolDir: sandbox.toolDir, volumes: make(map[string]string),
-		excluded: []string{b.opt.CacheDir, sandbox.session.Root, b.stage}}
+		excluded: []string{b.opt.CacheDir, sandbox.session.Root, b.stage}, moduleScan: moduleScannerExecutable(tool),
+		stablePCHPaths: slices.Contains(args, "-include-pch") || slices.Contains(args, "-fmodules-embed-all-files")}
 	if err := call.readTree(b.opt.Root); err != nil {
 		return true, fmt.Errorf("stage workspace: %w", err)
 	}
@@ -121,7 +124,12 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 		if err != nil {
 			return true, err
 		}
-		args = append([]string{"-vfsoverlay", overlay}, args...)
+		if call.moduleScan {
+			driver := slices.Index(args, "--") + 2
+			args = slices.Insert(args, driver, "-vfsoverlay", overlay)
+		} else {
+			args = append([]string{"-vfsoverlay", overlay}, args...)
+		}
 	}
 	responses := b
 	responses.stage = callDir
@@ -294,12 +302,21 @@ func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, e
 		switch {
 		case i > 0 && args[i-1] == "-MT":
 			s.dependencyLabel = arg
+		case s.moduleScan && i > 0 && args[i-1] == "-o":
+			// P1689 carries a primary-output label without creating it.
 		case i > 0 && (args[i-1] == "-o" || args[i-1] == "-MF" || args[i-1] == "--out-implib" || archiver && args[i-1] == "rcsD") || i > 1 && args[i-2] == "--out-implib" && args[i-1] == "-Xlinker":
 			if arg != "-Xlinker" {
 				args[i], err = s.outputPath(arg, args[i-1] == "-MF")
 			}
 		case filepath.IsAbs(arg) || i > 0 && (args[i-1] == "-I" || args[i-1] == "-iquote" || args[i-1] == "-isystem" || args[i-1] == "-include" || args[i-1] == "-isysroot" || args[i-1] == "-T"):
 			args[i], err = s.readPath(arg)
+			if s.stablePCHPaths && filepath.IsAbs(arg) && !sandboxWithin(s.toolchain, arg) && i > 0 &&
+				slices.Contains([]string{"-I", "-iquote", "-isystem", "-include", "-isysroot"}, args[i-1]) {
+				// The VFS exposes the verified shadow under its original
+				// spelling. Clang needs that spelling to identify prior
+				// pragma-once reads when it reopens the serialized AST.
+				args[i] = filepath.ToSlash(arg)
+			}
 			if preprocessedAssembly {
 				args[i] = filepath.ToSlash(args[i])
 			}
@@ -353,6 +370,13 @@ func assemblyDebugMaps(args []string) []string {
 }
 
 func (s *sandboxInvocation) rebaseFlag(arg string) (string, error) {
+	if mapping, ok := strings.CutPrefix(arg, "-fmodule-file="); ok {
+		name, file, found := strings.Cut(mapping, "=")
+		if found && filepath.IsAbs(file) {
+			mapped, err := s.readPath(file)
+			return "-fmodule-file=" + name + "=" + mapped, err
+		}
+	}
 	for _, flag := range []string{"--ld-path=", "--sysroot=", "-resource-dir=", "-B", "-L"} {
 		if path, ok := strings.CutPrefix(arg, flag); ok && filepath.IsAbs(path) {
 			mapped, err := s.readPath(path)

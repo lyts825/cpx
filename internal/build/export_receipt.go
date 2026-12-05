@@ -167,6 +167,21 @@ func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exp
 	t.generated = append(t.generated, record)
 }
 
+func (t *exportTrace) recordDeclaredHeader(u *unit, group generatedGroup, name, checksum string) {
+	component := u.pkg + "/" + u.name
+	if !t.components[component] {
+		return
+	}
+	record := exportGeneratedHeader{Component: component, Public: group.public, SHA256: checksum,
+		Path: path.Join(group.root.LogicalPath, name)}
+	if group.public {
+		record.InstallPath = path.Join(exportIncludeDir(u, "generate-"+group.name), name)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.generated = append(t.generated, record)
+}
+
 func (t *exportTrace) receipt(opt Options, installSHA256 string) exportBuildReceipt {
 	// Native tasks are complete. Sorting is independent of the scheduler.
 	slices.SortFunc(t.actions, func(a, b exportAction) int {

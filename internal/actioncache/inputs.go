@@ -211,6 +211,9 @@ func readBase(a Action, fresh bool) (baseKey, error) {
 		if err != nil {
 			return base, fmt.Errorf("hash %s input %s: %w", input.Kind, input.Path, err)
 		}
+		if input.ExpectedSHA256 != "" && digest != digestPrefix+input.ExpectedSHA256 {
+			return base, fmt.Errorf("%w: audited input %s changed", errUntracked, input.Path)
+		}
 		base.Inputs = append(base.Inputs, fileInput{Path: path, Kind: input.Kind, Digest: digest})
 	}
 	if a.Scan != nil {
