@@ -27,6 +27,7 @@ type generatedGroup struct {
 	root    actioncache.ImmutableRoot
 	headers []string
 	public  bool
+	ide     *ideGeneratorAction
 }
 
 type generatedSource struct {
@@ -265,12 +266,16 @@ func (b executor) generateDeclaredAction(ctx context.Context, p *plan, u *unit, 
 		}
 		all.checks = append(all.checks, check)
 	}
-	return b.sealGeneratorResults(ctx, u, all, base, generator, files)
+	group, err := b.sealGeneratorResults(ctx, u, all, base, generator, files)
+	if err == nil && b.opt.SyncOnly {
+		group.ide, err = recordIDEGenerator(a, result, generator, group.root, files)
+	}
+	return group, err
 }
 
 func addGeneratorInput(a *actioncache.Action, kind string, read generatorRead) {
 	name := filepath.Join(read.directory, filepath.FromSlash(read.relative))
-	a.Inputs = append(a.Inputs, actioncache.Input{Kind: kind, Path: name})
+	a.Inputs = append(a.Inputs, actioncache.Input{Kind: kind, Path: name, ExpectedSHA256: read.checksum})
 	a.Settings = append(a.Settings, actioncache.Setting{Name: "generate." + kind + ".sha256." + read.relative, Value: read.checksum})
 	if read.root.Path != "" {
 		a.ImmutableRoots = append(a.ImmutableRoots, read.root)

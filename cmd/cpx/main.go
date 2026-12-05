@@ -19,6 +19,7 @@ func main() {
 	inv, err := cli.ParseInvocation(os.Args[1:])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	if err == nil {
+		inv.Executable, _ = os.Executable()
 		err = inv.RunContext(ctx, os.Stdout, os.Stderr)
 	}
 	stop()

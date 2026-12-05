@@ -62,6 +62,11 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, gener
 		return err
 	}
 	commands = append(commands, ideMappedHeaderCommands(opt, plans)...)
+	generatorCommands, err := ideGeneratorCommands(ctx, opt, work, plans)
+	if err != nil {
+		return err
+	}
+	commands = append(commands, generatorCommands...)
 	probes, err := ideProbeCommands(ctx, opt, work, plans)
 	if err != nil {
 		return err
@@ -241,6 +246,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 	commands := []compileCommand{}
 	var artifactCommands []compileCommand
 	objects := make(map[string]string)
+	pchCommands := make(map[string]bool)
 	base := filepath.Join(work, "ide-objects", opt.Target, opt.Profile)
 	linker, _ := opt.Tools.VerifiedFile("bin/ld.lld.exe")
 	var linkScript string
@@ -273,6 +279,13 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				tool, flags := compileFlags(opt, p, u, source, true)
 				module := p.moduleSource(u, source)
 				refs := p.moduleReferences(module)
+				if canUsePCH(u, source, module) {
+					command := idePCHCommand(opt, p, u, source, base)
+					if !pchCommands[command.Output] {
+						pchCommands[command.Output] = true
+						artifactCommands = append(artifactCommands, command)
+					}
+				}
 				flags = append(flags, refs.actual...)
 				if module != nil && module.provides != "" {
 					flags = append(flags, "-x", "c++-module")

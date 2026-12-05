@@ -105,6 +105,14 @@ func (b executor) scanModules(ctx context.Context, p *plan) (*moduleGraph, error
 }
 
 func (b executor) scanModuleSource(ctx context.Context, src moduleSource, compiler string, flags []string) (moduleUnit, error) {
+	if module, _ := src.unit.sdkModule(src.path); module.Preprocessed {
+		file, err := os.Open(src.path)
+		if err != nil {
+			return moduleUnit{}, err
+		}
+		defer file.Close()
+		return scanPreprocessedModule(file)
+	}
 	if !zigToolchain(b.opt.Tools) && inlineModuleScan(compiler, src.path, flags) {
 		for _, executable := range []string{"bin/clang-scan-deps", "bin/clang-scan-deps.exe"} {
 			if scanner, ok := b.opt.Tools.VerifiedFile(executable); ok {

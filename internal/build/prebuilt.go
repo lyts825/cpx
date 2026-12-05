@@ -23,6 +23,17 @@ type prebuiltUnit struct {
 	contract  *model.CABIContract
 }
 
+func (u *unit) sdkModule(source string) (model.PrebuiltModule, bool) {
+	if u.prebuilt != nil {
+		for _, module := range u.prebuilt.component.Modules {
+			if u.prebuilt.file(module.Source) == source {
+				return module, true
+			}
+		}
+	}
+	return model.PrebuiltModule{}, false
+}
+
 func (u *unit) cABIBoundary() bool {
 	return u.cABI != nil || u.prebuilt != nil && u.prebuilt.component.CABI
 }

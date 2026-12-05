@@ -26,6 +26,8 @@ type Options struct {
 	Jobs                            int
 	Progress                        func(Event)
 	AllowNativeTools                bool
+	// IDEReplay holds the complete CLI command that produced the IDE database.
+	IDEReplay []string
 	// DeferView lets the caller finish consuming products before switching the
 	// current view. Activate the generation while its read lease is still held.
 	DeferView func(activate func() error)

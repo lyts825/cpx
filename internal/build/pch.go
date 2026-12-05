@@ -60,6 +60,14 @@ func pchTextualFlags(u *unit, source string, flags []string) []string {
 	return append(slices.Clone(flags), "-include", u.pch)
 }
 
+func canUsePCH(u *unit, source string, module *moduleUnit) bool {
+	return u.pch != "" && pchLanguage(source) != "" && (module == nil || module.provides == "" && len(module.requires) == 0)
+}
+
+func pchSerializationFlags(flags []string) []string {
+	return append(flags, "-Xclang", "-fno-pch-timestamp", "-Xclang", "-fmodules-embed-all-files")
+}
+
 func (b executor) pchTask(p *plan, u *unit, source, tool string, flags []string,
 	configured map[*unit]*nativeTask, all map[string]*nativePCH) (*nativePCH, bool) {
 	language := pchLanguage(source)
@@ -96,8 +104,7 @@ func (b executor) buildPCH(ctx context.Context, p *plan, u *unit, source, langua
 	if preamble != u.pch {
 		flags = append(flags, "-include", u.pch)
 	}
-	flags = append(flags, "-x", language+"-header",
-		"-Xclang", "-fno-pch-timestamp", "-Xclang", "-fmodules-embed-all-files")
+	flags = pchSerializationFlags(append(flags, "-x", language+"-header"))
 	a := b.action(tool, "pch", u.name+"/"+language, p, u, compileArguments(flags, preamble, pch.input.LogicalPath, ""))
 	a.RequireTracked = true
 	a.StagingRoot = b.stage

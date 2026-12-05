@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,10 +17,12 @@ import (
 )
 
 type builtModule struct {
-	provider *moduleUnit
-	input    actioncache.Input
-	task     *nativeTask
+	provider     *moduleUnit
+	input        actioncache.Input
+	task         *nativeTask
 	sourceSHA256 string
+	sdkSource    string
+	sdkSHA256    string
 }
 
 type moduleReferences struct {
@@ -101,6 +104,13 @@ func (b executor) prepareModules(ctx context.Context, plans []*plan) (bool, erro
 			return false, err
 		}
 		p.moduleProducts = make(map[string]*builtModule, len(graph.providers))
+		var exportProviders map[string]bool
+		if b.opt.Export {
+			exportProviders, err = sdkModuleProviders(p)
+			if err != nil {
+				return false, err
+			}
+		}
 		for _, provider := range graph.order {
 			if provider.provides == "" {
 				continue
@@ -112,8 +122,8 @@ func (b executor) prepareModules(ctx context.Context, plans []*plan) (bool, erro
 				if err != nil {
 					return false, err
 				}
-				input, hit, err := b.compileBMI(ctx, p, provider, i)
-				product.input, product.sourceSHA256 = input, sourceSHA256
+				product.sourceSHA256 = sourceSHA256
+				hit, err := b.compileBMI(ctx, p, product, i, exportProviders[provider.provides])
 				return hit, err
 			}
 			product.task = task
@@ -181,7 +191,8 @@ func bmiArguments(flags []string, source, output, dep string) []string {
 	return append(args, "-x", "c++-module", "--precompile", "-o", output, source)
 }
 
-func (b executor) compileBMI(ctx context.Context, p *plan, provider *moduleUnit, index int) (actioncache.Input, bool, error) {
+func (b executor) compileBMI(ctx context.Context, p *plan, product *builtModule, index int, exportSDK bool) (bool, error) {
+	provider := product.provider
 	u, source := provider.source.unit, provider.source.path
 	name := provider.provides
 	leaf := digest(name)[:20] + ".pcm"
@@ -189,13 +200,25 @@ func (b executor) compileBMI(ctx context.Context, p *plan, provider *moduleUnit,
 	logicalPath := path.Join(actioncache.StagingPath, "modules", leaf)
 	tool, flags := b.nativeCompileFlags(p, u, source)
 	flags = pchTextualFlags(u, source, flags)
+	if runtime.GOOS == "windows" {
+		// The Windows sandbox removes each command's private input tree.
+		// Embed the frontend's file contents for later PCM readers.
+		flags = append(flags, "-Xclang", "-fmodules-embed-all-files")
+	}
+	sdkModule, fromSDK := u.sdkModule(source)
+	if sdkModule.Preprocessed {
+		flags = sdkModuleFlags(flags)
+	}
 	refs := p.moduleReferences(provider)
 	a := b.action(tool, "module-bmi", name, p, u,
 		bmiArguments(append(slices.Clone(flags), refs.logical...), source, logicalPath, ""))
 	a.StagingRoot = b.stage
 	a.Settings = append(a.Settings, actioncache.Setting{Name: "module.name", Value: name})
 	a.Outputs = []string{output}
-	a.Inputs = append([]actioncache.Input{{Path: source, Kind: "module-interface"}}, refs.inputs...)
+	a.Inputs = append([]actioncache.Input{{Path: source, Kind: "module-interface", ExpectedSHA256: product.sourceSHA256}}, refs.inputs...)
+	if fromSDK {
+		a.Inputs[0].ExpectedSHA256 = sdkModule.SHA256
+	}
 	for _, header := range u.generatedHeaders() {
 		a.Inputs = append(a.Inputs, actioncache.Input{Path: header, Kind: "generated-header"})
 	}
@@ -203,12 +226,16 @@ func (b executor) compileBMI(ctx context.Context, p *plan, provider *moduleUnit,
 	a.SearchRoots = unique(append([]string{u.dir}, includes...))
 	a.ImmutableRoots = b.compileRoots(u)
 	actual := append(slices.Clone(flags), refs.actual...)
+	var sdkOutput string
+	if exportSDK && !fromSDK {
+		sdkOutput = strings.TrimSuffix(output, ".pcm") + ".cppm"
+		a.Outputs = append(a.Outputs, sdkOutput)
+		a.Settings = append(a.Settings, actioncache.Setting{Name: "module.sdk", Value: "preprocessed-v1"})
+		a.RequireTracked = true
+	}
 	a.Scan = func(ctx context.Context, dep string) error {
-		language := "c++-module"
-		if zigToolchain(b.opt.Tools) {
-			language = "c++"
-		}
-		args := append(scanFlags(actual), "-x", language, "-E", "-MD", "-MF", dep, "-MT", "cpx-module", "-Werror=date-time", source)
+		args := modulePreprocessArgs(b.opt, actual, source)
+		args = append(args[:len(args)-1], "-MD", "-MF", dep, "-MT", "cpx-module", source)
 		var audit datePragmaAudit
 		if err := b.commandOutput(ctx, u.dir, tool, args, &audit); err != nil {
 			if strings.Contains(err.Error(), "[-Werror,-Wdate-time]") {
@@ -223,20 +250,43 @@ func (b executor) compileBMI(ctx context.Context, p *plan, provider *moduleUnit,
 		return nil
 	}
 	a.Execute = func(ctx context.Context, out []string, dep string) error {
-		if zigToolchain(b.opt.Tools) {
-			return b.zigModuleCC1(ctx, u.dir, tool, source, out[0], dep, actual, "")
+		if err := b.executeModuleBMI(ctx, u.dir, tool, actual, source, out[0], dep); err != nil {
+			return err
 		}
-		return b.command(ctx, u.dir, tool, bmiArguments(actual, source, out[0], dep))
+		if sdkOutput != "" {
+			if err := b.captureSDKModule(ctx, provider, tool, flags, refs.actual, out[1]); err != nil {
+				return fmt.Errorf("MODULE_SDK_UNAVAILABLE: %s: %w", name, err)
+			}
+		}
+		return nil
 	}
 	result, err := b.runAction(ctx, a)
 	if err != nil {
-		return actioncache.Input{}, false, fmt.Errorf("compile BMI %s (%s): %w", name, u.key, err)
+		return false, fmt.Errorf("compile BMI %s (%s): %w", name, u.key, err)
 	}
 	input := actioncache.Input{Path: output, LogicalPath: logicalPath, Kind: "module-bmi", Artifact: b.artifact(output)}
 	if err := b.retainBMI(ctx, &input, leaf); err != nil {
-		return actioncache.Input{}, false, err
+		return false, err
 	}
-	return input, result.Hit, nil
+	if sdkOutput != "" {
+		artifact := b.artifact(sdkOutput)
+		if artifact == nil {
+			return false, fmt.Errorf("MODULE_SDK_UNAVAILABLE: missing verified preprocessed interface for %s", name)
+		}
+		if err := artifact.Materialize(ctx, sdkOutput); err != nil {
+			return false, err
+		}
+		product.sdkSource, product.sdkSHA256 = sdkOutput, strings.TrimPrefix(artifact.Digest(), "sha256:")
+	}
+	product.input = input
+	return result.Hit, nil
+}
+
+func (b executor) executeModuleBMI(ctx context.Context, dir, tool string, flags []string, source, output, dep string) error {
+	if zigToolchain(b.opt.Tools) {
+		return b.zigModuleCC1(ctx, dir, tool, source, output, dep, flags, "")
+	}
+	return b.command(ctx, dir, tool, bmiArguments(flags, source, output, dep))
 }
 
 // Retained BMIs give IDE commands and dependent BMIs a stable physical path

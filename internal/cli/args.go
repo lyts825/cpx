@@ -46,8 +46,9 @@ type options struct {
 
 // Invocation keeps global diagnostics separate from arguments forwarded to a child.
 type Invocation struct {
-	Args []string
-	JSON bool
+	Args       []string
+	JSON       bool
+	Executable string
 }
 
 func ParseInvocation(args []string) (Invocation, error) {

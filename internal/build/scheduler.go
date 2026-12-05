@@ -100,17 +100,19 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 				module := p.moduleSource(u, source)
 				refs := p.moduleReferences(module)
 				var pch *nativePCH
-				if module == nil || module.provides == "" && len(module.requires) == 0 {
+				if canUsePCH(u, source, module) {
 					var created bool
 					pch, created = b.pchTask(p, u, source, tool, flags, configure, pchByConfig)
 					if created {
 						tasks = append(tasks, pch.task)
 						pchChecks = append(pchChecks, pch)
 					}
-				} else {
-					flags = pchTextualFlags(u, source, flags)
 				}
-				command := append([]string{u.dir, u.key, source, tool}, flags...)
+				signatureFlags := flags
+				if pch == nil {
+					signatureFlags = pchTextualFlags(u, source, flags)
+				}
+				command := append([]string{u.dir, u.key, source, tool}, signatureFlags...)
 				command = append(command, refs.actual...)
 				if pch != nil {
 					command = append(command, pch.input.LogicalPath)
@@ -138,7 +140,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 					if module != nil && module.provides != "" {
 						task.kind = "module-object"
 						task.run = func(ctx context.Context) (bool, error) {
-							input, hit, err := b.compileModuleObject(ctx, p, u, source, directory, tool, flags, module)
+							input, hit, err := b.compileModuleObject(ctx, p, u, source, directory, tool, signatureFlags, module)
 							object.input = input
 							return hit, err
 						}

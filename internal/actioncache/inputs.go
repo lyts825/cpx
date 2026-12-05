@@ -423,6 +423,12 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 		return nil, fmt.Errorf("%w: %w", errUntracked, err)
 	}
 	seen := make(map[string]bool)
+	declaredModules := make(map[string]bool)
+	for _, input := range a.Inputs {
+		if input.Kind == "module-bmi" {
+			declaredModules[pathID(input.Path)] = true
+		}
+	}
 	var files []fileInput
 	var reads []dependencyRead
 	allowMissing := a.MissingDepfileTarget != "" && strings.HasPrefix(string(data), a.MissingDepfileTarget+":")
@@ -441,6 +447,11 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 			continue
 		}
 		seen[pathID(path)] = true
+		// Some Clang versions report the imported PCM in the depfile.
+		// Its digest is already keyed by the explicit action input.
+		if declaredModules[pathID(path)] {
+			continue
+		}
 		logical := a.logicalPath(path)
 		rebound, ok := a.physicalPath(logical)
 		if !ok || pathID(rebound) != pathID(path) {

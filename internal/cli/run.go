@@ -326,7 +326,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		path, err := resolve.ExportOffline(root, o.values["export-offline"], opt)
 		return writeBuildPath(out, o, mode, path, err)
 	}
-	return buildCommand(ctx, name, mode, root, o, opt, out, errOut)
+	return buildCommand(ctx, name, mode, root, inv.Executable, o, opt, out, errOut)
 }
 
 func workspaceTargetScope(command, mode, selector, workspacePackage string) (string, bool, error) {
@@ -561,7 +561,7 @@ func maxAge(value string) (time.Duration, error) {
 	return duration * multiplier, nil
 }
 
-func buildCommand(ctx context.Context, name, mode, root string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
+func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
 	jsonOutput := o.values["json"] != ""
 	var completedTestFailure bool
 	if jsonOutput {
@@ -655,6 +655,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		Root:      root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
 		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
 		AllowNativeTools: o.values["allow-native-tools"] != "",
+		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
 		SBOM:             o.values["sbom"] != "", CMakeBridge: o.values["cmake"] != "",
 	})
 	if err != nil {
@@ -817,6 +818,42 @@ func nativeFailureCode(name string) string {
 	default:
 		return "BUILD_FAILED"
 	}
+}
+
+func ideReplayCommand(executable, root, target, selected string, o options, opt resolve.Options) []string {
+	if executable == "" {
+		executable = "cpx"
+	}
+	args := []string{executable, "build"}
+	if selected != "" {
+		args = append(args, selected)
+	}
+	args = append(args, "--compile-commands", "--project", root, "--target", target, "--profile", opt.Profile, "--cache-dir", opt.CacheDir)
+	if opt.Locked {
+		args = append(args, "--frozen")
+	}
+	if opt.RegistryDir != "" {
+		args = append(args, "--registry-dir", opt.RegistryDir)
+	}
+	if opt.WorkspacePackage != "" {
+		args = append(args, "--workspace-package", opt.WorkspacePackage)
+	}
+	if len(opt.Features) != 0 {
+		args = append(args, "--features", strings.Join(opt.Features, ","))
+	}
+	if opt.AllFeatures {
+		args = append(args, "--all-features")
+	}
+	if opt.NoDefaultFeatures {
+		args = append(args, "--no-default-features")
+	}
+	for _, name := range slices.Sorted(maps.Keys(opt.Conditions)) {
+		args = append(args, "--condition", name+"="+opt.Conditions[name])
+	}
+	if o.values["allow-native-tools"] != "" {
+		args = append(args, "--allow-native-tools")
+	}
+	return args
 }
 
 func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
