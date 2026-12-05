@@ -27,22 +27,27 @@ const maxMemberBytes int64 = 2 << 30
 
 var ErrOwnerMismatch = errors.New("SDK ownership SHA-256 mismatch")
 
-// Load verifies a prefix in place. Its files may change after verification.
+// Load verifies a prefix in place, including the receipt when available.
+// Its files may change after verification.
 func Load(ctx context.Context, prefix, expectedOwnerSHA string) (*model.PrebuiltPackage, error) {
-	return LoadWithReceipt(ctx, prefix, expectedOwnerSHA, nil)
+	return loadSDK(ctx, prefix, expectedOwnerSHA, false, nil)
 }
 
-// LoadWithReceipt unwraps a signed receipt after authenticating its original
-// bytes against the ownership record.
+// LoadWithReceipt requires an authenticated receipt. A supplied verifier
+// unwraps a signed receipt after authenticating its original bytes.
 func LoadWithReceipt(ctx context.Context, prefix, expectedOwnerSHA string, verify func([]byte) ([]byte, error)) (*model.PrebuiltPackage, error) {
-	pkg, err := load(ctx, prefix, expectedOwnerSHA, verify)
+	return loadSDK(ctx, prefix, expectedOwnerSHA, true, verify)
+}
+
+func loadSDK(ctx context.Context, prefix, expectedOwnerSHA string, requireReceipt bool, verify func([]byte) ([]byte, error)) (*model.PrebuiltPackage, error) {
+	pkg, err := load(ctx, prefix, expectedOwnerSHA, requireReceipt, verify)
 	if err != nil {
 		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: SDK prefix %q: %w", prefix, err)
 	}
 	return pkg, nil
 }
 
-func load(ctx context.Context, prefix, expected string, verify func([]byte) ([]byte, error)) (*model.PrebuiltPackage, error) {
+func load(ctx context.Context, prefix, expected string, requireReceipt bool, verify func([]byte) ([]byte, error)) (*model.PrebuiltPackage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -141,23 +146,28 @@ func load(ctx context.Context, prefix, expected string, verify func([]byte) ([]b
 	if err != nil {
 		return nil, err
 	}
-	if count != len(pkg.Files) || installation.Len() == 0 || receipt.Len() == 0 {
-		return nil, fmt.Errorf("SDK is missing owned files, the install manifest or the build receipt")
+	if count != len(pkg.Files) || installation.Len() == 0 {
+		return nil, fmt.Errorf("SDK is missing owned files or the install manifest")
 	}
 	var install installRecord
 	if err := parseDocument(installation.Bytes(), &install); err != nil {
 		return nil, fmt.Errorf("invalid install manifest: %w", err)
 	}
-	receiptData := receipt.Bytes()
-	if verify != nil {
-		receiptData, err = verify(receiptData)
-		if err != nil {
-			return nil, err
+	var build *buildReceipt
+	if _, present := pkg.Files[BuildReceiptPath]; present {
+		receiptData := receipt.Bytes()
+		if verify != nil {
+			receiptData, err = verify(receiptData)
+			if err != nil {
+				return nil, err
+			}
 		}
-	}
-	var build buildReceipt
-	if err := parseDocument(receiptData, &build); err != nil {
-		return nil, fmt.Errorf("invalid build receipt: %w", err)
+		build = new(buildReceipt)
+		if err := parseDocument(receiptData, build); err != nil {
+			return nil, fmt.Errorf("invalid build receipt: %w", err)
+		}
+	} else if requireReceipt || install.CompilerTarget != "" {
+		return nil, fmt.Errorf("SDK is missing the build receipt")
 	}
 	if err := projectInstall(pkg, dirs, install, build); err != nil {
 		return nil, err

@@ -139,14 +139,14 @@ type generatedHeader struct {
 	TemplateSHA string         `json:"template_sha256,omitempty"`
 }
 
-func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install installRecord, receipt buildReceipt) error {
+func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install installRecord, receipt *buildReceipt) error {
 	if install.Format != 1 || len(install.Components) == 0 || !model.SupportedTarget(install.Target) ||
 		!model.ValidName(install.Profile) || install.Toolchain == "" {
 		return fmt.Errorf("invalid SDK installation identity")
 	}
-	if receipt.Format != 1 || receipt.InstallSHA256 != pkg.Files[InstallPath].SHA256 ||
+	if receipt != nil && (receipt.Format != 1 || receipt.InstallSHA256 != pkg.Files[InstallPath].SHA256 ||
 		receipt.Target != install.Target || receipt.Profile != install.Profile || receipt.Toolchain != install.Toolchain ||
-		receipt.CompilerTarget != install.CompilerTarget {
+		receipt.CompilerTarget != install.CompilerTarget) {
 		return fmt.Errorf("SDK build receipt does not authenticate the installation manifest and target")
 	}
 	pkg.Target, pkg.Profile, pkg.Toolchain, pkg.CompilerTarget = install.Target, install.Profile, install.Toolchain, install.CompilerTarget
@@ -218,6 +218,9 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 		if err := verifyComponent(id); err != nil {
 			return err
 		}
+	}
+	if receipt == nil {
+		return nil
 	}
 	for _, action := range receipt.Actions {
 		if _, ok := pkg.Components[action.Component]; !ok || action.Kind == "" || action.ToolID == "" {
