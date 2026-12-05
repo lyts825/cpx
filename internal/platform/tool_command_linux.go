@@ -173,6 +173,7 @@ func installLinuxToolFilter(generator bool) error {
 			unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
 			unix.SYS_OPEN_BY_HANDLE_AT, unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_PIDFD_SEND_SIGNAL,
 			unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO)
+		blocked = append(blocked, linuxGeneratorMetadataSyscalls()...)
 		if runtime.GOARCH == "amd64" {
 			const nativeFork, nativeVfork = 57, 58
 			blocked = append(blocked, nativeFork, nativeVfork)

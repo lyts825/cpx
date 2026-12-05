@@ -92,7 +92,11 @@ func (b executor) buildPCH(ctx context.Context, p *plan, u *unit, source, langua
 	if err != nil {
 		return false, fmt.Errorf("PCH_FAILED: %s (%s): %w", u.key, language, err)
 	}
-	flags = append(slices.Clone(flags), "-x", language+"-header",
+	flags = slices.Clone(flags)
+	if preamble != u.pch {
+		flags = append(flags, "-include", u.pch)
+	}
+	flags = append(flags, "-x", language+"-header",
 		"-Xclang", "-fno-pch-timestamp", "-Xclang", "-fmodules-embed-all-files")
 	a := b.action(tool, "pch", u.name+"/"+language, p, u, compileArguments(flags, preamble, pch.input.LogicalPath, ""))
 	a.RequireTracked = true
@@ -145,9 +149,9 @@ func (b executor) pchPreamble(header, output string) (string, error) {
 	// Clang's driver checks the outer input with host filesystem calls.
 	// The frontend reads the real header via the sandbox's read-only VFS
 	// overlay, which gives pragma-once headers a stable name across calls.
-	wrapper := filepath.Join(filepath.Dir(output), "preamble.h")
-	body := fmt.Sprintf("#include %q\n", filepath.ToSlash(header))
-	return wrapper, platform.WriteFile(wrapper, []byte(body), 0o644)
+	// Keep the input directory stable while the action stages its outputs.
+	wrapper := filepath.Join(filepath.Dir(output), "input", "preamble.h")
+	return wrapper, platform.WriteFile(wrapper, nil, 0o644)
 }
 
 func nativePCHFlags(u *unit, flags []string, name string) []string {

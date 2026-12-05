@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -24,6 +25,25 @@ func runConfinedGenerator(ctx context.Context, cmd *exec.Cmd, tools, input, outp
 }
 
 func generatorRuntimeEnvironment(tools string) []string { return []string{"LD_LIBRARY_PATH=" + tools} }
+
+// Landlock does not mediate permission, ownership, timestamp, or extended
+// attribute operations. A generator only needs to read and write file data.
+func linuxGeneratorMetadataSyscalls() []uint32 {
+	calls := []uint32{
+		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
+		unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
+		unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_SETXATTRAT,
+		unix.SYS_GETXATTR, unix.SYS_LGETXATTR, unix.SYS_FGETXATTR, unix.SYS_GETXATTRAT,
+		unix.SYS_LISTXATTR, unix.SYS_LLISTXATTR, unix.SYS_FLISTXATTR, unix.SYS_LISTXATTRAT,
+		unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR, unix.SYS_REMOVEXATTRAT,
+	}
+	if runtime.GOARCH == "amd64" {
+		// Legacy x86-64 entry points are absent from the arm64 syscall table.
+		const chmod, chown, lchown, utime, utimes, futimesat = 90, 92, 94, 132, 235, 261
+		calls = append(calls, chmod, chown, lchown, utime, utimes, futimesat)
+	}
+	return calls
+}
 
 func confineLinuxGenerator(program, tools, input, output string) error {
 	const queryABI = 1

@@ -144,11 +144,11 @@ func workspaceGeneratorNode(node *model.Node, root string) bool {
 		node.Manifest.Package.Name == "" || node.Manifest.Build.Driver != "" && node.Manifest.Build.Driver != "native" {
 		return false
 	}
-	workspace, err := filepath.EvalSymlinks(root)
+	workspace, err := platform.CanonicalPath(root)
 	if err != nil {
 		return false
 	}
-	directory, err := filepath.EvalSymlinks(node.Dir)
+	directory, err := platform.CanonicalPath(node.Dir)
 	if err != nil {
 		return false
 	}
