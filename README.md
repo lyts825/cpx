@@ -161,6 +161,8 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 传递程序参数 | 在子目录执行 `cpx run app -- ./input.json`，程序从调用目录读取文件。测试程序在所属包目录运行 |
 | 交付应用 | `cpx build app --release --bundle --sbom`。复制整个 `.cpx/dist/<三元组>/release/app/`，其中包含入口、运行依赖、资源、许可、`bundle.json` 和可选的 SPDX 清单 |
 | 导出库及安装清单 | `cpx build --frozen --export ../sdk`。可在 `build` 后写根目标名 |
+| 使用另一个工程的 SDK | 在依赖项写 `prefix = "../sdk/<内容摘要>"`。使用导出命令打印的安装前缀 |
+| 建立静态注册表 | `cpx build --pack-port ./recipe --source ./source --registry-dir ./site`。可用 `--sign-key` 签名 |
 | 接入编辑器和调试器 | `cpx build --compile-commands` 在 `.cpx/ide/` 生成 `compile_commands.json` 和 `debug-maps.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`，按后者配置 LLDB 或 GDB 的源码路径映射 |
 | 检查重编译原因 | `cpx build 包名 --explain --release`，可加 `--target` 筛选三元组。有本地构建记录时可查看动作键、命中情况以及参数、环境或搜索路径的变化 |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
@@ -455,11 +457,141 @@ cpx build --frozen --export ../sdk
 
 用 `--export` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
 
-安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。将依赖用于其他 cpx 工程时，在工程清单中声明本地包路径或注册表依赖，由 cpx 按该工程的锁定配置构建。
+安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。[在另一个工程使用安装前缀](#binary-dependencies)
+
+已有的 CMake 工程可以消费同一前缀。在库工程执行 `cpx build mathkit --export ../sdk --cmake`，然后把打印的完整前缀传给消费工程的 `-DCMAKE_PREFIX_PATH`。使用与 SDK 目标和 ABI 相容的编译器，并在消费方的 `CMakeLists.txt` 中链接所需组件。
+
+```cmake
+find_package(cpx CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE cpx::mathkit::mathkit)
+```
+
+导入名称为 `cpx::<包名>::<目标名>`。消费方使用 CMake 3.24 或更新版本读取 `lib/cmake/cpx/cpxConfig.cmake`；cpx 原生构建和导出由自身完成。共享库的运行文件随 SDK 交付。Windows 启动程序时可将前缀的 `bin` 目录加入 `PATH`。
 
 1.2.0 开发版还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。实际缓存键 `ActionKey` 与命中情况通过 `cpx build 包名 --explain` 查询。
 
+历史版本导出的本地 SDK 可能只有 `.cpx-install.json` 和 `share/cpx/install.json`。cpx 会逐项校验文件，再检查安装清单中已有的目标、工具链和编译配置。只有满足消费方 ABI 要求的组件才能参与链接。注册表分发的预编译归档需要构建收据。
+
 使用 `--export ../sdk --sbom` 时，软件物料清单位于前缀的 `share/cpx/sbom.spdx.json`；`--bundle --sbom` 将它写到应用分发目录根。清单采用 SPDX 2.3 JSON，可核对构建用到的包、工具链、补丁和许可文件。没有可靠许可证表达式的项标记为 `NOASSERTION`。[SPDX 2.3 规范](https://spdx.github.io/spdx-spec/v2.3/)
+
+<a id="binary-dependencies"></a>
+
+## 使用预编译库、私有 SDK 和直连源码
+
+| 库或来源 | 工程用法 |
+| --- | --- |
+| 预编译静态库 | 配方发布对应目标的静态归档。应用照常声明注册表依赖 |
+| 预编译共享库 | 配方发布共享库及所需的运行文件。Windows 需要 DLL 和导入库。应用可用 `cpx build --bundle` 随程序分发 |
+| 直连源码归档 | 在 `[dependencies]` 或 `[dev-dependencies]` 中写固定 URL 和归档 SHA-256 |
+| 私有 SDK | 将另一个 cpx 工程导出的安装前缀作为本地依赖，可按组件选择库 |
+
+### 发布预编译静态库和共享库
+
+先从对应的包版本和配方修订导出 SDK。将安装前缀里的文件打成归档，`.cpx-install.json` 须直接位于归档根，归档还要含 `share/cpx/install.json`、构建收据和所声明的许可文件。把归档以原始 SHA-256 命名，放入 `artifacts` 目录。以下 `port.toml` 发布适用于 Windows x64 的 C 静态库。
+
+```toml
+format = 1
+
+[port]
+name = "mathkit"
+version = "1.0.0"
+revision = 1
+abi = "c"
+
+[build]
+driver = "prebuilt"
+
+[[artifacts]]
+when = { target = "x86_64-w64-windows-gnu" }
+sha256 = "<预编译归档的 SHA-256>"
+abi-contract = { abi = "c" }
+
+[[targets]]
+name = "mathkit"
+kind = "staticlib"
+```
+
+配方可用 `prebuilt-library` 指定库文件。共享库使用 `kind = "sharedlib"`，并可用 `prebuilt-import-library` 指定 Windows 导入库，用 `prebuilt-runtime-files` 列出附带的运行文件。路径均相对于安装前缀，须与安装清单一致。C++ ABI 还需在 `abi-contract` 中指定 `cxx-runtime = "static"` 或 `"shared"`。
+
+```sh
+cpx build --pack-port ./recipe --artifacts-dir ./artifacts --registry-dir ./binary-site --registry-name demo
+```
+
+制包校验归档并补齐 `tree-sha256` 和 `receipt-sha256`，把结果写入已发布的配方。在消费工程中，将解析矩阵设为包已发布的目标，再使用与 SDK 一致的构建配置和工具链。以下命令假设 `binary-site` 位于消费工程的上级目录。
+
+```sh
+cpx add demo/mathkit --registry-dir ../binary-site
+cpx build --frozen --registry-dir ../binary-site
+```
+
+锁定后可导出离线 ZIP。应用使用共享库时，可用 `cpx build --bundle` 将运行文件纳入分发目录。
+
+### 在另一个工程使用私有 SDK
+
+假设库工程的包名为 `mathkit`，对外目标也叫 `mathkit`。从库工程的根目录导出安装前缀。
+
+```sh
+cpx build mathkit --export ../sdk
+```
+
+在应用工程的 `[dependencies]` 表中加入以下依赖。用导出命令实际打印的目录替换路径，`prefix` 指向含 `.cpx-install.json` 的那一层。目录内还需有 `share/cpx/install.json` 和 `share/cpx/build-receipt.json`。依赖名对应已安装的包名，`components` 中填写实际导出的库目标名。
+
+```toml
+[dependencies]
+mathkit = { prefix = "../sdk/<内容摘要>", components = ["mathkit"] }
+```
+
+应用源码可以包含 `mathkit` 的公开头并调用其函数。在应用工程根执行 `cpx build`，有锁后可用 `cpx build --frozen` 重放。多目标工作区可在依赖项加 `when = { target = "x86_64-w64-windows-gnu" }`，仅在对应目标使用该前缀。迁移工程时，按清单指定的相对路径一起复制安装前缀。前缀中的文件或清单发生变化后，冻结构建会报告完整性或锁校验错误。
+
+### 直连带 cpx 清单的源码归档
+
+当上游归档带有 `cpx.toml` 时，可在现有 `[dependencies]` 表中增加一行。例子假设上游包名为 `tiny-math`，归档包含受支持的库目标。将地址和摘要换成实际值。
+
+```toml
+[dependencies]
+tiny-math = { url = "https://sources.example.com/tiny-math-1.2.3.zip", sha256 = "<归档的 64 位十六进制 SHA-256>" }
+```
+
+`sha256` 固定原始归档字节。`cpx.toml` 可位于归档根目录或唯一的顶层目录，声明的包名须与依赖名相同。上游没有清单时，可在同一依赖项加上 `port = "ports/tiny-math.toml"`。路径相对于声明依赖的清单，配方须声明同名包和相同的 `source.sha256`。也可指向包含 `port.toml` 的配方目录。测试专用的直连依赖可以写在 `[dev-dependencies]`。
+
+将依赖写入清单后运行 `cpx build`，再用 `cpx build --export-offline ../source-inputs.zip` 为离线机器准备所需对象。缓存缺件时，`--frozen --fetch` 只允许获取锁中已固定的归档。在线下载沿用注册表获取层的 HTTPS、镜像和凭据规则。未配置在线注册表时，可从本地镜像或缓存取得归档。
+
+<a id="pack-port"></a>
+
+## 制作并签名静态注册表
+
+将 `port.toml` 和补丁放入配方目录。源码可提供本地目录或上游归档。裸文件集合使用包含这些文件的目录。有效源码树的根目录须包含 `LICENSE`、`LICENCE` 或 `COPYING` 等命名的非空许可文件。以下命令把已有的 `recipe` 和 `source` 打包到 `site`。
+
+```sh
+cpx build --pack-port ./recipe --source ./source --registry-dir ./site --registry-name demo
+```
+
+制包会校验声明的摘要和补丁，并输出配方、源码及有效树的摘要。可加 `--json` 读取结果。`--registry-name` 省略时，已有目录沿用原名，新目录使用 `local`。`--registry-dir` 也可由 `CPX_REGISTRY_DIR` 提供。
+
+打包结果可直接作为本地注册表查询和消费，也可把目录内的文件放到 HTTPS 静态服务。服务以 `config.json` 所在目录作为注册表根。发布后按在线注册表流程查询或添加包。为某个工程准备 ZIP 时，从该工程的现有锁运行 `cpx build --export-offline`。[在线注册表流程](#online-registry)
+
+### 使用 Ed25519 签名
+
+为制包命令加上 `--sign-key`，传入 PKCS#8 PEM 格式的 Ed25519 私钥文件。将私钥放在制包输入和输出目录之外。发布时只复制注册表输出目录。客户端应通过独立可信渠道取得公钥。
+
+```sh
+cpx build --pack-port ./recipe --source ./source --registry-dir ./signed-site --registry-name demo --sign-key ./publisher.pem
+```
+
+为预编译配方签名时，使用 `--artifacts-dir` 配合 `--sign-key`。制包会为已验证的构建收据写入独立的签名证明，原归档按已有摘要保存。
+
+在客户端的 `registries.toml` 声明注册表地址和公钥。键名为 `pack-port` 输出的 `signing-key`，即原始 32 字节公钥的 SHA-256 指纹。值为这 32 字节的标准 Base64 编码，可从发布者的 `config.json` 载荷中读取 `trusted-keys`。将示例地址、指纹和公钥替换为实际发布值。
+
+```toml
+[registries.demo]
+url = "https://packages.example.com/cpx"
+require-signature = true
+
+[registries.demo.trusted-keys]
+"<公钥的 64 位十六进制 SHA-256>" = "<原始 Ed25519 公钥的 Base64>"
+```
+
+开启 `require-signature` 后，客户端要求受信签名通过验证。严格离线重放仍需要适用的信任配置和镜像内的验证材料。[签名协议](DESIGN.md#registry-signatures)
 
 ## 从源码重建发行文件
 
