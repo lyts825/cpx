@@ -1,6 +1,6 @@
 # cpx
 
-cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
+cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
 当前源码对应 **1.2.0 开发版**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
@@ -34,6 +34,83 @@ cd hello
 首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --frozen` 重放有效的锁。
 
 cpx 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx build --lock-only`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+
+<a id="online-registry"></a>
+
+## 下载第三方库并离线构建
+
+配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用从当前源码构建的 1.2.0 开发版。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
+
+### 配置注册表并构建
+
+先用 `cpx new hello` 创建工程并进入 `hello`。在工程根的 `cpx.toml` 末尾加上以下表。将示例地址替换为你有权使用的注册表地址，注册表名须与服务端 `config.json` 中的 `name` 一致。下面假设服务端注册表名为 `demo`，其中已有 `fmt` 配方。
+
+```toml
+[registries.demo]
+kind = "sparse"
+url = "https://packages.example.com/cpx"
+```
+
+可从相同的注册表查询包名、版本、配方修订、特性和支持条件。`cpx tree --registry` 查询包列表，指定包名时只查询对应包。项目配置写好后，在工程根运行以下命令。
+
+```sh
+cpx tree --registry fmt
+cpx add demo/fmt
+cpx build
+```
+
+`cpx add demo/fmt` 把依赖写入 `cpx.toml`，并将版本、配方及源码摘要写入 `cpx.lock`。可将下节的 fmt 示例写入 `src/main.cpp`，再运行 `cpx run` 检查程序输出。下载进度写到标准错误流，可用 `-q`、`--json` 或 `--diagnostic-format=json` 关闭。
+
+### 导出 ZIP 并在空缓存中重放
+
+在联网机器上，从工程根导出当前锁中全部解所需的注册表材料。用 `.zip` 后缀生成 ZIP，用目录名生成目录。
+
+```sh
+cpx build --export-offline ../hello-offline.zip
+```
+
+把工程源码、`cpx.toml`、`cpx.lock`、所用的工作区补丁或本地包，以及 ZIP 复制到离线机器。目标平台须有对应的锁定解，并使用支持这些锁字段的 cpx。假设 ZIP 放在工程上级目录，在离线机器的工程根运行以下命令。`../hello-empty-cache` 应是一个尚未使用的缓存路径。
+
+```sh
+cpx build --frozen --registry-dir ../hello-offline.zip --cache-dir ../hello-empty-cache
+```
+
+`--export-offline` 包含锁中依赖的配方、源码和重放所需的注册表信息。ZIP 内的 `.cpx-mirror.json` 记录每个文件的 SHA-256。应用分发用 `--bundle`，库安装前缀用 `--export`。离线镜像独立于这两种交付物。
+
+验证某个工程的离线交付，可以在空缓存中执行 `cpx build --frozen --registry-dir offline.zip`。历史格式的锁需要其原始索引快照，导出会逐字节保留该快照，并只复制锁选中的版本。`tree --registry --verify` 会检查快照中列出的所有版本，适合校验保存了全部历史材料的注册表。
+
+### 联网选项与配置来源
+
+| 调用方式 | 获取规则 |
+| --- | --- |
+| 未配置在线注册表 | 依赖查询和构建只读本地输入，网络请求为零 |
+| 已配置在线注册表 | `add`、`remove`、`build`、`run`、`test`、`tree` 按需刷新索引和获取缺件。`--fetch` 可显式请求补件 |
+| `--frozen` | 严格离线并保留现有锁文件。缺少锁定对象时报告 `OFFLINE_OBJECT_MISSING` |
+| `--frozen --fetch` | 只可下载锁定 SHA-256 对应的缺件，索引和锁文件保持原样。可用 `cpx build --lock-only --frozen --fetch` 补齐完整矩阵 |
+
+`add` 和 `remove` 会编辑锁文件，因此只能在非冻结模式下运行。`cpx tree --registry --frozen` 只查询本地目录或缓存。离线导出始终使用现有锁，默认允许在线补件。导出也可加 `--frozen` 强制离线。
+
+`--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
+
+用户配置文件也可声明注册表、镜像和下载策略。以下示例假设 `demo` 使用私有 HTTPS 服务。若服务公开，省略 `token-env`。令牌值由调用环境提供。
+
+```toml
+[registries.demo]
+url = "https://packages.example.com/cpx"
+token-env = "CPX_DEMO_TOKEN"
+
+[transport]
+timeout = "30s"
+max-concurrent = 4
+retries = 2
+# ca-bundle = "company-ca.pem"
+# proxy = "direct"
+
+[mirrors]
+"https://sources.example.com/releases" = "https://mirror.example.com/releases"
+```
+
+私有 CA 文件用于补充系统信任根，相对路径以配置文件所在目录为基准。代理默认使用环境设置，`proxy = "direct"` 可直连。Bearer 令牌只发往配置绑定的 HTTPS 来源，同源跳转才保留。镜像可提供首次求解所读的注册表元数据，应配置为你信任的来源。下载的配方与源码仍须通过摘要校验。[协议路径、对象限额和续传](DESIGN.md#sparse-registry)
 
 ## 使用精选依赖
 
@@ -76,6 +153,8 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
 | 批量移除直接依赖 | `cpx remove fmt zstd -p app`。同一事务更新成员清单和工作区锁文件 |
 | 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性 |
+| 查询注册表中的包 | `cpx tree --registry fmt`。可用 `--registry-dir` 指定本地镜像 |
+| 为断网机器准备依赖 | `cpx build --export-offline ../hello-offline.zip`。在目标机器用 `cpx build --frozen --registry-dir ../hello-offline.zip` 重放 |
 | 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
 | 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
 | 运行测试组 | `cpx test --jobs 4 --timeout 30s` 并发运行测试，按包和目标名输出各自耗时。默认串行。`--fail-fast` 在首次失败后停止派发，`--no-run` 只构建 |
@@ -95,7 +174,7 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 `add` 和 `remove` 都可以一次处理多个直接依赖。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。`add` 的 `--public`、`--optional` 和 `--features` 作用于本批全部依赖。`--path` 每次只添加一个依赖。
 
-`cpx add curated/fmt` 将选中的版本写成兼容约束，例如 `^12.2.0`。显式写 `curated/fmt@*` 可保留通配约束。用 `cpx add --update 'curated/fmt@^12.2.0'` 更新已有声明。只更新锁文件时，运行 `cpx build --lock-only --upgrade-pkg fmt`，或用 `--upgrade` 更新所有包。候选均来自当前离线快照。
+`cpx add curated/fmt` 将选中的版本写成兼容约束，例如 `^12.2.0`。显式写 `curated/fmt@*` 可保留通配约束。用 `cpx add --update 'curated/fmt@^12.2.0'` 更新已有声明。按当前注册表的候选更新锁文件时，运行 `cpx build --lock-only --upgrade-pkg fmt`，或用 `--upgrade` 更新所有包。
 
 执行 `cpx add --dev 包名` 将依赖写入 `[dev-dependencies]`，在多包工作区用 `-p app` 选择成员。只有该成员自己的 `test` 目标可用这些依赖。程序、库和下游包的测试均不继承它们，即使下游选择了同包的多个库组件。用 `cpx test --workspace-package app` 只运行 `app` 的测试。
 
@@ -107,7 +186,7 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 在 1.2.0 开发版中，`cpx build "app/*"`、`cpx test "app/*"` 和 `cpx tree "app/*"` 分别在成员 `app` 内选择构建目标、测试目标和依赖树。`cpx run "app/*"` 要求该成员只有一个符合条件的程序目标。保留引号，避免 shell 展开星号。
 
-cpx 从本地材料解析和构建。`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。
+`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。
 
 1.2.0 开发版用 Windows AppContainer、Linux seccomp 或 macOS Seatbelt 约束工具进程的网络访问。该约束用于编译、链接、归档和配置探针。`run` 和 `test` 启动的项目程序按运行环境的网络策略执行。[工具进程隔离](DESIGN.md#storage)
 
@@ -134,7 +213,7 @@ Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $c
 | `cpx version`、`cpx licenses` | 分别改用 `cpx --version` 和 `cpx --licenses` |
 | `b`、`r`、`t`、`rm` | 分别改用 `build`、`run`、`test` 和 `remove` |
 | `--locked`、`--name 目标` | 分别改用 `--frozen` 和位置参数 `目标` |
-| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。cpx 默认离线，`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
+| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。1.0.0 默认离线，1.2.0 开发版在配置在线注册表后可联网。`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
 
 ## 编译条件与接口
 
@@ -247,7 +326,7 @@ cpx tree --registry --verify --registry-dir ./mirror
 
 `--source` 也接受上游归档。配方可在 `[source]` 中设 `strip-components = 0`、`1` 或 `2`，去掉路径开头的指定层数。用 `include-files = ["include/**", "LICENSE"]` 匹配去壳后的路径。cpx 校验原归档的全部字节，再从筛选结果计算 `tree-sha256`。发布整个本地目录时用 `strip-components = 0`。
 
-需要覆盖上游文件时，把普通文件放入 `recipe/overlay/`，其中的路径相对于源码树根。需要补丁时，把文件放在 `recipe/patches/`，并在 `[source]` 中按顺序列出 `patches = ["fix.patch"]`。cpx 先合并 overlay，再应用配方补丁，以 `patched-tree-sha256` 固定结果。发布命令核对已填写的摘要，并在注册表中的配方副本补齐省略的源码树摘要。`urls` 可记录上游来源。本开发版的发布和构建均使用本地输入。[配方与锁格式](DESIGN.md#manifests)
+需要覆盖上游文件时，把普通文件放入 `recipe/overlay/`，其中的路径相对于源码树根。需要补丁时，把文件放在 `recipe/patches/`，并在 `[source]` 中按顺序列出 `patches = ["fix.patch"]`。cpx 先合并 overlay，再应用配方补丁，以 `patched-tree-sha256` 固定结果。发布命令核对已填写的摘要，并在注册表中的配方副本补齐省略的源码树摘要。此发布命令读取本地输入。配置在线注册表后，构建可在摘要对象缺失时按配方的 `urls` 获取源码。[配方与锁格式](DESIGN.md#manifests)
 
 ### 发布裸文件并合成 STB 实现
 
