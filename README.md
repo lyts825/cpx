@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
-当前源码对应 **1.2.0 开发版**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+本轮候选版本为 **1.2.0-rc.1**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-已有候选标签为 `v1.1.0-rc.1`，对应的文件、精选离线套件和校验清单位于 `dist/1.1.0/`。Git 跟踪源码、配方和发行配置。[Windows x64](dist/1.1.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.1.0/cpx-linux-amd64) · [macOS ARM64](dist/1.1.0/cpx-darwin-arm64) · [精选离线套件](dist/1.1.0/cpx-offline-registry.zip) · [SHA-256](dist/1.1.0/SHA256SUMS)
+1.2.0-rc.1 的发行文件、精选离线套件和校验清单使用目录 `dist/1.2.0-rc.1/`。macOS ARM64 的真机验收是正式发布 1.2.0 的前置条件。上一轮候选 `v1.1.0-rc.1` 保留在 `dist/1.1.0/`。[1.1.0 候选版校验清单](dist/1.1.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -21,7 +21,7 @@ Set-Location hello
 
 构建进度默认写入标准错误流。Windows PowerShell 5.1 脚本若将 `$ErrorActionPreference` 设为 `'Stop'` 并用 `2>&1` 合并输出流，进度行可能使脚本停止。可用 `& $cpx run -q` 关闭进度，或用 `2> run.stderr.log` 单独保存错误流，再检查 `$LASTEXITCODE`。
 
-Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`。1.2.0 开发版已交叉构建 macOS ARM64，真机运行待验。[版本记录](CHANGELOG.md)
+Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`，真机运行待验。[版本记录](CHANGELOG.md)
 
 ```sh
 chmod +x ./cpx-linux-amd64
@@ -39,7 +39,7 @@ cpx 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节�
 
 ## 下载第三方库并离线构建
 
-配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用从当前源码构建的 1.2.0 开发版。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
+配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用 1.2.0-rc.1。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
 
 ### 配置注册表并构建
 
@@ -186,11 +186,11 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 `build`、`test` 和 `run` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。该选项等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
 
-在 1.2.0 开发版中，`cpx build "app/*"`、`cpx test "app/*"` 和 `cpx tree "app/*"` 分别在成员 `app` 内选择构建目标、测试目标和依赖树。`cpx run "app/*"` 要求该成员只有一个符合条件的程序目标。保留引号，避免 shell 展开星号。
+`cpx build "app/*"`、`cpx test "app/*"` 和 `cpx tree "app/*"` 分别在成员 `app` 内选择构建目标、测试目标和依赖树。`cpx run "app/*"` 要求该成员只有一个符合条件的程序目标。保留引号，避免 shell 展开星号。
 
 `--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。
 
-1.2.0 开发版用 Windows AppContainer、Linux seccomp 或 macOS Seatbelt 约束工具进程的网络访问。该约束用于编译、链接、归档和配置探针。`run` 和 `test` 启动的项目程序按运行环境的网络策略执行。[工具进程隔离](DESIGN.md#storage)
+cpx 用 Windows AppContainer、Linux seccomp 或 macOS Seatbelt 约束工具进程的网络访问。该约束用于编译、链接、归档和配置探针。`run` 和 `test` 启动的项目程序按运行环境的网络策略执行。[工具进程隔离](DESIGN.md#storage)
 
 `--project` 指定工程目录或清单。`--cache-dir` 覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。
 
@@ -215,7 +215,7 @@ Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $c
 | `cpx version`、`cpx licenses` | 分别改用 `cpx --version` 和 `cpx --licenses` |
 | `b`、`r`、`t`、`rm` | 分别改用 `build`、`run`、`test` 和 `remove` |
 | `--locked`、`--name 目标` | 分别改用 `--frozen` 和位置参数 `目标` |
-| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。1.0.0 默认离线，1.2.0 开发版在配置在线注册表后可联网。`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
+| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。1.0.0 默认离线，1.2.0-rc.1 在配置在线注册表后可联网。`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
 
 ## 编译条件与接口
 
@@ -255,7 +255,7 @@ defines = ["APP_THREADS=1"]
 
 运行 `cpx build --lock-only` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
 
-1.2.0 开发版的 `build`、`test`、`run` 和 `tree` 支持 `--all-features`。例如 `cpx tree "app/*" --all-features` 启用成员 `app` 声明的全部根特性。可加 `--no-default-features` 关闭默认特性的自动启用，互斥规则仍生效。未登记的组合可在已有的主机与目标配对上临时求解，原锁文件保留原字节。加 `--frozen` 时须有匹配的矩阵行和锁定解。
+`build`、`test`、`run` 和 `tree` 支持 `--all-features`。例如 `cpx tree "app/*" --all-features` 启用成员 `app` 声明的全部根特性。可加 `--no-default-features` 关闭默认特性的自动启用，互斥规则仍生效。未登记的组合可在已有的主机与目标配对上临时求解，原锁文件保留原字节。加 `--frozen` 时须有匹配的矩阵行和锁定解。
 
 `[[targets.platform]]` 可写 `when = { profile = "release" }` 来选择源码、宏或资源。profile 在规划构建时求值。
 
@@ -273,7 +273,7 @@ defines = ["APP_THREADS=1"]
 
 Windows 的 LLVM-MinGW 载荷支持 ASan、UBSan 及二者组合。选择 ASan 时，应用分发目录会包含对应的运行时 DLL。Linux 与 macOS 的 Zig 载荷支持显式 UBSan。Linux 上，违规的程序可能直接触发 trap。两者均缺少 ASan 运行库。Linux 支持 ThinLTO 和完整 LTO，macOS 的内置链接器无法链接 LTO 产物。C ABI 核验需要原生对象，因此启用 C ABI 契约的目标与 LTO 的组合会在规划时报告原因。
 
-同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。`.S` 由预处理汇编器处理，`.s` 按普通汇编处理。对于汇编器自己的包含指令，cpx 每次重新汇编，再按实际对象内容复用下游归档和链接动作。
+同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。
 
 ### 选择库组件和链接条件
 
@@ -447,6 +447,134 @@ release = { handle_new = "handle_free" }
 
 只提供借用值的库可写 `ownership = "borrowed"`。构建器检查源码与依赖、公开 C 头的函数声明，以及链接后的导出符号。通过检查的纯 C 边界可以独立链接，使用 C++ 异常、RTTI 或标准库对象的动态库沿用对应平台的共享 C++ 运行库策略。分配和释放的行为仍须由库的实现及运行测试保证。
 
+<a id="generators"></a>
+
+## 生成头文件和源码
+
+在 `[[targets]]` 下用 `[[targets.generate]]` 声明生成动作。`inputs` 和 `outputs` 使用相对路径。cpx 在目标的生成目录中发布输出。声明为源码的输出会加入该目标，生成头可以用 `#include` 引用。`public = true` 只用于头文件，公开头对下游可见，并可随库导出。
+
+### 内置字节数组和模板
+
+在工程中放置 `data/payload.bin`，给需要这些数据的目标增加一项。此例生成 `payload.h`，其中的 C 字节数组名为 `payload`，长度记在 `payload_size`。
+
+```toml
+[[targets.generate]]
+name = "payload"
+kind = "embed"
+inputs = ["data/payload.bin"]
+outputs = ["payload.h"]
+symbol = "payload"
+```
+
+用 `template` 将工程元数据和自定义变量写入文本。模板 `templates/version.h.in` 可写 `#define APP_VERSION "@PACKAGE_VERSION@"` 和 `#define APP_PRODUCT "@PRODUCT@"`。内置变量还包括 `@PACKAGE_NAME@`、`@TARGET@` 和 `@PROFILE@`。
+
+```toml
+[[targets.generate]]
+name = "build-version"
+kind = "template"
+inputs = ["templates/version.h.in"]
+outputs = ["version.h"]
+variables = { PRODUCT = "meter" }
+```
+
+若生成动作读取另一项的输出，用 `depends-on` 列出前置生成动作的名称，并在 `inputs` 中写出该输出的相对路径。`cpx build --compile-commands` 会准备生成输入，之后可用 `cpx build <目标> --explain` 查看实际构建中已记录的 `generate/<名称>` 动作和输入变化。
+
+编译数据库的生成器条目引用 `.cpx/work/ide-generators/<摘要>.json`。这份描述记录生成器声明，以及输入和输出的 SHA-256。条目中的重放命令重新准备生成输入，保留本次的目标选择、构建配置和原生工具授权。
+
+### WASI 与工作区原生工具
+
+已有 WASI 模块时，可声明它读取 `data/version.txt` 并写出 `generated/version.h`。把模块放在包内的 `tools/version.wasm`。以下参数引用声明的文件，模块按约定读取参数并打开对应路径。
+
+```toml
+[[targets.generate]]
+name = "wasi-version"
+kind = "wasi"
+module = "tools/version.wasm"
+inputs = ["data/version.txt"]
+outputs = ["generated/version.h"]
+args = ["${input:data/version.txt}", "${output:generated/version.h}"]
+```
+
+WASI 生成器使用 Preview 1 命令入口。它从只读 `/in` 读取声明的文件，并把声明的输出写到 `/out`。如果模块来自构建依赖，设置 `tool = "codegen"`，并在 `module` 中填写相对于该依赖源码根目录的 `.wasm` 路径。`[build-dependencies]` 按主机求解。用 `[paired-dependencies]` 可关联需要配套版本的主机生成器与目标库。参数中的 `${input:路径}` 和 `${output:路径}` 各自占一个完整参数。
+
+原生工具须由同一工作区的成员提供。比如在应用成员中声明 `[build-dependencies]` 的 `codegen = { path = "../codegen" }`，再在生成动作中写 `kind = "tool"` 和 `tool = "codegen/write_header"`。应用和 `codegen` 都须列在工作区成员中，`write_header` 是 `codegen` 的二进制目标名。每次运行时显式传 `cpx build --allow-native-tools`，`run`、`test` 和 `build --compile-commands` 也可带此选项。缺少执行许可、工具来源不合规或无法建立执行隔离时，cpx 报告 `OFFLINE_TOOL_UNSUPPORTED`。Linux 的原生生成器需要 Landlock ABI 3 或更新版本。
+
+内置和 WASI 生成动作可命中缓存。原生生成器每次调用都会执行。生成内容一致时，下游仍可复用编译和链接结果。
+
+## 复用预编译头和汇编对象
+
+在编译源码的 `[[targets]]` 中设 `pch = "include/prefix.hpp"`，路径指向包内的普通头文件。cpx 按语言和有效编译参数准备预编译头，再供该目标的翻译单元使用。命名模块的接口单元和导入者使用头文件的文本包含参数。修改预编译头或它实际读取的头文件后，相关动作会重新执行。编译数据库分别记录预编译头的生成命令和普通翻译单元的编译命令。翻译单元通过 `-include` 引用源头文件，编辑器可直接读取源码。
+
+普通汇编 `.s` 通过词法审计后可使用动作缓存。`.S` 先预处理，再根据编译器的依赖文件跟踪实际使用的 `#include`。含 `.include`、`.incbin` 或其他无法完整追踪的汇编指令时，cpx 重新汇编，再按实际对象内容判断能否复用归档和链接。
+
+<a id="cpp-modules"></a>
+
+## 使用 C++20 命名模块
+
+将接口单元列入库目标的 `sources`，源文件可用 `.cppm` 或 `.ixx` 后缀。库与应用都使用 C++20 或更新的标准。将以下清单保存到 `mathkit/cpx.toml`。
+
+```toml
+format = 1
+
+[package]
+name = "mathkit"
+version = "1.0.0"
+
+[[targets]]
+name = "mathkit"
+kind = "staticlib"
+sources = ["src/mathkit.cppm"]
+cxx-standard = "c++20"
+```
+
+在 `src/mathkit.cppm` 声明并导出模块接口。
+
+```cpp
+export module mathkit;
+export int add_two(int x) { return x + 2; }
+```
+
+在同级目录下创建 `app/cpx.toml`。这里通过本地路径引入 `mathkit`，也可用提供该接口的注册表源码包。
+
+```toml
+format = 1
+
+[package]
+name = "app"
+version = "1.0.0"
+
+[dependencies]
+mathkit = { path = "../mathkit" }
+
+[[targets]]
+name = "app"
+kind = "bin"
+sources = ["src/main.cpp"]
+cxx-standard = "c++20"
+```
+
+在 `app/src/main.cpp` 中通过 `import mathkit;` 使用库。
+
+```cpp
+import mathkit;
+
+int main() {
+    return add_two(40) == 42 ? 0 : 1;
+}
+```
+
+在 `app` 目录下生成锁文件、运行程序并导出编译数据库。运行成功时程序返回 0。
+
+```sh
+cpx build --lock-only
+cpx run --frozen
+cpx build --frozen --compile-commands
+```
+
+cpx 先完成生成和扫描，再按导入关系构建二进制模块接口（BMI）。当前 Windows LLVM-MinGW 和 Linux Zig 发行载荷使用编译器预处理，由 cpx 读取预处理输出中的命名模块声明。带经校验 `clang-scan-deps` 的 Clang 载荷可读取 P1689 格式。导入须有可见的模块提供者，模块重名和循环依赖会在编译前报告。导出的编译数据库为使用方记录实际的模块文件参数。[模块调度](DESIGN.md#module-scheduling)
+
+也可以用 `cpx build --frozen --export ../sdk` 导出应用依赖的 `mathkit` 库。按[私有 SDK 用法](#在另一个工程使用私有-sdk)将应用依赖切换到导出的前缀，再运行 `cpx build --lock-only` 和 `cpx run --frozen`。安装前缀随库携带模块接口源文件及其 SHA-256。cpx 校验后为消费方构建 BMI，并链接 SDK 中已有的接口对象。
+
 ## 导出库与安装清单
 
 在含有库目标或库依赖的工程中运行以下命令。可在 `build` 后写 `包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
@@ -459,16 +587,16 @@ cpx build --frozen --export ../sdk
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。[在另一个工程使用安装前缀](#binary-dependencies)
 
-已有的 CMake 工程可以消费同一前缀。在库工程执行 `cpx build mathkit --export ../sdk --cmake`，然后把打印的完整前缀传给消费工程的 `-DCMAKE_PREFIX_PATH`。使用与 SDK 目标和 ABI 相容的编译器，并在消费方的 `CMakeLists.txt` 中链接所需组件。
+通过头文件提供接口的库可以用 CMake 桥接配置导入。假设包和目标名均为 `plainmath`，在库工程执行 `cpx build plainmath --export ../sdk --cmake`，然后把打印的完整前缀传给消费工程的 `-DCMAKE_PREFIX_PATH`。使用与 SDK 目标和 ABI 相容的编译器，并在消费方的 `CMakeLists.txt` 中链接所需组件。
 
 ```cmake
 find_package(cpx CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE cpx::mathkit::mathkit)
+target_link_libraries(my_app PRIVATE cpx::plainmath::plainmath)
 ```
 
 导入名称为 `cpx::<包名>::<目标名>`。消费方使用 CMake 3.24 或更新版本读取 `lib/cmake/cpx/cpxConfig.cmake`；cpx 原生构建和导出由自身完成。共享库的运行文件随 SDK 交付。Windows 启动程序时可将前缀的 `bin` 目录加入 `PATH`。
 
-1.2.0 开发版还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。实际缓存键 `ActionKey` 与命中情况通过 `cpx build 包名 --explain` 查询。
+1.2.0-rc.1 还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。实际缓存键 `ActionKey` 与命中情况通过 `cpx build 包名 --explain` 查询。
 
 历史版本导出的本地 SDK 可能只有 `.cpx-install.json` 和 `share/cpx/install.json`。cpx 会逐项校验文件，再检查安装清单中已有的目标、工具链和编译配置。只有满足消费方 ABI 要求的组件才能参与链接。注册表分发的预编译归档需要构建收据。
 
