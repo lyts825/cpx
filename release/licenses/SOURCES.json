@@ -71,6 +71,22 @@
       }
     ]
   },
+  "wazero-1.12.0": {
+    "source": "https://github.com/tetratelabs/wazero/tree/v1.12.0",
+    "module_sum": "h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=",
+    "files": [
+      {
+        "path": "wazero-1.12.0/LICENSE",
+        "source_path": "LICENSE",
+        "sha256": "c46f033d017a5af71a1de0105ec56c41bd47f81a0bbdf779fffe316336dc7c1f"
+      },
+      {
+        "path": "wazero-1.12.0/NOTICE",
+        "source_path": "NOTICE",
+        "sha256": "e6f0c5c151a3ff1eba8f5930a31ec084ca6d7adda43c8675ab81f7d36af50b4f"
+      }
+    ]
+  },
   "zig-bootstrap-0.14.1": {
     "source": "https://github.com/ziglang/zig-bootstrap/tree/0.14.1",
     "build_recipe": "https://github.com/ziglang/zig-bootstrap/blob/0.14.1/build",
