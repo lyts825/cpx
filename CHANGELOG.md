@@ -1,5 +1,21 @@
 # 软件版本记录
 
+## 1.2.0 开发版 · 2026-12-05
+
+**M1 目标选择。** `build`、`run`、`test` 和 `tree` 接受 `"包名/*"`，在工作区中筛选指定成员的根目标。所选目标仍可跨成员使用依赖。`--all-features` 启用所选根包声明的特性，可配合 `--no-default-features` 关闭默认特性的自动启用。临时组合保留原锁，冻结调用要求已登记且已锁定的组合。[工作区用法](README.md#编译条件与接口)
+
+**构建记录。** 编译数据库增加配置探针和 C ABI 见证命令。库导出的 `share/cpx/build-receipt.json` 绑定安装清单，记录动作参数、逻辑路径及配置头探针结果。本地 `--explain` 显示实际动作键、命中情况和命名设置的变化。
+
+**工具执行。** Windows 工具使用空能力列表的临时 AppContainer，Linux 使用 seccomp，macOS 使用 Seatbelt。项目程序继续按运行环境的网络策略执行。[隔离设计](DESIGN.md#storage)
+
+Windows x64 在不同工程路径和两套独立空缓存中完成原生构建，生成程序的 SHA-256 和程序输出的 `__FILE__` 逻辑路径均一致。Linux x86_64 的普通用户已运行实际的 Zig 编译、链接、归档和配置探针，测试 HTTPS 服务收到的工具进程及其后代请求为零。macOS ARM64 已交叉构建，正式发布前须通过真机验证。
+
+**已核验。** Windows x64 的 6 项工作区回归通过，覆盖成员筛选、跨成员依赖、多程序拒绝、按成员启用全特性和关闭默认特性。验证命令为 `go test ./internal/resolve ./internal/cli -run 'Test(AllFeatures|WorkspaceWildcard|TemporaryConfigurations)' -count=1 -v`。
+
+另用从源码构建的 1.2.0 程序，在双成员工作区运行 `cpx tree "app/*" --all-features --json`。输出仅包含 `app` 的根目标和特性。未登记时，`--frozen` 报 `LOCK_SOLUTION_MISSING`，登记后重放同一依赖图。临时求解和冻结重放均保留了原锁文件字节。
+
+已制作的发行候选仍为 `v1.1.0-rc.1`。[候选版校验清单](dist/1.1.0/SHA256SUMS)
+
 ## 1.1.0 候选版 · 2026-12-05
 
 本版保留八个一级命令和原有退出码。开发者可在清单中配置告警、断言、目标级编译选项、sanitizer、LTO、符号剥离、节回收和静态库整库链接。原生构建、缓存记录和 IDE 使用同一套有效选项。工作区库可声明 C ABI 契约，配置头可使用子目录、多个头和 `#undef` 风格的探针。

@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **1.1.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前源码对应 **1.2.0 开发版**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-制作脚本将三个平台的发行候选、精选离线套件和校验清单存入 `dist/1.1.0/`。Git 跟踪源码、配方和发行配置。[Windows x64](dist/1.1.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.1.0/cpx-linux-amd64) · [macOS ARM64](dist/1.1.0/cpx-darwin-arm64) · [精选离线套件](dist/1.1.0/cpx-offline-registry.zip) · [SHA-256](dist/1.1.0/SHA256SUMS)
+已有候选标签为 `v1.1.0-rc.1`，对应的文件、精选离线套件和校验清单位于 `dist/1.1.0/`。Git 跟踪源码、配方和发行配置。[Windows x64](dist/1.1.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.1.0/cpx-linux-amd64) · [macOS ARM64](dist/1.1.0/cpx-darwin-arm64) · [精选离线套件](dist/1.1.0/cpx-offline-registry.zip) · [SHA-256](dist/1.1.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -21,7 +21,7 @@ Set-Location hello
 
 构建进度默认写入标准错误流。Windows PowerShell 5.1 脚本若将 `$ErrorActionPreference` 设为 `'Stop'` 并用 `2>&1` 合并输出流，进度行可能使脚本停止。可用 `& $cpx run -q` 关闭进度，或用 `2> run.stderr.log` 单独保存错误流，再检查 `$LASTEXITCODE`。
 
-Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`，其验证状态见版本记录。
+Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`。1.2.0 开发版已交叉构建 macOS ARM64，真机运行待验。[版本记录](CHANGELOG.md)
 
 ```sh
 chmod +x ./cpx-linux-amd64
@@ -83,7 +83,7 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 交付应用 | `cpx build app --release --bundle --sbom`。复制整个 `.cpx/dist/<三元组>/release/app/`，其中包含入口、运行依赖、资源、许可、`bundle.json` 和可选的 SPDX 清单 |
 | 导出库及安装清单 | `cpx build --frozen --export ../sdk`。可在 `build` 后写根目标名 |
 | 接入编辑器和调试器 | `cpx build --compile-commands` 在 `.cpx/ide/` 生成 `compile_commands.json` 和 `debug-maps.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`，按后者配置 LLDB 或 GDB 的源码路径映射 |
-| 检查重编译原因 | `cpx build 包名 --explain --release`，可加 `--target` 筛选三元组，查看参数、环境或搜索路径的变化 |
+| 检查重编译原因 | `cpx build 包名 --explain --release`，可加 `--target` 筛选三元组。有本地构建记录时可查看动作键、命中情况以及参数、环境或搜索路径的变化 |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
 | 只清理分发目录 | `cpx clean --dist`。1.0.0 生成的旧布局也在该目录中 |
 | 查看可回收缓存 | `cpx clean --cache --dry-run --max-age 30d`。核对结果后运行 `cpx clean --cache --max-age 30d` |
@@ -103,7 +103,11 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 `build`、`test` 和 `run` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。该选项等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
 
-cpx 从本地材料解析和构建。`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。`run` 和 `test` 启动的项目程序继承操作系统的网络权限。
+在 1.2.0 开发版中，`cpx build "app/*"`、`cpx test "app/*"` 和 `cpx tree "app/*"` 分别在成员 `app` 内选择构建目标、测试目标和依赖树。`cpx run "app/*"` 要求该成员只有一个符合条件的程序目标。保留引号，避免 shell 展开星号。
+
+cpx 从本地材料解析和构建。`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。
+
+1.2.0 开发版用 Windows AppContainer、Linux seccomp 或 macOS Seatbelt 约束工具进程的网络访问。该约束用于编译、链接、归档和配置探针。`run` 和 `test` 启动的项目程序按运行环境的网络策略执行。[工具进程隔离](DESIGN.md#storage)
 
 `--project` 指定工程目录或清单。`--cache-dir` 覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。
 
@@ -168,9 +172,11 @@ defines = ["APP_THREADS=1"]
 
 运行 `cpx build --lock-only` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
 
-开发时可省略 `--frozen` 并试用未预先列入矩阵的特性或条件，`build`、`test`、`run` 和 `tree` 的临时解仅用于本次调用。`[[targets.platform]]` 还可写 `when = { profile = "release" }` 来选择源码、宏或资源。profile 在规划构建时求值。
+1.2.0 开发版的 `build`、`test`、`run` 和 `tree` 支持 `--all-features`。例如 `cpx tree "app/*" --all-features` 启用成员 `app` 声明的全部根特性。可加 `--no-default-features` 关闭默认特性的自动启用，互斥规则仍生效。未登记的组合可在已有的主机与目标配对上临时求解，原锁文件保留原字节。加 `--frozen` 时须有匹配的矩阵行和锁定解。
 
-1.0 工程若曾在矩阵中显式声明名为 `profile` 的自定义条件，仍可用 `--condition profile=旧值` 选择原行。该行的平台分支沿用原条件值，构建选项由 `--profile` 选择。
+`[[targets.platform]]` 可写 `when = { profile = "release" }` 来选择源码、宏或资源。profile 在规划构建时求值。
+
+1.0 工程若曾在矩阵中显式声明名为 `profile` 的自定义条件，仍可用 `--condition profile=旧值` 选择已声明的行。该行的平台分支沿用原条件值，构建选项由 `--profile` 选择。
 
 | 构建配置 | 字段与语义 |
 | --- | --- |
@@ -274,6 +280,8 @@ cpx build --frozen --export ../sdk
 用 `--export` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。将依赖用于其他 cpx 工程时，在工程清单中声明本地包路径或注册表依赖，由 cpx 按该工程的锁定配置构建。
+
+1.2.0 开发版还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。实际缓存键 `ActionKey` 与命中情况通过 `cpx build 包名 --explain` 查询。
 
 使用 `--export ../sdk --sbom` 时，软件物料清单位于前缀的 `share/cpx/sbom.spdx.json`；`--bundle --sbom` 将它写到应用分发目录根。清单采用 SPDX 2.3 JSON，可核对构建用到的包、工具链、补丁和许可文件。没有可靠许可证表达式的项标记为 `NOASSERTION`。[SPDX 2.3 规范](https://spdx.github.io/spdx-spec/v2.3/)
 
