@@ -39,6 +39,8 @@ type Action struct {
 	Package        string
 	Name           string
 	Kind           string
+	Target         string // Identifies the diagnostic history for this target triple.
+	Profile        string // Identifies the diagnostic history for this build profile.
 	ToolID         string
 	Features       []string
 	Args           []string

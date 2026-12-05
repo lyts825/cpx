@@ -75,6 +75,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		if len(m.Patches) != 0 {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [patches]; declare them in the workspace root", path)
 		}
+		if len(m.Workspace.Dependencies) != 0 {
+			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [workspace.dependencies]; declare them in the workspace root", path)
+		}
 		w.members[dir] = &localPackage{id: "workspace:" + m.Package.Name, dir: dir, manifest: m}
 	}
 	memberNames := make(map[string]string)
@@ -87,7 +90,11 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		w.locals[dir] = pkg
 	}
 	for _, dir := range sortedKeys(w.members) {
-		w.loadPaths(w.members[dir])
+		pkg := w.members[dir]
+		if err := w.checkInheritedDependencies(pkg); err != nil {
+			return nil, err
+		}
+		w.loadPaths(pkg)
 	}
 	for _, dep := range manifest.Overrides {
 		if dep.Path != "" {
@@ -130,34 +137,11 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		return strings.Compare(canonical(a), canonical(b))
 	})
 	for _, row := range w.rows {
-		_, requested := rowFeatures(row)
-		declared := make(map[string]bool)
-		for _, dir := range sortedKeys(w.members) {
-			pkg := w.members[dir]
-			if !supported(pkg.manifest, row.Host, row.Target, row.Conditions) || !slices.ContainsFunc(pkg.manifest.Targets, func(target model.Target) bool {
-				return potentialTarget(target.When, row.Host, row.Target, row.Conditions)
-			}) {
-				continue
-			}
-			defaults, rootRequested := rootFeatures(pkg.manifest, row)
-			for _, name := range rootRequested {
-				declared[name] = true
-			}
-			features, _, _, err := activeFeatures(pkg.manifest, defaults, nil, rootRequested, true, pkg.id)
-			if err != nil {
-				return nil, fmt.Errorf("host=%s target=%s: %w", row.Host, row.Target, err)
-			}
-			for _, target := range pkg.manifest.Targets {
-				if model.MatchesFeatureConditions(target.When, row.Host, row.Target, row.Conditions, features) {
-					w.jobs = append(w.jobs, job{domain: pkg.id + "/" + target.Name, root: pkg, target: target, row: row})
-				}
-			}
+		jobs, err := w.jobsForRow(row)
+		if err != nil {
+			return nil, err
 		}
-		for _, name := range requested {
-			if !declared[name] {
-				return nil, fmt.Errorf("FEATURE_CONFLICT: host=%s target=%s: no supported workspace package declares root feature %q", row.Host, row.Target, name)
-			}
-		}
+		w.jobs = append(w.jobs, jobs...)
 	}
 	slices.SortFunc(w.jobs, func(a, b job) int {
 		if order := strings.Compare(a.domain, b.domain); order != 0 {
@@ -165,14 +149,14 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		}
 		return strings.Compare(canonical(a.row), canonical(b.row))
 	})
-	if len(w.jobs) == 0 {
-		return nil, fmt.Errorf("TARGET_UNSUPPORTED: the workspace has no applicable root target")
-	}
-
+	// Preserve the historical resolution inputs for an explicit profile condition.
+	legacyProfile := slices.ContainsFunc(w.rows, func(row model.ResolveTarget) bool {
+		return row.Conditions["profile"] != ""
+	})
 	inputs := make(map[string]any)
 	for _, pkg := range w.locals {
 		if pkg.manifest != nil {
-			inputs[relative(root, pkg.dir)] = packageInputs(pkg.manifest)
+			inputs[relative(root, pkg.dir)] = packageInputs(pkg.manifest, legacyProfile)
 		} else {
 			inputs[relative(root, pkg.dir)] = nil
 		}
@@ -189,7 +173,8 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		Members       []string
 		Overrides     map[string]model.Dependency
 		DefaultTarget string
-		Patches       map[string][]model.Patch `json:",omitempty"`
+		Patches       map[string][]model.Patch    `json:",omitempty"`
+		Shared        map[string]model.Dependency `json:",omitempty"`
 	}{
 		Policy:        1,
 		Rows:          hashedRows,
@@ -198,6 +183,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		Overrides:     manifest.Overrides,
 		DefaultTarget: manifest.Workspace.DefaultTarget,
 		Patches:       manifest.Patches,
+		Shared:        manifest.Workspace.Dependencies,
 	}
 	digest := sha256.Sum256([]byte(canonical(hashable)))
 	w.hash = hex.EncodeToString(digest[:])
@@ -205,9 +191,14 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 }
 
 func (w *workspace) loadPaths(pkg *localPackage) {
-	for _, entries := range []map[string]model.Dependency{pkg.manifest.Dependencies, pkg.manifest.BuildDependencies} {
+	entriesByKind := []map[string]model.Dependency{pkg.manifest.Dependencies, pkg.manifest.BuildDependencies}
+	if w.members[pkg.dir] != nil {
+		entriesByKind = append(entriesByKind, pkg.manifest.DevDependencies)
+	}
+	for _, entries := range entriesByKind {
 		for _, name := range sortedKeys(entries) {
-			dep, dir, _ := w.override(name, entries[name], pkg.dir)
+			dep, dir := w.inherit(name, entries[name], pkg.dir)
+			dep, dir, _ = w.override(name, dep, dir)
 			if dep.Path == "" {
 				continue
 			}
@@ -227,10 +218,45 @@ func (w *workspace) loadPath(dir, name string) {
 		p.manifest = nil
 		p.err = fmt.Errorf("MANIFEST_INVALID: path dependency %q declares [patches]; declare them in the workspace root", p.id)
 	}
+	if p.err == nil {
+		p.err = w.checkInheritedDependencies(p)
+	}
 	w.locals[path] = p
 	if p.err == nil {
 		w.loadPaths(p)
 	}
+}
+
+func (w *workspace) checkInheritedDependencies(pkg *localPackage) error {
+	member := w.members[pkg.dir] != nil
+	tables := []map[string]model.Dependency{pkg.manifest.Dependencies, pkg.manifest.BuildDependencies}
+	if member {
+		tables = append(tables, pkg.manifest.DevDependencies)
+	}
+	for _, table := range tables {
+		for _, name := range sortedKeys(table) {
+			if !table[name].Workspace {
+				continue
+			}
+			if !member {
+				return fmt.Errorf("MANIFEST_INVALID: %s: dependency %q can inherit only as a workspace member", pkg.id, name)
+			}
+			if _, ok := w.manifest.Workspace.Dependencies[name]; !ok {
+				return fmt.Errorf("MANIFEST_INVALID: %s: dependency %q is not declared in [workspace.dependencies]", pkg.id, name)
+			}
+		}
+	}
+	return nil
+}
+
+func (w *workspace) inherit(name string, dependency model.Dependency, dir string) (model.Dependency, string) {
+	if !dependency.Workspace {
+		return dependency, dir
+	}
+	shared := w.manifest.Workspace.Dependencies[name]
+	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
+	dependency.Features = unique(append(slices.Clone(shared.Features), dependency.Features...))
+	return dependency, w.root
 }
 
 func (w *workspace) override(name string, d model.Dependency, dir string) (model.Dependency, string, bool) {
@@ -250,7 +276,40 @@ func (w *workspace) override(name string, d model.Dependency, dir string) (model
 	return d, dir, true
 }
 
-func (w *workspace) active(opt Options) ([]job, error) {
+func (w *workspace) jobsForRow(row model.ResolveTarget) ([]job, error) {
+	var jobs []job
+	_, requested := rowFeatures(row)
+	declared := make(map[string]bool)
+	for _, dir := range sortedKeys(w.members) {
+		pkg := w.members[dir]
+		if !supported(pkg.manifest, row.Host, row.Target, row.Conditions) || !slices.ContainsFunc(pkg.manifest.Targets, func(target model.Target) bool {
+			return potentialTarget(target.When, row.Host, row.Target, row.Conditions)
+		}) {
+			continue
+		}
+		defaults, rootRequested := rootFeatures(pkg.manifest, row)
+		for _, name := range rootRequested {
+			declared[name] = true
+		}
+		features, _, _, err := activeFeatures(pkg.manifest, defaults, nil, rootRequested, true, pkg.id)
+		if err != nil {
+			return nil, fmt.Errorf("host=%s target=%s: %w", row.Host, row.Target, err)
+		}
+		for _, target := range pkg.manifest.Targets {
+			if model.MatchesFeatureConditions(target.When, row.Host, row.Target, row.Conditions, features) {
+				jobs = append(jobs, job{domain: pkg.id + "/" + target.Name, root: pkg, target: target, row: row})
+			}
+		}
+	}
+	for _, name := range requested {
+		if !declared[name] {
+			return nil, fmt.Errorf("FEATURE_CONFLICT: host=%s target=%s: no supported workspace package declares root feature %q", row.Host, row.Target, name)
+		}
+	}
+	return jobs, nil
+}
+
+func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error) {
 	target := opt.Target
 	host := model.HostTarget()
 	if target == "" {
@@ -259,23 +318,47 @@ func (w *workspace) active(opt Options) ([]job, error) {
 	if target == "" {
 		target = host
 	}
-	selected, err := w.selectRow(host, target, opt)
-	if err != nil {
-		return nil, err
+	if opt.WorkspacePackage != "" {
+		found := false
+		for _, member := range w.members {
+			if member.manifest.Package.Name == opt.WorkspacePackage {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, false, fmt.Errorf("USAGE: workspace package %q does not exist", opt.WorkspacePackage)
+		}
 	}
+	selected, temporary, err := w.activeRow(host, target, opt, allowTemporary)
+	if err != nil {
+		return nil, false, err
+	}
+	candidates := w.jobs
+	if temporary {
+		candidates, err = w.jobsForRow(selected)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	rowKey := canonical(selected)
 	var jobs []job
-	for _, job := range w.jobs {
-		if canonical(job.row) == canonical(selected) {
+	for _, job := range candidates {
+		if (temporary || canonical(job.row) == rowKey) && (opt.WorkspacePackage == "" || job.root.manifest.Package.Name == opt.WorkspacePackage) {
 			jobs = append(jobs, job)
 		}
 	}
 	if len(jobs) == 0 {
-		return nil, fmt.Errorf("TARGET_UNSUPPORTED: host=%s target=%s has no applicable root target", host, target)
+		subject := "the workspace"
+		if opt.WorkspacePackage != "" {
+			subject = "workspace package " + opt.WorkspacePackage
+		}
+		return nil, false, fmt.Errorf("TARGET_UNSUPPORTED: host=%s target=%s: %s has no applicable root target", host, target, subject)
 	}
-	return jobs, nil
+	return jobs, temporary, nil
 }
 
-func packageInputs(m *model.Manifest) any {
+func packageInputs(m *model.Manifest, legacyProfile bool) any {
 	type platformInput struct {
 		When         map[string]string
 		Dependencies []string
@@ -290,7 +373,7 @@ func packageInputs(m *model.Manifest) any {
 	for _, target := range m.Targets {
 		entry := targetInput{Name: target.Name, Kind: target.Kind, When: target.When, Dependencies: target.Dependencies}
 		for _, condition := range target.Platform {
-			if len(condition.Dependencies) != 0 {
+			if len(condition.Dependencies) != 0 && (legacyProfile || condition.When["profile"] == "") {
 				entry.Platform = append(entry.Platform, platformInput{condition.When, condition.Dependencies})
 			}
 		}
@@ -305,9 +388,10 @@ func packageInputs(m *model.Manifest) any {
 		MutexFeatures                   [][]string
 		Supports                        []map[string]string
 		PairedDependencies              map[string]string
+		DevDependencies                 map[string]model.Dependency `json:",omitempty"`
 	}{
 		m.Package.Name, m.Package.Version, targets, m.Dependencies, m.BuildDependencies,
-		m.Features, m.MutexFeatures, m.Supports, m.PairedDependencies,
+		m.Features, m.MutexFeatures, m.Supports, m.PairedDependencies, m.DevDependencies,
 	}
 }
 

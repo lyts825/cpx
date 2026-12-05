@@ -47,8 +47,8 @@ func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 
 func (b executor) nativeCompileFlags(p *plan, u *unit, source string) (string, []string) {
 	tool, flags := compileFlags(b.opt, p, u, source, false)
-	maps := append([]actioncache.ImmutableRoot{{Path: b.opt.Root, LogicalPath: actioncache.WorkspacePath}}, b.compileRoots(u)...)
-	if u.configure != nil || len(u.generatedHeaders()) != 0 {
+	maps := b.compilePathMaps(u)
+	if len(u.configure) != 0 || len(u.generatedHeaders()) != 0 {
 		maps = append(maps, actioncache.ImmutableRoot{Path: b.stage, LogicalPath: actioncache.StagingPath})
 	}
 	// Put the more specific toolchain and dependency paths after the workspace
@@ -78,6 +78,10 @@ func (b executor) nativeCompileFlags(p *plan, u *unit, source string) (string, [
 		}
 	}
 	return tool, flags
+}
+
+func (b executor) compilePathMaps(u *unit) []actioncache.ImmutableRoot {
+	return append([]actioncache.ImmutableRoot{{Path: b.opt.Root, LogicalPath: actioncache.WorkspacePath}}, b.compileRoots(u)...)
 }
 
 func (u *unit) objectName(source string) string {

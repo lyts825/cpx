@@ -15,18 +15,53 @@ type whyStep struct {
 	edge model.Edge
 }
 
+type whyMatch struct {
+	node *model.Node
+	path []whyStep
+}
+
+type whyResult struct {
+	graph   model.Graph
+	matches []whyMatch
+}
+
 func printWhy(out io.Writer, graphs []model.Graph, name string) error {
-	if name == "" {
-		return usageError("why 需要包名")
+	results, err := explainWhy(graphs, name)
+	if err != nil {
+		return err
 	}
 	var report strings.Builder
+	for _, result := range results {
+		fmt.Fprintln(&report, whyScope(result.graph))
+		for i, match := range result.matches {
+			if i > 0 {
+				fmt.Fprintln(&report)
+			}
+			if len(match.path) == 0 {
+				fmt.Fprintf(&report, "  根包 %s\n", result.graph.Root)
+			}
+			for _, step := range match.path {
+				writeWhyStep(&report, step)
+			}
+			writeWhyDetails(&report, match.node)
+		}
+	}
+	_, err = io.WriteString(out, report.String())
+	return err
+}
+
+func explainWhy(graphs []model.Graph, name string) ([]whyResult, error) {
+	if name == "" {
+		return nil, usageError("tree 需要包名")
+	}
+	var results []whyResult
 	var checked []string
 	for _, graph := range graphs {
 		scope := whyScope(graph)
 		checked = append(checked, scope)
 		root := graph.Nodes[graph.Root]
 		if root == nil {
-			return fmt.Errorf("GRAPH_INVALID: %s 缺少根包", scope)
+			return nil, fmt.Errorf("GRAPH_INVALID: %s 缺少根包", scope)
 		}
 		rootMatch := matchesWhyName(name, root)
 		var matching []whyStep
@@ -39,7 +74,7 @@ func printWhy(out io.Writer, graphs []model.Graph, name string) error {
 			for _, edge := range graph.Nodes[id].Deps {
 				node := graph.Nodes[edge.ID]
 				if node == nil {
-					return fmt.Errorf("GRAPH_INVALID: %s 缺少 %s 引入的 %s", scope, id, edge.ID)
+					return nil, fmt.Errorf("GRAPH_INVALID: %s 缺少 %s 引入的 %s", scope, id, edge.ID)
 				}
 				step := whyStep{from: id, edge: edge}
 				if edge.Name == name || matchesWhyName(name, node) {
@@ -54,34 +89,27 @@ func printWhy(out io.Writer, graphs []model.Graph, name string) error {
 		if !rootMatch && len(matching) == 0 {
 			continue
 		}
-		fmt.Fprintln(&report, scope)
+		result := whyResult{graph: graph}
 		if rootMatch {
-			fmt.Fprintf(&report, "  根包 %s\n", graph.Root)
-			writeWhyDetails(&report, root)
+			result.matches = append(result.matches, whyMatch{node: root})
 		}
-		for i, arrival := range matching {
-			if rootMatch || i > 0 {
-				fmt.Fprintln(&report)
-			}
+		for _, arrival := range matching {
 			chain := []whyStep{arrival}
 			for parent := arrival.from; parent != graph.Root; parent = parents[parent].from {
 				chain = append(chain, parents[parent])
 			}
 			slices.Reverse(chain)
-			for _, step := range chain {
-				writeWhyStep(&report, step)
-			}
-			writeWhyDetails(&report, graph.Nodes[arrival.edge.ID])
+			result.matches = append(result.matches, whyMatch{node: graph.Nodes[arrival.edge.ID], path: chain})
 		}
+		results = append(results, result)
 	}
-	if report.Len() == 0 {
+	if len(results) == 0 {
 		if len(checked) == 0 {
-			return usageError("没有包含 %q 的解析图", name)
+			return nil, usageError("没有包含 %q 的解析图", name)
 		}
-		return usageError("解析图中未找到 %q，已检查 %s", name, strings.Join(checked, "、"))
+		return nil, usageError("解析图中未找到 %q，已检查 %s", name, strings.Join(checked, "、"))
 	}
-	_, err := io.WriteString(out, report.String())
-	return err
+	return results, nil
 }
 
 func whyScope(graph model.Graph) string {

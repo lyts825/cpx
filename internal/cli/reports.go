@@ -1,0 +1,40 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+
+	"cpx/internal/build"
+)
+
+func writeJSON(out io.Writer, value any) error {
+	return json.NewEncoder(out).Encode(value)
+}
+
+type buildResult struct {
+	Command  string               `json:"command"`
+	Mode     string               `json:"mode"`
+	Target   string               `json:"target,omitempty"`
+	Profile  string               `json:"profile,omitempty"`
+	Path     string               `json:"path,omitempty"`
+	Message  string               `json:"message,omitempty"`
+	Products []buildProductResult `json:"products"`
+}
+
+type buildProductResult struct {
+	Package string `json:"package"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Path    string `json:"path,omitempty"`
+}
+
+func newBuildResult(mode, target, profile string) buildResult {
+	if mode == "" {
+		mode = "build"
+	}
+	return buildResult{Command: "build", Mode: mode, Target: target, Profile: profile, Products: []buildProductResult{}}
+}
+
+func productResult(p build.Product, path string) buildProductResult {
+	return buildProductResult{Package: p.Package, Name: p.Name, Kind: p.Kind, Path: path}
+}

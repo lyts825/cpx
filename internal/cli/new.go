@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"cpx/internal/model"
@@ -16,84 +18,159 @@ var projectName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
 type templateFile struct{ name, body string }
 
-func templateFiles(name string, library bool) (string, []templateFile) {
-	manifest := fmt.Sprintf(`format = 1
+type projectTemplate struct {
+	kind, edition   string
+	useC, workspace bool
+}
 
-[workspace]
-resolve-targets = [
+func newProjectTemplate(o options) (projectTemplate, error) {
+	t := projectTemplate{kind: "bin", useC: o.values["c"] != "", workspace: o.values["workspace"] != ""}
+	shared, headerOnly := o.values["shared"] != "", o.values["header-only"] != ""
+	switch {
+	case shared && headerOnly:
+		return t, usageError("--shared 和 --header-only 只能选择一个")
+	case shared:
+		t.kind = "sharedlib"
+	case headerOnly:
+		t.kind = "header-only"
+	case o.values["lib"] != "":
+		t.kind = "staticlib"
+	}
+	if t.useC {
+		t.edition = cmp.Or(o.values["edition"], "c17")
+		if !slices.Contains([]string{"c89", "c90", "c99", "c11", "c17", "c23"}, t.edition) {
+			return t, usageError("--c 不支持 --edition %q；可选 c89、c90、c99、c11、c17、c23", t.edition)
+		}
+	} else {
+		t.edition = cmp.Or(o.values["edition"], "c++20")
+		if model.CXXLevel(t.edition) == 0 {
+			return t, usageError("--edition %q 不是受支持的 C++ 标准；C 标准需要 --c", t.edition)
+		}
+	}
+	return t, nil
+}
+
+const templateResolveTargets = `resolve-targets = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "arm64-apple-macos" },
 ]
+`
 
+func (t projectTemplate) files(name string) (string, []templateFile) {
+	var manifest strings.Builder
+	manifest.WriteString("format = 1\n")
+	if !t.workspace {
+		manifest.WriteString("\n[workspace]\n" + templateResolveTargets)
+	}
+	fmt.Fprintf(&manifest, `
 [package]
 name = %q
 version = "0.1.0"
-edition = "c++20"
-
-[dependencies]
 `, name)
-	header := fmt.Sprintf(`#pragma once
-#include <string_view>
+	if !t.useC {
+		fmt.Fprintf(&manifest, "edition = %q\n", t.edition)
+	}
+	manifest.WriteString("\n[dependencies]\n")
+	fmt.Fprintf(&manifest, "\n[[targets]]\nname = %q\nkind = %q\n", name, t.kind)
 
-inline constexpr std::string_view greeting() noexcept {
-    return "Hello from %s!";
-}
-`, name)
-	body := `#include "greeting.hpp"
+	header, signature, empty, extension := "#pragma once\n", "const char *greeting()", "greeting()[0] == '\\0'", "cpp"
+	implementationPrefix := "inline "
+	main := `#include "greeting.hpp"
 #include <iostream>
 
 int main() {
     std::cout << greeting() << '\n';
 }
 `
-	kind, src := "bin", "src/main.cpp"
-	testDeps := ""
-	if library {
-		kind, src = "staticlib", "src/greeting.cpp"
-		header = "#pragma once\n#include <string_view>\n\nstd::string_view greeting() noexcept;\n"
-		body = fmt.Sprintf(`#include "greeting.hpp"
+	if t.useC {
+		signature, extension = "const char *greeting(void)", "c"
+		implementationPrefix = "static inline "
+		if t.edition == "c89" || t.edition == "c90" {
+			implementationPrefix = "static "
+		}
+		main = `#include "greeting.h"
+#include <stdio.h>
 
-std::string_view greeting() noexcept {
-    return "Hello from %s!";
+int main(void) {
+    return puts(greeting()) < 0;
 }
-`, name)
-		testDeps = fmt.Sprintf("dependencies = [%q]\n", name)
+`
+	} else if t.kind != "sharedlib" && model.CXXLevel(t.edition) >= 2017 {
+		header += "#include <string_view>\n"
+		signature, empty = "std::string_view greeting() noexcept", "greeting().empty()"
+		implementationPrefix = "inline constexpr "
 	}
-	manifest += fmt.Sprintf(`
-[[targets]]
-name = %q
-kind = %q
-sources = [%q]
-public-headers = ["include"]
+	headerName := "greeting.hpp"
+	if t.useC {
+		headerName = "greeting.h"
+	}
+	header += "\n"
+	include := fmt.Sprintf("#include %q\n\n", headerName)
+	greeting := fmt.Sprintf("%s {\n    return \"Hello from %s!\";\n}\n", signature, name)
+	var files []templateFile
+	switch t.kind {
+	case "bin", "header-only":
+		header += implementationPrefix + greeting
+		if t.kind == "bin" {
+			files = append(files, templateFile{"src/main." + extension, main})
+		}
+	case "staticlib", "sharedlib":
+		if t.kind == "sharedlib" {
+			header += `#if defined(_WIN32) && defined(CPX_BUILD_GREETING)
+#  define CPX_GREETING_API __declspec(dllexport)
+#elif defined(_WIN32)
+#  define CPX_GREETING_API __declspec(dllimport)
+#else
+#  define CPX_GREETING_API
+#endif
 
+` + "CPX_GREETING_API " + signature + ";\n\n#undef CPX_GREETING_API\n"
+			manifest.WriteString("defines = [\"CPX_BUILD_GREETING\"]\n")
+		} else {
+			header += signature + ";\n"
+		}
+		files = append(files, templateFile{"src/greeting." + extension, include + greeting})
+	}
+	if len(files) != 0 {
+		fmt.Fprintf(&manifest, "sources = [%q]\n", files[0].name)
+	}
+	manifest.WriteString("public-headers = [\"include\"]\n")
+	if t.useC {
+		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
+	}
+
+	testSource := "tests/smoke." + extension
+	fmt.Fprintf(&manifest, `
 [[targets]]
 name = %q
 kind = "test"
-sources = ["tests/smoke.cpp"]
+sources = [%q]
 public-headers = ["include"]
-%s`, name, kind, src, name+"-test", testDeps)
-	return manifest, []templateFile{
-		{"include/greeting.hpp", header}, {src, body},
-		{"tests/smoke.cpp", `#include "greeting.hpp"
-
-int main() {
-    return greeting().empty() ? 1 : 0;
-}
-`},
-		{".gitignore", ".cpx/\n"},
+`, name+"-test", testSource)
+	if t.useC {
+		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
 	}
+	if t.kind != "bin" {
+		fmt.Fprintf(&manifest, "dependencies = [%q]\n", name)
+	}
+	mainSignature := "int main()"
+	if t.useC {
+		mainSignature = "int main(void)"
+	}
+	smoke := fmt.Sprintf("%s%s {\n    return %s ? 1 : 0;\n}\n", include, mainSignature, empty)
+	return manifest.String(), append(files, templateFile{"include/" + headerName, header}, templateFile{testSource, smoke})
 }
 
-func createProject(path string, library bool) (string, error) {
-	return writeProjectTemplate(path, library, true)
+func createProject(path string, template projectTemplate) (string, error) {
+	return writeProjectTemplate(path, template, true)
 }
 
-func initProject(path string, library bool) (string, error) {
-	return writeProjectTemplate(path, library, false)
+func initProject(path string, template projectTemplate) (string, error) {
+	return writeProjectTemplate(path, template, false)
 }
 
-func writeProjectTemplate(path string, library, createDirectory bool) (_ string, resultErr error) {
+func writeProjectTemplate(path string, template projectTemplate, createDirectory bool) (_ string, resultErr error) {
 	dest, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -105,9 +182,23 @@ func writeProjectTemplate(path string, library, createDirectory bool) (_ string,
 	if !createDirectory {
 		name = initPackageName(name)
 	}
-	manifest, files := templateFiles(name, library)
+	manifest, files := template.files(name)
+	directories := []string{dest}
+	packageDir := dest
+	if template.workspace {
+		member := "app"
+		if template.kind != "bin" {
+			member = "lib"
+		}
+		packageDir = filepath.Join(dest, member)
+		directories = append(directories, packageDir)
+		files = append(files, templateFile{"cpx.toml", manifest})
+		manifest = fmt.Sprintf("format = 1\n\n[workspace]\nmembers = [%q]\n%s", member, templateResolveTargets)
+	}
+	files = append(files, templateFile{".gitignore", ".cpx/\n"})
+
 	var created []string
-	var release func() error
+	var releases []func() error
 	var committed bool
 	defer func() {
 		if resultErr != nil && !committed {
@@ -117,43 +208,54 @@ func writeProjectTemplate(path string, library, createDirectory bool) (_ string,
 				}
 			}
 		}
-		if release != nil {
-			resultErr = errors.Join(resultErr, release())
+		for i := len(releases) - 1; i >= 0; i-- {
+			resultErr = errors.Join(resultErr, releases[i]())
 		}
 	}()
 
-	if createDirectory {
-		if err := ensureProjectDirectory(dest, &created); err != nil {
+	for _, dir := range directories {
+		if createDirectory || dir != dest {
+			if err := ensureProjectDirectory(dir, &created); err != nil {
+				return "", err
+			}
+		} else if exists, err := platform.DirectoryExists(dir); err != nil {
+			return "", err
+		} else if !exists {
+			return "", fmt.Errorf("工程目录 %s 不存在: %w", dir, os.ErrNotExist)
+		}
+		release, acquired, err := platform.TryDirectoryLease(dir)
+		if err != nil {
 			return "", err
 		}
-	} else if exists, err := platform.DirectoryExists(dest); err != nil {
-		return "", err
-	} else if !exists {
-		return "", fmt.Errorf("工程目录 %s 不存在: %w", dest, os.ErrNotExist)
-	}
-	var acquired bool
-	release, acquired, err = platform.TryDirectoryLease(dest)
-	if err != nil {
-		return "", err
-	}
-	if !acquired {
-		// The owner may already be using directories created by this attempt.
-		created = nil
-		return "", usageError("工程目录 %s 正在初始化", dest)
-	}
-	if err := checkProjectMetadata(dest); err != nil {
-		return "", err
+		if !acquired {
+			// The owner may already be using directories created by this attempt.
+			created = nil
+			return "", usageError("工程目录 %s 正在初始化", dir)
+		}
+		releases = append(releases, release)
+		if err := checkProjectMetadata(dir); err != nil {
+			return "", err
+		}
 	}
 	for _, file := range files {
-		full := filepath.Join(dest, filepath.FromSlash(file.name))
+		base := packageDir
 		if file.name == ".gitignore" {
+			base = dest
+		}
+		full := filepath.Join(base, filepath.FromSlash(file.name))
+		switch file.name {
+		case ".gitignore":
 			if _, err := os.Lstat(full); err == nil {
 				continue
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return "", err
 			}
+		case "cpx.toml":
+			if err := checkProjectMetadata(base); err != nil {
+				return "", err
+			}
 		}
-		if dir := filepath.Dir(full); dir != dest {
+		if dir := filepath.Dir(full); dir != base {
 			if err := ensureProjectDirectory(dir, &created); err != nil {
 				return "", err
 			}

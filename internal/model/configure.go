@@ -2,8 +2,11 @@ package model
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2/unstable"
 )
 
 // Configure describes one generated C/C++ header for a target.
@@ -21,16 +24,190 @@ type Probe struct {
 	Code            string   `toml:"code"`
 	Symbol          string   `toml:"symbol"`
 	SystemLibraries []string `toml:"system-libraries"`
+	Style           string   `toml:"style" json:",omitempty"`
 }
 
 var includeSpelling = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*$`)
 
-func validateConfigure(config *Configure) error {
-	if config == nil {
-		return nil
+type configureDocument struct {
+	Configure
+	RawProbes []probeDocument `toml:"probes"`
+}
+
+type probeDocument struct {
+	Probe
+	RawStyle *string `toml:"style"`
+}
+
+const configureArrayField = "cpx-internal-configure-array"
+
+// The typed TOML decoder needs the table and array forms to have distinct
+// fields. An interface-typed field cannot decode nested arrays of tables.
+func normalizeConfigureTables(data []byte) ([]byte, error) {
+	var parser unstable.Parser
+	parser.Reset(data)
+	var normalized []byte
+	var last uint32
+	replace := func(key *unstable.Node) {
+		raw := key.Raw
+		normalized = append(normalized, data[last:raw.Offset]...)
+		normalized = append(normalized, configureArrayField...)
+		last = raw.Offset + raw.Length
 	}
-	if !includeSpelling.MatchString(config.Header) || strings.Contains(config.Header, "/") || !strings.HasSuffix(config.Header, ".h") {
-		return fmt.Errorf("header %q must be a portable .h basename", config.Header)
+	var array, inTarget, inConfigure bool
+	for parser.NextExpression() {
+		expression := parser.Expression()
+		keys := expression.Key()
+		keys.Next()
+		first := keys.Node()
+		var rewrite *unstable.Node
+		strict := inConfigure
+		switch expression.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			inTarget, inConfigure, strict = false, false, false
+			if strings.EqualFold(string(first.Data), "targets") {
+				if !keys.Next() {
+					inTarget = expression.Kind == unstable.ArrayTable
+					array = false
+				} else {
+					key := keys.Node()
+					switch strings.ToLower(string(key.Data)) {
+					case configureArrayField:
+						return nil, fmt.Errorf("unsupported TOML field %q", key.Data)
+					case "configure":
+						inConfigure, strict = true, true
+						if keys.IsLast() {
+							array = expression.Kind == unstable.ArrayTable
+						}
+						if array {
+							rewrite = key
+						}
+					}
+				}
+			}
+		case unstable.KeyValue:
+			if inTarget {
+				switch strings.ToLower(string(first.Data)) {
+				case configureArrayField:
+					return nil, fmt.Errorf("unsupported TOML field %q", first.Data)
+				case "configure":
+					strict = true
+					if keys.IsLast() && expression.Value().Kind == unstable.Array {
+						array = true
+						rewrite = first
+					}
+				}
+			} else if strings.EqualFold(string(first.Data), "targets") && expression.Value().Kind == unstable.Array {
+				items := expression.Value().Children()
+				for items.Next() {
+					fields := items.Node().Children()
+					for items.Node().Kind == unstable.InlineTable && fields.Next() {
+						field := fields.Node()
+						key := field.Key()
+						key.Next()
+						switch strings.ToLower(string(key.Node().Data)) {
+						case configureArrayField:
+							return nil, fmt.Errorf("unsupported TOML field %q", key.Node().Data)
+						case "configure":
+							if err := checkConfigureKeys(field); err != nil {
+								return nil, err
+							}
+							if key.IsLast() && field.Value().Kind == unstable.Array {
+								replace(key.Node())
+							}
+						}
+					}
+				}
+			}
+		}
+		if strict {
+			if err := checkConfigureKeys(expression); err != nil {
+				return nil, err
+			}
+		}
+		if rewrite != nil {
+			replace(rewrite)
+		}
+	}
+	if err := parser.Error(); err != nil {
+		return nil, fmt.Errorf("invalid TOML: %w", err)
+	}
+	if normalized == nil {
+		return data, nil
+	}
+	return append(normalized, data[last:]...), nil
+}
+
+func checkConfigureKeys(node *unstable.Node) error {
+	if node.Kind == unstable.Key {
+		key := string(node.Data)
+		if key != strings.ToLower(key) {
+			return fmt.Errorf("unsupported TOML field %q", key)
+		}
+	}
+	children := node.Children()
+	for children.Next() {
+		if err := checkConfigureKeys(children.Node()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeConfigure(legacy *configureDocument, tables []configureDocument) ([]Configure, error) {
+	if legacy != nil {
+		if tables != nil {
+			return nil, fmt.Errorf("configure must use either a table or an array of tables")
+		}
+		tables = []configureDocument{*legacy}
+	}
+	if tables == nil {
+		return nil, nil
+	}
+	configs := make([]Configure, len(tables))
+	for i, table := range tables {
+		config := table.Configure
+		config.Probes = make([]Probe, len(table.RawProbes))
+		for j, doc := range table.RawProbes {
+			probe := doc.Probe
+			if doc.RawStyle != nil {
+				if *doc.RawStyle == "" {
+					return nil, fmt.Errorf("configure[%d].probes[%d]: style must be 01 or undef", i, j)
+				}
+				probe.Style = *doc.RawStyle
+			}
+			config.Probes[j] = probe
+		}
+		configs[i] = config
+	}
+	return configs, nil
+}
+
+func validateConfigurations(configs []Configure) error {
+	headers := make(map[string]string, len(configs))
+	for i, config := range configs {
+		if err := validateConfigure(config); err != nil {
+			return fmt.Errorf("configure[%d]: %w", i, err)
+		}
+		key := strings.ToLower(config.Header)
+		if previous, ok := headers[key]; ok {
+			return fmt.Errorf("configure[%d]: header %q conflicts with %q", i, config.Header, previous)
+		}
+		headers[key] = config.Header
+	}
+	for i, config := range configs {
+		for dir := path.Dir(strings.ToLower(config.Header)); dir != "."; dir = path.Dir(dir) {
+			if previous, ok := headers[dir]; ok {
+				return fmt.Errorf("configure[%d]: header %q needs a directory at generated header %q", i, config.Header, previous)
+			}
+		}
+	}
+	return nil
+}
+
+func validateConfigure(config Configure) error {
+	if !includeSpelling.MatchString(config.Header) || !strings.HasSuffix(config.Header, ".h") {
+		return fmt.Errorf("header %q must be a portable relative .h path", config.Header)
 	}
 	if err := validatePath(config.Header, false, false); err != nil {
 		return fmt.Errorf("header: %w", err)
@@ -57,6 +234,11 @@ func validateProbe(probe Probe) error {
 	}
 	if probe.Language != "" && probe.Language != "c" && probe.Language != "c++" {
 		return fmt.Errorf("language %q must be c or c++", probe.Language)
+	}
+	switch probe.Style {
+	case "", "01", "undef":
+	default:
+		return fmt.Errorf("style %q must be 01 or undef", probe.Style)
 	}
 	if probe.Header != "" && (!includeSpelling.MatchString(probe.Header) || validatePath(probe.Header, false, false) != nil) {
 		return fmt.Errorf("invalid probe header %q", probe.Header)

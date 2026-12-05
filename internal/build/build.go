@@ -4,19 +4,17 @@ package build
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
 	"cpx/internal/actioncache"
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/sbom"
 	"cpx/internal/toolchain"
 )
 
@@ -24,9 +22,12 @@ type Options struct {
 	Root, Target, Profile, CacheDir string
 	Tools                           *toolchain.Tools
 	SyncOnly, DependenciesOnly      bool
-	Export                          bool
+	Export, SBOM                    bool
 	Jobs                            int
 	Progress                        func(Event)
+	// DeferView lets the caller finish consuming products before switching the
+	// current view. Activate the generation while its read lease is still held.
+	DeferView func(activate func() error)
 }
 
 // Event reports the result of one completed build action.
@@ -37,16 +38,18 @@ type Event struct {
 }
 
 type Product struct {
-	Name, Kind, Path           string
-	RuntimeFiles, LicenseFiles []string
-	install                    *exportView
+	Name, Kind, Path            string
+	Package, Directory, Profile string
+	RuntimeFiles, LicenseFiles  []string
+	Assets                      []BundleAsset
+	SBOM                        *sbom.Inventory
+	install                     *exportView
 }
 
-type compileCommand struct {
-	Directory string   `json:"directory"`
-	File      string   `json:"file"`
-	Output    string   `json:"output"`
-	Arguments []string `json:"arguments"`
+// BundleAsset is a runtime asset declared by a package in the linked build graph.
+type BundleAsset struct {
+	Directory string
+	model.Asset
 }
 
 func Build(graphs []model.Graph, opt Options) ([]Product, error) {
@@ -75,6 +78,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	if opt.Export && (opt.SyncOnly || opt.DependenciesOnly || len(graphs) == 0) {
 		return nil, nil, fmt.Errorf("export requires a build graph with a library")
+	}
+	if opt.SBOM && (opt.SyncOnly || opt.DependenciesOnly || len(graphs) == 0) {
+		return nil, nil, fmt.Errorf("SBOM requires a build graph with a distribution target")
 	}
 	if opt.Target == "" {
 		opt.Target = opt.Tools.Target
@@ -138,11 +144,11 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 			release = nil
 		}
 	}()
-	if len(graphs) == 0 {
-		return nil, closeBuild, writeCompileDatabase(opt.Root, nil)
-	}
 	state := filepath.Join(opt.Root, ".cpx")
 	work := filepath.Join(state, "work")
+	if len(graphs) == 0 {
+		return nil, closeBuild, syncIDE(ctx, opt, work, nil)
+	}
 	var workspaceProfiles map[string]model.Profile
 	workspace, err := model.LoadManifest(opt.Root)
 	if err == nil {
@@ -193,31 +199,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 	}
 	if opt.SyncOnly {
-		if err := syncGeneratedHeaders(ctx, opt, work, plans); err != nil {
-			return nil, nil, err
-		}
-		commands := []compileCommand{}
-		seen := make(map[string]bool)
-		for _, p := range plans {
-			for _, u := range p.units {
-				for _, source := range u.sources {
-					tool, flags := compileFlags(opt, p, u, source, true)
-					key := strings.Join(append([]string{u.dir, source, tool}, flags...), "\x00")
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					object := filepath.Join(work, "ide-objects", stem(p.root), stem(u), u.objectName(source))
-					args := append([]string{tool}, flags...)
-					args = append(args, "-c", "-o", object, source)
-					commands = append(commands, compileCommand{Directory: u.dir, File: source, Output: object, Arguments: args})
-				}
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		return nil, closeBuild, writeCompileDatabase(opt.Root, commands)
+		return nil, closeBuild, syncIDE(ctx, opt, work, plans)
 	}
 	scratch := newNativeStage(work)
 	defer func() { resultErr = errors.Join(resultErr, scratch.close()) }()
@@ -242,14 +224,24 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err != nil {
 			return nil, nil, err
 		}
+		if opt.SBOM {
+			installation.inventory = inventoryForBuild(opt, graphs, plans)
+		}
 	}
-	for _, p := range plans {
+	for i, p := range plans {
 		if !opt.DependenciesOnly {
-			product := Product{Name: p.root.name, Kind: p.root.kind, Path: p.root.output, LicenseFiles: p.licenseFiles}
+			product := Product{Name: p.root.name, Kind: p.root.kind, Path: p.root.output, LicenseFiles: p.licenseFiles,
+				Package: p.root.pkg, Directory: p.root.dir, Profile: opt.Profile}
+			if opt.SBOM && !opt.Export {
+				product.SBOM = inventoryForBuild(opt, graphs[i:i+1], plans[i:i+1])
+			}
 			if p.runtimeFile != "" {
 				product.RuntimeFiles = append(product.RuntimeFiles, p.runtimeFile)
 			}
 			for _, u := range p.units {
+				for _, asset := range u.assets {
+					product.Assets = append(product.Assets, BundleAsset{Directory: u.dir, Asset: asset})
+				}
 				if u != p.root && u.kind == "sharedlib" {
 					product.RuntimeFiles = append(product.RuntimeFiles, u.output)
 				}
@@ -276,7 +268,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err := stageProducts(ctx, stagedProducts, outputs); err != nil {
 			return nil, nil, err
 		}
-		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, scratch.close)
+		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, scratch.close, opt.DeferView)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -307,20 +299,4 @@ func storageStem(u *unit) string {
 
 func digest(input string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
-}
-
-func writeCompileDatabase(root string, commands []compileCommand) error {
-	dir := filepath.Join(root, ".cpx", "ide")
-	if err := makeBuildDirectory(dir); err != nil {
-		return err
-	}
-	slices.SortStableFunc(commands, func(a, b compileCommand) int { return strings.Compare(a.File, b.File) })
-	if commands == nil {
-		commands = []compileCommand{}
-	}
-	return platform.AtomicWrite(filepath.Join(dir, "compile_commands.json"), 0o644, func(out io.Writer) error {
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(commands)
-	})
 }

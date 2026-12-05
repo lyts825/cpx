@@ -39,6 +39,7 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	return actioncache.Action{
 		CacheDir: b.opt.CacheDir, Workspace: b.opt.Root, Directory: u.dir, Package: u.pkg,
 		Name: u.key + "/" + name, Kind: kind, ToolID: b.opt.Tools.ID + "/" + b.opt.Target + "/" + p.runtime,
+		Target: b.opt.Target, Profile: b.opt.Profile,
 		Features: features, DeferOutputs: true, PrepareStage: b.scratch.prepare,
 		Args: append([]string{tool}, args...), Environment: b.env, Snapshot: b.snapshot, ImmutableRoots: b.toolchainRoot(),
 	}
@@ -91,7 +92,7 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 	} else {
 		a.Scan = func(ctx context.Context, dep string) error {
 			// -M suppresses warnings, including active date and time expansions.
-			args := append(slices.Clone(flags), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", "-Wsystem-headers", "-Werror=date-time", source)
+			args := append(scanFlags(flags), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", "-Wsystem-headers", "-Werror=date-time", source)
 			var audit datePragmaAudit
 			if err := b.commandOutput(ctx, u.dir, tool, args, &audit); err != nil {
 				if strings.Contains(err.Error(), "[-Werror,-Wdate-time]") {
@@ -140,25 +141,61 @@ func compileArguments(flags []string, source, output, dep string) []string {
 func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
 	tool := b.opt.Tools.AR
 	args := func(output string, logical bool) []string {
-		return addInputs(append(slices.Clone(b.opt.Tools.ARArgs), "rcsD", output), objects, logical)
+		return archiveArguments(b.opt, output, objects, logical)
 	}
 	a := b.action(tool, "archive", u.name, p, u, args(b.logical(p, u, filepath.Base(u.output)), true))
 	a.Inputs = objects
 	a.Outputs = []string{u.output}
-	a.Execute = func(ctx context.Context, outputs []string, _ string) error {
-		return b.command(ctx, u.dir, tool, args(outputs[0], false))
+	var witness string
+	if u.cABI != nil {
+		witness = b.bindCABIAction(&a, u)
+		// Inspect the restored archive in the private stage before it is used.
+		a.DeferOutputs = false
+	}
+	a.Execute = func(ctx context.Context, outputs []string, depfile string) error {
+		if witness != "" {
+			if err := b.checkCABIHeader(ctx, u, witness, depfile); err != nil {
+				return err
+			}
+		}
+		if err := b.command(ctx, u.dir, tool, args(outputs[0], false)); err != nil {
+			return err
+		}
+		if witness != "" {
+			return checkCABIArchive(b.opt.Target, u, outputs[0])
+		}
+		return nil
 	}
 	result, err := b.runAction(ctx, a)
 	if err != nil {
 		return false, fmt.Errorf("archive %s: %w", u.key, err)
 	}
+	if witness != "" && result.Hit {
+		if err := checkCABIArchive(b.opt.Target, u, u.output); err != nil {
+			return false, fmt.Errorf("archive %s: %w", u.key, err)
+		}
+	}
 	return result.Hit, nil
 }
 
-func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
-	inputs := slices.Clone(objects)
+func archiveArguments(opt Options, output string, objects []actioncache.Input, logical bool) []string {
+	return addInputs(append(slices.Clone(opt.Tools.ARArgs), "rcsD", output), objects, logical)
+}
+
+type linkInput struct {
+	actioncache.Input
+	dependency   *unit
+	wholeArchive bool
+}
+
+func plannedLinkInputs(p *plan, u *unit, objects []actioncache.Input) ([]linkInput, []string) {
+	inputs := make([]linkInput, 0, len(objects))
+	for _, object := range objects {
+		inputs = append(inputs, linkInput{Input: object})
+	}
 	system := slices.Clone(u.systemLibraries)
-	for _, lib := range u.linkInputs() {
+	for _, dep := range u.linkDependencies() {
+		lib := dep.unit
 		if lib.kind != "sharedlib" {
 			system = append(system, lib.systemLibraries...)
 		}
@@ -167,11 +204,46 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 			file = lib.importLibrary
 		}
 		if file != "" {
-			inputs = append(inputs, actioncache.Input{Path: file, LogicalPath: b.logical(p, lib, filepath.Base(file)), Kind: lib.kind, Artifact: b.artifact(file)})
+			inputs = append(inputs, linkInput{Input: actioncache.Input{Path: file, Kind: lib.kind},
+				dependency: lib, wholeArchive: dep.wholeArchive})
 		}
 	}
 	if p.runtimeLibrary != "" && u.cABI == nil {
-		inputs = append(inputs, actioncache.Input{Path: p.runtimeLibrary, Kind: "runtime"})
+		inputs = append(inputs, linkInput{Input: actioncache.Input{Path: p.runtimeLibrary, Kind: "runtime"}})
+	}
+	return inputs, system
+}
+
+func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script string, inputs []linkInput, libraries []string, canonical bool) (string, []string) {
+	tool, flags := linkFlags(opt, p, u, output, implib)
+	if linker != "" {
+		flags = append(flags, "--ld-path="+linker)
+	}
+	if script != "" {
+		flags = append(flags, "-T", script)
+	}
+	args := append(flags, "-o", output)
+	for _, input := range inputs {
+		file := input.Path
+		if canonical && input.LogicalPath != "" {
+			file = input.LogicalPath
+		}
+		if input.wholeArchive {
+			args = appendWholeArchive(args, opt.Target, file)
+		} else {
+			args = append(args, file)
+		}
+	}
+	return tool, append(args, libraries...)
+}
+
+func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
+	inputs, system := plannedLinkInputs(p, u, objects)
+	for i := range inputs {
+		if input := &inputs[i]; input.dependency != nil {
+			input.LogicalPath = b.logical(p, input.dependency, filepath.Base(input.Path))
+			input.Artifact = b.artifact(input.Path)
+		}
 	}
 	libraries, libraryFiles, err := systemLibraries(b.opt.Tools, system)
 	if err != nil {
@@ -182,22 +254,17 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if u.importLibrary != "" {
 		importLib = b.logical(p, u, filepath.Base(u.importLibrary))
 	}
-	tool, canonical := linkFlags(b.opt, p, u, main, importLib)
 	linker, _ := b.opt.Tools.VerifiedFile("bin/ld.lld.exe")
-	if linker != "" {
-		canonical = append(canonical, "--ld-path="+linker)
-	}
-	elfScript := reproducibleELF(b.opt)
-	if elfScript {
+	var script string
+	if reproducibleELF(b.opt) {
 		// Include the embedded script's content identity in the action key.
-		canonical = append(canonical, "-T", "cpx-"+digest(reproducibleELFScript)+".ld")
+		script = "cpx-" + digest(reproducibleELFScript) + ".ld"
 	}
-	withInputs := func(flags []string, output string, canonical bool) []string {
-		args := addInputs(append(flags, "-o", output), inputs, canonical)
-		return append(args, libraries...)
+	tool, canonical := linkArguments(b.opt, p, u, main, importLib, linker, script, inputs, libraries, true)
+	a := b.action(tool, "link", u.name, p, u, canonical)
+	for _, input := range inputs {
+		a.Inputs = append(a.Inputs, input.Input)
 	}
-	a := b.action(tool, "link", u.name, p, u, withInputs(canonical, main, true))
-	a.Inputs = slices.Clone(inputs)
 	for _, file := range libraryFiles {
 		a.Inputs = append(a.Inputs, actioncache.Input{Path: file, Kind: "system-library"})
 	}
@@ -219,25 +286,25 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 		if len(outputs) > 1 {
 			importLib = outputs[1]
 		}
-		_, flags := linkFlags(b.opt, p, u, outputs[0], importLib)
-		if linker != "" {
-			path, release, err := platform.ShortProcessPath(linker, b.opt.Tools.Root)
+		linkPath, scriptPath := linker, ""
+		if linkPath != "" {
+			path, release, err := platform.ShortProcessPath(linkPath, b.opt.Tools.Root)
 			if err != nil {
 				return err
 			}
 			if release != nil {
 				defer func() { resultErr = errors.Join(resultErr, release()) }()
 			}
-			flags = append(flags, "--ld-path="+path)
+			linkPath = path
 		}
-		if elfScript {
-			script := filepath.Join(filepath.Dir(outputs[0]), "cpx-keep-project-debug.ld")
-			if err := os.WriteFile(script, []byte(reproducibleELFScript), 0o600); err != nil {
+		if script != "" {
+			scriptPath = filepath.Join(filepath.Dir(outputs[0]), "cpx-keep-project-debug.ld")
+			if err := os.WriteFile(scriptPath, []byte(reproducibleELFScript), 0o600); err != nil {
 				return err
 			}
-			flags = append(flags, "-T", script)
 		}
-		if err := b.command(ctx, u.dir, tool, withInputs(flags, outputs[0], false)); err != nil {
+		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linkPath, scriptPath, inputs, libraries, false)
+		if err := b.command(ctx, u.dir, tool, args); err != nil {
 			return err
 		}
 		if u.cABI != nil {
@@ -271,16 +338,7 @@ func (b executor) commandOutput(ctx context.Context, dir, tool string, args []st
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	args, responses, err := b.responseArguments(tool, args)
-	defer func() {
-		for _, response := range responses {
-			_ = os.Remove(response)
-		}
-	}()
-	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd := exec.CommandContext(ctx, tool)
 	cmd.Dir = dir
 	cmd.Env = b.env
 	toolRoot := ""
@@ -296,6 +354,26 @@ func (b executor) commandOutput(ctx context.Context, dir, tool string, args []st
 	if release != nil {
 		defer func() { resultErr = errors.Join(resultErr, release()) }()
 	}
+	if cmd.Path != tool && toolRoot != "" {
+		// Move only the verified executable handed off to Clang. Source
+		// and library paths retain the stable spellings used by the cache.
+		if linker, ok := b.opt.Tools.VerifiedFile("bin/ld.lld.exe"); ok && filepath.Dir(tool) == filepath.Dir(linker) {
+			if at := slices.Index(args, "--ld-path="+linker); at >= 0 {
+				args = slices.Clone(args)
+				args[at] = "--ld-path=" + filepath.Join(filepath.Dir(cmd.Path), filepath.Base(linker))
+			}
+		}
+	}
+	args, responses, err := b.responseArguments(cmd.Path, args)
+	defer func() {
+		for _, response := range responses {
+			_ = os.Remove(response)
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	cmd.Args = append(cmd.Args, args...)
 	var output bytes.Buffer
 	cmd.Stderr = &output
 	if stdout == nil {

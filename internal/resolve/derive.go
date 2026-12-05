@@ -46,18 +46,24 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 		state.features[key] = features
 
 		host, target := s.platform(key)
+		var development map[string]model.Dependency
+		if key == root && s.job.target.Kind == "test" {
+			development = current.manifest.DevDependencies
+		}
 		visible := visibleDependencies(current.manifest, s.job.target, key == root, host, target, s.job.row.Conditions, features, key.context)
 		_, explicitFeature := s.job.row.Conditions["feature"]
-		featureVisibility := !explicitFeature && featureDependentVisibility(current.manifest)
+		featureVisibility := !explicitFeature && featureDependentVisibility(current.manifest, s.job.row.Conditions["profile"])
 		var edges []requirement
 		aliases := make(map[string]packageKey)
 		for _, list := range []struct {
 			context string
 			deps    map[string]model.Dependency
 			build   bool
+			dev     bool
 		}{
-			{key.context, current.manifest.Dependencies, false},
-			{"host", current.manifest.BuildDependencies, true},
+			{context: key.context, deps: current.manifest.Dependencies},
+			{context: "host", deps: current.manifest.BuildDependencies, build: true},
+			{context: key.context, deps: development, dev: true},
 		} {
 			for _, name := range sortedKeys(list.deps) {
 				dep := list.deps[name]
@@ -83,6 +89,7 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 					return state, graphConflict{key, err}
 				}
 				req.featureDependent = dep.Optional || !explicitFeature && dep.When["feature"] != "" || !list.build && featureVisibility
+				req.dev = list.dev
 				edges = append(edges, req)
 				if list.build {
 					aliases["host:"+name] = req.child
@@ -113,13 +120,14 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 	return state, nil
 }
 
-func featureDependentVisibility(manifest *model.Manifest) bool {
+func featureDependentVisibility(manifest *model.Manifest, profile string) bool {
 	for _, target := range manifest.Targets {
 		if target.When["feature"] != "" {
 			return true
 		}
 		for _, platform := range target.Platform {
-			if len(platform.Dependencies) > 0 && platform.When["feature"] != "" {
+			if len(platform.Dependencies) > 0 && platform.When["feature"] != "" &&
+				(platform.When["profile"] == "" || platform.When["profile"] == profile) {
 				return true
 			}
 		}
@@ -282,6 +290,11 @@ func visibleDependencies(m *model.Manifest, rootTarget model.Target, root bool, 
 		if t.Dependencies == nil {
 			for name := range m.Dependencies {
 				visible[name] = true
+			}
+			if root && t.Kind == "test" {
+				for name := range m.DevDependencies {
+					visible[name] = true
+				}
 			}
 		}
 		names := slices.Clone(t.Dependencies)

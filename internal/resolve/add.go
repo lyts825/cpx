@@ -17,6 +17,7 @@ type DependencyOptions struct {
 	Package, Path    string
 	Public, Optional bool
 	Features         []string
+	Dev, Update      bool
 }
 
 func addToManifest(data []byte, store *registry.Store, spec string) ([]byte, error) {
@@ -25,6 +26,7 @@ func addToManifest(data []byte, store *registry.Store, spec string) ([]byte, err
 
 type dependencySpec struct {
 	name, source, version string
+	versioned             bool
 }
 
 func parseDependencySpec(spec, path string) (dependencySpec, error) {
@@ -49,92 +51,160 @@ func parseDependencySpec(spec, path string) (dependencySpec, error) {
 	if path != "" && qualified {
 		return dependencySpec{}, fmt.Errorf("USAGE: --path cannot be combined with a registry-qualified dependency")
 	}
-	return dependencySpec{name: name, source: source, version: rangeText}, nil
+	return dependencySpec{name: name, source: source, version: rangeText, versioned: versioned}, nil
 }
 
 func addManifestDependencies(data []byte, store *registry.Store, specs []string, opt DependencyOptions) ([]byte, error) {
+	result, _, err := prepareDependencyAdd(data, store, specs, opt)
+	return result, err
+}
+
+type dependencyEntry struct {
+	name  string
+	value model.Dependency
+}
+
+func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions) ([]byte, map[string]bool, error) {
+	if opt.Dev && opt.Public {
+		return nil, nil, fmt.Errorf("USAGE: --dev dependencies are private")
+	}
+	for _, feature := range opt.Features {
+		if !model.ValidName(feature) {
+			return nil, nil, fmt.Errorf("USAGE: invalid dependency feature %q", feature)
+		}
+	}
 	dependencies := make([]dependencySpec, 0, len(specs))
 	requested := make(map[string]bool, len(specs))
 	for _, spec := range specs {
 		dep, err := parseDependencySpec(spec, opt.Path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name := strings.ToLower(dep.name)
 		if requested[name] {
-			return nil, fmt.Errorf("USAGE: dependency %q is requested more than once", dep.name)
+			return nil, nil, fmt.Errorf("USAGE: dependency %q is requested more than once", dep.name)
 		}
 		requested[name] = true
 		dependencies = append(dependencies, dep)
 	}
 	m, err := model.ParseManifest(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if m.Package.Name == "" {
-		return nil, fmt.Errorf("MANIFEST_INVALID: cpx add requires a package in the workspace root")
+		return nil, nil, fmt.Errorf("MANIFEST_INVALID: cpx add requires a named package")
 	}
-	declared := declaredDependencyNames(m)
-	for _, dependency := range dependencies {
-		if existing := declared[strings.ToLower(dependency.name)]; existing != "" {
-			return nil, fmt.Errorf("MANIFEST_INVALID: dependency %q already exists in cpx.toml", existing)
-		}
-	}
+	group := dependencyGroup(m, opt.Dev)
+	field := dependencyTable(opt.Dev)
+	declared := declaredDependencyNames(group)
+	replace := make(map[string]bool)
+	automatic := make(map[string]bool)
+	entries := make([]dependencyEntry, 0, len(dependencies))
 	var fallbackSource string
-	for i, dependency := range dependencies {
-		if opt.Path != "" || dependency.source != "" {
-			continue
+	for _, dependency := range dependencies {
+		name := dependency.name
+		value := model.Dependency{Registry: dependency.source, Version: dependency.version, Path: opt.Path}
+		existing := declared[strings.ToLower(name)]
+		if opt.Update && existing == "" {
+			return nil, nil, fmt.Errorf("MANIFEST_INVALID: dependency %q is not declared in [%s]", name, field)
 		}
-		if fallbackSource == "" {
-			fallbackSource, err = defaultSource(store)
+		if existing != "" {
+			if !opt.Update {
+				return nil, nil, fmt.Errorf("MANIFEST_INVALID: dependency %q already exists in cpx.toml; use cpx add --update to edit it", existing)
+			}
+			name = existing
+			replace[name] = true
+			value, err = updateDependency(group[name], dependency, opt)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
-		dependencies[i].source = fallbackSource
+		if existing == "" && value.Registry == "" && value.Path == "" {
+			if fallbackSource == "" {
+				fallbackSource, err = defaultSource(store)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			value.Registry = fallbackSource
+		}
+		if existing == "" && value.Path == "" && !dependency.versioned {
+			automatic[name] = true
+		}
+		if opt.Features != nil {
+			value.Features = opt.Features
+		}
+		value.Public = value.Public || opt.Public
+		value.Optional = value.Optional || opt.Optional
+		entries = append(entries, dependencyEntry{name, value})
 	}
-	common, err := dependencyOptionFields(opt)
-	if err != nil {
-		return nil, err
+	if len(replace) != 0 {
+		data, err = removeDependencyDeclarations(data, field, replace)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	return insertManifestDependencies(data, dependencies, opt.Path, common)
+	result, err := insertManifestDependencies(data, field, entries)
+	return result, automatic, err
 }
 
-func dependencyOptionFields(opt DependencyOptions) ([]string, error) {
+func updateDependency(value model.Dependency, requested dependencySpec, opt DependencyOptions) (model.Dependency, error) {
+	if value.Workspace && (requested.versioned || requested.source != "" || opt.Path != "") {
+		return value, fmt.Errorf("USAGE: dependency %q inherits its source and constraint from [workspace.dependencies]", requested.name)
+	}
+	if requested.source != "" {
+		value.Registry, value.Path = requested.source, ""
+	}
+	if opt.Path != "" {
+		value.Registry, value.Path = "", opt.Path
+	}
+	if requested.versioned {
+		value.Version = requested.version
+	}
+	return value, nil
+}
+
+func dependencyFields(dep model.Dependency) []string {
 	var fields []string
-	if opt.Public {
+	if dep.Workspace {
+		fields = append(fields, "workspace = true")
+	}
+	if dep.Path != "" {
+		fields = append(fields, "path = "+strconv.Quote(filepath.ToSlash(dep.Path)))
+	}
+	if dep.Registry != "" {
+		fields = append(fields, "registry = "+strconv.Quote(dep.Registry))
+	}
+	if dep.Version != "" {
+		fields = append(fields, "version = "+strconv.Quote(dep.Version))
+	}
+	if dep.Public {
 		fields = append(fields, "public = true")
 	}
-	if opt.Optional {
+	if dep.Optional {
 		fields = append(fields, "optional = true")
 	}
-	if len(opt.Features) != 0 {
-		features := make([]string, len(opt.Features))
-		for i, feature := range opt.Features {
-			if !model.ValidName(feature) {
-				return nil, fmt.Errorf("USAGE: invalid dependency feature %q", feature)
-			}
+	if dep.WholeArchive {
+		fields = append(fields, "whole-archive = true")
+	}
+	if dep.Features != nil {
+		features := make([]string, len(dep.Features))
+		for i, feature := range dep.Features {
 			features[i] = strconv.Quote(feature)
 		}
 		fields = append(fields, "features = ["+strings.Join(features, ", ")+"]")
 	}
-	return fields, nil
+	if dep.When != nil {
+		conditions := make([]string, 0, len(dep.When))
+		for _, key := range sortedKeys(dep.When) {
+			conditions = append(conditions, strconv.Quote(key)+" = "+strconv.Quote(dep.When[key]))
+		}
+		fields = append(fields, "when = { "+strings.Join(conditions, ", ")+" }")
+	}
+	return fields
 }
 
-func (d dependencySpec) fields(path string, common []string) []string {
-	var fields []string
-	if path != "" {
-		fields = append(fields, "path = "+strconv.Quote(filepath.ToSlash(path)))
-	} else {
-		fields = append(fields, "registry = "+strconv.Quote(d.source))
-	}
-	if d.version != "" {
-		fields = append(fields, "version = "+strconv.Quote(d.version))
-	}
-	return append(fields, common...)
-}
-
-func insertManifestDependencies(data []byte, dependencies []dependencySpec, path string, common []string) ([]byte, error) {
+func insertManifestDependencies(data []byte, field string, dependencies []dependencyEntry) ([]byte, error) {
 	var parser unstable.Parser
 	parser.Reset(data)
 	for parser.NextExpression() {
@@ -146,17 +216,17 @@ func insertManifestDependencies(data []byte, dependencies []dependencySpec, path
 			continue
 		}
 		keys := node.Key()
-		if !keys.Next() || string(keys.Node().Data) != "dependencies" || keys.Next() {
+		if !keys.Next() || string(keys.Node().Data) != field || keys.Next() {
 			continue
 		}
 		table := node.Value()
 		if table.Kind != unstable.InlineTable {
-			return nil, fmt.Errorf("MANIFEST_INVALID: dependencies must be a TOML table")
+			return nil, fmt.Errorf("MANIFEST_INVALID: %s must be a TOML table", field)
 		}
 		at := int(table.Raw.Offset) + 1
 		entries := make([]string, 0, len(dependencies))
 		for _, dependency := range dependencies {
-			entry := strings.Join(dependency.fields(path, common), ", ")
+			entry := strings.Join(dependencyFields(dependency.value), ", ")
 			entries = append(entries, strconv.Quote(dependency.name)+" = { "+entry+" }")
 		}
 		insert := " " + strings.Join(entries, ", ")
@@ -181,9 +251,9 @@ func insertManifestDependencies(data []byte, dependencies []dependencySpec, path
 		result.WriteString(nl)
 	}
 	for _, dependency := range dependencies {
-		result.WriteString(nl + "[dependencies." + strconv.Quote(dependency.name) + "]" + nl)
-		for _, field := range dependency.fields(path, common) {
-			result.WriteString(field + nl)
+		result.WriteString(nl + "[" + field + "." + strconv.Quote(dependency.name) + "]" + nl)
+		for _, assignment := range dependencyFields(dependency.value) {
+			result.WriteString(assignment + nl)
 		}
 	}
 	return result.Bytes(), nil

@@ -61,16 +61,17 @@ func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, 
 		if (version.Yanked || s.pinned != nil) && !preferred {
 			continue
 		}
+		candidate := &choice{id: id, source: source, version: version.Version, snapshot: snapshot, versionRecord: version}
 		if s.pinned != nil {
 			if record := s.pinned.pkg(id); record == nil || !record.matches(version) {
 				return nil, fmt.Errorf("LOCK_INVALID: package record for %s differs from snapshot %s", id, snapshot.SHA256)
 			}
-		} else if preferred && s.previous != nil {
-			if record := s.previous.pkg(id); record != nil && !record.matches(version) {
-				return nil, unavailableMetadata{fmt.Errorf("ARTIFACT_UNTRUSTED: %s changed immutable content in registry snapshot %s; publish a new recipe revision", id, snapshot.SHA256)}
+		} else if preferred {
+			if err := s.verifyPreviousCandidate(candidate); err != nil {
+				return nil, err
 			}
 		}
-		choices = append(choices, &choice{id: id, source: source, version: version.Version, snapshot: snapshot, versionRecord: version})
+		choices = append(choices, candidate)
 	}
 	if len(choices) == 0 && s.pinned != nil {
 		return nil, fmt.Errorf("LOCK_INVALID: %s has no locked candidate for %s", path, key.name)
@@ -129,6 +130,9 @@ func (s *solver) loadCandidate(candidate *choice, path string) error {
 	if candidate.recipe != nil || candidate.snapshot == nil {
 		return nil
 	}
+	if err := s.verifyPreviousCandidate(candidate); err != nil {
+		return err
+	}
 	recipe := s.recipes[candidate.id]
 	if recipe == nil {
 		var err error
@@ -139,5 +143,15 @@ func (s *solver) loadCandidate(candidate *choice, path string) error {
 		s.recipes[candidate.id] = recipe
 	}
 	candidate.recipe, candidate.manifest = recipe, recipe.Port
+	return nil
+}
+
+func (s *solver) verifyPreviousCandidate(candidate *choice) error {
+	if s.previous == nil {
+		return nil
+	}
+	if record := s.previous.pkg(candidate.id); record != nil && !record.matches(candidate.versionRecord) {
+		return unavailableMetadata{fmt.Errorf("ARTIFACT_UNTRUSTED: %s changed immutable content in registry snapshot %s; publish a new recipe revision", candidate.id, candidate.snapshot.SHA256)}
+	}
 	return nil
 }

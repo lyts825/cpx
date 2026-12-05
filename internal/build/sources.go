@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"cpx/internal/platform"
 )
 
 func sourceLanguage(file string) string {
@@ -97,7 +99,7 @@ func sourceFiles(dir string, patterns, exclusions []string) ([]string, error) {
 		sources = slices.DeleteFunc(sources, func(source string) bool {
 			parts := strings.Split(source, "/")
 			return slices.ContainsFunc(excluded, func(pattern []string) bool {
-				return matchGlob(pattern, parts)
+				return platform.MatchPathGlob(pattern, parts)
 			})
 		})
 		if len(sources) == 0 {
@@ -154,7 +156,7 @@ func expandSources(dir, pattern string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if matchGlob(parts[prefix:], strings.Split(filepath.ToSlash(rel), "/")) {
+		if platform.MatchPathGlob(parts[prefix:], strings.Split(filepath.ToSlash(rel), "/")) {
 			info, err := os.Stat(file)
 			if err != nil {
 				return err
@@ -166,27 +168,4 @@ func expandSources(dir, pattern string) ([]string, error) {
 		return nil
 	})
 	return matches, err
-}
-
-func matchGlob(pattern, file []string) bool {
-	for len(pattern) > 0 {
-		part := pattern[0]
-		pattern = pattern[1:]
-		if part == "**" {
-			for i := 0; i <= len(file); i++ {
-				if matchGlob(pattern, file[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(file) == 0 {
-			return false
-		}
-		if ok, _ := path.Match(part, file[0]); !ok {
-			return false
-		}
-		file = file[1:]
-	}
-	return len(file) == 0
 }

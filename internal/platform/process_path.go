@@ -13,7 +13,7 @@ func PrepareProcessPaths(cmd *exec.Cmd, toolRoot string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, closePath, err := ShortProcessPath(cmd.Path, toolRoot)
+	path, closePath, err := executableProcessPath(cmd.Path, toolRoot)
 	if err != nil {
 		if closeDir != nil {
 			err = errors.Join(err, closeDir())

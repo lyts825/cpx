@@ -39,13 +39,24 @@ func ParsePort(data []byte) (*Manifest, error) {
 	return parse(data, true)
 }
 
+type workspaceDocument struct {
+	Workspace
+	RawDependencies map[string]any `toml:"dependencies"`
+}
+
 func parse(data []byte, port bool) (*Manifest, error) {
+	data, err := normalizeConfigureTables(data)
+	if err != nil {
+		return nil, err
+	}
 	// Decode the mixed-form fields separately. The remaining fields use the
 	// strict typed decoder directly.
 	var doc struct {
 		Manifest
 		RawDependencies      map[string]any             `toml:"dependencies"`
+		RawDevDependencies   map[string]any             `toml:"dev-dependencies"`
 		RawBuildDependencies map[string]any             `toml:"build-dependencies"`
+		RawWorkspace         workspaceDocument          `toml:"workspace"`
 		RawOverrides         map[string]any             `toml:"overrides"`
 		RawTargets           []targetDocument           `toml:"targets"`
 		RawProfiles          map[string]profileDocument `toml:"profiles"`
@@ -54,8 +65,16 @@ func parse(data []byte, port bool) (*Manifest, error) {
 		return nil, err
 	}
 	m := &doc.Manifest
-	var err error
+	m.Workspace = doc.RawWorkspace.Workspace
 	m.Dependencies, err = decodeDependencies("dependencies", doc.RawDependencies)
+	if err != nil {
+		return nil, err
+	}
+	m.DevDependencies, err = decodeDependencies("dev-dependencies", doc.RawDevDependencies)
+	if err != nil {
+		return nil, err
+	}
+	m.Workspace.Dependencies, err = decodeDependencies("workspace.dependencies", doc.RawWorkspace.RawDependencies)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +106,11 @@ func decode(data []byte, out any) error {
 	if errors.As(err, &unknown) {
 		fields := make([]string, 0, len(unknown.Errors))
 		for _, issue := range unknown.Errors {
-			fields = append(fields, fmt.Sprintf("%q", strings.Join(issue.Key(), ".")))
+			key := issue.Key()
+			if len(key) > 1 && key[0] == "targets" && key[1] == configureArrayField {
+				key[1] = "configure"
+			}
+			fields = append(fields, fmt.Sprintf("%q", strings.Join(key, ".")))
 		}
 		return fmt.Errorf("unsupported TOML field(s): %s", strings.Join(fields, ", "))
 	}

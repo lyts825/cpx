@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"cpx/internal/platform"
+	"cpx/internal/sbom"
 )
 
 const (
@@ -258,6 +259,19 @@ func stageInstallation(ctx context.Context, stage string, view *exportView) erro
 			return err
 		}
 		owner.Files = append(owner.Files, installFile{Path: input.destination, SHA256: input.file.digest, Mode: input.file.mode})
+	}
+	if inventory := view.snapshot.inventory; inventory != nil {
+		output := sbom.Output{Name: "cpx SDK", Purpose: "LIBRARY", Path: "share/cpx/" + sbom.Filename,
+			Mode: exportMetadataMode(), ExcludedFiles: []string{installOwner}}
+		for _, file := range owner.Files {
+			output.Files = append(output.Files, sbom.File{Path: file.Path, SHA256: file.SHA256,
+				LicenseNotice: strings.HasPrefix(file.Path, "share/licenses/")})
+		}
+		sum, err := inventory.Write(ctx, stage, output)
+		if err != nil {
+			return err
+		}
+		owner.Files = append(owner.Files, installFile{Path: output.Path, SHA256: sum, Mode: output.Mode})
 	}
 	// Preserve the ownership record's directory walk order across exports.
 	slices.SortFunc(owner.Files, func(a, b installFile) int {

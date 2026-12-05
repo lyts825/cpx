@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"unicode"
 
@@ -28,11 +29,25 @@ func validateTargets(m *Manifest, port bool) error {
 			return fmt.Errorf("targets.%s.kind %q is unsupported", t.Name, t.Kind)
 		}
 	}
+	testDeps := m.Dependencies
+	if len(m.DevDependencies) != 0 {
+		testDeps = make(map[string]Dependency, len(m.Dependencies)+len(m.DevDependencies))
+		maps.Copy(testDeps, m.Dependencies)
+		maps.Copy(testDeps, m.DevDependencies)
+	}
+	abi := m.Package.ABI
+	if port {
+		abi = m.Port.ABI
+	}
 	for _, t := range m.Targets {
-		if err := ValidateCABI(m.Port.ABI, t); err != nil {
+		if err := ValidateCABI(abi, t); err != nil {
 			return err
 		}
-		if err := validateTarget(t, m.Dependencies, libraries); err != nil {
+		deps := m.Dependencies
+		if t.Kind == "test" {
+			deps = testDeps
+		}
+		if err := validateTarget(t, deps, libraries); err != nil {
 			return fmt.Errorf("targets.%s: %w", t.Name, err)
 		}
 		if port && m.Build.Driver == "header-only" && t.Kind != "header-only" {
@@ -43,8 +58,8 @@ func validateTargets(m *Manifest, port bool) error {
 }
 
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool) error {
-	if err := validateConfigure(t.Configure); err != nil {
-		return fmt.Errorf("configure: %w", err)
+	if err := validateConfigurations(t.Configure); err != nil {
+		return err
 	}
 	if err := validateConditions(t.When, false); err != nil {
 		return fmt.Errorf("when: %w", err)
@@ -52,11 +67,25 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if err := validatePaths("sources", t.Sources, true); err != nil {
 		return err
 	}
+	if err := validateAssets(t.Assets); err != nil {
+		return err
+	}
 	if err := validatePaths("exclude", t.Exclude, true); err != nil {
 		return err
 	}
 	if err := validateCompileOptions(t.CStandard, t.DebugInfo); err != nil {
 		return err
+	}
+	if err := validateNativeOptions(t.CXXStandard, t.Optimization, t.Warnings); err != nil {
+		return err
+	}
+	switch t.Visibility {
+	case "", "default", "hidden":
+	default:
+		return fmt.Errorf("visibility %q must be default or hidden", t.Visibility)
+	}
+	if t.Subsystem != "" && (t.Kind != "bin" || t.Subsystem != "console" && t.Subsystem != "windows") {
+		return fmt.Errorf("subsystem must be console or windows on a bin target")
 	}
 	if err := validatePaths("public-headers", t.PublicHeaders, false); err != nil {
 		return err
@@ -93,6 +122,9 @@ func validatePlatform(name string, p Platform, deps map[string]Dependency, libra
 	if err := validatePaths("sources", p.Sources, true); err != nil {
 		return err
 	}
+	if err := validateAssets(p.Assets); err != nil {
+		return err
+	}
 	if err := validatePaths("exclude", p.Exclude, true); err != nil {
 		return err
 	}
@@ -119,6 +151,15 @@ func validateTargetDeps(target string, refs []string, local map[string]bool, dep
 		}
 		if !libraries[ref] && !external {
 			return fmt.Errorf("dependencies: %q is not a library target or package dependency", ref)
+		}
+	}
+	return nil
+}
+
+func validateAssets(assets []Asset) error {
+	for i, asset := range assets {
+		if err := asset.Validate(); err != nil {
+			return fmt.Errorf("assets[%d]: %w", i, err)
 		}
 	}
 	return nil

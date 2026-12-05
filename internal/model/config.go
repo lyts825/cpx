@@ -116,13 +116,8 @@ func validateProfile(p Profile) error {
 	if err := validateCompileOptions(p.CStandard, p.DebugInfo); err != nil {
 		return err
 	}
-	if p.CXXStandard != "" && CXXLevel(p.CXXStandard) == 0 {
-		return fmt.Errorf("cxx-standard %q is unsupported", p.CXXStandard)
-	}
-	switch p.Optimization {
-	case "", "0", "1", "2", "3", "s", "z", "g":
-	default:
-		return fmt.Errorf("optimization %q is unsupported", p.Optimization)
+	if err := validateNativeOptions(p.CXXStandard, p.Optimization, p.Warnings); err != nil {
+		return err
 	}
 	switch p.Linkage {
 	case "", "static", "shared":
@@ -136,6 +131,44 @@ func validateProfile(p Profile) error {
 	}
 	if p.CPU != "" && !cpuName.MatchString(p.CPU) {
 		return fmt.Errorf("invalid cpu %q", p.CPU)
+	}
+	if err := validateDefines("defines", p.Defines); err != nil {
+		return err
+	}
+	if err := validateNames(p.Sanitize); err != nil {
+		return fmt.Errorf("sanitize: %w", err)
+	}
+	for _, sanitizer := range p.Sanitize {
+		if sanitizer != "address" && sanitizer != "undefined" {
+			return fmt.Errorf("unsupported sanitizer %q (expected address or undefined)", sanitizer)
+		}
+	}
+	switch p.LTO {
+	case "", "none", "thin", "full":
+	default:
+		return fmt.Errorf("lto %q must be none, thin or full", p.LTO)
+	}
+	switch p.Strip {
+	case "", "none", "debuginfo", "symbols":
+	default:
+		return fmt.Errorf("strip %q must be none, debuginfo or symbols", p.Strip)
+	}
+	return nil
+}
+
+func validateNativeOptions(cxxStandard, optimization, warnings string) error {
+	if cxxStandard != "" && CXXLevel(cxxStandard) == 0 {
+		return fmt.Errorf("cxx-standard %q is unsupported", cxxStandard)
+	}
+	switch optimization {
+	case "", "0", "1", "2", "3", "s", "z", "g":
+	default:
+		return fmt.Errorf("optimization %q is unsupported", optimization)
+	}
+	switch warnings {
+	case "", "none", "default", "all", "extra", "pedantic":
+	default:
+		return fmt.Errorf("warnings %q must be none, default, all, extra or pedantic", warnings)
 	}
 	return nil
 }
@@ -186,5 +219,10 @@ func EffectiveProfile(name string, profiles map[string]Profile) (Profile, error)
 			p.DebugInfo = "full"
 		}
 	}
+	if p.Assertions == nil {
+		assertions := name == "debug" || name != "release" && (p.Optimization == "0" || p.Optimization == "g")
+		p.Assertions = &assertions
+	}
+	p.Name = name
 	return p, nil
 }

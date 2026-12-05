@@ -17,8 +17,8 @@ type CABIContract struct {
 
 var cSymbol = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// ValidateCABI checks the recipe declaration before selecting a runtime.
-func ValidateCABI(portABI string, target Target) error {
+// ValidateCABI checks the package declaration before selecting a runtime.
+func ValidateCABI(abi string, target Target) error {
 	contract := target.CABI
 	if contract == nil {
 		return nil
@@ -26,8 +26,8 @@ func ValidateCABI(portABI string, target Target) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("RUNTIME_ABI_CONFLICT: targets.%s.c-abi: %s", target.Name, fmt.Sprintf(format, args...))
 	}
-	if portABI != "c" || target.Kind != "sharedlib" && target.Kind != "lib" {
-		return fail("requires port.abi = %q and a sharedlib or lib target", "c")
+	if abi != "c" || target.Kind != "sharedlib" && target.Kind != "lib" {
+		return fail("requires package.abi or port.abi = %q and a sharedlib or lib target", "c")
 	}
 	header := contract.Header
 	if err := validatePaths("header", []string{header}, false); err != nil {

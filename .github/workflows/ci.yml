@@ -51,6 +51,28 @@ jobs:
           & $cpx build --lock-only --project $project --cache-dir $cache
           & $cpx build --lock-only --frozen --project $project --cache-dir $cache
           & $cpx tree --frozen --project $project --cache-dir $cache
+      - name: Test packaged Windows or macOS CLI on the target host
+        if: runner.os != 'Linux' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package))
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $output = Join-Path $env:RUNNER_TEMP 'native-release'
+          if ($IsWindows) {
+            python scripts/package.py --fetch-windows --platform windows-amd64 --dist $output
+            $cpx = Join-Path $output 'cpx-windows-amd64.exe'
+          } else {
+            python3 scripts/fetch_posix.py darwin-arm64
+            python3 scripts/package.py --platform darwin-arm64 --dist $output
+            $cpx = Join-Path $output 'cpx-darwin-arm64'
+          }
+          $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
+          $project = Join-Path $env:RUNNER_TEMP 'native-app'
+          & $cpx new $project --c --edition c17
+          & $cpx build --project $project --lock-only
+          & $cpx build --project $project --frozen --compile-commands
+          & $cpx build --project $project --frozen --release --bundle --sbom
+          & $cpx test --project $project --frozen --timeout 30s --json
+          & $cpx run --project $project --frozen
 
   package:
     name: Package release artifacts

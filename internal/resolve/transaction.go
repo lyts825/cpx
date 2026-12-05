@@ -192,6 +192,57 @@ func unchanged(root string, beforeManifest, beforeLock []byte) error {
 	return nil
 }
 
+// Concurrent builds of the same inputs may independently arrive at the same
+// lock. An intervening edit or a different lock always wins over this build.
+func deferredBuildLock(w *workspace, manifest, before, after []byte, register func() error) BuildCommit {
+	return func(activate func() error) error {
+		release, err := lockWorkspace(w.root, false)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := checkTransaction(w.root, true); err != nil {
+			return err
+		}
+		path := filepath.Join(w.root, "cpx.lock")
+		current, err := readOptional(path)
+		if err != nil {
+			return err
+		}
+		if !equalContent(current, before) && !equalContent(current, after) {
+			return errWorkspaceChanged
+		}
+		if err := unchanged(w.root, manifest, current); err != nil {
+			return err
+		}
+		if err := confirmWorkspaceInputs(w, manifest, nil); err != nil {
+			return err
+		}
+		if err := register(); err != nil {
+			return err
+		}
+		write := !equalContent(current, after)
+		if write {
+			if err := atomicWrite(path, after); err != nil {
+				return err
+			}
+		}
+		if activate == nil {
+			return nil
+		}
+		if err := activate(); err != nil {
+			if !write {
+				return err
+			}
+			if current == nil {
+				return errors.Join(err, platform.Remove(path))
+			}
+			return errors.Join(err, atomicWrite(path, current))
+		}
+		return nil
+	}
+}
+
 func equalContent(a, b []byte) bool {
 	return (a == nil) == (b == nil) && bytes.Equal(a, b)
 }

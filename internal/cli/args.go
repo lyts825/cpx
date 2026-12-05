@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"cpx/internal/model"
 )
@@ -16,19 +17,19 @@ type command struct {
 
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features no-default-features condition"
-const graphFlags = projectFlags + matrixFlags + " frozen"
+const graphFlags = projectFlags + matrixFlags + " frozen workspace-package"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet jobs"
 
 // Each command declares its options in help order.
 var commands = []command{
-	{"new", "new [目录] [--lib]", "在当前目录或新目录创建带测试目标的 C++20 工程", "lib", "cpx new hello\ncpx new --lib"},
-	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加直接依赖并更新工作区锁文件", projectFlags + " package public optional features path", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
-	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package", "cpx remove fmt zlib -p app"},
-	{"tree", "tree [包名] [选项]", "显示依赖树或指定包的引入路径", graphFlags, "cpx tree --frozen\ncpx tree fmt --frozen"},
-	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only deps-only compile-commands export explain bundle", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build app --explain"},
+	{"new", "new [目录] [选项]", "在当前目录或新目录创建带测试目标的 C 或 C++ 工程", "lib c shared header-only workspace edition", "cpx new hello\ncpx new --lib\ncpx new math --c --shared"},
+	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
+	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev", "cpx remove fmt zlib -p app"},
+	{"tree", "tree [包名] [选项]", "显示依赖树、包的引入路径或离线注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry --registry-dir ./offline-registry"},
+	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export explain bundle sbom json", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build app --explain"},
 	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
-	{"test", "test [目标] [选项] [-- 参数...]", "运行选中的测试并汇总结果", buildFlags + " fail-fast", "cpx test app-test --frozen"},
-	{"clean", "clean [--project <PATH>]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物或回收本地缓存", "project cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --cache --dry-run --max-age 30d"},
+	{"test", "test [目标] [选项] [-- 参数...]", "构建并运行选中的测试，按目标汇总结果", buildFlags + " fail-fast no-run timeout json", "cpx test app-test --frozen\ncpx test --jobs 4 --timeout 30s --json"},
+	{"clean", "clean [--project <PATH>] [--dist]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物、分发目录或本地缓存", "project dist cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --dist\ncpx clean --cache --dry-run --max-age 30d"},
 }
 
 type options struct {
@@ -38,6 +39,7 @@ type options struct {
 	positional []string
 	forward    []string
 	jobs       int
+	timeout    time.Duration
 	help       bool
 	structured bool
 }
@@ -159,6 +161,16 @@ func parse(cmd command, args []string) (options, error) {
 			}
 		}
 		switch k {
+		case "timeout":
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				return o, usageError("--timeout 需要正时长，例如 30s 或 5m")
+			}
+			o.timeout = d
+		case "workspace-package", "upgrade-pkg":
+			if !model.ValidName(v) {
+				return o, usageError("--%s 需要有效的包名", k)
+			}
 		case "jobs":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
@@ -190,6 +202,9 @@ func parse(cmd command, args []string) (options, error) {
 	}
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
+	}
+	if o.values["no-run"] != "" && (o.timeout > 0 || o.values["fail-fast"] != "" || len(o.forward) > 0) {
+		return o, usageError("--no-run 只构建测试目标，不能同时指定 --timeout、--fail-fast 或测试程序参数")
 	}
 	if o.values["release"] != "" {
 		if o.values["profile"] != "" {

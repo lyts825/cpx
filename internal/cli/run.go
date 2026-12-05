@@ -1,13 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -197,11 +197,15 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	var mode string
 	switch name {
 	case "new":
+		template, err := newProjectTemplate(o)
+		if err != nil {
+			return err
+		}
 		path, create := ".", initProject
 		if n == 1 {
 			path, create = o.positional[0], createProject
 		}
-		dir, err := create(path, o.values["lib"] != "")
+		dir, err := create(path, template)
 		if err != nil {
 			return err
 		}
@@ -209,6 +213,10 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return err
 	case "clean":
 		return cleanCommand(ctx, o, out)
+	case "tree":
+		if registryMode(o) {
+			return registryCommand(ctx, o, out)
+		}
 	case "build":
 		mode, err = buildMode(o)
 		if err != nil {
@@ -229,13 +237,24 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 	defer releaseAfter(&resultErr, release)
 	if mode == "explain" {
-		s, err := actioncache.Explain(cache, root, o.positional[0])
+		target := o.values["target"]
+		if target != "" && !model.SupportedTarget(target) {
+			return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
+		}
+		s, err := actioncache.ExplainFiltered(cache, root, o.positional[0], target, o.values["profile"])
+		if err == nil && o.values["json"] != "" {
+			report := newBuildResult(mode, target, o.values["profile"])
+			report.Message = strings.TrimSuffix(s, "\n")
+			return writeJSON(out, report)
+		}
 		return writeResult(out, s, err)
 	}
 	opt := resolve.Options{
 		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
 		Profile: o.values["profile"], Locked: o.values["frozen"] != "",
 		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
+		WorkspacePackage: o.values["workspace-package"], Upgrade: o.values["upgrade"] != "",
+		UpgradePackage: o.values["upgrade-pkg"],
 	}
 	if name != "add" {
 		opt.Features = o.features
@@ -258,14 +277,24 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		err := resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
 			Optional: o.values["optional"] != "", Features: o.features,
+			Dev: o.values["dev"] != "", Update: o.values["update"] != "",
 		})
 		return writeResult(out, lock, err)
 	case "remove":
-		return writeResult(out, lock, resolve.RemoveDependencies(root, o.positional, opt, o.values["package"]))
+		return writeResult(out, lock, resolve.RemoveDependenciesWithOptions(root, o.positional, opt, resolve.DependencyOptions{
+			Package: o.values["package"], Dev: o.values["dev"] != "",
+		}))
 	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
 			return err
+		}
+		if o.values["json"] != "" {
+			name := ""
+			if n != 0 {
+				name = o.positional[0]
+			}
+			return printTreeJSON(out, graphs, name)
 		}
 		if n == 0 {
 			return printTree(out, graphs)
@@ -273,7 +302,15 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return printWhy(out, graphs, o.positional[0])
 	}
 	if mode == "lock-only" {
-		return writeResult(out, lock, resolve.Refresh(root, opt))
+		if err := resolve.Refresh(root, opt); err != nil {
+			return err
+		}
+		if o.values["json"] != "" {
+			report := newBuildResult(mode, "", "")
+			report.Path = lock
+			return writeJSON(out, report)
+		}
+		return writeResult(out, lock, nil)
 	}
 	return buildCommand(ctx, name, mode, root, o, opt, out, errOut)
 }
@@ -290,21 +327,32 @@ func buildMode(o options) (string, error) {
 		mode = key
 	}
 	var allowed []string
+	if o.values["sbom"] != "" && mode != "bundle" && mode != "export" {
+		return "", usageError("--sbom 需要同时指定 --bundle 或 --export")
+	}
+	if o.values["upgrade"] != "" || o.values["upgrade-pkg"] != "" {
+		if mode != "lock-only" {
+			return "", usageError("--upgrade 和 --upgrade-pkg 需要同时指定 --lock-only")
+		}
+		if o.values["frozen"] != "" || (o.values["upgrade"] != "" && o.values["upgrade-pkg"] != "") {
+			return "", usageError("--upgrade、--upgrade-pkg 和 --frozen 只能选择一个")
+		}
+	}
 	switch mode {
 	case "lock-only":
 		if len(o.positional) != 0 {
 			return "", usageError("--lock-only 不接受位置目标")
 		}
-		allowed = []string{"lock-only", "project", "cache-dir", "registry-dir", "frozen"}
+		allowed = []string{"lock-only", "project", "cache-dir", "registry-dir", "frozen", "upgrade", "upgrade-pkg", "json"}
 	case "explain":
 		if len(o.positional) != 1 {
 			return "", usageError("--explain 需要一个包或目标名")
 		}
-		allowed = []string{"explain", "project", "cache-dir"}
+		allowed = []string{"explain", "project", "cache-dir", "release", "profile", "target", "json"}
 	default:
 		return mode, nil
 	}
-	if o.values["release"] != "" {
+	if mode == "lock-only" && o.values["release"] != "" {
 		return "", usageError("--%s 不接受 --release", mode)
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.values)) {
@@ -332,6 +380,10 @@ func releaseAfter(result *error, release func() error) {
 func cleanCommand(ctx context.Context, o options, out io.Writer) error {
 	collect := o.values["cache"] != ""
 	purge := o.values["purge-cache"] != ""
+	dist := o.values["dist"] != ""
+	if dist && (collect || purge) {
+		return usageError("--dist 不能与 --cache 或 --purge-cache 一起使用")
+	}
 	if collect && purge {
 		return usageError("--cache 和 --purge-cache 只能选择一个")
 	}
@@ -356,6 +408,17 @@ func cleanCommand(ctx context.Context, o options, out io.Writer) error {
 	}
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
+		return err
+	}
+	if dist {
+		busy, err := bundle.CleanDist(ctx, root)
+		if err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		if busy {
+			return fmt.Errorf("WORKSPACE_BUSY: %s 的分发目录正在使用中", root)
+		}
+		_, err = fmt.Fprintf(out, "已清理 %s 的应用分发目录。\n", root)
 		return err
 	}
 	if err := build.Clean(ctx, root); err != nil {
@@ -444,6 +507,21 @@ func maxAge(value string) (time.Duration, error) {
 }
 
 func buildCommand(ctx context.Context, name, mode, root string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
+	jsonOutput := o.values["json"] != ""
+	var completedTestFailure bool
+	if jsonOutput {
+		destination := out
+		var report bytes.Buffer
+		out = &report
+		// Publish successful JSON only after committing the lock and build view.
+		// A completed test report also describes unsuccessful child executions.
+		defer func() {
+			if (resultErr == nil || completedTestFailure) && report.Len() != 0 {
+				_, err := report.WriteTo(destination)
+				resultErr = errors.Join(resultErr, err)
+			}
+		}()
+	}
 	started := time.Now()
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
@@ -462,6 +540,8 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 			releaseAfter(&resultErr, sourceLeases[i])
 		}
 	}()
+	var commitLock resolve.BuildCommit
+	opt.DeferLockWrite = func(commit resolve.BuildCommit) { commitLock = commit }
 	graphs, err := resolve.Project(root, opt)
 	if err != nil {
 		return err
@@ -469,9 +549,17 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 	graphs = selectGraphs(graphs, name, mode, selected)
 	if len(graphs) == 0 {
 		if name == "test" && selected == "" {
-			if o.values["quiet"] == "" {
-				_, err = fmt.Fprintf(out, "测试通过 0，失败 0，耗时 %s。\n", time.Since(started).Round(time.Millisecond))
+			target := opt.Target
+			if target == "" {
+				target = toolchain.HostTarget()
 			}
+			if commitLock != nil {
+				if err := commitLock(nil); err != nil {
+					return err
+				}
+			}
+			_, err := runTests(ctx, productRunner{target: target}, nil, opt.Profile, started, o, out, errOut)
+			completedTestFailure = err != nil
 			return err
 		}
 		return usageError("%s 没有匹配的目标 %q", name, selected)
@@ -505,9 +593,12 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		return phase("TOOLCHAIN_MISSING", err)
 	}
 	defer releaseAfter(&resultErr, tools.Close)
+	var activateView func() error
 	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, build.Options{
-		Root: root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
+		DeferView: func(activate func() error) { activateView = activate },
+		Root:      root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
 		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
+		SBOM: o.values["sbom"] != "",
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)
@@ -515,6 +606,17 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
 	}
+	defer func() {
+		if resultErr != nil {
+			return
+		}
+		if commitLock != nil {
+			resultErr = commitLock(activateView)
+		} else if activateView != nil {
+			resultErr = phase("BUILD_FAILED", activateView())
+		}
+	}()
+	report := newBuildResult(mode, target, opt.Profile)
 	switch mode {
 	case "export":
 		prefix, err := filepath.Abs(o.values["export"])
@@ -525,21 +627,32 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		if err != nil {
 			return phase("BUILD_FAILED", err)
 		}
+		if jsonOutput {
+			report.Path = installed
+			return writeJSON(out, report)
+		}
 		_, err = fmt.Fprintln(out, installed)
 		return err
 	case "deps-only":
+		if jsonOutput {
+			return writeJSON(out, report)
+		}
 		if o.values["quiet"] != "" {
 			return nil
 		}
 		_, err := fmt.Fprintf(out, "依赖已就绪  %s  %s\n", target, opt.Profile)
 		return err
 	case "compile-commands":
-		_, err := fmt.Fprintln(out, filepath.Join(root, ".cpx", "ide", "compile_commands.json"))
+		report.Path = filepath.Join(root, ".cpx", "ide", "compile_commands.json")
+		if jsonOutput {
+			return writeJSON(out, report)
+		}
+		_, err := fmt.Fprintln(out, report.Path)
 		return err
 	}
 	// Bundle directories are keyed by application name. Reject ambiguous
 	// workspace names before any directory can replace another's output.
-	publishAll := name == "run" || name == "test" || o.values["bundle"] != ""
+	publishAll := name == "run" || name == "test" && o.values["no-run"] == "" || mode == "bundle"
 	if publishAll {
 		seen := make(map[string]bool)
 		for _, p := range products {
@@ -552,85 +665,53 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 			}
 			seen[key] = true
 		}
-		if o.values["bundle"] != "" && len(seen) == 0 {
+		if mode == "bundle" && len(seen) == 0 {
 			return usageError("--bundle 需要一个可执行目标")
 		}
 	}
-	var firstFailure error
-	var firstSubject string
-	passed, failed := 0, 0
+	runner := productRunner{root: root, target: target, tools: tools, args: o.forward}
+	if name == "test" {
+		subject, err := runTests(ctx, runner, products, opt.Profile, started, o, out, errOut)
+		completedTestFailure = err != nil
+		if subject != "" {
+			selected = subject
+		}
+		return err
+	}
 	for _, p := range products {
 		selected = p.Name
 		if err := ctx.Err(); err != nil {
 			return phase(nativeFailureCode(name), err)
 		}
-		err := useProduct(ctx, p, name, root, target, tools, o, out, errOut)
-		if name != "test" {
+		if name == "run" {
+			_, _, err := runner.execute(ctx, name, p, "", os.Stdin, 0, out, errOut)
+			return err
+		}
+		file := p.Path
+		if mode == "bundle" && (p.Kind == "bin" || p.Kind == "test") {
+			path, release, err := bundle.CreateLeasedContext(ctx, root, target, p, tools)
 			if err != nil {
+				return phase("BUNDLE_FAILED", err)
+			}
+			defer releaseAfter(&resultErr, release)
+			file = path
+		}
+		if jsonOutput {
+			report.Products = append(report.Products, productResult(p, file))
+		} else if o.values["quiet"] == "" {
+			if _, err := fmt.Fprintf(out, "%s  %s  %s\n", p.Kind, p.Name, file); err != nil {
 				return err
 			}
-			continue
-		}
-		status := "PASS"
-		if err == nil {
-			passed++
-		} else {
-			failed++
-			status = "FAIL"
-			if firstFailure == nil {
-				firstFailure, firstSubject = err, p.Name
-			}
-		}
-		if o.values["quiet"] == "" {
-			fmt.Fprintf(out, "%s  %s\n", status, p.Name)
-		}
-		if err != nil && (o.values["fail-fast"] != "" || ctx.Err() != nil) {
-			break
 		}
 	}
-	if name == "test" && o.values["quiet"] == "" {
-		fmt.Fprintf(out, "测试通过 %d，失败 %d，耗时 %s。\n", passed, failed, time.Since(started).Round(time.Millisecond))
+	if jsonOutput {
+		return writeJSON(out, report)
 	}
-	if firstFailure != nil {
-		selected = firstSubject
-	}
-	return firstFailure
-}
-
-func useProduct(ctx context.Context, p build.Product, name, root, target string, tools *toolchain.Tools, o options, out, errOut io.Writer) (resultErr error) {
-	file := p.Path
-	run := name == "run" || name == "test"
-	if (run || o.values["bundle"] != "") && (p.Kind == "bin" || p.Kind == "test") {
-		path, release, err := bundle.CreateLeasedContext(ctx, root, target, p, tools)
-		if err != nil {
-			return phase("BUNDLE_FAILED", err)
-		}
-		defer releaseAfter(&resultErr, release)
-		file = path
-	}
-	if run {
-		child := exec.CommandContext(ctx, file, o.forward...)
-		child.Dir, child.Stdin = root, os.Stdin
-		child.Stdout, child.Stderr = out, errOut
-		child.Env = bundle.RunEnvironment(os.Environ(), target)
-		releasePaths, err := platform.PrepareProcessPaths(child, "")
-		if err != nil {
-			return phase(nativeFailureCode(name), err)
-		}
-		if releasePaths != nil {
-			defer releaseAfter(&resultErr, releasePaths)
-		}
-		if err := platform.RunCommand(ctx, child); err != nil {
-			return phase(nativeFailureCode(name), fmt.Errorf("%s (%s): %w", p.Name, file, err))
-		}
-	} else if o.values["quiet"] == "" {
-		_, resultErr = fmt.Fprintf(out, "%s  %s  %s\n", p.Kind, p.Name, file)
-	}
-	return resultErr
+	return nil
 }
 
 func (o options) progress(w io.Writer) func(build.Event) {
-	if o.structured || o.values["quiet"] != "" {
+	if o.structured || o.values["quiet"] != "" || o.values["json"] != "" {
 		return nil
 	}
 	hits := 0

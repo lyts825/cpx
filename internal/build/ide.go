@@ -1,0 +1,186 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"cpx/internal/actioncache"
+	"cpx/internal/platform"
+)
+
+type compileCommand struct {
+	Directory string   `json:"directory"`
+	File      string   `json:"file"`
+	Output    string   `json:"output"`
+	Arguments []string `json:"arguments"`
+}
+
+type debugPathMaps struct {
+	Format   int               `json:"format"`
+	Target   string            `json:"target"`
+	Profile  string            `json:"profile"`
+	Mappings map[string]string `json:"mappings"`
+}
+
+func syncIDE(ctx context.Context, opt Options, work string, plans []*plan) error {
+	if err := makeBuildDirectory(work); err != nil {
+		return err
+	}
+	debugMaps := debugPathMaps{Format: 1, Target: opt.Target, Profile: opt.Profile,
+		Mappings: map[string]string{actioncache.WorkspacePath: opt.Root}}
+	b := executor{opt: opt}
+	for _, root := range b.toolchainRoot() {
+		debugMaps.Mappings[root.LogicalPath] = root.Path
+	}
+	if err := syncGeneratedHeaders(ctx, opt, work, plans, debugMaps.Mappings); err != nil {
+		return err
+	}
+	for _, p := range plans {
+		for _, u := range p.units {
+			for _, root := range b.compilePathMaps(u) {
+				if _, present := debugMaps.Mappings[root.LogicalPath]; !present {
+					debugMaps.Mappings[root.LogicalPath] = root.Path
+				}
+			}
+		}
+	}
+	commands, err := ideCommands(ctx, opt, work, plans)
+	if err != nil {
+		return err
+	}
+	publish := func() error { return publishIDE(ctx, work, commands, debugMaps) }
+	if opt.DeferView != nil {
+		opt.DeferView(publish)
+		return nil
+	}
+	return publish()
+}
+
+func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
+	commands := []compileCommand{}
+	var artifactCommands []compileCommand
+	objects := make(map[string]string)
+	base := filepath.Join(work, "ide-objects", opt.Target, opt.Profile)
+	linker, _ := opt.Tools.VerifiedFile("bin/ld.lld.exe")
+	var linkScript string
+	for i, p := range plans {
+		domain := filepath.Join(base, fmt.Sprintf("%d-%s", i, storageStem(p.root)))
+		for _, u := range p.units {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			main, implib := outputNames(opt.Target, u)
+			if main == "" {
+				continue
+			}
+			if u.kind == "staticlib" && u != p.root {
+				main = filepath.Join("archive", storageStem(u), filepath.Base(main))
+			}
+			u.output = filepath.Join(domain, main)
+			if implib != "" {
+				u.importLibrary = filepath.Join(domain, implib)
+				if err := os.MkdirAll(filepath.Dir(u.importLibrary), 0o755); err != nil {
+					return nil, err
+				}
+			}
+			inputs := make([]actioncache.Input, 0, len(u.sources))
+			for _, source := range u.sources {
+				tool, flags := compileFlags(opt, p, u, source, true)
+				key := strings.Join(append([]string{u.dir, source, tool}, flags...), "\x00")
+				object := objects[key]
+				if object == "" {
+					object = filepath.Join(base, "o", digest(key)[:20], u.objectName(source))
+					objects[key] = object
+					args := compileArguments(flags, source, object, "")
+					commands = append(commands, compileCommand{
+						Directory: u.dir, File: source, Output: object, Arguments: append([]string{tool}, args...),
+					})
+				}
+				inputs = append(inputs, actioncache.Input{Path: object, Kind: "object"})
+			}
+			var tool string
+			var args []string
+			if u.kind == "staticlib" {
+				tool, args = opt.Tools.AR, archiveArguments(opt, u.output, inputs, false)
+			} else {
+				if linkScript == "" && reproducibleELF(opt) {
+					linkScript = filepath.Join(base, "cpx-"+digest(reproducibleELFScript)+".ld")
+					if err := platform.WriteFile(linkScript, []byte(reproducibleELFScript), 0o644); err != nil {
+						return nil, err
+					}
+				}
+				linkInputs, systems := plannedLinkInputs(p, u, inputs)
+				libraries, _, err := systemLibraries(opt.Tools, systems)
+				if err != nil {
+					return nil, fmt.Errorf("link %s: %w", u.key, err)
+				}
+				tool, args = linkArguments(opt, p, u, u.output, u.importLibrary, linker, linkScript, linkInputs, libraries, false)
+			}
+			// An artifact command belongs to its input object. A source-file
+			// entry would compete with that source's clang tooling command.
+			artifactCommands = append(artifactCommands, compileCommand{
+				Directory: u.dir, File: inputs[0].Path, Output: u.output, Arguments: append([]string{tool}, args...),
+			})
+		}
+	}
+	slices.SortStableFunc(commands, func(a, b compileCommand) int { return strings.Compare(a.File, b.File) })
+	commands = append(commands, artifactCommands...)
+	for _, cmd := range commands {
+		if err := os.MkdirAll(filepath.Dir(cmd.Output), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	return commands, nil
+}
+
+func publishIDE(ctx context.Context, work string, commands []compileCommand, debugMaps debugPathMaps) (resultErr error) {
+	state := filepath.Dir(work)
+	dest, backup := filepath.Join(state, "ide"), filepath.Join(work, "ide-previous")
+	release, err := platform.LeaseFile(ctx, filepath.Join(state, "leases", "ide.lock"), platform.ExclusiveLease)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, release()) }()
+	hasDest, err := platform.RecoverDirectory(dest, backup)
+	if err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(work, "ide-stage-")
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, platform.RemoveAll(stage)) }()
+	if hasDest {
+		// Keep earlier generated headers and any other tools' IDE files
+		// available when publishing the two cpx documents together.
+		if err := os.CopyFS(stage, os.DirFS(dest)); err != nil {
+			return err
+		}
+	}
+	for _, file := range []struct {
+		name  string
+		value any
+	}{
+		{"compile_commands.json", commands},
+		{"debug-maps.json", debugMaps},
+	} {
+		if err := platform.AtomicWrite(filepath.Join(stage, file.name), 0o644, func(out io.Writer) error {
+			encoder := json.NewEncoder(out)
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(file.value)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return platform.PublishDirectory(stage, dest, backup, hasDest)
+}

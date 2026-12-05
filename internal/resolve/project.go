@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,10 @@ import (
 	"cpx/internal/registry"
 )
 
+// BuildCommit publishes the new resolution and activates its build view under
+// the same workspace write lease. A nil activation publishes only the lock.
+type BuildCommit func(activate func() error) error
+
 type Options struct {
 	Target            string
 	RegistryDir       string
@@ -24,7 +29,14 @@ type Options struct {
 	Features          []string
 	NoDefaultFeatures bool
 	Conditions        map[string]string
+	WorkspacePackage  string
+	Upgrade           bool
+	UpgradePackage    string
 	HoldSource        func(release func() error)
+	// DeferLockWrite lets native commands publish a newly solved lock after their
+	// work succeeds. The commit rechecks the workspace under its write lease.
+	DeferLockWrite    func(commit BuildCommit)
+	forgetPreferences map[string]bool
 }
 
 type resolved struct {
@@ -93,19 +105,32 @@ func Remove(root, name string, opt Options, packageName string) error {
 
 // RemoveDependencies removes all requested dependencies in one workspace transaction.
 func RemoveDependencies(root string, names []string, opt Options, pkg string) error {
+	return RemoveDependenciesWithOptions(root, names, opt, DependencyOptions{Package: pkg})
+}
+
+// RemoveDependenciesWithOptions selects the regular or development dependency table.
+func RemoveDependenciesWithOptions(root string, names []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked {
 		return fmt.Errorf("LOCK_INVALID: cpx remove requires a writable lock file")
 	}
 	if len(names) == 0 {
 		return fmt.Errorf("USAGE: cpx remove requires at least one dependency name")
 	}
-	_, err := run(root, opt, removeDependency, dependencyMutation{specs: names, opt: DependencyOptions{Package: pkg}})
+	_, err := run(root, opt, removeDependency, dependencyMutation{specs: names, opt: edit})
 	return err
 }
 
 func run(root string, opt Options, action projectAction, mutation dependencyMutation) ([]model.Graph, error) {
 	if err := opt.validateRowSelection(); err != nil {
 		return nil, err
+	}
+	if opt.Upgrade || opt.UpgradePackage != "" {
+		if action != refreshProject || opt.Locked || opt.Upgrade && opt.UpgradePackage != "" {
+			return nil, fmt.Errorf("USAGE: choose either --upgrade or --upgrade-pkg with cpx build --lock-only without --frozen")
+		}
+		if opt.UpgradePackage != "" && !model.ValidName(opt.UpgradePackage) {
+			return nil, fmt.Errorf("USAGE: invalid upgrade package name %q", opt.UpgradePackage)
+		}
 	}
 	for attempt := 0; ; attempt++ {
 		result, err := runOnce(root, opt, action, mutation)
@@ -124,13 +149,15 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if err != nil {
 		return nil, err
 	}
+	consume := action == buildProject || action == inspectProject
 	readOnly := opt.Locked || action == inspectProject
+	allowTemporary := consume && !opt.Locked && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if err := checkTransaction(root, readOnly); err != nil {
+	if err := checkTransaction(root, readOnly || allowTemporary); err != nil {
 		return nil, err
 	}
 	manifestPath := filepath.Join(root, "cpx.toml")
@@ -160,28 +187,54 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx build --lock-only")
 	}
 	jobs := w.jobs
-	if action == buildProject || action == inspectProject {
-		jobs, err = w.active(opt)
+	temporary := false
+	if consume {
+		jobs, temporary, err = w.active(opt, allowTemporary)
 		if err != nil {
 			return nil, err
 		}
 	} else if opt.hasRowSelection() {
-		if _, err := w.active(opt); err != nil {
+		if _, _, err := w.active(opt, false); err != nil {
 			return nil, err
 		}
 	}
-	replay := (action == buildProject || action == inspectProject) && lockErr == nil && hasSolutions(oldLock, jobs)
+	if !temporary && len(w.jobs) == 0 {
+		return nil, fmt.Errorf("TARGET_UNSUPPORTED: the workspace has no applicable root target")
+	}
+	replay := consume && !temporary && lockErr == nil && hasSolutions(oldLock, jobs)
 	useLock := opt.Locked || replay
 	if useLock && lockErr != nil {
 		return nil, lockErr
 	}
 	toResolve := w.jobs
-	if useLock || action == inspectProject {
+	if useLock || action == inspectProject || temporary {
 		toResolve = jobs
 	}
-	results, fresh, err := resolveJobs(w, store, toResolve, oldLock, useLock)
+	if edit != nil && len(edit.automatic) != 0 {
+		preferred := make(map[string]bool, len(edit.automatic)+len(opt.forgetPreferences))
+		maps.Copy(preferred, opt.forgetPreferences)
+		for name := range edit.automatic {
+			preferred[name] = true
+		}
+		opt.forgetPreferences = preferred
+	}
+	results, fresh, err := resolveJobs(w, store, toResolve, oldLock, useLock, opt)
 	if err != nil {
 		return nil, err
+	}
+	if edit != nil && len(edit.automatic) != 0 {
+		if err := edit.pinSelectedVersions(w, store, results); err != nil {
+			return nil, err
+		}
+		manifest = edit.rootData(beforeManifest)
+		w, err = loadWorkspace(root, manifest, edit)
+		if err != nil {
+			return nil, err
+		}
+		results, fresh, err = resolveJobs(w, store, w.jobs, oldLock, false, opt)
+		if err != nil {
+			return nil, fmt.Errorf("VERSION_CONFLICT: inferred constraints failed for %s; specify explicit package constraints: %w", strings.Join(sortedKeys(edit.automatic), ", "), err)
+		}
 	}
 	var holdPatchSource func(func() error)
 	if action == buildProject {
@@ -191,18 +244,28 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if err != nil {
 		return nil, err
 	}
+	var graphs []model.Graph
+	if action == buildProject || action == inspectProject {
+		graphs, err = makeGraphs(jobs, results, patches, action == buildProject, opt.HoldSource)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
 			return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
 		}
 	} else {
-		if !readOnly {
+		if !readOnly && !temporary {
 			body, err := marshalLock(fresh)
 			if err != nil {
 				return nil, err
 			}
-			if err := store.RegisterWorkspaceReferences(root, oldLock.references(), fresh.references()); err != nil {
-				return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
+			register := func() error {
+				if err := store.RegisterWorkspaceReferences(root, oldLock.references(), fresh.references()); err != nil {
+					return fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
+				}
+				return nil
 			}
 			if err := unchanged(root, beforeManifest, beforeLock); err != nil {
 				return nil, err
@@ -213,7 +276,11 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			if err := confirmWorkspaceInputs(w, manifest, edit); err != nil {
 				return nil, err
 			}
-			if edit != nil {
+			if action == buildProject && opt.DeferLockWrite != nil {
+				opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, body, register))
+			} else if err := register(); err != nil {
+				return nil, err
+			} else if edit != nil {
 				if err := commitBoth(root, edit, beforeLock, body); err != nil {
 					return nil, err
 				}
@@ -231,11 +298,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if action == refreshProject || edit != nil {
 		return nil, nil
 	}
-	graphs, err := makeGraphs(jobs, results, patches, action == buildProject, opt.HoldSource)
-	if err != nil {
-		return nil, err
-	}
-	if readOnly || replay && len(w.manifest.Patches) != 0 {
+	if readOnly || temporary || replay && len(w.manifest.Patches) != 0 {
 		if err := unchanged(root, beforeManifest, beforeLock); err != nil {
 			return nil, err
 		}
@@ -284,15 +347,16 @@ func hasSolutions(old *lockFile, jobs []job) bool {
 	return true
 }
 
-func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile, locked bool) ([]resolved, *lockFile, error) {
+func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile, locked bool, opt Options) ([]resolved, *lockFile, error) {
 	var results []resolved
 	next := &lockFile{Format: lockFormat, ManifestSHA256: w.hash}
 	snapshots := make(map[string]*registry.Snapshot)
 	recipes := make(map[string]*registry.Recipe)
 	packages := make(map[string]packageLock)
 	registries := make(map[string]registryLock)
+	upgradedPackageFound := false
 	for _, j := range jobs {
-		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, previous: old}
+		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, previous: old, upgradePackage: opt.UpgradePackage}
 		previous := old.matching(j)
 		if locked {
 			if previous == nil {
@@ -300,7 +364,14 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			}
 			s.pinned = old
 		}
-		s.preferred = previous.preferences()
+		if !opt.Upgrade {
+			s.preferred = previous.preferences()
+			for key := range s.preferred {
+				if key.name == opt.UpgradePackage || opt.forgetPreferences[key.name] {
+					delete(s.preferred, key)
+				}
+			}
+		}
 		nodes, state, err := s.solve()
 		if err != nil {
 			return nil, nil, err
@@ -313,6 +384,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			if c.snapshot == nil {
 				continue
 			}
+			upgradedPackageFound = upgradedPackageFound || c.versionRecord.Name == opt.UpgradePackage
 			record := fromChoice(c, w.manifest.Patches[patchPackage(c)])
 			if locked {
 				prior := old.pkg(c.id)
@@ -329,6 +401,9 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		}
 		next.Solutions = append(next.Solutions, solution)
 		results = append(results, resolved{j, nodes, state})
+	}
+	if opt.UpgradePackage != "" && !upgradedPackageFound {
+		return nil, nil, fmt.Errorf("USAGE: workspace resolutions have no registry dependency named %q", opt.UpgradePackage)
 	}
 	for _, key := range sortedKeys(registries) {
 		next.Registries = append(next.Registries, registries[key])
@@ -386,7 +461,7 @@ func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedP
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{
 					ID: result.nodes[edge.child].nodeID(edge.child), Name: edge.alias,
-					Context: edge.child.context, Public: edge.public, Features: edge.features,
+					Context: edge.child.context, Public: edge.public, Dev: edge.dev, Features: edge.features,
 					Request: edge.original, Override: edge.override,
 				})
 			}

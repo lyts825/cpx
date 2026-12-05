@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"cpx/internal/build"
+	platformfs "cpx/internal/platform"
 	"cpx/internal/toolchain"
 )
 
@@ -31,6 +32,7 @@ type binaryInfo struct {
 type bundledFile struct {
 	Path          string   `json:"path"`
 	SHA256        string   `json:"sha256"`
+	Kind          string   `json:"kind,omitempty"`
 	Imports       []string `json:"imports,omitempty"`
 	SystemImports []string `json:"system_imports,omitempty"`
 	MinimumOS     string   `json:"minimum_os,omitempty"`
@@ -39,11 +41,13 @@ type bundledFile struct {
 	source        string
 	info          binaryInfo
 	mode          os.FileMode
+	asset         *bundleAssetSource
 }
 
 type distribution struct {
 	Format    int           `json:"format"`
 	Target    string        `json:"target"`
+	Profile   string        `json:"profile"`
 	Toolchain string        `json:"toolchain"`
 	Status    string        `json:"status"`
 	Entry     string        `json:"entry"`
@@ -78,7 +82,7 @@ func Create(root, target string, product build.Product, tools *toolchain.Tools) 
 
 // CreateLeasedContext publishes a distribution and prevents another publisher
 // from replacing it until its consumer calls release.
-func CreateLeasedContext(ctx context.Context, root, target string, product build.Product, tools *toolchain.Tools) (string, func() error, error) {
+func CreateLeasedContext(ctx context.Context, root, target string, product build.Product, tools *toolchain.Tools) (_ string, release func() error, resultErr error) {
 	p, err := platformFor(target)
 	if err != nil {
 		return "", nil, err
@@ -89,8 +93,15 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 	if !validLeaf(product.Name) || strings.HasPrefix(strings.ToLower(product.Name), ".cpx-") {
 		return "", nil, fmt.Errorf("bundle: invalid application name %q", product.Name)
 	}
+	profile := product.Profile
+	if profile == "" {
+		profile = "debug"
+	}
+	if !validLeaf(profile) || strings.HasPrefix(strings.ToLower(profile), ".cpx-") {
+		return "", nil, fmt.Errorf("bundle: invalid profile %q", profile)
+	}
 	name := filepath.Base(product.Path)
-	if !validLeaf(name) || p == windows && strings.EqualFold(name, "bundle.json") {
+	if !validLeaf(name) || p == windows && (strings.EqualFold(name, "bundle.json") || strings.EqualFold(name, "sbom.spdx.json")) {
 		return "", nil, fmt.Errorf("bundle: invalid executable name %q", name)
 	}
 	if p != windows {
@@ -98,26 +109,33 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 	}
 	state := &closure{
 		target:   p,
-		manifest: distribution{Format: 1, Target: target, Toolchain: tools.ID, Status: "built", Entry: name},
+		manifest: distribution{Format: 1, Target: target, Profile: profile, Toolchain: tools.ID, Status: "built", Entry: name},
 		products: make(map[string][]inputFile), runtimes: make(map[string][]inputFile),
 		files: make(map[string]*bundledFile), binaries: make(map[string]*bundledFile),
 		byName: make(map[string]*bundledFile),
 	}
-	base, err := filepath.Abs(filepath.Join(root, ".cpx", "dist", target))
+	base, releaseDist, err := distributionPath(ctx, root, target, profile)
 	if err != nil {
 		return "", nil, err
 	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, releaseDist())
+		}
+	}()
 	dest := filepath.Join(base, product.Name)
-	release, err := publish(ctx, base, product.Name, func(stage string) error {
+	releaseProduct, err := publish(ctx, base, product.Name, func(stage string) error {
 		if err := state.collect(root, product, tools); err != nil {
 			return err
 		}
-		return state.write(stage)
+		return state.write(ctx, stage, product)
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("publish bundle %s: %w", dest, err)
 	}
-	return filepath.Join(dest, filepath.FromSlash(name)), release, nil
+	return filepath.Join(dest, filepath.FromSlash(name)), func() error {
+		return errors.Join(releaseProduct(), releaseDist())
+	}, nil
 }
 
 // RunEnvironment removes host library search overrides from the child process.
@@ -345,18 +363,36 @@ func (c *closure) addLicense(namespace, filename, sourceRoot, relative string) e
 	return nil
 }
 
-func (c *closure) write(dir string) error {
+func (c *closure) write(ctx context.Context, dir string, product build.Product) (resultErr error) {
+	assetRoots := make(map[string]*os.Root)
+	defer func() {
+		for _, root := range assetRoots {
+			resultErr = errors.Join(resultErr, root.Close())
+		}
+	}()
+	if err := c.collectAssets(ctx, product.Assets, assetRoots); err != nil {
+		return err
+	}
+	if err := c.validateBundleDirectories(); err != nil {
+		return err
+	}
 	paths := make([]string, 0, len(c.files))
 	for name := range c.files {
 		paths = append(paths, name)
 	}
 	sort.Strings(paths)
 	for _, name := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		file := c.files[name]
 		if err := file.copyTo(dir); err != nil {
 			return err
 		}
 		c.manifest.Files = append(c.manifest.Files, *file)
+	}
+	if err := c.addSBOM(ctx, dir, product.SBOM); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(c.manifest, "", "  ")
 	if err != nil {
@@ -377,7 +413,11 @@ func (file *bundledFile) copyTo(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	source, err := os.Open(file.source)
+	open := func() (*os.File, error) { return os.Open(file.source) }
+	if file.asset != nil {
+		open = file.asset.open
+	}
+	source, err := open()
 	if err != nil {
 		return err
 	}
@@ -411,11 +451,11 @@ func (file *bundledFile) copyTo(dir string) error {
 }
 
 func (input inputFile) regular() (string, error) {
-	filename, err := filepath.EvalSymlinks(input.path)
+	filename, err := platformfs.CanonicalPath(input.path)
 	if err != nil {
 		return "", err
 	}
-	root, err := filepath.EvalSymlinks(input.root)
+	root, err := platformfs.CanonicalPath(input.root)
 	if err != nil {
 		return "", err
 	}
@@ -438,6 +478,10 @@ func newBundledFile(filename string) (*bundledFile, error) {
 		return nil, err
 	}
 	defer source.Close()
+	return readBundledFile(source, filename)
+}
+
+func readBundledFile(source *os.File, filename string) (*bundledFile, error) {
 	info, err := source.Stat()
 	if err != nil {
 		return nil, err

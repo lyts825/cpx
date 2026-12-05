@@ -41,6 +41,7 @@ type Tools struct {
 	CCArgs, CXXArgs, ARArgs  []string
 	Target, ID, Root, Flavor string
 	CompilerTarget           string
+	ClangResourceDir         string
 	RuntimeDirs              []string
 	LicenseFiles             []string
 	verifiedFiles            map[string]criticalFile
@@ -291,6 +292,18 @@ func (metadata *index) tools(root string) *Tools {
 		CC:             filepath.Join(root, filepath.FromSlash(metadata.CC.Path)), CCArgs: metadata.CC.Args,
 		CXX: filepath.Join(root, filepath.FromSlash(metadata.CXX.Path)), CXXArgs: metadata.CXX.Args,
 		AR: filepath.Join(root, filepath.FromSlash(metadata.AR.Path)), ARArgs: metadata.AR.Args,
+	}
+	if metadata.Flavor == "llvm-mingw" {
+		// Keep the launch spelling for subprocesses, while deriving input
+		// headers and libraries from the verified, stable toolchain root.
+		args := []string{"-no-canonical-prefixes", "--sysroot=" + root}
+		version, versioned := strings.CutPrefix(strings.TrimSuffix(filepath.Base(tools.CC), ".exe"), "clang-")
+		if versioned && version != "" && strings.Trim(version, "0123456789") == "" {
+			tools.ClangResourceDir = filepath.Join(root, "lib", "clang", version)
+			args = append(args, "-resource-dir="+tools.ClangResourceDir)
+		}
+		tools.CCArgs = append(slices.Clone(tools.CCArgs), args...)
+		tools.CXXArgs = append(slices.Clone(tools.CXXArgs), args...)
 	}
 	for _, dir := range metadata.RuntimeDirs {
 		tools.RuntimeDirs = append(tools.RuntimeDirs, filepath.Join(root, filepath.FromSlash(dir)))

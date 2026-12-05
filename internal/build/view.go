@@ -94,7 +94,7 @@ func reuseCurrentView(ctx context.Context, state, target, profile, digest string
 
 // Publish commits the current generation only after verifying the product
 // digest and acquiring a read lease. All callers take a workspace lease first.
-func publish(ctx context.Context, stage, state, target, profile, digest string, files []productFile, finishStage func() error) (view string, release func() error, resultErr error) {
+func publish(ctx context.Context, stage, state, target, profile, digest string, files []productFile, finishStage func() error, deferView func(func() error)) (view string, release func() error, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
@@ -137,15 +137,35 @@ func publish(ctx context.Context, stage, state, target, profile, digest string, 
 	if err != nil {
 		return "", nil, err
 	}
+	if deferView != nil {
+		deferView(func() (err error) {
+			unlock, err := platform.LeaseFile(ctx, filepath.Join(mode, ".publish.lock"), platform.ExclusiveLease)
+			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, unlock()) }()
+			return activateView(ctx, mode, generation)
+		})
+	} else if err := activateView(ctx, mode, generation); err != nil {
+		return "", nil, errors.Join(err, release())
+	}
+	return view, release, nil
+}
+
+// The caller holds the publish lock and the new generation's read lease.
+func activateView(ctx context.Context, mode, generation string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if current, _ := readCurrentView(mode); current != generation {
 		if err := platform.WriteFile(filepath.Join(mode, currentView), []byte(generation+"\n"), 0o644); err != nil {
-			return "", nil, errors.Join(err, release())
+			return err
 		}
 	}
 	// Cleanup is opportunistic after publication. GC can retry a previous
 	// generation that was still leased or temporarily inaccessible.
 	_, _ = sweepViewMode(ctx, mode, generation, false)
-	return view, release, nil
+	return nil
 }
 
 func materializeView(ctx context.Context, stage, mode, digest string, files []productFile) (view, generation string, err error) {

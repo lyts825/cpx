@@ -4,13 +4,17 @@ import "fmt"
 
 type targetDocument struct {
 	Target
-	RawDebugInfo    any                `toml:"debug-info"`
-	RawDependencies []any              `toml:"dependencies"`
-	RawPlatform     []platformDocument `toml:"platform"`
+	RawDebugInfo    any                 `toml:"debug-info"`
+	RawDependencies []any               `toml:"dependencies"`
+	RawPlatform     []platformDocument  `toml:"platform"`
+	LegacyConfigure *configureDocument  `toml:"configure"`
+	ConfigureArray  []configureDocument `toml:"cpx-internal-configure-array"`
+	RawAssets       []any               `toml:"assets"`
 }
 
 type platformDocument struct {
 	Platform
+	RawAssets       []any `toml:"assets"`
 	RawDependencies []any `toml:"dependencies"`
 }
 
@@ -28,11 +32,19 @@ func decodeTargets(raw []targetDocument) ([]Target, error) {
 		field := fmt.Sprintf("targets[%d]", i)
 		target := doc.Target
 		var err error
+		target.Assets, err = decodeAssets(doc.RawAssets)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", field, err)
+		}
 		target.DebugInfo, err = decodeDebugInfo(doc.RawDebugInfo)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
-		target.Dependencies, target.LocalDependencies, err = decodeTargetDependencies(doc.RawDependencies)
+		target.Dependencies, target.LocalDependencies, target.LocalWholeArchive, err = decodeTargetDependencies(doc.RawDependencies)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", field, err)
+		}
+		target.Configure, err = decodeConfigure(doc.LegacyConfigure, doc.ConfigureArray)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
@@ -40,7 +52,11 @@ func decodeTargets(raw []targetDocument) ([]Target, error) {
 			target.Platform = make([]Platform, len(doc.RawPlatform))
 			for j, branch := range doc.RawPlatform {
 				platform := branch.Platform
-				platform.Dependencies, platform.LocalDependencies, err = decodeTargetDependencies(branch.RawDependencies)
+				platform.Assets, err = decodeAssets(branch.RawAssets)
+				if err != nil {
+					return nil, fmt.Errorf("%s.platform[%d]: %w", field, j, err)
+				}
+				platform.Dependencies, platform.LocalDependencies, platform.LocalWholeArchive, err = decodeTargetDependencies(branch.RawDependencies)
 				if err != nil {
 					return nil, fmt.Errorf("%s.platform[%d]: %w", field, j, err)
 				}
@@ -52,34 +68,41 @@ func decodeTargets(raw []targetDocument) ([]Target, error) {
 	return targets, nil
 }
 
-func decodeTargetDependencies(raw []any) ([]string, map[string]bool, error) {
+func decodeTargetDependencies(raw []any) ([]string, map[string]bool, map[string]bool, error) {
 	if raw == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	names := make([]string, len(raw))
-	var local map[string]bool
+	var local, wholeArchive map[string]bool
 	for i, item := range raw {
 		switch item := item.(type) {
 		case string:
 			names[i] = item
 		case map[string]any:
 			var dep struct {
-				Name   string `toml:"name"`
-				Public bool   `toml:"public"`
+				Name         string `toml:"name"`
+				Public       bool   `toml:"public"`
+				WholeArchive bool   `toml:"whole-archive"`
 			}
 			if err := decodeTable(item, &dep); err != nil {
-				return nil, nil, fmt.Errorf("dependencies[%d]: %w", i, err)
+				return nil, nil, nil, fmt.Errorf("dependencies[%d]: %w", i, err)
 			}
 			names[i] = dep.Name
 			if local == nil {
 				local = make(map[string]bool)
 			}
 			local[dep.Name] = dep.Public
+			if dep.WholeArchive {
+				if wholeArchive == nil {
+					wholeArchive = make(map[string]bool)
+				}
+				wholeArchive[dep.Name] = true
+			}
 		default:
-			return nil, nil, fmt.Errorf("dependencies[%d]: expected a name or a local dependency table", i)
+			return nil, nil, nil, fmt.Errorf("dependencies[%d]: expected a name or a local dependency table", i)
 		}
 	}
-	return names, local, nil
+	return names, local, wholeArchive, nil
 }
 
 func decodeProfiles(raw map[string]profileDocument) (map[string]Profile, error) {

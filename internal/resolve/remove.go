@@ -32,6 +32,10 @@ func removeFromManifest(data []byte, name string) ([]byte, error) {
 }
 
 func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
+	return removeManifestDependencyGroup(data, names, false)
+}
+
+func removeManifestDependencyGroup(data []byte, names []string, dev bool) ([]byte, error) {
 	for _, name := range names {
 		if !model.ValidName(name) {
 			return nil, fmt.Errorf("USAGE: invalid dependency name %q", name)
@@ -41,7 +45,7 @@ func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	declared := declaredDependencyNames(manifest)
+	declared := declaredDependencyNames(dependencyGroup(manifest, dev))
 	dependencies := make(map[string]bool, len(names))
 	for _, name := range names {
 		dependency := declared[strings.ToLower(name)]
@@ -53,12 +57,16 @@ func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
 		}
 		dependencies[dependency] = true
 	}
+	return removeDependencyDeclarations(data, dependencyTable(dev), dependencies)
+}
 
+func removeDependencyDeclarations(data []byte, field string, dependencies map[string]bool) ([]byte, error) {
 	parser := unstable.Parser{KeepComments: true}
 	parser.Reset(data)
 	var table []string
 	var pending *dependencyExpression
 	var edits []manifestSpan
+	var err error
 	for parser.NextExpression() {
 		node := parser.Expression()
 		start := manifestLineStart(data, expressionOffset(node))
@@ -70,14 +78,14 @@ func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
 		switch node.Kind {
 		case unstable.Table, unstable.ArrayTable:
 			table = tomlKeys(node)
-			if dependencyKey(table, dependencies) {
+			if dependencyKey(table, field, dependencies) {
 				pending = removeExpression(node, start)
 			}
 		case unstable.KeyValue:
 			key := tomlKeys(node)
-			if dependencyKey(append(slices.Clone(table), key...), dependencies) {
+			if dependencyKey(append(slices.Clone(table), key...), field, dependencies) {
 				pending = removeExpression(node, start)
-			} else if len(table) == 0 && slices.Equal(key, []string{"dependencies"}) && node.Value().Kind == unstable.InlineTable {
+			} else if len(table) == 0 && slices.Equal(key, []string{field}) && node.Value().Kind == unstable.InlineTable {
 				pending = removeInlineDependencies(node, start, dependencies)
 			}
 		}
@@ -90,7 +98,7 @@ func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
 		return nil, err
 	}
 	if len(edits) == 0 {
-		return nil, fmt.Errorf("MANIFEST_INVALID: could not locate requested dependencies in TOML: %s", strings.Join(names, ", "))
+		return nil, fmt.Errorf("MANIFEST_INVALID: could not locate requested dependencies in TOML: %s", strings.Join(sortedKeys(dependencies), ", "))
 	}
 	var out bytes.Buffer
 	cursor := 0
@@ -112,8 +120,8 @@ func tomlKeys(node *unstable.Node) []string {
 	return names
 }
 
-func dependencyKey(keys []string, names map[string]bool) bool {
-	return len(keys) >= 2 && keys[0] == "dependencies" && names[keys[1]]
+func dependencyKey(keys []string, field string, names map[string]bool) bool {
+	return len(keys) >= 2 && keys[0] == field && names[keys[1]]
 }
 
 func expressionOffset(node *unstable.Node) int {

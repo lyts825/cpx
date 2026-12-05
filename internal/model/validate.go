@@ -52,6 +52,19 @@ func validate(m *Manifest, port bool) error {
 	if err := validateDependencies("dependencies", m.Dependencies, port); err != nil {
 		return err
 	}
+	if err := validateDependencies("dev-dependencies", m.DevDependencies, port); err != nil {
+		return err
+	}
+	if err := validateDependencies("workspace.dependencies", m.Workspace.Dependencies, port); err != nil {
+		return err
+	}
+	for _, name := range sortedKeys(m.DevDependencies) {
+		for normal := range m.Dependencies {
+			if strings.EqualFold(normal, name) {
+				return fmt.Errorf("dev-dependencies.%s: dependency is already declared in dependencies", name)
+			}
+		}
+	}
 	if err := validateDependencies("build-dependencies", m.BuildDependencies, port); err != nil {
 		return err
 	}
@@ -90,12 +103,20 @@ func validateProject(m *Manifest) error {
 		if len(m.Workspace.Members) == 0 || len(m.Targets) != 0 {
 			return fmt.Errorf("package is required for a project with targets or without workspace members")
 		}
+		if len(m.DevDependencies) != 0 {
+			return fmt.Errorf("dev-dependencies requires a named package")
+		}
 	} else {
 		if err := validatePackageID("package", m.Package.Name, m.Package.Version); err != nil {
 			return err
 		}
 		if m.Package.Edition != "" && CXXLevel(m.Package.Edition) == 0 {
 			return fmt.Errorf("package.edition %q is unsupported", m.Package.Edition)
+		}
+		switch m.Package.ABI {
+		case "", "c", "c++", "cxx":
+		default:
+			return fmt.Errorf("package.abi %q is unsupported (expected c or c++)", m.Package.ABI)
 		}
 	}
 	if err := validateWorkspacePatches(m.Patches); err != nil {
@@ -106,7 +127,8 @@ func validateProject(m *Manifest) error {
 
 func validatePort(m *Manifest) error {
 	if m.Package != (Package{}) || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
-		m.Workspace.DefaultTarget != "" || m.Profiles != nil || m.Overrides != nil || m.Patches != nil {
+		m.Workspace.DefaultTarget != "" || m.Workspace.Dependencies != nil || m.DevDependencies != nil ||
+		m.Profiles != nil || m.Overrides != nil || m.Patches != nil {
 		return fmt.Errorf("package, workspace, profiles, overrides and patches sections are reserved for cpx.toml")
 	}
 	if err := validatePackageID("port", m.Port.Name, m.Port.Version); err != nil {

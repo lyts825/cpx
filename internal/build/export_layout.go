@@ -18,6 +18,7 @@ import (
 
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/sbom"
 )
 
 const exportViewFiles = ".export"
@@ -29,6 +30,7 @@ type exportSnapshot struct {
 	licenses     map[string][]string
 	inputs       map[string]stagedProduct
 	installFiles map[string]installCopy
+	inventory    *sbom.Inventory
 }
 
 type exportHeaderTree struct {
@@ -73,16 +75,25 @@ type exportedInterface struct {
 
 type exportedDependency struct {
 	Package, Target string
+	WholeArchive    bool `json:",omitempty"`
 }
 
 type exportedOptions struct {
-	CStandard    string `json:"c_standard,omitempty"`
-	CXXStandard  string `json:"cxx_standard,omitempty"`
-	DebugInfo    string `json:"debug_info,omitempty"`
-	Optimization string `json:"optimization,omitempty"`
-	CPU          string `json:"cpu,omitempty"`
-	Exceptions   *bool  `json:"exceptions,omitempty"`
-	RTTI         *bool  `json:"rtti,omitempty"`
+	CStandard        string   `json:"c_standard,omitempty"`
+	CXXStandard      string   `json:"cxx_standard,omitempty"`
+	DebugInfo        string   `json:"debug_info,omitempty"`
+	Optimization     string   `json:"optimization,omitempty"`
+	CPU              string   `json:"cpu,omitempty"`
+	Exceptions       *bool    `json:"exceptions,omitempty"`
+	RTTI             *bool    `json:"rtti,omitempty"`
+	Warnings         string   `json:"warnings,omitempty"`
+	WarningsAsErrors *bool    `json:"warnings_as_errors,omitempty"`
+	Visibility       string   `json:"visibility,omitempty"`
+	Assertions       *bool    `json:"assertions,omitempty"`
+	Sanitize         []string `json:"sanitize,omitempty"`
+	LTO              string   `json:"lto,omitempty"`
+	Strip            string   `json:"strip,omitempty"`
+	GCSections       *bool    `json:"gc_sections,omitempty"`
 }
 
 func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnapshot, error) {
@@ -256,8 +267,9 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			}
 			cxxRuntime = append(cxxRuntime, destination)
 		}
-		if model.OSForTarget(s.opt.Target) == "windows" && p.runtime == "shared" {
-			files, err := s.windowsRuntimeFiles()
+		usesASan := slices.Contains(p.profile.Sanitize, "address")
+		if model.OSForTarget(s.opt.Target) == "windows" && (p.runtime == "shared" || usesASan) {
+			files, err := s.windowsRuntimeFiles(usesASan)
 			if err != nil {
 				return nil, err
 			}
@@ -342,10 +354,16 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtimeFiles []string) (exportedComponent, error) {
 	target := exportedInterface{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx,
 		CXXStandard: model.CXXLevel(u.publicStandard), Defines: slices.Clone(u.publicDefines)}
-	if header := u.publicGeneratedHeader(); header != "" {
+	if generated := u.publicGeneratedDir(); generated != "" {
 		dir := exportIncludeDir(u, "generated")
-		if err := s.addInput(header, path.Join(dir, filepath.Base(header)), 0o644); err != nil {
-			return exportedComponent{}, err
+		for _, header := range u.publicGeneratedHeaders() {
+			relative, err := filepath.Rel(generated, header)
+			if err != nil || !filepath.IsLocal(relative) {
+				return exportedComponent{}, fmt.Errorf("invalid public generated header %q", header)
+			}
+			if err := s.addInput(header, path.Join(dir, filepath.ToSlash(relative)), 0o644); err != nil {
+				return exportedComponent{}, err
+			}
 		}
 		target.IncludeDirs = append(target.IncludeDirs, dir)
 	}
@@ -367,7 +385,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	for _, dep := range u.dependencies {
-		dependency := exportedDependency{Package: dep.unit.pkg, Target: dep.unit.name}
+		dependency := exportedDependency{Package: dep.unit.pkg, Target: dep.unit.name, WholeArchive: dep.wholeArchive}
 		if dep.public {
 			target.Public = append(target.Public, dependency)
 		} else {
@@ -391,7 +409,9 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		notices = append(notices, path.Join("share/licenses/packages", u.pkg, filepath.Base(input)))
 	}
 	options := exportedOptions{CStandard: u.cStandard, CXXStandard: u.standard, DebugInfo: u.debugInfo,
-		Optimization: p.profile.Optimization, CPU: p.profile.CPU, Exceptions: p.profile.Exceptions, RTTI: p.profile.RTTI}
+		Optimization: u.optimization, CPU: p.profile.CPU, Exceptions: u.exceptions, RTTI: u.rtti,
+		Warnings: u.warnings, WarningsAsErrors: u.warningsAsErrors, Visibility: u.visibility, Assertions: p.profile.Assertions,
+		Sanitize: p.profile.Sanitize, LTO: p.profile.LTO, Strip: p.profile.Strip, GCSections: p.profile.GCSections}
 	runtimeMode := p.runtime
 	if u.kind != "sharedlib" {
 		runtimeMode, runtimeFiles = "", nil
@@ -427,7 +447,7 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 	return nil
 }
 
-func (s *exportSnapshot) windowsRuntimeFiles() ([]string, error) {
+func (s *exportSnapshot) windowsRuntimeFiles(usesASan bool) ([]string, error) {
 	var files []string
 	for _, dir := range s.opt.Tools.RuntimeDirs {
 		entries, err := os.ReadDir(dir)
@@ -436,6 +456,9 @@ func (s *exportSnapshot) windowsRuntimeFiles() ([]string, error) {
 		}
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".dll") {
+				continue
+			}
+			if !usesASan && strings.EqualFold(entry.Name(), windowsASanDLL) {
 				continue
 			}
 			rel, err := filepath.Rel(s.opt.Tools.Root, filepath.Join(dir, entry.Name()))

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+
+	"cpx/internal/platform"
 )
 
 type diagnosticAction struct {
@@ -25,8 +28,22 @@ type diagnosticRecord struct {
 	Package   string
 	Name      string
 	Kind      string
-	Current   diagnosticAction
-	Previous  diagnosticAction
+	diagnosticConfiguration
+	Current  diagnosticAction
+	Previous diagnosticAction
+}
+
+type diagnosticConfiguration struct {
+	Target  string `json:",omitempty"`
+	Profile string `json:",omitempty"`
+}
+
+func (r diagnosticRecord) identity() string {
+	fields := []string{pathID(r.Workspace), r.Package, r.Kind, r.Name}
+	if r.diagnosticConfiguration == (diagnosticConfiguration{}) {
+		return fingerprint("diagnostic-identity/v1", fields)
+	}
+	return fingerprint("diagnostic-identity/v2", append(fields, r.Target, r.Profile))
 }
 
 func (s store) diagnostics(workspace string) string {
@@ -38,14 +55,16 @@ func (s store) diagnostics(workspace string) string {
 }
 
 func (s store) record(a Action, result Result, value evidence) error {
-	id := fingerprint("diagnostic-identity/v1", []string{pathID(a.Workspace), a.Package, a.Kind, a.Name})
+	record := diagnosticRecord{Workspace: a.Workspace, Package: a.Package, Name: a.Name, Kind: a.Kind,
+		diagnosticConfiguration: diagnosticConfiguration{Target: a.Target, Profile: a.Profile}}
+	id := record.identity()
 	path := filepath.Join(s.diagnostics(a.Workspace), digestName(id)+".json")
 	value.Base.Features = a.Features
 	current := diagnosticAction{
 		Key: result.Key, Discovery: result.declaredKey, Hit: result.Hit, Scanned: result.Scanned,
 		Reason: result.Reason, Evidence: value,
 	}
-	if previous, ok := loadMatchingDiagnostic(path, a); ok && previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
+	if previous, ok := loadMatchingDiagnostic(path, record); ok && previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
 		return nil
 	}
 	release, err := s.lock(context.Background(), id)
@@ -53,8 +72,8 @@ func (s store) record(a Action, result Result, value evidence) error {
 		return err
 	}
 	defer release()
-	record := diagnosticRecord{Workspace: a.Workspace, Package: a.Package, Name: a.Name, Kind: a.Kind, Current: current}
-	if previous, ok := loadMatchingDiagnostic(path, a); ok {
+	record.Current = current
+	if previous, ok := loadMatchingDiagnostic(path, record); ok {
 		if previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
 			return nil
 		}
@@ -62,20 +81,67 @@ func (s store) record(a Action, result Result, value evidence) error {
 		if validDigest(previous.Current.Key) && previous.Current.Key != result.Key {
 			record.Previous = previous.Current
 		}
+	} else if record.diagnosticConfiguration != (diagnosticConfiguration{}) {
+		legacy := record
+		legacy.diagnosticConfiguration = diagnosticConfiguration{}
+		oldPath := filepath.Join(s.diagnostics(a.Workspace), digestName(legacy.identity())+".json")
+		if previous, ok := loadMatchingDiagnostic(oldPath, legacy); ok {
+			for _, candidate := range []diagnosticAction{previous.Current, previous.Previous} {
+				if legacyConfiguration(candidate) == record.diagnosticConfiguration && validDigest(candidate.Key) && candidate.Key != result.Key {
+					record.Previous = candidate
+					break
+				}
+			}
+		}
 	}
 	return writeJSON(path, record)
 }
 
-func loadMatchingDiagnostic(path string, a Action) (diagnosticRecord, bool) {
+func loadMatchingDiagnostic(path string, expected diagnosticRecord) (diagnosticRecord, bool) {
 	var record diagnosticRecord
-	ok := readJSON(path, &record) && pathID(record.Workspace) == pathID(a.Workspace) && record.Package == a.Package &&
-		record.Name == a.Name && record.Kind == a.Kind
+	ok := readJSON(path, &record) && pathID(record.Workspace) == pathID(expected.Workspace) && record.Package == expected.Package &&
+		record.Name == expected.Name && record.Kind == expected.Kind && record.diagnosticConfiguration == expected.diagnosticConfiguration
 	return record, ok
+}
+
+// legacyConfiguration recovers the old native command's target and profile.
+// Probes identify only their target because they have no canonical output path.
+func legacyConfiguration(candidate diagnosticAction) diagnosticConfiguration {
+	args := candidate.Evidence.Base.Args
+	for i, arg := range args {
+		if arg != "-o" && arg != "rcsD" || i+1 == len(args) {
+			continue
+		}
+		output, ok := strings.CutPrefix(args[i+1], "\x00"+WorkspacePath+"/.cpx/work/actions/")
+		if ok {
+			target, rest, _ := strings.Cut(output, "/")
+			profile, _, _ := strings.Cut(rest, "/")
+			if target != "" && profile != "" {
+				return diagnosticConfiguration{Target: target, Profile: profile}
+			}
+		}
+	}
+	tool := candidate.Evidence.Base.ToolID
+	if i := strings.LastIndexByte(tool, '/'); i >= 0 {
+		tool = tool[:i]
+		if i := strings.LastIndexByte(tool, '/'); i >= 0 {
+			switch target := tool[i+1:]; target {
+			case platform.WindowsTarget, platform.LinuxTarget, platform.MacOSTarget:
+				return diagnosticConfiguration{Target: target}
+			}
+		}
+	}
+	return diagnosticConfiguration{}
 }
 
 // Explain compares the last two distinct verified inputs for each action of a
 // package or target in the named workspace. Diagnostics do not authorize cache restores.
 func Explain(cacheDir, workspace, name string) (string, error) {
+	return ExplainFiltered(cacheDir, workspace, name, "", "")
+}
+
+// ExplainFiltered restricts the comparison to any supplied target and profile.
+func ExplainFiltered(cacheDir, workspace, name, target, profile string) (string, error) {
 	abs, err := filepath.Abs(workspace)
 	if err != nil {
 		return "", err
@@ -87,27 +153,71 @@ func Explain(cacheDir, workspace, name string) (string, error) {
 		return "", err
 	}
 	var records []diagnosticRecord
+	var legacy []diagnosticRecord
+	identities := make(map[string]bool)
 	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
 		var record diagnosticRecord
 		if !entry.Type().IsRegular() || !isMappingName(entry.Name()) ||
-			!readJSON(filepath.Join(dir, entry.Name()), &record) || pathID(record.Workspace) != pathID(abs) {
+			!readJSON(path, &record) || pathID(record.Workspace) != pathID(abs) || !s.validDiagnostic(path, record) {
 			continue
 		}
+		if record.diagnosticConfiguration == (diagnosticConfiguration{}) {
+			legacy = append(legacy, record)
+			continue
+		}
+		identities[record.identity()] = true
 		records = append(records, record)
 	}
+	for _, record := range legacy {
+		record.diagnosticConfiguration = legacyConfiguration(record.Current)
+		priorConfig := legacyConfiguration(record.Previous)
+		if priorConfig != record.diagnosticConfiguration {
+			prior := record
+			prior.diagnosticConfiguration = priorConfig
+			prior.Current, prior.Previous = record.Previous, diagnosticAction{}
+			if priorConfig != (diagnosticConfiguration{}) && !identities[prior.identity()] {
+				records = append(records, prior)
+			}
+			record.Previous = diagnosticAction{}
+		}
+		if !identities[record.identity()] {
+			records = append(records, record)
+		}
+	}
 	records = matchingRecords(records, name)
+	records = slices.DeleteFunc(records, func(r diagnosticRecord) bool {
+		return target != "" && r.Target != target || profile != "" && r.Profile != profile
+	})
 	if len(records) == 0 {
+		if target != "" || profile != "" {
+			return fmt.Sprintf("No cached action candidates for %s in workspace %s (cache %s, target %q, profile %q).\n", name, abs, cacheDir, target, profile), nil
+		}
 		return fmt.Sprintf("No cached action candidates for %s in workspace %s (cache %s).\n", name, abs, cacheDir), nil
 	}
 	slices.SortFunc(records, func(a, b diagnosticRecord) int {
 		if n := strings.Compare(a.Kind, b.Kind); n != 0 {
 			return n
 		}
-		return strings.Compare(a.Name, b.Name)
+		if n := strings.Compare(a.Name, b.Name); n != 0 {
+			return n
+		}
+		if n := strings.Compare(a.Target, b.Target); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Profile, b.Profile)
 	})
 	var out strings.Builder
 	for _, record := range records {
-		fmt.Fprintf(&out, "%s %s\n", record.Kind, record.Name)
+		fmt.Fprintf(&out, "%s %s", record.Kind, record.Name)
+		if record.diagnosticConfiguration != (diagnosticConfiguration{}) {
+			profile := record.Profile
+			if profile == "" {
+				profile = "unknown profile"
+			}
+			fmt.Fprintf(&out, " [%s / %s]", record.Target, profile)
+		}
+		fmt.Fprintln(&out)
 		current, prior := record.Current, record.Previous
 		if features := current.Evidence.Base.Features; len(features) > 0 {
 			fmt.Fprintf(&out, "  Enabled build features: %s\n", strings.Join(features, ", "))
@@ -153,11 +263,19 @@ func matchingRecords(records []diagnosticRecord, name string) []diagnosticRecord
 	// actions end in a full source path.
 	units := make(map[string][]string)
 	for _, record := range records {
-		if (record.Kind != "link" && record.Kind != "archive") || (pkg != "" && pkg != record.Package) {
+		if pkg != "" && pkg != record.Package {
 			continue
 		}
-		if i := strings.LastIndexByte(record.Name, '/'); i >= 0 && record.Name[i+1:] == target {
-			units[record.Package] = append(units[record.Package], record.Name[:i+1])
+		name := record.Name
+		if strings.HasPrefix(record.Kind, "configure-") {
+			if i := strings.LastIndexByte(name, '/'); i >= 0 {
+				name = name[:i]
+			}
+		} else if record.Kind != "link" && record.Kind != "archive" {
+			continue
+		}
+		if i := strings.LastIndexByte(name, '/'); i >= 0 && name[i+1:] == target {
+			units[record.Package] = append(units[record.Package], name[:i+1])
 		}
 	}
 	for _, record := range records {
@@ -180,24 +298,159 @@ func describeChanges(out *strings.Builder, prior, current evidence) {
 	}
 	if !slices.Equal(a.Args, b.Args) {
 		fmt.Fprintln(out, "  Effective arguments changed")
+		describeArguments(out, a.Args, b.Args)
 	}
 	if !slices.Equal(a.Features, b.Features) {
 		fmt.Fprintf(out, "  Enabled build features changed: %q → %q\n", a.Features, b.Features)
 	}
 	if !slices.Equal(a.Environment, b.Environment) {
 		fmt.Fprintln(out, "  Effective environment changed")
+		describeEnvironment(out, a.Environment, b.Environment)
 	}
 	if !slices.Equal(a.ImmutableRoots, b.ImmutableRoots) {
 		fmt.Fprintln(out, "  Immutable toolchain or sysroot trees changed")
+		describeRoots(out, "immutable root", a.ImmutableRoots, b.ImmutableRoots)
 	}
 	if !slices.Equal(a.SearchRoots, b.SearchRoots) {
 		fmt.Fprintln(out, "  Ordered include search roots or directory entries changed")
+		describeRoots(out, "search root", a.SearchRoots, b.SearchRoots)
 	}
 	if !slices.Equal(a.OutputNames, b.OutputNames) {
 		fmt.Fprintln(out, "  Declared output names changed")
 	}
 	describeInputs(out, a.Inputs, b.Inputs, "Ordered declared inputs changed")
 	describeInputs(out, prior.Reads, current.Reads, "Resolved compiler dependencies changed")
+}
+
+func describeArguments(out *strings.Builder, prior, current []string) {
+	first := 0
+	for first < len(prior) && first < len(current) && prior[first] == current[first] {
+		first++
+	}
+	a, b := prior[first:], current[first:]
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	const maxComparisons = 1 << 20
+	if len(a) == 0 || len(b) == 0 || len(a) > maxComparisons/len(b) {
+		describeArgumentRun(out, first, first, a, b)
+		return
+	}
+
+	// Keep unchanged arguments as anchors so an insertion does not report
+	// each following argument as changed. Bound the table for large links.
+	width := len(b) + 1
+	matches := make([]int, (len(a)+1)*width)
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				matches[i*width+j] = 1 + matches[(i+1)*width+j+1]
+			} else {
+				matches[i*width+j] = max(matches[(i+1)*width+j], matches[i*width+j+1])
+			}
+		}
+	}
+	i, j, startA, startB := 0, 0, 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i] == b[j] {
+			describeArgumentRun(out, first+startA, first+startB, a[startA:i], b[startB:j])
+			i, j = i+1, j+1
+			startA, startB = i, j
+		} else if matches[(i+1)*width+j] >= matches[i*width+j+1] {
+			i++
+		} else {
+			j++
+		}
+	}
+	describeArgumentRun(out, first+startA, first+startB, a[startA:], b[startB:])
+}
+
+func describeArgumentRun(out *strings.Builder, oldOffset, newOffset int, prior, current []string) {
+	common := min(len(prior), len(current))
+	for i := range common {
+		if prior[i] != current[i] {
+			fmt.Fprintf(out, "    Changed argument (old #%d, new #%d): %q → %q\n",
+				oldOffset+i+1, newOffset+i+1, displayValue(prior[i]), displayValue(current[i]))
+		}
+	}
+	for i, value := range prior[common:] {
+		fmt.Fprintf(out, "    Removed argument (old #%d): %q\n", oldOffset+common+i+1, displayValue(value))
+	}
+	for i, value := range current[common:] {
+		fmt.Fprintf(out, "    Added argument (new #%d): %q\n", newOffset+common+i+1, displayValue(value))
+	}
+}
+
+func describeEnvironment(out *strings.Builder, prior, current []string) {
+	before, after := environmentByName(prior), environmentByName(current)
+	names := make(map[string]bool, len(before)+len(after))
+	for key := range before {
+		names[key] = true
+	}
+	for key := range after {
+		names[key] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(names)) {
+		old, had := before[key]
+		now, has := after[key]
+		switch {
+		case !had:
+			fmt.Fprintf(out, "    Added environment variable %s=%q\n", now.name, displayValue(now.value))
+		case !has:
+			fmt.Fprintf(out, "    Removed environment variable %s=%q\n", old.name, displayValue(old.value))
+		case old != now:
+			fmt.Fprintf(out, "    Changed environment variable %s: %q → %q\n", now.name, displayValue(old.value), displayValue(now.value))
+		}
+	}
+}
+
+type environmentValue struct {
+	name, value string
+}
+
+func environmentByName(entries []string) map[string]environmentValue {
+	result := make(map[string]environmentValue, len(entries))
+	for _, entry := range entries {
+		key, value, _ := strings.Cut(strings.TrimPrefix(entry, "="), "=")
+		if strings.HasPrefix(entry, "=") {
+			key = "=" + key
+		}
+		result[pathID(key)] = environmentValue{name: key, value: value}
+	}
+	return result
+}
+
+func displayValue(value string) string {
+	return strings.ReplaceAll(value, "\x00", "")
+}
+
+func describeRoots(out *strings.Builder, label string, prior, current []rootInput) {
+	before, after := make(map[string]string, len(prior)), make(map[string]string, len(current))
+	var oldOrder, newOrder []string
+	for _, root := range prior {
+		before[root.Path] = root.Digest
+	}
+	for _, root := range current {
+		after[root.Path] = root.Digest
+		if old, found := before[root.Path]; found {
+			newOrder = append(newOrder, root.Path)
+			if old != root.Digest {
+				fmt.Fprintf(out, "    Changed %s %q (digest %s → %s)\n", label, root.Path, old, root.Digest)
+			}
+		} else {
+			fmt.Fprintf(out, "    Added %s %q (digest %s)\n", label, root.Path, root.Digest)
+		}
+	}
+	for _, root := range prior {
+		if _, found := after[root.Path]; found {
+			oldOrder = append(oldOrder, root.Path)
+		} else {
+			fmt.Fprintf(out, "    Removed %s %q (digest %s)\n", label, root.Path, root.Digest)
+		}
+	}
+	if !slices.Equal(oldOrder, newOrder) {
+		fmt.Fprintf(out, "    Reordered %ss: %q → %q\n", label, oldOrder, newOrder)
+	}
 }
 
 func describeInputs(out *strings.Builder, prior, current []fileInput, label string) {

@@ -3,6 +3,7 @@ package build
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,18 +13,23 @@ import (
 )
 
 type dependency struct {
-	unit   *unit
-	public bool
+	unit                 *unit
+	public, wholeArchive bool
 }
 
 type unit struct {
 	key, pkg, name, kind, dir, standard string
+	nodeID                              string
 	packageVersion, packageABI          string
 	packageRevision                     int
 	cStandard, debugInfo                string
+	optimization, warnings              string
+	visibility, subsystem               string
+	exceptions, rtti, warningsAsErrors  *bool
 	sourceTreeSHA256                    string
 	publicStandard                      string
 	sources, includes, defines          []string
+	assets                              []model.Asset
 	publicIncludes, publicDefines       []string
 	systemLibraries                     []string
 	frameworkFlags                      []string
@@ -31,7 +37,7 @@ type unit struct {
 	linkFeatures                        []string
 	dependencies                        []dependency
 	cABI                                *cABIPlan
-	configure                           *model.Configure
+	configure                           []model.Configure
 	generatedDir                        string
 	cxx                                 bool
 	output, importLibrary               string
@@ -49,13 +55,14 @@ type plan struct {
 }
 
 type planner struct {
-	graph            model.Graph
-	target           string
-	profile          model.Profile
-	dependenciesOnly bool
-	units            map[string]*unit
-	active           map[string]bool
-	order            []*unit
+	graph              model.Graph
+	target             string
+	profile            model.Profile
+	platformConditions map[string]string
+	dependenciesOnly   bool
+	units              map[string]*unit
+	active             map[string]bool
+	order              []*unit
 }
 
 func planGraph(graph model.Graph, target string, profile model.Profile, dependenciesOnly bool) (*plan, error) {
@@ -64,6 +71,11 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		return nil, fmt.Errorf("missing build root %q", graph.Root)
 	}
 	planner := planner{graph: graph, target: target, profile: profile, dependenciesOnly: dependenciesOnly, units: map[string]*unit{}, active: map[string]bool{}}
+	planner.platformConditions = make(map[string]string, len(graph.Conditions)+1)
+	maps.Copy(planner.platformConditions, graph.Conditions)
+	if _, declared := graph.Conditions["profile"]; !declared {
+		planner.platformConditions["profile"] = cmp.Or(profile.Name, "debug")
+	}
 	rootTarget := planner.findTarget(root, graph.TargetName)
 	if rootTarget == nil {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s/%s has no matching target for %s", packageName(root), graph.TargetName, target)
@@ -143,11 +155,19 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	}
 	u := &unit{
 		key: key, pkg: packageName(node), name: selected.Name, kind: selected.Kind, dir: dir,
+		nodeID:         id,
 		packageVersion: cmp.Or(node.Manifest.Port.Version, node.Manifest.Package.Version),
-		packageABI:     node.Manifest.Port.ABI, packageRevision: node.Manifest.Port.Revision,
-		cStandard: cmp.Or(selected.CStandard, b.profile.CStandard),
-		debugInfo: cmp.Or(selected.DebugInfo, b.profile.DebugInfo),
-		configure: selected.Configure,
+		packageABI:     cmp.Or(node.Manifest.Port.ABI, node.Manifest.Package.ABI), packageRevision: node.Manifest.Port.Revision,
+		cStandard:        cmp.Or(selected.CStandard, b.profile.CStandard),
+		debugInfo:        cmp.Or(selected.DebugInfo, b.profile.DebugInfo),
+		optimization:     cmp.Or(selected.Optimization, b.profile.Optimization),
+		warnings:         cmp.Or(selected.Warnings, b.profile.Warnings),
+		warningsAsErrors: cmp.Or(selected.WarningsAsErrors, b.profile.WarningsAsErrors),
+		exceptions:       cmp.Or(selected.Exceptions, b.profile.Exceptions),
+		rtti:             cmp.Or(selected.RTTI, b.profile.RTTI),
+		visibility:       selected.Visibility,
+		subsystem:        selected.Subsystem,
+		configure:        selected.Configure,
 	}
 	if node.SourceTreeImmutable {
 		u.sourceTreeSHA256 = node.SourceTreeSHA256
@@ -158,7 +178,11 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	if !library(u.kind) && u.kind != "bin" && u.kind != "test" {
 		return nil, fmt.Errorf("%s has unsupported target kind %q", key, u.kind)
 	}
+	if u.subsystem != "" && (u.kind != "bin" || model.OSForTarget(b.target) != "windows") {
+		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s subsystem requires a Windows bin target", key)
+	}
 	selectedSources := slices.Clone(selected.Sources)
+	u.assets = slices.Clone(selected.Assets)
 	excludedSources := slices.Clone(selected.Exclude)
 	privateIncludes := slices.Clone(selected.IncludeDirs)
 	u.defines = slices.Clone(selected.Defines)
@@ -169,21 +193,39 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	for name, public := range selected.LocalDependencies {
 		localPublic[name] = public
 	}
+	localWhole := make(map[string]bool, len(selected.LocalWholeArchive))
+	maps.Copy(localWhole, selected.LocalWholeArchive)
+	profileDeps := make(map[string]bool)
 	for _, platform := range selected.Platform {
-		if b.matches(node, platform.When) {
+		if model.MatchesFeatureConditions(platform.When, b.graph.Host, b.target, b.platformConditions, node.Features) {
 			selectedSources = append(selectedSources, platform.Sources...)
+			u.assets = append(u.assets, platform.Assets...)
 			excludedSources = append(excludedSources, platform.Exclude...)
 			privateIncludes = append(privateIncludes, platform.IncludeDirs...)
 			u.defines = append(u.defines, platform.Defines...)
 			u.publicDefines = append(u.publicDefines, platform.PublicDefines...)
 			u.systemLibraries = append(u.systemLibraries, platform.SystemLibraries...)
 			depends = append(depends, platform.Dependencies...)
+			if platform.When["profile"] != "" {
+				for _, name := range platform.Dependencies {
+					profileDeps[name] = true
+				}
+			}
 			for name, public := range platform.LocalDependencies {
 				localPublic[name] = localPublic[name] || public
 			}
+			for name, whole := range platform.LocalWholeArchive {
+				localWhole[name] = localWhole[name] || whole
+			}
 		}
 	}
-	u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, selected.Dependencies == nil)
+	u.defines = append(slices.Clone(b.profile.Defines), u.defines...)
+	if b.profile.Assertions != nil && !*b.profile.Assertions &&
+		!slices.ContainsFunc(u.defines, isNDEBUG) && !slices.ContainsFunc(u.publicDefines, isNDEBUG) {
+		u.defines = append(u.defines, "NDEBUG")
+	}
+	allowDev := id == b.graph.Root && selected.Kind == "test"
+	u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, localWhole, profileDeps, selected.Dependencies == nil, allowDev)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -209,26 +251,29 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 			u.cxx = u.cxx || sourceLanguage(source) == "c++"
 		}
 	}
+	isPort := node.Manifest.Port.Name != ""
 	if selected.CABI != nil {
-		if err := model.ValidateCABI(node.Manifest.Port.ABI, *selected); err != nil {
+		if err := model.ValidateCABI(u.packageABI, *selected); err != nil {
 			return nil, err
 		}
-		if u.kind == "sharedlib" {
+		if u.kind == "sharedlib" || !isPort && u.kind == "staticlib" {
 			u.cABI, err = planCABI(u, selected.CABI)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	isPort := node.Manifest.Port.Name != ""
 	if u.cxx || u.kind == "header-only" {
 		if isPort {
 			u.publicStandard = node.Manifest.Port.Edition
 		} else {
 			u.publicStandard = node.Manifest.Package.Edition
-			if u.cxx && u.publicStandard == "" {
+			if u.cxx && u.publicStandard == "" && selected.CXXStandard == "" {
 				u.publicStandard = "c++20"
 			}
+		}
+		if u.kind == "header-only" {
+			u.publicStandard = newerStandard(u.publicStandard, selected.CXXStandard)
 		}
 	}
 	minimum := u.publicStandard
@@ -239,11 +284,12 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 		}
 	}
 	if u.cxx {
-		if isPort && b.profile.CXXStandard == "" {
+		configured := cmp.Or(selected.CXXStandard, b.profile.CXXStandard)
+		if isPort && configured == "" {
 			// The compilation default is not part of the port's public minimum.
 			minimum = newerStandard(minimum, "c++20")
 		}
-		u.standard, err = standardFor(minimum, b.profile.CXXStandard)
+		u.standard, err = standardFor(minimum, configured)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
@@ -253,11 +299,11 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	return u, nil
 }
 
-func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic map[string]bool, includeAll bool) ([]dependency, error) {
+func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic, localWhole, profileDeps map[string]bool, includeAll, allowDev bool) ([]dependency, error) {
 	var result []dependency
 	edges := make(map[string]model.Edge, len(node.Deps))
 	for _, edge := range node.Deps {
-		if edge.Context == "host" {
+		if edge.Context == "host" || edge.Dev && !allowDev {
 			continue
 		}
 		other := b.graph.Nodes[edge.ID]
@@ -279,15 +325,25 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, dependency{unit: target, public: localPublic[name]})
+			if localWhole[name] && target.kind != "staticlib" {
+				return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: whole-archive requires a static library, but %s has kind %s", target.key, target.kind)
+			}
+			result = append(result, dependency{unit: target, public: localPublic[name], wholeArchive: localWhole[name]})
 			continue
 		}
 		edge, ok := edges[name]
 		if !ok { // An optional or platform-specific package can be absent from the graph.
+			if profileDeps[name] {
+				return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: profile %q selects dependency %q outside the resolved graph; select it through ordinary dependencies", b.platformConditions["profile"], name)
+			}
 			continue
 		}
+		whole := node.Manifest.Dependencies[name].WholeArchive
+		if edge.Dev {
+			whole = node.Manifest.DevDependencies[name].WholeArchive
+		}
 		other := b.graph.Nodes[edge.ID]
-		found := false
+		found, foundStatic := false, false
 		for i := range other.Manifest.Targets {
 			target := &other.Manifest.Targets[i]
 			if library(target.Kind) && b.matches(other, target.When) {
@@ -296,11 +352,16 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 				if err != nil {
 					return nil, err
 				}
-				result = append(result, dependency{unit: u, public: edge.Public})
+				isStatic := u.kind == "staticlib"
+				foundStatic = foundStatic || isStatic
+				result = append(result, dependency{unit: u, public: edge.Public && !edge.Dev, wholeArchive: whole && isStatic})
 			}
 		}
 		if !found {
 			return nil, fmt.Errorf("TARGET_UNSUPPORTED: dependency %s has no library target for %s", edge.ID, b.target)
+		}
+		if whole && !foundStatic {
+			return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: whole-archive requires a static library in dependency %q", name)
 		}
 	}
 	return result, nil
@@ -329,38 +390,102 @@ func (u *unit) setFeatureInputs(packageID string, features []string) {
 	u.linkFeatures = slices.Compact(u.linkFeatures)
 }
 
-func (u *unit) compileInterface() (includes, defines []string) {
-	if u.generatedDir != "" {
-		includes = append(includes, u.generatedDir)
-	}
-	includes = append(append(includes, u.includes...), u.publicIncludes...)
-	defines = append(slices.Clone(u.defines), u.publicDefines...)
-	u.visitCompileDependencies(func(used *unit) {
-		if header := used.publicGeneratedHeader(); header != "" {
-			includes = append(includes, filepath.Dir(header))
-		}
-		includes = append(includes, used.publicIncludes...)
-		defines = append(defines, used.publicDefines...)
-	})
-	return unique(includes), unique(defines)
+func isNDEBUG(definition string) bool {
+	name, _, _ := strings.Cut(definition, "=")
+	return name == "NDEBUG"
 }
 
-func (u *unit) publicGeneratedHeader() string {
-	if u.configure == nil || !u.configure.Public || u.generatedDir == "" {
+type compilationInterface struct {
+	local, system, defines []string
+}
+
+func (u *unit) compileInterface() (includes, defines []string) {
+	inputs := u.compilerInterface()
+	return append(inputs.local, inputs.system...), inputs.defines
+}
+
+func (u *unit) compilerInterface() compilationInterface {
+	inputs := compilationInterface{
+		local:   append(append(u.generatedIncludeDirs(), u.includes...), u.publicIncludes...),
+		defines: append(slices.Clone(u.defines), u.publicDefines...),
+	}
+	u.visitCompileDependencies(func(used *unit) {
+		if dir := used.publicGeneratedDir(); dir != "" {
+			inputs.system = append(inputs.system, dir)
+		}
+		inputs.system = append(inputs.system, used.publicIncludes...)
+		inputs.defines = append(inputs.defines, used.publicDefines...)
+	})
+	return inputs.unique()
+}
+
+func (inputs compilationInterface) unique() compilationInterface {
+	inputs.local = unique(inputs.local)
+	inputs.system = slices.DeleteFunc(unique(inputs.system), func(root string) bool { return slices.Contains(inputs.local, root) })
+	inputs.defines = unique(inputs.defines)
+	return inputs
+}
+
+func (inputs compilationInterface) includeFlags(args []string) []string {
+	for _, dir := range inputs.local {
+		args = append(args, "-I", dir)
+	}
+	for _, dir := range inputs.system {
+		args = append(args, "-isystem", dir)
+	}
+	return args
+}
+
+func (u *unit) generatedHeader(config model.Configure) string {
+	dir := "private"
+	if config.Public {
+		dir = "public"
+	}
+	return filepath.Join(u.generatedDir, dir, filepath.FromSlash(config.Header))
+}
+
+func (u *unit) generatedIncludeDirs() []string {
+	if u.generatedDir == "" {
+		return nil
+	}
+	var dirs []string
+	if slices.ContainsFunc(u.configure, func(config model.Configure) bool { return !config.Public }) {
+		dirs = append(dirs, filepath.Join(u.generatedDir, "private"))
+	}
+	if dir := u.publicGeneratedDir(); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+func (u *unit) publicGeneratedDir() string {
+	if u.generatedDir == "" || !slices.ContainsFunc(u.configure, func(config model.Configure) bool { return config.Public }) {
 		return ""
 	}
-	return filepath.Join(u.generatedDir, u.configure.Header)
+	return filepath.Join(u.generatedDir, "public")
+}
+
+func (u *unit) publicGeneratedHeaders() []string {
+	var paths []string
+	if u.generatedDir != "" {
+		for _, config := range u.configure {
+			if config.Public {
+				paths = append(paths, u.generatedHeader(config))
+			}
+		}
+	}
+	return paths
 }
 
 func (u *unit) generatedHeaders() []string {
 	var paths []string
 	if u.generatedDir != "" {
-		paths = append(paths, filepath.Join(u.generatedDir, u.configure.Header))
+		for _, config := range u.configure {
+			paths = append(paths, u.generatedHeader(config))
+		}
 	}
 	u.visitCompileDependencies(func(used *unit) {
-		if header := used.publicGeneratedHeader(); header != "" {
-			paths = append(paths, header)
-		}
+		paths = append(paths, used.publicGeneratedHeaders()...)
 	})
 	return unique(paths)
 }
@@ -388,10 +513,24 @@ func (u *unit) visitCompileDependencies(visit func(*unit)) {
 // Visit providers in reverse order so reversing the resulting postorder places every
 // archive after all of the consumers that can reference it, even in a diamond.
 func (u *unit) linkInputs() []*unit {
-	var result []*unit
+	dependencies := u.linkDependencies()
+	result := make([]*unit, len(dependencies))
+	for i, dep := range dependencies {
+		result[i] = dep.unit
+	}
+	return result
+}
+
+func (u *unit) linkDependencies() []dependency {
+	var result []dependency
 	seen := map[*unit]bool{}
-	var visit func(*unit)
-	visit = func(current *unit) {
+	whole := map[*unit]bool{}
+	var visit func(dependency)
+	visit = func(incoming dependency) {
+		current := incoming.unit
+		if incoming.wholeArchive {
+			whole[current] = true
+		}
 		if seen[current] {
 			return
 		}
@@ -399,15 +538,18 @@ func (u *unit) linkInputs() []*unit {
 		for i := len(current.dependencies) - 1; i >= 0; i-- {
 			dep := current.dependencies[i]
 			if current.kind != "sharedlib" || dep.public {
-				visit(dep.unit)
+				visit(dep)
 			}
 		}
-		result = append(result, current)
+		result = append(result, incoming)
 	}
 	for i := len(u.dependencies) - 1; i >= 0; i-- {
-		visit(u.dependencies[i].unit)
+		visit(u.dependencies[i])
 	}
 	slices.Reverse(result)
+	for i := range result {
+		result[i].wholeArchive = whole[result[i].unit]
+	}
 	return result
 }
 

@@ -7,6 +7,8 @@ import (
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -69,29 +71,49 @@ func cXXRuntimeImport(imported string) bool {
 }
 
 func readCABIImage(system, file string, object bool) (cABIImage, error) {
+	input, err := os.Open(file)
+	if err != nil {
+		return cABIImage{}, err
+	}
+	defer input.Close()
+	return readCABISymbols(system, input, object)
+}
+
+func readCABISymbols(system string, input io.ReaderAt, object bool) (cABIImage, error) {
+	if object {
+		var magic [4]byte
+		if _, err := input.ReadAt(magic[:], 0); err == nil &&
+			(magic == [4]byte{'B', 'C', 0xc0, 0xde} || magic == [4]byte{0xde, 0xc0, 0x17, 0x0b}) {
+			return cABIImage{}, fmt.Errorf("C ABI requires native objects without LTO bitcode")
+		}
+	}
 	switch system {
 	case "windows":
-		return readCABICOFF(file, object)
+		return readCABICOFF(input, object)
 	case "linux":
-		return readCABILinux(file, object)
+		return readCABILinux(input, object)
 	case "macos":
-		return readCABIMach(file, object)
+		return readCABIMach(input, object)
 	default:
 		return cABIImage{}, fmt.Errorf("unsupported C ABI image format for %s", system)
 	}
 }
 
-func readCABILinux(file string, object bool) (cABIImage, error) {
+func readCABILinux(input io.ReaderAt, object bool) (cABIImage, error) {
 	result := cABIImage{functions: make(map[string]bool)}
-	f, err := elf.Open(file)
+	f, err := elf.NewFile(input)
 	if err != nil {
 		return result, err
 	}
-	defer f.Close()
 	var symbols []elf.Symbol
 	if object {
-		if f.Type != elf.ET_REL {
-			return result, fmt.Errorf("expected an ELF object")
+		if f.Type != elf.ET_REL || f.Machine != elf.EM_X86_64 || f.Class != elf.ELFCLASS64 {
+			return result, fmt.Errorf("expected a native ELF x86-64 object")
+		}
+		for _, section := range f.Sections {
+			if strings.HasPrefix(section.Name, ".gnu.lto_") || section.Name == ".llvmbc" {
+				return result, fmt.Errorf("C ABI requires native objects without LTO bitcode")
+			}
 		}
 		symbols, err = f.Symbols()
 	} else {
@@ -116,20 +138,24 @@ func readCABILinux(file string, object bool) (cABIImage, error) {
 	return result, nil
 }
 
-func readCABIMach(file string, object bool) (cABIImage, error) {
+func readCABIMach(input io.ReaderAt, object bool) (cABIImage, error) {
 	result := cABIImage{functions: make(map[string]bool)}
-	f, err := macho.Open(file)
+	f, err := macho.NewFile(input)
 	if err != nil {
 		return result, err
 	}
-	defer f.Close()
 	if f.Symtab == nil {
 		return result, fmt.Errorf("Mach-O symbol table is missing")
 	}
 	symbols := f.Symtab.Syms
 	if object {
-		if f.Type != macho.TypeObj {
-			return result, fmt.Errorf("expected a Mach-O object")
+		if f.Type != macho.TypeObj || f.Cpu != macho.CpuArm64 {
+			return result, fmt.Errorf("expected a native Mach-O ARM64 object")
+		}
+		for _, section := range f.Sections {
+			if section.Seg == "__LLVM" && section.Name == "__bitcode" {
+				return result, fmt.Errorf("C ABI requires native objects without LTO bitcode")
+			}
 		}
 	} else {
 		if f.Type != macho.TypeDylib || f.Dysymtab == nil {
@@ -154,7 +180,10 @@ func readCABIMach(file string, object bool) (cABIImage, error) {
 	}
 	for _, symbol := range symbols {
 		const external, kindMask, sectionDefinition, stab = 0x01, 0x0e, 0x0e, 0xe0
-		if symbol.Type&external == 0 || symbol.Type&stab != 0 || object && symbol.Type&kindMask != sectionDefinition {
+		kind := symbol.Type & kindMask
+		const absolute, indirect, undefined = 0x02, 0x0a, 0x00
+		defined := kind == sectionDefinition || kind == absolute || kind == indirect || kind == undefined && symbol.Value != 0
+		if symbol.Type&external == 0 || symbol.Type&stab != 0 || object && !defined {
 			continue
 		}
 		section := int(symbol.Sect) - 1
@@ -167,17 +196,26 @@ func readCABIMach(file string, object bool) (cABIImage, error) {
 	return result, nil
 }
 
-func readCABICOFF(file string, object bool) (cABIImage, error) {
+func readCABICOFF(input io.ReaderAt, object bool) (cABIImage, error) {
 	result := cABIImage{functions: make(map[string]bool)}
-	f, err := pe.Open(file)
+	f, err := pe.NewFile(input)
 	if err != nil {
 		return result, err
 	}
-	defer f.Close()
 	if object {
+		if f.OptionalHeader != nil || f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 {
+			return result, fmt.Errorf("expected a native COFF x64 object")
+		}
+		for _, section := range f.Sections {
+			if section.Name == ".llvmbc" {
+				return result, fmt.Errorf("C ABI requires native objects without LTO bitcode")
+			}
+		}
 		for _, symbol := range f.Symbols {
-			if symbol.SectionNumber > 0 && symbol.StorageClass == 2 && symbol.Type&0x20 != 0 { // external function
-				result.functions[symbol.Name] = true
+			const external, weakExternal, absolute = 2, 105, -1
+			defined := symbol.SectionNumber > 0 || symbol.SectionNumber == absolute || symbol.SectionNumber == 0 && symbol.Value != 0
+			if defined && (symbol.StorageClass == external || symbol.StorageClass == weakExternal) {
+				result.functions[symbol.Name] = symbol.SectionNumber > 0 && symbol.StorageClass == external && symbol.Type&0x20 != 0
 			}
 		}
 		return result, nil

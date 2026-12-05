@@ -13,6 +13,9 @@ func (opt Options) hasRowSelection() bool {
 }
 
 func (opt Options) validateRowSelection() error {
+	if opt.WorkspacePackage != "" && !model.ValidName(opt.WorkspacePackage) {
+		return fmt.Errorf("USAGE: invalid workspace package name %q", opt.WorkspacePackage)
+	}
 	for _, feature := range opt.Features {
 		if !model.ValidName(feature) {
 			return fmt.Errorf("USAGE: invalid feature name %q", feature)
@@ -45,6 +48,35 @@ func rootFeatures(m *model.Manifest, row model.ResolveTarget) (defaults bool, en
 		}
 	}
 	return defaults, enabled
+}
+
+func (w *workspace) activeRow(host, target string, opt Options, allowTemporary bool) (model.ResolveTarget, bool, error) {
+	row, err := w.selectRow(host, target, opt)
+	if err == nil || !allowTemporary || !opt.hasRowSelection() {
+		return row, false, err
+	}
+	// A profile selector can only select an explicitly declared legacy row.
+	// Native build profiles do not change the resolution conditions.
+	if _, hasProfile := opt.Conditions["profile"]; hasProfile {
+		return row, false, err
+	}
+	if !slices.ContainsFunc(w.rows, func(row model.ResolveTarget) bool { return row.Host == host && row.Target == target }) {
+		return row, false, err
+	}
+
+	row = model.ResolveTarget{Host: host, Target: target, Conditions: maps.Clone(opt.Conditions)}
+	if len(row.Conditions) == 0 {
+		row.Conditions = nil
+	}
+	if opt.NoDefaultFeatures {
+		row.RootFeatures = unique(opt.Features)
+	} else if features := unique(append(slices.Clone(opt.Features), "default")); len(features) > 1 {
+		row.RootFeatures = features
+	}
+	if slices.ContainsFunc(w.rows, func(declared model.ResolveTarget) bool { return canonical(declared) == canonical(row) }) {
+		return row, false, nil
+	}
+	return row, true, nil
 }
 
 func (w *workspace) selectRow(host, target string, opt Options) (model.ResolveTarget, error) {

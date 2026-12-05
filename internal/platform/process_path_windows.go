@@ -16,10 +16,29 @@ import (
 // extended path prefix. A temporary junction shortens the launch spelling
 // without moving the directory or any of its contents.
 func ShortProcessPath(path, root string) (string, func() error, error) {
-	const limit = 248
-	if pathLength(path) < limit {
+	if pathLength(path) < maxProcessPath {
 		return path, nil, nil
 	}
+	return aliasProcessPath(path, root)
+}
+
+const maxProcessPath = 248
+
+func executableProcessPath(path, root string) (string, func() error, error) {
+	if root != "" {
+		// Windows can open paths in a mounted namespace even when the
+		// junction's stored target is unavailable. LLVM tools can fail
+		// when launched directly through that spelling.
+		if _, err := filepath.EvalSymlinks(root); err != nil {
+			if info, statErr := os.Stat(root); statErr == nil && info.IsDir() {
+				return aliasProcessPath(path, root)
+			}
+		}
+	}
+	return ShortProcessPath(path, root)
+}
+
+func aliasProcessPath(path, root string) (string, func() error, error) {
 	if root == "" {
 		root = filepath.Dir(path)
 	}
@@ -31,12 +50,12 @@ func ShortProcessPath(path, root string) (string, func() error, error) {
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", nil, fmt.Errorf("process path %q is outside alias root %q", path, root)
 	}
-	parent, err := shortProcessTemp(rel, limit)
+	parent, err := shortProcessTemp(rel, maxProcessPath)
 	if err != nil {
 		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
 			// A very long final directory component needs an alias of its own.
 			root, rel = path, "."
-			parent, err = shortProcessTemp(rel, limit)
+			parent, err = shortProcessTemp(rel, maxProcessPath)
 		}
 	}
 	if err != nil {
@@ -56,11 +75,13 @@ func shortProcessTemp(suffix string, limit int) (string, error) {
 	// A sanitized caller may have no TEMP or profile variables. In that
 	// case GetTempPath falls back to Windows itself, which is not writable.
 	local, _ := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DEFAULT)
+	profile, _ := windows.KnownFolderPath(windows.FOLDERID_Profile, windows.KF_FLAG_DEFAULT)
 	system, _ := windows.GetWindowsDirectory()
 	candidates := []string{temp}
 	if local != "" {
 		candidates = append(candidates, filepath.Join(local, "Temp"), local)
 	}
+	candidates = append(candidates, profile)
 	var errs error
 	for _, dir := range candidates {
 		// MkdirTemp adds a decimal suffix of at most ten characters.
@@ -69,10 +90,15 @@ func shortProcessTemp(suffix string, limit int) (string, error) {
 			continue
 		}
 		path, err := os.MkdirTemp(dir, "cpx-")
-		if err == nil {
-			return path, nil
+		if err != nil {
+			errs = errors.Join(errs, err)
+			continue
 		}
-		errs = errors.Join(errs, err)
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil && pathLength(filepath.Join(resolved, "d", suffix)) < limit {
+			return resolved, nil
+		}
+		errs = errors.Join(errs, err, Remove(path))
 	}
 	return "", errors.Join(errors.New("no writable short Windows temporary directory"), errs)
 }

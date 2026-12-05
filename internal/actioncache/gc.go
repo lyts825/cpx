@@ -214,8 +214,7 @@ func (s store) validDiagnostic(path string, record diagnosticRecord) bool {
 	if !filepath.IsAbs(record.Workspace) || pathID(filepath.Dir(path)) != pathID(s.diagnostics(record.Workspace)) {
 		return false
 	}
-	id := fingerprint("diagnostic-identity/v1", []string{pathID(record.Workspace), record.Package, record.Kind, record.Name})
-	if filepath.Base(path) != digestName(id)+".json" {
+	if filepath.Base(path) != digestName(record.identity())+".json" {
 		return false
 	}
 	for _, action := range []diagnosticAction{record.Current, record.Previous} {

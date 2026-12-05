@@ -23,7 +23,7 @@ func (b executor) configureTasks(plans []*plan) ([]*nativeTask, map[*unit]*nativ
 	var tasks []*nativeTask
 	for _, p := range plans {
 		for _, u := range p.units {
-			if u.configure == nil {
+			if len(u.configure) == 0 {
 				continue
 			}
 			key := b.configureKey(p, u)
@@ -52,7 +52,7 @@ func afterConfigure(task *nativeTask, u *unit, configured map[*unit]*nativeTask)
 	}
 	add(u)
 	u.visitCompileDependencies(func(used *unit) {
-		if used.publicGeneratedHeader() != "" {
+		if used.publicGeneratedDir() != "" {
 			add(used)
 		}
 	})
@@ -79,31 +79,47 @@ func (b executor) configure(ctx context.Context, p *plan, u *unit) (bool, error)
 	if err := b.scratch.prepare(); err != nil {
 		return false, err
 	}
-	if err := os.MkdirAll(u.generatedDir, 0o755); err != nil {
-		return false, err
+	allHits := true
+	for _, config := range u.configure {
+		hit, err := b.configureHeader(ctx, p, u, config)
+		if err != nil {
+			return false, err
+		}
+		allHits = allHits && hit
 	}
-	probes := slices.Clone(u.configure.Probes)
+	return allHits, nil
+}
+
+func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config model.Configure) (bool, error) {
+	probes := slices.Clone(config.Probes)
 	slices.SortFunc(probes, func(a, b model.Probe) int { return cmp.Compare(a.Macro, b.Macro) })
-	guard := "CPX_CONFIG_" + strings.ToUpper(filepath.Base(u.generatedDir)) + "_H"
+	guard := "CPX_CONFIG_" + strings.ToUpper(filepath.Base(u.generatedDir)+"_"+digest(config.Header)[:16]) + "_H"
 	var contents strings.Builder
 	fmt.Fprintf(&contents, "#ifndef %s\n#define %s\n", guard, guard)
 	allHits := true
 	for _, probe := range probes {
-		value, hit, err := b.runProbe(ctx, p, u, probe)
+		value, hit, err := b.runProbe(ctx, p, u, config.Header, probe)
 		if err != nil {
-			return false, fmt.Errorf("configure %s %s (%s): %w", u.key, probe.Macro, probe.Kind, err)
+			return false, fmt.Errorf("configure %s %s: %s (%s): %w", u.key, config.Header, probe.Macro, probe.Kind, err)
 		}
 		allHits = allHits && hit
-		fmt.Fprintf(&contents, "#define %s %s\n", probe.Macro, value)
+		if value == "0" && probe.Style == "undef" {
+			fmt.Fprintf(&contents, "/* #undef %s */\n", probe.Macro)
+		} else {
+			fmt.Fprintf(&contents, "#define %s %s\n", probe.Macro, value)
+		}
 	}
 	contents.WriteString("#endif\n")
-	file := filepath.Join(u.generatedDir, u.configure.Header)
+	file := u.generatedHeader(config)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return false, err
+	}
 	return allHits, os.WriteFile(file, []byte(contents.String()), 0o644)
 }
 
-func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans []*plan) (resultErr error) {
+func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans []*plan, debugMaps map[string]string) (resultErr error) {
 	if !slices.ContainsFunc(plans, func(p *plan) bool {
-		return slices.ContainsFunc(p.units, func(u *unit) bool { return u.configure != nil })
+		return slices.ContainsFunc(p.units, func(u *unit) bool { return len(u.configure) != 0 })
 	}) {
 		return nil
 	}
@@ -129,18 +145,29 @@ func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans [
 			if u.generatedDir == "" {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(u.generatedDir, u.configure.Header))
-			if err != nil {
-				return err
-			}
-			dir := filepath.Join(opt.Root, ".cpx", "ide", "generated", opt.Target, opt.Profile, filepath.Base(u.generatedDir), digest(string(data)))
-			name := filepath.Join(dir, u.configure.Header)
-			if current, err := os.ReadFile(name); err != nil || !slices.Equal(current, data) {
-				if err := platform.WriteFile(name, data, 0o644); err != nil {
+			headers := make([][]byte, len(u.configure))
+			var sums strings.Builder
+			for i, config := range u.configure {
+				data, err := os.ReadFile(u.generatedHeader(config))
+				if err != nil {
 					return err
 				}
+				headers[i] = data
+				sums.WriteString(digest(string(data)))
 			}
-			u.generatedDir = dir
+			published := *u
+			key := filepath.Base(u.generatedDir)
+			published.generatedDir = filepath.Join(work, "ide-generated", opt.Target, opt.Profile, key, digest(sums.String()))
+			for i, config := range u.configure {
+				name := published.generatedHeader(config)
+				if current, err := os.ReadFile(name); err != nil || !slices.Equal(current, headers[i]) {
+					if err := platform.WriteFile(name, headers[i], 0o644); err != nil {
+						return err
+					}
+				}
+			}
+			u.generatedDir = published.generatedDir
+			debugMaps[actioncache.StagingPath+"/g/"+key] = u.generatedDir
 		}
 	}
 	return nil

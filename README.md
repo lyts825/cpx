@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的离线包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。
 
-当前软件版本为 **1.0.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前软件版本为 **1.1.0**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-制作脚本将三个平台的发行候选、同版精选离线套件和校验清单存入 `dist/1.0.0/`。Git 跟踪源码、配方和发行配置。早期工作区在 `dist/` 顶层保留的文件属于 0.1.0。[Windows x64](dist/1.0.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.0.0/cpx-linux-amd64) · [macOS ARM64](dist/1.0.0/cpx-darwin-arm64) · [精选离线套件](dist/1.0.0/cpx-offline-registry.zip) · [SHA-256](dist/1.0.0/SHA256SUMS)
+制作脚本将三个平台的发行候选、精选离线套件和校验清单存入 `dist/1.1.0/`。Git 跟踪源码、配方和发行配置。[Windows x64](dist/1.1.0/cpx-windows-amd64.exe) · [Linux x86_64](dist/1.1.0/cpx-linux-amd64) · [macOS ARM64](dist/1.1.0/cpx-darwin-arm64) · [精选离线套件](dist/1.1.0/cpx-offline-registry.zip) · [SHA-256](dist/1.1.0/SHA256SUMS)
 
 ## 构建第一个工程
 
@@ -70,6 +70,7 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 任务 | 命令或路径 |
 | --- | --- |
 | 在当前目录创建工程 | `cpx new` 或 `cpx new --lib`。cpx 会检查并保留已有文件 |
+| 创建 C 工程或工作区 | `cpx new math --workspace --c --edition c17 --shared`。静态库用 `--lib`，纯头文件库用 `--header-only`；默认生成 C++20 应用 |
 | 选择目标和配置 | `cpx build 包名/目标名 --release`。默认配置为 `debug` |
 | 选择锁文件中的特性组合 | `cpx build --frozen --features threading --condition mode=fast`。可重复指定不同的 `--condition`，用 `--no-default-features` 关闭默认特性 |
 | 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
@@ -77,20 +78,28 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性 |
 | 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
 | 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
-| 运行测试组 | `cpx test` 逐个运行选中的测试，汇总通过数、失败数和耗时。`cpx test --fail-fast` 在首次失败后结束 |
-| 传递程序参数 | `cpx run 目标名 -- 参数`。程序的输入、输出和退出状态传给当前终端 |
-| 交付应用 | `cpx build --bundle`。复制整个 `.cpx/dist/<三元组>/<目标名>/`，其中含入口、运行依赖、许可和 `bundle.json` |
+| 运行测试组 | `cpx test --jobs 4 --timeout 30s` 并发运行测试，按包和目标名输出各自耗时。默认串行。`--fail-fast` 在首次失败后停止派发，`--no-run` 只构建 |
+| 传递程序参数 | 在子目录执行 `cpx run app -- ./input.json`，程序从调用目录读取文件。测试程序在所属包目录运行 |
+| 交付应用 | `cpx build app --release --bundle --sbom`。复制整个 `.cpx/dist/<三元组>/release/app/`，其中包含入口、运行依赖、资源、许可、`bundle.json` 和可选的 SPDX 清单 |
 | 导出库及安装清单 | `cpx build --frozen --export ../sdk`。可在 `build` 后写根目标名 |
-| 接入编辑器 | `cpx build --compile-commands` 生成 `.cpx/ide/compile_commands.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`。使用 Zig 的目标会导出标准 Clang 命令以及内置头文件的绝对路径 |
-| 检查重编译原因 | `cpx build 包名 --explain` |
+| 接入编辑器和调试器 | `cpx build --compile-commands` 在 `.cpx/ide/` 生成 `compile_commands.json` 和 `debug-maps.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`，按后者配置 LLDB 或 GDB 的源码路径映射 |
+| 检查重编译原因 | `cpx build 包名 --explain --release`，可加 `--target` 筛选三元组，查看参数、环境或搜索路径的变化 |
 | 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
+| 只清理分发目录 | `cpx clean --dist`。1.0.0 生成的旧布局也在该目录中 |
 | 查看可回收缓存 | `cpx clean --cache --dry-run --max-age 30d`。核对结果后运行 `cpx clean --cache --max-age 30d` |
 | 清空专用缓存 | `cpx clean --purge-cache --cache-dir ./cpx-cache --dry-run` 预演。去掉 `--dry-run` 后清除该缓存中的工具链、源码、注册表和构建动作。用 `--cache-dir` 定位专用缓存 |
 | 完整复核工具链 | `cpx build --compile-commands --verify-toolchain`。按内嵌载荷检查工具、头文件、库以及额外或缺失的文件 |
 | 查看版本与管理器的第三方许可 | `cpx --version`（或 `cpx -V`）和 `cpx --licenses` |
 | 在脚本中判断失败原因 | `cpx build --frozen --diagnostic-format=json` 将错误码、命令和原因写入标准错误流。也可将该选项放在命令前。子进程失败时附带退出状态 |
+| 在 CI 中读取结果 | `cpx build --json`、`cpx tree --json`、`cpx test --json` 将结果写入标准输出。可另加 `--diagnostic-format=json` 保留结构化错误和原有退出码 |
 
 `add` 和 `remove` 都可以一次处理多个直接依赖。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。`add` 的 `--public`、`--optional` 和 `--features` 作用于本批全部依赖。`--path` 每次只添加一个依赖。
+
+`cpx add curated/fmt` 将选中的版本写成兼容约束，例如 `^12.2.0`。显式写 `curated/fmt@*` 可保留通配约束。用 `cpx add --update 'curated/fmt@^12.2.0'` 更新已有声明。只更新锁文件时，运行 `cpx build --lock-only --upgrade-pkg fmt`，或用 `--upgrade` 更新所有包。候选均来自当前离线快照。
+
+将测试框架加在 `[dev-dependencies]` 中，或执行 `cpx add --dev 包名`。该依赖只供本包测试使用。在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。根表里的相对路径以工作区根为基准。用 `cpx test --workspace-package app` 只运行一个成员的测试。
+
+`cpx tree --registry --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`--verify` 校验当前索引、历史快照和引用的材料。
 
 `build`、`test` 和 `run` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。该选项等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
 
@@ -159,7 +168,51 @@ defines = ["APP_THREADS=1"]
 
 运行 `cpx build --lock-only` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
 
+开发时可省略 `--frozen` 并试用未预先列入矩阵的特性或条件，`build`、`test`、`run` 和 `tree` 的临时解仅用于本次调用。`[[targets.platform]]` 还可写 `when = { profile = "release" }` 来选择源码、宏或资源。profile 在规划构建时求值。
+
+1.0 工程若曾在矩阵中显式声明名为 `profile` 的自定义条件，仍可用 `--condition profile=旧值` 选择原行。该行的平台分支沿用原条件值，构建选项由 `--profile` 选择。
+
+| 构建配置 | 字段与语义 |
+| --- | --- |
+| 告警 | profile 和目标均可设置 `warnings = "none"\|"default"\|"all"\|"extra"\|"pedantic"`、`warnings-as-errors = true\|false`。目标设置优先。依赖公开头使用 `-isystem`，自身头目录使用 `-I` |
+| 断言 | profile 可设 `defines = ["LOG_LEVEL=2"]` 和 `assertions`。debug 默认启用断言，release 默认关闭，自定义配置在优化级别 0 或 g 时启用。关闭时自动定义 `NDEBUG`，已有显式定义优先 |
+| 优化与链接 | profile 可设 `sanitize = ["address", "undefined"]`、`lto = "none"\|"thin"\|"full"`、`strip = "none"\|"debuginfo"\|"symbols"` 和 `gc-sections`。工具链无法提供所需运行库或链接语义时会报告原因 |
+| 目标覆盖 | 目标可设 `cxx-standard`、`optimization`、`exceptions`、`rtti`、`visibility = "default"\|"hidden"`。Windows 程序可设 `subsystem = "console"\|"windows"` |
+| 静态库 | 在同包目标依赖 `{ name = "core", whole-archive = true }` 或包依赖表的相应条目上设 `whole-archive = true`，可将未被直接引用的静态库对象也链接进产物 |
+
+在目标或其平台分支中声明 `assets = ["data/default.json", { from = "icons/*.png", to = "share/icons/" }]`。源路径相对于声明包，目标路径相对于分发目录。资源与运行文件一起接受校验。读取随程序分发的资源时，以可执行文件所在位置及分发布局为准。
+
+Windows 的 LLVM-MinGW 载荷支持 ASan、UBSan 及二者组合。选择 ASan 时，应用分发目录会包含对应的运行时 DLL。Linux 与 macOS 的 Zig 载荷支持显式 UBSan。Linux 上，违规的程序可能直接触发 trap。两者均缺少 ASan 运行库。Linux 支持 ThinLTO 和完整 LTO，macOS 的内置链接器无法链接 LTO 产物。C ABI 核验需要原生对象，因此启用 C ABI 契约的目标与 LTO 的组合会在规划时报告原因。
+
 同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。`.S` 由预处理汇编器处理，`.s` 按普通汇编处理。对于汇编器自己的包含指令，cpx 每次重新汇编，再按实际对象内容复用下游归档和链接动作。
+
+### 建立本地注册表
+
+假设要发布的头文件在 `source/include/` 下，将配方保存为 `recipe/port.toml`。
+
+```toml
+format = 1
+
+[port]
+name = "mathkit"
+version = "1.0.0"
+revision = 1
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "mathkit"
+kind = "header-only"
+public-headers = ["include"]
+```
+
+```sh
+cpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror
+cpx tree --registry --verify --registry-dir ./mirror
+```
+
+要分发上游归档，将 `--source` 改为归档路径。需要补丁时，将文件放在 `recipe/patches/`，并在配方的 `[source]` 表按顺序列出 `patches = ["fix.patch"]`。命令输出原始源码树摘要和修补后摘要。其他工程可执行 `cpx add local/mathkit --registry-dir <mirror目录>`。
 
 ### 在工作区修补第三方源码
 
@@ -194,9 +247,11 @@ symbol = "puts"
 
 `kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx build --compile-commands --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
 
+需要多个配置头时，把单表写成多个 `[[targets.configure]]`，每张表后面紧随自己的 `[[targets.configure.probes]]`。例如 `header = "mylib/config.h"` 生成可用 `#include <mylib/config.h>` 引用的头。探针默认 `style = "01"`，测试失败写入 0；对使用 `#ifdef` 的上游代码，可设 `style = "undef"`，失败时输出 `/* #undef 宏名 */`。
+
 ### 声明纯 C 动态库接口
 
-配方可在 `[port]` 设置 `abi = "c"`，并在 `sharedlib` 目标中声明 `[targets.c-abi]`。下面的例子假设 `include` 已列入该目标的 `public-headers`，且库只公开创建和释放句柄的两个 C 函数。
+工作区工程可在 `[package]` 设置 `abi = "c"`，第三方配方在 `[port]` 中设置。再在 `sharedlib` 或 `lib` 目标中声明 `[targets.c-abi]`。下面的例子假设 `include` 已列入该目标的 `public-headers`，且库只公开创建和释放句柄的两个 C 函数。
 
 ```toml
 [targets.c-abi]
@@ -220,6 +275,8 @@ cpx build --frozen --export ../sdk
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。将依赖用于其他 cpx 工程时，在工程清单中声明本地包路径或注册表依赖，由 cpx 按该工程的锁定配置构建。
 
+使用 `--export ../sdk --sbom` 时，软件物料清单位于前缀的 `share/cpx/sbom.spdx.json`；`--bundle --sbom` 将它写到应用分发目录根。清单采用 SPDX 2.3 JSON，可核对构建用到的包、工具链、补丁和许可文件。没有可靠许可证表达式的项标记为 `NOASSERTION`。[SPDX 2.3 规范](https://spdx.github.io/spdx-spec/v2.3/)
+
 ## 从源码重建发行文件
 
 本节供维护者制作发行文件。Python 和 Go 只用于制作阶段。以下命令从仓库根目录执行，使用 Python 3.11 或更高版本。在 Windows 的 PowerShell 中可将 `python3` 换为 `py -3`。引导脚本安装到项目私有目录，发行构建固定使用 Go 1.27.4。
@@ -238,4 +295,4 @@ python3 scripts/package.py
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
 
-常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`。随后用生成的管理器创建工程、离线求解、重放锁文件并显示依赖树。发行 CI 使用打包后的 Linux 文件，在隔离环境中验证批量添加依赖、原生构建和库导出。已有本地 Go 测试可用 `go test -race -count=1 ./...` 运行，竞态检测需要支持 cgo 的编译器。构建 C++ 工程时使用打包脚本嵌入工具链后的发行文件。
+常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`，随后创建工程、离线求解并重放锁文件。发行 CI 在 Linux 的隔离环境验证批量添加依赖、原生构建和库导出，在 Windows 和 macOS 的对应主机上用单文件创建 C17 工程、冻结构建、生成 IDE 文件和 SPDX、运行程序与测试。本地 Go 测试使用 `go test -race -count=1 ./...`，竞态检测需要支持 cgo 的编译器。

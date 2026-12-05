@@ -59,6 +59,7 @@ func WindowsSystemDLL(name string) bool {
 		"rpcrt4.dll", "secur32.dll", "sensapi.dll", "setupapi.dll", "shcore.dll", "shell32.dll", "shlwapi.dll",
 		"ucrtbase.dll", "user32.dll", "userenv.dll", "uxtheme.dll", "version.dll", "winhttp.dll", "wininet.dll",
 		"winmm.dll", "wintrust.dll", "ws2_32.dll", "wtsapi32.dll",
+		"api-ms-win-core-synch-l1-2-0.dll",
 		"api-ms-win-crt-conio-l1-1-0.dll", "api-ms-win-crt-convert-l1-1-0.dll",
 		"api-ms-win-crt-environment-l1-1-0.dll", "api-ms-win-crt-filesystem-l1-1-0.dll",
 		"api-ms-win-crt-heap-l1-1-0.dll", "api-ms-win-crt-locale-l1-1-0.dll",

@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+const windowsASanDLL = "libclang_rt.asan_dynamic-x86_64.dll"
+
 func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (string, []string) {
 	language := sourceLanguage(source)
 	tool, prefix := opt.Tools.CC, opt.Tools.CCArgs
@@ -19,9 +22,10 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 		tool, prefix = opt.Tools.CXX, opt.Tools.CXXArgs
 	}
 	zig := zigToolchain(opt.Tools)
+	optimization := cmp.Or(u.optimization, p.profile.Optimization)
 	cpu := cpuFlags(opt.Tools, p.profile.CPU)
 	if forIDE && zig {
-		tool, prefix = zigIDECommand(opt.Tools, language, p.profile.Optimization)
+		tool, prefix = zigIDECommand(opt.Tools, language, optimization)
 		if p.profile.CPU != "" && p.profile.CPU != "baseline" {
 			archFlag := "-mcpu="
 			if model.ArchForTarget(opt.Tools.Target) == "x86_64" {
@@ -35,12 +39,8 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 	switch language {
 	case "c++":
 		flags = append(flags, "-std="+u.standard)
-		if p.profile.Exceptions != nil && !*p.profile.Exceptions {
-			flags = append(flags, "-fno-exceptions")
-		}
-		if p.profile.RTTI != nil && !*p.profile.RTTI {
-			flags = append(flags, "-fno-rtti")
-		}
+		flags = featureFlag(flags, "exceptions", u.exceptions)
+		flags = featureFlag(flags, "rtti", u.rtti)
 		if model.OSForTarget(opt.Target) == "windows" && p.runtime == "static" {
 			flags = append(flags, "-static", "-Wno-unused-command-line-argument")
 		}
@@ -53,11 +53,16 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 		}
 	}
 	if language != "assembler" {
-		flags = append(flags, "-O"+p.profile.Optimization)
-		if zig {
-			// Zig enables UBSan in Debug mode. This build uses the configured
-			// optimization and debug information without a sanitizer ABI.
-			flags = append(flags, "-fno-sanitize=all")
+		flags = append(flags, "-O"+optimization)
+	}
+	if language == "c" || language == "c++" {
+		flags = append(flags, warningFlags(u.warnings, u.warningsAsErrors)...)
+		flags = append(flags, sanitizerFlags(opt.Tools, p.profile.Sanitize)...)
+		flags = append(flags, ltoFlags(p.profile.LTO)...)
+		flags = featureFlag(flags, "function-sections", p.profile.GCSections)
+		flags = featureFlag(flags, "data-sections", p.profile.GCSections)
+		if u.visibility != "" {
+			flags = append(flags, "-fvisibility="+u.visibility)
 		}
 	}
 	if flag := debugFlag(u.debugInfo); flag != "" {
@@ -67,12 +72,15 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 	if language != "assembler" && model.OSForTarget(opt.Target) != "windows" {
 		flags = append(flags, "-fPIC")
 	}
-	includes, defines := u.compileInterface()
-	for _, dir := range includes {
-		flags = append(flags, "-I", dir)
-	}
+	inputs := u.compilerInterface()
+	flags = inputs.includeFlags(flags)
 	if language != "assembler" {
-		for _, define := range defines {
+		if zig {
+			// Zig defines NDEBUG based on -O. Apply the selected assertion
+			// policy and explicit project macros independently of that default.
+			flags = append(flags, "-UNDEBUG")
+		}
+		for _, define := range inputs.defines {
 			flags = append(flags, "-D"+define)
 		}
 	}
@@ -81,6 +89,68 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 	}
 	flags = append(flags, u.frameworkFlags...)
 	return tool, flags
+}
+
+func featureFlag(flags []string, feature string, enabled *bool) []string {
+	if enabled == nil {
+		return flags
+	}
+	if *enabled {
+		return append(flags, "-f"+feature)
+	}
+	return append(flags, "-fno-"+feature)
+}
+
+func warningFlags(mode string, errors *bool) []string {
+	var flags []string
+	switch mode {
+	case "none":
+		flags = append(flags, "-w")
+	case "all":
+		flags = append(flags, "-Wall")
+	case "extra":
+		flags = append(flags, "-Wall", "-Wextra")
+	case "pedantic":
+		flags = append(flags, "-Wall", "-Wextra", "-Wpedantic")
+	}
+	if errors != nil && *errors {
+		flags = append(flags, "-Werror")
+	}
+	return flags
+}
+
+func scanFlags(flags []string) []string {
+	// The scan diagnoses volatile macros in system headers even when the
+	// compile suppresses warnings or treats its ordinary warnings as errors.
+	return slices.DeleteFunc(slices.Clone(flags), func(flag string) bool { return flag == "-w" || flag == "-Werror" })
+}
+
+func sanitizerFlags(tools *toolchain.Tools, selected []string) []string {
+	if zigToolchain(tools) {
+		// Zig enables UBSan for its default debug optimization. Select it
+		// explicitly so all optimization levels use the same profile policy.
+		if len(selected) == 0 {
+			return []string{"-fno-sanitize=all"}
+		}
+		return []string{"-fsanitize=undefined"}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	names := slices.Clone(selected)
+	slices.Sort(names)
+	return []string{"-fsanitize=" + strings.Join(names, ",")}
+}
+
+func ltoFlags(mode string) []string {
+	switch mode {
+	case "none":
+		return []string{"-fno-lto"}
+	case "thin", "full":
+		return []string{"-flto=" + mode}
+	default:
+		return nil
+	}
 }
 
 func debugFlag(level string) string {
@@ -132,6 +202,24 @@ func outputNames(target string, u *unit) (main, importLib string) {
 
 func selectRuntime(tools *toolchain.Tools, p *plan) error {
 	system := model.OSForTarget(tools.Target)
+	if zigToolchain(tools) && slices.Contains(p.profile.Sanitize, "address") {
+		return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded Zig toolchain %s has no address sanitizer runtime for %s", tools.ID, tools.Target)
+	}
+	if system == "windows" && slices.Contains(p.profile.Sanitize, "address") {
+		if _, ok := tools.VerifiedFile("x86_64-w64-mingw32/bin/" + windowsASanDLL); !ok {
+			return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded toolchain %s has no verified address sanitizer runtime for %s", tools.ID, tools.Target)
+		}
+	}
+	if zigToolchain(tools) && system == "macos" && (p.profile.LTO == "thin" || p.profile.LTO == "full") {
+		return fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: embedded Zig toolchain %s does not support %s LTO for %s", tools.ID, p.profile.LTO, tools.Target)
+	}
+	if p.profile.LTO == "thin" || p.profile.LTO == "full" {
+		for _, u := range p.units {
+			if u.cABI != nil {
+				return fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: %s requires native objects for C ABI verification, which cannot verify LTO bitcode", u.key)
+			}
+		}
+	}
 	p.runtime = p.profile.CXXRuntime
 	if p.runtime == "auto" || p.runtime == "" {
 		p.runtime = "static"
@@ -179,11 +267,14 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 	if zigToolchain(opt.Tools) {
 		// The linker receives ordinary object files, so this sets Zig's driver
 		// mode without optimizing the C/C++ translation units or building UBSan.
-		flags = append(flags, "-O2", "-fno-sanitize=all")
+		flags = append(flags, "-O2")
 		if flag := debugFlag(u.debugInfo); flag != "" {
 			flags = append(flags, flag)
 		}
 	}
+	flags = append(flags, sanitizerFlags(opt.Tools, p.profile.Sanitize)...)
+	flags = append(flags, ltoFlags(p.profile.LTO)...)
+	flags = append(flags, linkOptimizationFlags(p.profile, model.OSForTarget(opt.Target))...)
 	flags = append(flags, cpuFlags(opt.Tools, p.profile.CPU)...)
 	if u.kind == "sharedlib" {
 		flags = append(flags, "-shared")
@@ -196,6 +287,12 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 		}
 		if u.kind == "sharedlib" {
 			flags = append(flags, "-Xlinker", "--out-implib", "-Xlinker", importLib)
+			if u.visibility == "hidden" {
+				flags = append(flags, "-Wl,--exclude-all-symbols")
+			}
+		}
+		if u.subsystem != "" {
+			flags = append(flags, "-Wl,--subsystem,"+u.subsystem)
 		}
 	case "linux":
 		if useCXX && p.runtimeLibrary != "" {
@@ -214,6 +311,43 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 		}
 	}
 	return tool, flags
+}
+
+func linkOptimizationFlags(profile model.Profile, system string) []string {
+	var flags []string
+	if profile.GCSections != nil {
+		if system == "macos" {
+			if *profile.GCSections {
+				flags = append(flags, "-Wl,-dead_strip")
+			}
+		} else if *profile.GCSections {
+			flags = append(flags, "-Wl,--gc-sections")
+		} else {
+			flags = append(flags, "-Wl,--no-gc-sections")
+		}
+	}
+	switch profile.Strip {
+	case "debuginfo":
+		if system == "macos" {
+			flags = append(flags, "-Wl,-S")
+		} else {
+			flags = append(flags, "-Wl,--strip-debug")
+		}
+	case "symbols":
+		if system == "macos" {
+			flags = append(flags, "-Wl,-x,-S")
+		} else {
+			flags = append(flags, "-Wl,--strip-all")
+		}
+	}
+	return flags
+}
+
+func appendWholeArchive(args []string, target, file string) []string {
+	if model.OSForTarget(target) == "macos" {
+		return append(args, "-Xlinker", "-force_load", "-Xlinker", file)
+	}
+	return append(args, "-Wl,--whole-archive", file, "-Wl,--no-whole-archive")
 }
 
 func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []string, err error) {
@@ -364,7 +498,6 @@ func zigIDECommand(tools *toolchain.Tools, language, optimization string) (strin
 	}
 	hardening := "_LIBCPP_HARDENING_MODE_DEBUG"
 	if optimization != "0" && optimization != "g" {
-		flags = append(flags, "-DNDEBUG")
 		hardening = "_LIBCPP_HARDENING_MODE_NONE"
 	}
 	if language == "c++" {
@@ -405,17 +538,26 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 		return systemIncludes([]string{"-resource-dir", lib, "--sysroot=" + filepath.Join(lib, "libc")}, include)
 	}
 	sys := filepath.Join(root, "x86_64-w64-mingw32")
-	flags := []string{"--sysroot=" + root}
-	var resourceIncludes string
-	if versions, err := os.ReadDir(filepath.Join(root, "lib", "clang")); err == nil {
-		for _, version := range versions {
-			if version.IsDir() {
-				resource := filepath.Join(root, "lib", "clang", version.Name())
-				flags = append(flags, "-resource-dir="+resource)
-				resourceIncludes = filepath.Join(resource, "include")
-				break
+	sysroot := "--sysroot=" + root
+	var flags []string
+	if !slices.Contains(tools.CCArgs, sysroot) {
+		flags = append(flags, sysroot)
+	}
+	resource := tools.ClangResourceDir
+	if resource == "" {
+		if versions, err := os.ReadDir(filepath.Join(root, "lib", "clang")); err == nil {
+			for _, version := range versions {
+				if version.IsDir() {
+					resource = filepath.Join(root, "lib", "clang", version.Name())
+					flags = append(flags, "-resource-dir="+resource)
+					break
+				}
 			}
 		}
+	}
+	var resourceIncludes string
+	if resource != "" {
+		resourceIncludes = filepath.Join(resource, "include")
 	}
 	if language == "c++" {
 		flags = systemIncludes(flags, []string{filepath.Join(sys, "include", "c++", "v1"), filepath.Join(root, "include", "c++", "v1")})

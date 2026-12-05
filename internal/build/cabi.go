@@ -34,7 +34,7 @@ func planCABI(u *unit, contract *model.CABIContract) (*cABIPlan, error) {
 	defer root.Close()
 	info, err := root.Stat(filepath.FromSlash(contract.Header))
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, cABIConflict(u, "public C ABI header %q is not a regular file in the port", contract.Header)
+		return nil, cABIConflict(u, "public C ABI header %q is not a regular file in the package", contract.Header)
 	}
 	if err := checkCABIClosure(u, u, make(map[*unit]bool)); err != nil {
 		return nil, err
@@ -68,10 +68,15 @@ func checkCABIClosure(owner, current *unit, seen map[*unit]bool) error {
 }
 
 func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
-	a.ToolID += "/c-abi/v1/" + u.cABI.key
+	a.ToolID += "/c-abi/v2/" + u.cABI.key
 	a.Inputs = append(a.Inputs, actioncache.Input{Path: u.cABI.header, Kind: "c-abi-header"})
-	public, _ := cABIPublicInterface(u)
-	a.SearchRoots = unique(append([]string{u.dir}, public...))
+	a.StagingRoot = b.stage
+	roots := []string{u.dir}
+	for _, inputs := range []compilationInterface{cABIPublicInterface(u), u.compilerInterface()} {
+		roots = append(roots, inputs.local...)
+		roots = append(roots, inputs.system...)
+	}
+	a.SearchRoots = unique(roots)
 	contents := u.cABI.source()
 	witnessRoot := filepath.Join(b.stage, "c-abi", digest(u.output)[:24])
 	witness := filepath.Join(witnessRoot, "witness.c")
@@ -87,12 +92,18 @@ func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
 	a.Args = append(a.Args, "cpx-c-abi-producer")
 	a.Args = append(a.Args, b.cABICompilerArgs(u, true)...)
 	a.Scan = func(ctx context.Context, depfile string) error {
-		return b.readCABIHeader(ctx, u, witness, false, depfile, io.Discard)
+		if err := b.readCABIHeader(ctx, u, witness, false, depfile, io.Discard); err != nil || !cABIProducerDiffers(u) {
+			return err
+		}
+		return mergeCABIProducerReads(depfile, func(producer string) error {
+			return b.readCABIHeader(ctx, u, witness, true, producer, io.Discard)
+		})
 	}
 	return witness
 }
 
-func cABIPublicInterface(u *unit) (includes, defines []string) {
+func cABIPublicInterface(u *unit) compilationInterface {
+	var inputs compilationInterface
 	seen := make(map[*unit]bool)
 	var visit func(*unit)
 	visit = func(current *unit) {
@@ -100,8 +111,16 @@ func cABIPublicInterface(u *unit) (includes, defines []string) {
 			return
 		}
 		seen[current] = true
-		includes = append(includes, current.publicIncludes...)
-		defines = append(defines, current.publicDefines...)
+		dirs := slices.Clone(current.publicIncludes)
+		if dir := current.publicGeneratedDir(); dir != "" {
+			dirs = append([]string{dir}, dirs...)
+		}
+		if current == u {
+			inputs.local = append(inputs.local, dirs...)
+		} else {
+			inputs.system = append(inputs.system, dirs...)
+		}
+		inputs.defines = append(inputs.defines, current.publicDefines...)
 		for _, dep := range current.dependencies {
 			if dep.public {
 				visit(dep.unit)
@@ -109,7 +128,7 @@ func cABIPublicInterface(u *unit) (includes, defines []string) {
 		}
 	}
 	visit(u)
-	return unique(includes), unique(defines)
+	return inputs.unique()
 }
 
 func (b executor) cABICompilerArgs(u *unit, producer bool) []string {
@@ -119,14 +138,12 @@ func (b executor) cABICompilerArgs(u *unit, producer bool) []string {
 		args = append(args, "-fno-sanitize=all")
 	}
 	args = append(args, u.frameworkFlags...)
-	includes, defines := cABIPublicInterface(u)
+	inputs := cABIPublicInterface(u)
 	if producer {
-		includes, defines = u.compileInterface()
+		inputs = u.compilerInterface()
 	}
-	for _, dir := range includes {
-		args = append(args, "-I", dir)
-	}
-	for _, define := range defines {
+	args = inputs.includeFlags(args)
+	for _, define := range inputs.defines {
 		args = append(args, "-D"+define)
 	}
 	return args
@@ -203,11 +220,11 @@ func (b executor) checkCABIHeader(ctx context.Context, u *unit, witness, depfile
 	if err != nil {
 		return cABIConflict(u, "%v", err)
 	}
-	publicIncludes, publicDefines := cABIPublicInterface(u)
-	includes, defines := u.compileInterface()
-	if !slices.Equal(publicIncludes, includes) || !slices.Equal(publicDefines, defines) {
+	if cABIProducerDiffers(u) {
 		output.Reset()
-		if err := b.readCABIHeader(ctx, u, witness, true, "", &output); err != nil {
+		if err := mergeCABIProducerReads(depfile, func(producer string) error {
+			return b.readCABIHeader(ctx, u, witness, true, producer, &output)
+		}); err != nil {
 			return err
 		}
 		producer, err := u.cABI.signatures(&output)
@@ -221,6 +238,39 @@ func (b executor) checkCABIHeader(ctx context.Context, u *unit, witness, depfile
 		}
 	}
 	return nil
+}
+
+func cABIProducerDiffers(u *unit) bool {
+	public, producer := cABIPublicInterface(u), u.compilerInterface()
+	return !slices.Equal(public.local, producer.local) || !slices.Equal(public.system, producer.system) ||
+		!slices.Equal(public.defines, producer.defines)
+}
+
+func mergeCABIProducerReads(depfile string, read func(string) error) error {
+	if depfile == "" {
+		return read("")
+	}
+	producer := depfile + ".producer"
+	defer os.Remove(producer)
+	if err := read(producer); err != nil {
+		return err
+	}
+	publicReads, err := os.ReadFile(depfile)
+	if err != nil {
+		return err
+	}
+	producerReads, err := os.ReadFile(producer)
+	if err != nil {
+		return err
+	}
+	reads, found := bytes.CutPrefix(producerReads, []byte("cpx-c-abi:"))
+	if !found {
+		return fmt.Errorf("invalid C ABI implementation depfile")
+	}
+	// Retain the compiler's escaped paths in a single dependency rule.
+	combined := append(bytes.TrimRight(publicReads, "\r\n"), ' ')
+	combined = append(combined, reads...)
+	return os.WriteFile(depfile, combined, 0o600)
 }
 
 type abiAST struct {

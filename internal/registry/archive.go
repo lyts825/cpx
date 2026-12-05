@@ -282,7 +282,7 @@ func (x *extractor) materializeLinks(expected string) error {
 		}
 		delete(resolved, name)
 	}
-	if actual := treeDigest(x.entries); actual != expected {
+	if actual := treeDigest(x.entries); expected != "" && actual != expected {
 		return fmt.Errorf("source tree SHA-256 mismatch: expected %s, got %s", expected, actual)
 	}
 	if runtime.GOOS == "windows" {

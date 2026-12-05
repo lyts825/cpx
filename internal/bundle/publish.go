@@ -16,10 +16,7 @@ func publish(ctx context.Context, base, name string, write func(string) error) (
 	dest := filepath.Join(base, name)
 	id := sha256.Sum256([]byte(strings.ToLower(name)))
 	work := filepath.Join(base, fmt.Sprintf(".cpx-publish-%x", id[:8]))
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		return nil, err
-	}
-	if _, err := platformfs.DirectoryExists(work); err != nil {
+	if err := makeBundleDirectory(work); err != nil {
 		return nil, err
 	}
 	unlock, err := platformfs.LeaseFile(ctx, filepath.Join(work, "lock"), platformfs.ExclusiveLease)
@@ -35,12 +32,17 @@ func publish(ctx context.Context, base, name string, write func(string) error) (
 		return nil, err
 	}
 	backup := filepath.Join(work, "previous")
+	for _, dir := range []string{dest, backup} {
+		if _, err := bundleDirectoryExists(dir); err != nil {
+			return nil, err
+		}
+	}
 	hasDest, err := platformfs.RecoverDirectory(dest, backup)
 	if err != nil {
 		return nil, err
 	}
 	stage := filepath.Join(work, "stage")
-	if _, err := platformfs.DirectoryExists(stage); err != nil {
+	if _, err := bundleDirectoryExists(stage); err != nil {
 		return nil, err
 	}
 	if err := platformfs.RemoveAll(stage); err != nil {

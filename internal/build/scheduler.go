@@ -169,24 +169,25 @@ func (b executor) artifactConfig(p *plan, u *unit, output, implib string, object
 	for _, object := range objects {
 		fmt.Fprintln(&key, object.key)
 	}
+	if u.cABI != nil {
+		fmt.Fprintf(&key, "c-abi %s\n%q\n%q\n", u.cABI.key, b.cABICompilerArgs(u, false), b.cABICompilerArgs(u, true))
+	}
 	if u.kind == "staticlib" {
 		return digest(key.String()), nil
 	}
 
 	tool, flags := linkFlags(b.opt, p, u, output, implib)
 	fmt.Fprintf(&key, "%q\n%q\n%q\n", []string{tool, p.runtimeLibrary}, flags, u.linkFeatures)
-	if u.cABI != nil {
-		fmt.Fprintf(&key, "c-abi %s\n", u.cABI.key)
-	}
 	libraries := slices.Clone(u.systemLibraries)
 	var prerequisites []*nativeTask
-	for _, dependency := range u.linkInputs() {
-		if dependency.kind != "sharedlib" {
-			libraries = append(libraries, dependency.systemLibraries...)
+	for _, dependency := range u.linkDependencies() {
+		provider := dependency.unit
+		if provider.kind != "sharedlib" {
+			libraries = append(libraries, provider.systemLibraries...)
 		}
-		if artifact := assigned[dependency]; artifact != nil {
+		if artifact := assigned[provider]; artifact != nil {
 			prerequisites = append(prerequisites, artifact.task)
-			fmt.Fprintln(&key, artifact.key)
+			fmt.Fprintln(&key, artifact.key, dependency.wholeArchive)
 		}
 	}
 	for _, library := range libraries {

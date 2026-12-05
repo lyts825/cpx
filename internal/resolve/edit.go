@@ -8,6 +8,7 @@ import (
 
 	"cpx/internal/model"
 	"cpx/internal/registry"
+	"github.com/Masterminds/semver/v3"
 )
 
 type dependencyMutation struct {
@@ -18,14 +19,30 @@ type dependencyMutation struct {
 type manifestEdit struct {
 	path          string
 	before, after []byte
+	automatic     map[string]bool
+	dev           bool
 }
 
-func declaredDependencyNames(manifest *model.Manifest) map[string]string {
-	names := make(map[string]string, len(manifest.Dependencies))
-	for name := range manifest.Dependencies {
+func declaredDependencyNames(dependencies map[string]model.Dependency) map[string]string {
+	names := make(map[string]string, len(dependencies))
+	for name := range dependencies {
 		names[strings.ToLower(name)] = name
 	}
 	return names
+}
+
+func dependencyGroup(manifest *model.Manifest, dev bool) map[string]model.Dependency {
+	if dev {
+		return manifest.DevDependencies
+	}
+	return manifest.Dependencies
+}
+
+func dependencyTable(dev bool) string {
+	if dev {
+		return "dev-dependencies"
+	}
+	return "dependencies"
 }
 
 func editDependency(root string, rootData []byte, store *registry.Store, mutation dependencyMutation, action projectAction) (*manifestEdit, error) {
@@ -34,7 +51,7 @@ func editDependency(root string, rootData []byte, store *registry.Store, mutatio
 		return nil, err
 	}
 	if action == removeDependency {
-		edit.after, err = removeManifestDependencies(edit.before, mutation.specs)
+		edit.after, err = removeManifestDependencyGroup(edit.before, mutation.specs, mutation.opt.Dev)
 		return edit, err
 	}
 	specs := mutation.specs
@@ -49,7 +66,8 @@ func editDependency(root string, rootData []byte, store *registry.Store, mutatio
 		}
 		specs = []string{dependency.Package.Name}
 	}
-	edit.after, err = addManifestDependencies(edit.before, store, specs, mutation.opt)
+	edit.dev = mutation.opt.Dev
+	edit.after, edit.automatic, err = prepareDependencyAdd(edit.before, store, specs, mutation.opt)
 	return edit, err
 }
 
@@ -118,4 +136,98 @@ func (e *manifestEdit) checkUnchanged(root string) error {
 		return errWorkspaceChanged
 	}
 	return nil
+}
+
+func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, results []resolved) error {
+	manifest, err := model.ParseManifest(e.after)
+	if err != nil {
+		return err
+	}
+	memberDir, err := cleanPath(w.root, filepath.Dir(e.path))
+	if err != nil {
+		return err
+	}
+	group := dependencyGroup(manifest, e.dev)
+	selected := make(map[string]*semver.Version, len(e.automatic))
+	for _, result := range results {
+		if result.job.root.dir != memberDir {
+			continue
+		}
+		for _, edge := range result.state.edges[result.state.root] {
+			if edge.dev != e.dev || !e.automatic[edge.alias] || edge.child.context != "target" {
+				continue
+			}
+			candidate, err := semver.StrictNewVersion(result.nodes[edge.child].version)
+			if err != nil {
+				return err
+			}
+			// Each row prefers its highest compatible candidate. The lowest of
+			// those candidates bounds the caret floor for the whole matrix.
+			if previous := selected[edge.alias]; previous == nil || candidate.LessThan(previous) {
+				selected[edge.alias] = candidate
+			}
+		}
+	}
+	replace := make(map[string]bool, len(e.automatic))
+	entries := make([]dependencyEntry, 0, len(e.automatic))
+	for _, name := range sortedKeys(e.automatic) {
+		value := group[name]
+		version := selected[name]
+		if version == nil {
+			// An optional or explicitly unlisted dependency has no solved edge.
+			// Use the highest eligible version of its declared source.
+			version, err = highestDeclaredVersion(w, store, memberDir, name, value)
+			if err != nil {
+				return err
+			}
+		}
+		value.Version = fmt.Sprintf("^%d.%d.%d", version.Major(), version.Minor(), version.Patch())
+		replace[name] = true
+		entries = append(entries, dependencyEntry{name, value})
+	}
+	field := dependencyTable(e.dev)
+	data, err := removeDependencyDeclarations(e.after, field, replace)
+	if err != nil {
+		return err
+	}
+	e.after, err = insertManifestDependencies(data, field, entries)
+	return err
+}
+
+func highestDeclaredVersion(w *workspace, store *registry.Store, dir, name string, value model.Dependency) (*semver.Version, error) {
+	value, dir, _ = w.override(name, value, dir)
+	if value.Path != "" {
+		path, err := cleanPath(dir, value.Path)
+		if err != nil {
+			return nil, err
+		}
+		pkg := w.locals[path]
+		if pkg == nil || pkg.manifest == nil || pkg.err != nil {
+			return nil, fmt.Errorf("OFFLINE_OBJECT_MISSING: %s: package %q requires path %s", dir, name, path)
+		}
+		return semver.StrictNewVersion(pkg.manifest.Package.Version)
+	}
+	snapshot, err := store.Snapshot(value.Registry, "")
+	if err != nil {
+		return nil, err
+	}
+	constraint, err := semver.NewConstraint(value.Version)
+	if err != nil {
+		return nil, err
+	}
+	var best *semver.Version
+	candidates := snapshot.Versions(name)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("OFFLINE_OBJECT_MISSING: package %s missing from registry %s snapshot %s", name, value.Registry, snapshot.SHA256)
+	}
+	for _, candidate := range candidates {
+		version, err := semver.StrictNewVersion(candidate.Version)
+		if err == nil && !candidate.Yanked && constraint.Check(version) && (best == nil || version.GreaterThan(best)) {
+			best = version
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("VERSION_CONFLICT: no eligible version of %s/%s; specify a version constraint", value.Registry, name)
+	}
+	return best, nil
 }

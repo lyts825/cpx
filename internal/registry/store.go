@@ -253,11 +253,7 @@ func (s *Store) parseSnapshot(name, expected string, data []byte) (*Snapshot, er
 	if digest := digestBytes(data); digest != expected {
 		return nil, fmt.Errorf("index SHA-256 mismatch for %s: expected %s, got %s", name, expected, digest)
 	}
-	var raw struct {
-		Format   int       `json:"format"`
-		Name     string    `json:"name"`
-		Versions []Version `json:"versions"`
-	}
+	var raw indexDocument
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {

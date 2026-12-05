@@ -13,6 +13,11 @@ type optionSpec struct {
 
 var optionSpecs = map[string]optionSpec{
 	"lib":                 {description: "生成静态库工程，省略时生成可执行程序工程"},
+	"c":                   {description: "生成使用 C 源文件的工程"},
+	"shared":              {description: "生成共享库工程"},
+	"header-only":         {description: "生成纯头文件库工程"},
+	"workspace":           {description: "生成包含示例成员包的工作区"},
+	"edition":             {value: "STANDARD", description: "选择语言标准，例如 c++17 或 c++20；--c 工程可选 c11、c17 等"},
 	"project":             {value: "PATH", description: "指定工程目录或 cpx.toml 路径"},
 	"cache-dir":           {value: "DIR", description: "指定本地缓存目录"},
 	"registry-dir":        {value: "PATH", description: "指定离线注册表的目录或归档文件"},
@@ -27,17 +32,32 @@ var optionSpecs = map[string]optionSpec{
 	"verbose":             {short: 'v', description: "显示详细构建进度"},
 	"quiet":               {short: 'q', description: "隐藏常规构建进度"},
 	"package":             {short: 'p', value: "PACKAGE", description: "选择要修改依赖的工作区成员包名"},
+	"workspace-package":   {value: "PACKAGE", description: "只选择指定工作区成员的目标"},
+	"dev":                 {description: "将依赖添加到所选包的测试依赖中"},
+	"update":              {description: "允许更新已有依赖的约束或特性"},
 	"public":              {description: "将新增依赖公开给该包的使用方"},
 	"optional":            {description: "将新增依赖标记为可选"},
 	"path":                {value: "DIR", description: "从所选成员的相对路径添加单个依赖"},
-	"jobs":                {short: 'j', value: "N", description: "限制并行构建任务数，须为正整数"},
+	"jobs":                {short: 'j', value: "N", description: "限制并行任务数，须为正整数"},
 	"lock-only":           {description: "更新工作区锁文件，可配合 --frozen 仅检查"},
+	"upgrade":             {description: "配合 --lock-only，从当前离线快照升级所有包"},
+	"upgrade-pkg":         {value: "PACKAGE", description: "配合 --lock-only，只升级指定包"},
 	"deps-only":           {description: "准备依赖及其构建产物"},
 	"compile-commands":    {description: "为编辑器生成编译数据库"},
 	"export":              {value: "DIR", description: "向指定目录导出库、公开头文件和 cpx 安装清单"},
 	"explain":             {description: "查看指定包或目标的动作缓存命中和失效原因"},
 	"bundle":              {description: "生成可执行程序的分发目录"},
-	"fail-fast":           {description: "遇到第一个失败的测试就结束"},
+	"sbom":                {description: "在 --bundle 或 --export 交付物中生成 SPDX 2.3 JSON 软件物料清单"},
+	"json":                {description: "将结构化结果以 JSON 写入标准输出"},
+	"registry":            {description: "查询本地注册表的包、版本、修订、特性和目标"},
+	"verify":              {description: "配合 --registry 校验注册表及其离线材料"},
+	"publish":             {value: "REGISTRY", description: "将配方和源码写入指定的本地注册表"},
+	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},
+	"source":              {value: "PATH", description: "指定本地源码目录或上游归档"},
+	"fail-fast":           {description: "测试失败后停止调度新测试"},
+	"no-run":              {description: "仅构建所选测试目标"},
+	"timeout":             {value: "DURATION", description: "每个测试进程的最长运行时间，例如 30s 或 5m"},
+	"dist":                {description: "只清理当前工程的 .cpx/dist 分发目录"},
 	"cache":               {description: "回收过期的本地缓存对象"},
 	"purge-cache":         {description: "清空本地缓存"},
 	"dry-run":             {description: "预览 --cache 或 --purge-cache 将清理的内容"},
@@ -48,7 +68,7 @@ const diagnosticOption = "--diagnostic-format json"
 const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
 
 func indexHelp(w io.Writer) {
-	fmt.Fprintln(w, "cpx  ·  离线 C++ 包管理与构建\n\n用法  cpx <命令> [选项]\n      cpx [全局选项]\n\n命令")
+	fmt.Fprintln(w, "cpx  ·  离线 C/C++ 包管理与构建\n\n用法  cpx <命令> [选项]\n      cpx [全局选项]\n\n命令")
 	for _, cmd := range commands {
 		fmt.Fprintf(w, "  %-14s %s\n", cmd.name, cmd.description)
 	}
@@ -75,6 +95,8 @@ func commandHelp(w io.Writer, cmd command) {
 		switch {
 		case key == "features" && cmd.name == "add":
 			spec.description = "为这次添加的每个依赖启用逗号分隔的特性"
+		case key == "dev" && cmd.name == "remove":
+			spec.description = "从所选包的测试依赖中移除"
 		case key == "cache-dir" && cmd.name == "clean":
 			spec.description = "指定 --cache 或 --purge-cache 使用的缓存目录"
 		}
@@ -84,8 +106,8 @@ func commandHelp(w io.Writer, cmd command) {
 	fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
 	if cmd.name == "build" {
 		fmt.Fprintln(w, "\n每次只选一种构建模式（--lock-only、--deps-only、--compile-commands、--export、--explain、--bundle）。")
-		fmt.Fprintln(w, "--lock-only 只可同时指定 --project、--cache-dir、--registry-dir 和 --frozen。")
-		fmt.Fprintln(w, "--explain 需要一个包名或目标作为位置参数，只可附加 --project 和 --cache-dir。")
+		fmt.Fprintln(w, "--lock-only 只可同时指定工程、缓存、注册表、JSON 输出及一种锁策略（--frozen、--upgrade、--upgrade-pkg）。")
+		fmt.Fprintln(w, "--explain 需要一个包名或目标作为位置参数，可用 --target、--profile 或 --release 筛选记录。")
 	}
 	fmt.Fprintln(w, "\n示例")
 	for line := range strings.SplitSeq(cmd.examples, "\n") {

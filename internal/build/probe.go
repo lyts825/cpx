@@ -76,11 +76,11 @@ func probeSource(probe model.Probe, marker string) string {
 	return source.String()
 }
 
-func (b executor) runProbe(ctx context.Context, p *plan, u *unit, probe model.Probe) (string, bool, error) {
+func (b executor) runProbe(ctx context.Context, p *plan, u *unit, header string, probe model.Probe) (string, bool, error) {
 	// Each probe's search root contains only its source. Temporary outputs
 	// and concurrent probes cannot change the lookup fingerprint.
 	namespace := filepath.Base(u.generatedDir)
-	pathKey := digest(probe.Macro)[:20]
+	pathKey := digest(header + "\x00" + probe.Macro)[:20]
 	root := filepath.Join(b.stage, "probe", namespace, pathKey)
 	source := filepath.Join(root, "source", "probe.c")
 	if probe.Language == "c++" {
@@ -96,7 +96,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, probe model.Pr
 	probeUnit := *u
 	probeUnit.generatedDir = ""
 	tool, flags := b.probeCompiler(p, u, probe.Language)
-	guardFlags := slices.Clone(flags)
+	guardFlags := scanFlags(flags)
 	if probe.Header != "" {
 		guardFlags = append(guardFlags, "-D"+probeScan+"=1")
 	}
@@ -143,7 +143,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, probe model.Pr
 		canonical = append(canonical, "-o", "@cpx-probe-program", "@cpx-probe-object")
 		canonical = append(canonical, libraries...)
 	}
-	a := b.action(tool, "configure-"+probe.Kind, u.name+"/"+probe.Macro, p, u, canonical)
+	a := b.action(tool, "configure-"+probe.Kind, u.name+"/"+header+"/"+probe.Macro, p, u, canonical)
 	a.StagingRoot = b.stage
 	a.RequireTracked, a.DeferOutputs = true, false
 	a.MissingDepfileTarget = probeMissingTarget

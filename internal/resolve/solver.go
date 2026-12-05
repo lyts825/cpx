@@ -45,6 +45,7 @@ type requirement struct {
 	version          string
 	features         []string
 	public           bool
+	dev              bool
 	override         string
 	path             string
 	featureDependent bool
@@ -76,6 +77,7 @@ type solver struct {
 	pinned          *lockFile
 	previous        *lockFile
 	preferred       map[packageKey]string
+	upgradePackage  string
 	catalogs        map[packageKey]*candidateCatalog
 	staticRules     map[dependencyRule]bool
 	defaultRegistry string
@@ -183,6 +185,9 @@ func (s *solver) nextChoice(p *pubgrub, state *solutionState) (packageKey, *choi
 				best = candidate
 			}
 		}
+		if best != nil && key.name == s.upgradePackage {
+			return key, best
+		}
 		if best != nil && (preferred == nil || count < least) {
 			next, preferred, least = key, best, count
 		}
@@ -267,6 +272,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	if current.local != nil {
 		dir = current.local.dir
 	}
+	dep, dir = s.workspace.inherit(alias, dep, dir)
 	input, dir, overridden := s.workspace.override(alias, dep, dir)
 	source := input.Registry
 	if input.Path != "" {
@@ -279,12 +285,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 			return requirement{}, err
 		}
 		if s.workspace.locals[source] == nil {
-			pkg := &localPackage{id: "path:" + relative(s.workspace.root, source), dir: source}
-			pkg.manifest, pkg.err = model.LoadManifest(source)
-			s.workspace.locals[source] = pkg
-			if pkg.err == nil {
-				s.workspace.loadPaths(pkg)
-			}
+			s.workspace.loadPath(dir, input.Path)
 		}
 	}
 	if source == "" {

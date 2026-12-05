@@ -20,6 +20,15 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 		}
 		names[key] = name
 		dep := deps[name]
+		if dep.Workspace && (field == "workspace.dependencies" || field == "overrides" || port) {
+			return fmt.Errorf("%s.%s: workspace inheritance is only supported by package dependency declarations", field, name)
+		}
+		if field == "dev-dependencies" && dep.Public {
+			return fmt.Errorf("%s.%s: development dependencies are private", field, name)
+		}
+		if field == "workspace.dependencies" && (dep.Optional || dep.Public || dep.WholeArchive || len(dep.When) != 0) {
+			return fmt.Errorf("%s.%s: public, optional, whole-archive and when belong on package dependency declarations", field, name)
+		}
 		if err := validateDependency(dep, port); err != nil {
 			return fmt.Errorf("%s.%s: %w", field, name, err)
 		}
@@ -27,7 +36,7 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 			if dep.Registry == "" && dep.Version == "" && dep.Path == "" {
 				return fmt.Errorf("overrides.%s: expected registry, version or path", name)
 			}
-			if dep.Public || dep.Optional || dep.Features != nil || dep.When != nil {
+			if dep.Public || dep.Optional || dep.Features != nil || dep.When != nil || dep.WholeArchive {
 				return fmt.Errorf("overrides.%s: only registry, version and path may be overridden", name)
 			}
 		}
@@ -36,6 +45,9 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 }
 
 func validateDependency(dep Dependency, port bool) error {
+	if dep.Workspace && (dep.Registry != "" || dep.Version != "" || dep.Path != "") {
+		return fmt.Errorf("workspace inheritance supplies registry, version and path")
+	}
 	if dep.Registry != "" && !ValidName(dep.Registry) {
 		return fmt.Errorf("invalid registry name %q", dep.Registry)
 	}
@@ -109,5 +121,6 @@ func validateFeatures(m *Manifest) error {
 func definesDependency(m *Manifest, name string) bool {
 	_, target := m.Dependencies[name]
 	_, host := m.BuildDependencies[name]
-	return target || host
+	_, dev := m.DevDependencies[name]
+	return target || host || dev
 }
