@@ -223,6 +223,14 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return err
 		}
 	}
+	workspacePackage := o.values["workspace-package"]
+	workspaceWildcard := false
+	if n == 1 && (name == "build" || name == "run" || name == "test" || name == "tree") {
+		workspacePackage, workspaceWildcard, err = workspaceTargetScope(name, mode, o.positional[0], workspacePackage)
+		if err != nil {
+			return err
+		}
+	}
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
 		return err
@@ -252,8 +260,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	opt := resolve.Options{
 		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
 		Profile: o.values["profile"], Locked: o.values["frozen"] != "",
+		AllFeatures:       o.values["all-features"] != "",
 		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
-		WorkspacePackage: o.values["workspace-package"], Upgrade: o.values["upgrade"] != "",
+		WorkspacePackage: workspacePackage, Upgrade: o.values["upgrade"] != "",
 		UpgradePackage: o.values["upgrade-pkg"],
 	}
 	if name != "add" {
@@ -289,17 +298,17 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if err != nil {
 			return err
 		}
-		if o.values["json"] != "" {
-			name := ""
-			if n != 0 {
-				name = o.positional[0]
-			}
-			return printTreeJSON(out, graphs, name)
+		query := ""
+		if n != 0 && !workspaceWildcard {
+			query = o.positional[0]
 		}
-		if n == 0 {
+		if o.values["json"] != "" {
+			return printTreeJSON(out, graphs, query)
+		}
+		if query == "" {
 			return printTree(out, graphs)
 		}
-		return printWhy(out, graphs, o.positional[0])
+		return printWhy(out, graphs, query)
 	}
 	if mode == "lock-only" {
 		if err := resolve.Refresh(root, opt); err != nil {
@@ -313,6 +322,29 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return writeResult(out, lock, nil)
 	}
 	return buildCommand(ctx, name, mode, root, o, opt, out, errOut)
+}
+
+func workspaceTargetScope(command, mode, selector, workspacePackage string) (string, bool, error) {
+	if command == "tree" && strings.HasPrefix(strings.TrimPrefix(selector, "host:"), "path:") {
+		return workspacePackage, false, nil
+	}
+	member, wildcard := strings.CutSuffix(selector, "/*")
+	if !wildcard {
+		if strings.ContainsRune(selector, '*') {
+			return "", false, usageError("无效的工作区目标通配 %q，应写成 包名/*", selector)
+		}
+		return workspacePackage, false, nil
+	}
+	if !model.ValidName(member) {
+		return "", false, usageError("无效的工作区包名 %q", member)
+	}
+	if mode == "explain" {
+		return "", false, usageError("--explain 需要具体包名或目标名，不接受 %q", selector)
+	}
+	if workspacePackage != "" && workspacePackage != member {
+		return "", false, usageError("目标通配 %q 与 --workspace-package %q 的包名不同", selector, workspacePackage)
+	}
+	return member, true, nil
 }
 
 func buildMode(o options) (string, error) {
@@ -533,6 +565,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 	if len(o.positional) != 0 {
 		selected = o.positional[0]
 	}
+	_, workspaceWildcard := strings.CutSuffix(selected, "/*")
 	var sourceLeases []func() error
 	opt.HoldSource = func(close func() error) { sourceLeases = append(sourceLeases, close) }
 	defer func() {
@@ -548,7 +581,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 	}
 	graphs = selectGraphs(graphs, name, mode, selected)
 	if len(graphs) == 0 {
-		if name == "test" && selected == "" {
+		if name == "test" && (selected == "" || workspaceWildcard) {
 			target := opt.Target
 			if target == "" {
 				target = toolchain.HostTarget()
@@ -564,7 +597,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		}
 		return usageError("%s 没有匹配的目标 %q", name, selected)
 	}
-	if len(graphs) > 1 && (name == "run" || selected != "") {
+	if len(graphs) > 1 && (name == "run" || selected != "" && !workspaceWildcard) {
 		var targets []string
 		for _, graph := range graphs {
 			pkg := graph.Nodes[graph.Root].Manifest.Package.Name
@@ -745,14 +778,19 @@ func nativeFailureCode(name string) string {
 
 func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
 	result := make([]model.Graph, 0, len(graphs))
-	skipTests := command == "build" && mode != "deps-only" && mode != "compile-commands" && selected == ""
+	member, workspaceWildcard := strings.CutSuffix(selected, "/*")
+	skipTests := command == "build" && mode != "deps-only" && mode != "compile-commands" && (selected == "" || workspaceWildcard)
 	for _, graph := range graphs {
 		root := graph.Nodes[graph.Root]
 		if root == nil || root.Manifest == nil {
 			continue
 		}
+		pkg := root.Manifest.Package.Name
+		if workspaceWildcard && pkg != member {
+			continue
+		}
 		for _, t := range root.Manifest.Targets {
-			if t.Name != graph.TargetName || selected != "" && selected != t.Name && selected != root.Manifest.Package.Name+"/"+t.Name {
+			if t.Name != graph.TargetName || selected != "" && !workspaceWildcard && selected != t.Name && selected != pkg+"/"+t.Name {
 				continue
 			}
 			if command == "run" && t.Kind != "bin" || command == "test" && t.Kind != "test" || skipTests && t.Kind == "test" {

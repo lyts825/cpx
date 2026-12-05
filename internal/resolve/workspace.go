@@ -137,7 +137,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		return strings.Compare(canonical(a), canonical(b))
 	})
 	for _, row := range w.rows {
-		jobs, err := w.jobsForRow(row)
+		jobs, err := w.jobsForRow(row, "")
 		if err != nil {
 			return nil, err
 		}
@@ -276,20 +276,27 @@ func (w *workspace) override(name string, d model.Dependency, dir string) (model
 	return d, dir, true
 }
 
-func (w *workspace) jobsForRow(row model.ResolveTarget) ([]job, error) {
+func appliesToRoot(m *model.Manifest, row model.ResolveTarget) bool {
+	return supported(m, row.Host, row.Target, row.Conditions) && slices.ContainsFunc(m.Targets, func(target model.Target) bool {
+		return potentialTarget(target.When, row.Host, row.Target, row.Conditions)
+	})
+}
+
+func (w *workspace) jobsForRow(row model.ResolveTarget, selectedPackage string) ([]job, error) {
 	var jobs []job
 	_, requested := rowFeatures(row)
 	declared := make(map[string]bool)
 	for _, dir := range sortedKeys(w.members) {
 		pkg := w.members[dir]
-		if !supported(pkg.manifest, row.Host, row.Target, row.Conditions) || !slices.ContainsFunc(pkg.manifest.Targets, func(target model.Target) bool {
-			return potentialTarget(target.When, row.Host, row.Target, row.Conditions)
-		}) {
+		if !appliesToRoot(pkg.manifest, row) {
 			continue
 		}
 		defaults, rootRequested := rootFeatures(pkg.manifest, row)
 		for _, name := range rootRequested {
 			declared[name] = true
+		}
+		if selectedPackage != "" && pkg.manifest.Package.Name != selectedPackage {
+			continue
 		}
 		features, _, _, err := activeFeatures(pkg.manifest, defaults, nil, rootRequested, true, pkg.id)
 		if err != nil {
@@ -336,7 +343,11 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 	}
 	candidates := w.jobs
 	if temporary {
-		candidates, err = w.jobsForRow(selected)
+		selectedPackage := ""
+		if opt.AllFeatures {
+			selectedPackage = opt.WorkspacePackage
+		}
+		candidates, err = w.jobsForRow(selected, selectedPackage)
 		if err != nil {
 			return nil, false, err
 		}

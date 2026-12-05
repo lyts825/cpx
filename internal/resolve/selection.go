@@ -9,7 +9,7 @@ import (
 )
 
 func (opt Options) hasRowSelection() bool {
-	return opt.Features != nil || opt.NoDefaultFeatures || len(opt.Conditions) != 0
+	return opt.Features != nil || opt.AllFeatures || opt.NoDefaultFeatures || len(opt.Conditions) != 0
 }
 
 func (opt Options) validateRowSelection() error {
@@ -50,6 +50,38 @@ func rootFeatures(m *model.Manifest, row model.ResolveTarget) (defaults bool, en
 	return defaults, enabled
 }
 
+func (w *workspace) selectedFeatureNames(row model.ResolveTarget, opt Options) []string {
+	names := slices.Clone(opt.Features)
+	if opt.AllFeatures {
+		for _, member := range w.members {
+			manifest := member.manifest
+			if (opt.WorkspacePackage == "" || manifest.Package.Name == opt.WorkspacePackage) && appliesToRoot(manifest, row) {
+				for name := range manifest.Features {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return nonDefaultFeatures(names)
+}
+
+func nonDefaultFeatures(names []string) []string {
+	return slices.DeleteFunc(unique(names), func(name string) bool { return name == "default" })
+}
+
+func (opt Options) matchesRootFeatures(declared, requested []string) bool {
+	if !opt.AllFeatures || opt.WorkspacePackage == "" {
+		return slices.Equal(declared, requested)
+	}
+	// Features of other workspace roots do not change the selected package's lock solutions.
+	for _, name := range requested {
+		if _, present := slices.BinarySearch(declared, name); !present {
+			return false
+		}
+	}
+	return true
+}
+
 func (w *workspace) activeRow(host, target string, opt Options, allowTemporary bool) (model.ResolveTarget, bool, error) {
 	row, err := w.selectRow(host, target, opt)
 	if err == nil || !allowTemporary || !opt.hasRowSelection() {
@@ -68,10 +100,11 @@ func (w *workspace) activeRow(host, target string, opt Options, allowTemporary b
 	if len(row.Conditions) == 0 {
 		row.Conditions = nil
 	}
+	features := w.selectedFeatureNames(row, opt)
 	if opt.NoDefaultFeatures {
-		row.RootFeatures = unique(opt.Features)
-	} else if features := unique(append(slices.Clone(opt.Features), "default")); len(features) > 1 {
 		row.RootFeatures = features
+	} else if len(features) != 0 {
+		row.RootFeatures = unique(append(features, "default"))
 	}
 	if slices.ContainsFunc(w.rows, func(declared model.ResolveTarget) bool { return canonical(declared) == canonical(row) }) {
 		return row, false, nil
@@ -80,16 +113,19 @@ func (w *workspace) activeRow(host, target string, opt Options, allowTemporary b
 }
 
 func (w *workspace) selectRow(host, target string, opt Options) (model.ResolveTarget, error) {
-	wanted := unique(opt.Features)
-	wanted = slices.DeleteFunc(wanted, func(feature string) bool { return feature == "default" })
+	explicit := nonDefaultFeatures(opt.Features)
 	var rows []model.ResolveTarget
 	for _, row := range w.rows {
 		if row.Host != host || row.Target != target {
 			continue
 		}
-		if opt.Features != nil || opt.NoDefaultFeatures {
+		if opt.Features != nil || opt.AllFeatures || opt.NoDefaultFeatures {
 			defaults, features := rowFeatures(row)
-			if defaults == opt.NoDefaultFeatures || !slices.Equal(features, wanted) {
+			wanted := explicit
+			if opt.AllFeatures {
+				wanted = w.selectedFeatureNames(row, opt)
+			}
+			if defaults == opt.NoDefaultFeatures || !opt.matchesRootFeatures(features, wanted) {
 				continue
 			}
 		}
@@ -119,17 +155,18 @@ func (w *workspace) selectRow(host, target string, opt Options) (model.ResolveTa
 		return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: host=%s target=%s has multiple rows without a unique default feature and condition row", host, target)
 	}
 	if len(rows) == 0 {
-		return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: no declared row matches host=%s target=%s features=%v no-default-features=%t conditions=%v", host, target, wanted, opt.NoDefaultFeatures, opt.Conditions)
+		return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: no declared row matches host=%s target=%s features=%v all-features=%t no-default-features=%t conditions=%v", host, target, explicit, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions)
 	}
 
 	// Omission and ["default"] can describe the same effective row. Prefer
 	// the omitted spelling so previously selected default rows stay stable.
 	selected := rows[0]
 	defaults, names := rowFeatures(selected)
+	scopedAll := opt.AllFeatures && opt.WorkspacePackage != ""
 	for _, row := range rows[1:] {
 		useDefaults, features := rowFeatures(row)
-		if useDefaults != defaults || !slices.Equal(names, features) || !maps.Equal(row.Conditions, selected.Conditions) {
-			return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: ambiguous declared rows for host=%s target=%s features=%v conditions=%v; specify the remaining features or conditions", host, target, wanted, opt.Conditions)
+		if useDefaults != defaults || !maps.Equal(row.Conditions, selected.Conditions) || (!scopedAll && !slices.Equal(names, features)) {
+			return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: ambiguous declared rows for host=%s target=%s features=%v all-features=%t conditions=%v; specify the remaining features or conditions", host, target, explicit, opt.AllFeatures, opt.Conditions)
 		}
 		if row.RootFeatures == nil {
 			selected = row

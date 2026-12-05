@@ -16,7 +16,7 @@ type command struct {
 }
 
 const projectFlags = "project cache-dir registry-dir target"
-const matrixFlags = " features no-default-features condition"
+const matrixFlags = " features all-features no-default-features condition"
 const graphFlags = projectFlags + matrixFlags + " frozen workspace-package"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet jobs"
 

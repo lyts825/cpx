@@ -27,6 +27,7 @@ type Options struct {
 	Profile           string
 	Locked            bool
 	Features          []string
+	AllFeatures       bool
 	NoDefaultFeatures bool
 	Conditions        map[string]string
 	WorkspacePackage  string
