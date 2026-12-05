@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,13 +13,14 @@ import (
 	"strings"
 
 	"cpx/internal/actioncache"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 )
 
 type compileCommand struct {
 	Directory string   `json:"directory"`
 	File      string   `json:"file"`
-	Output    string   `json:"output"`
+	Output    string   `json:"output,omitempty"`
 	Arguments []string `json:"arguments"`
 }
 
@@ -55,12 +57,134 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan) error
 	if err != nil {
 		return err
 	}
+	probes, err := ideProbeCommands(ctx, opt, work, plans)
+	if err != nil {
+		return err
+	}
+	commands = append(commands, probes...)
+	witnesses, err := ideCABICommands(ctx, opt, work, plans)
+	if err != nil {
+		return err
+	}
+	commands = append(commands, witnesses...)
 	publish := func() error { return publishIDE(ctx, work, commands, debugMaps) }
 	if opt.DeferView != nil {
 		opt.DeferView(publish)
 		return nil
 	}
 	return publish()
+}
+
+func ideCABICommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
+	b := executor{opt: opt}
+	var commands []compileCommand
+	seen := make(map[string]bool)
+	for _, p := range plans {
+		for _, u := range p.units {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if u.cABI == nil {
+				continue
+			}
+			interfaces := []bool{false}
+			if cABIProducerDiffers(u) {
+				interfaces = append(interfaces, true)
+			}
+			for _, producer := range interfaces {
+				tool, args := opt.Tools.CC, b.cABICompilerArgs(u, producer)
+				if zigToolchain(opt.Tools) {
+					var prefix []string
+					tool, prefix = zigIDECommand(opt.Tools, "c", "0")
+					args = append(prefix, args[len(opt.Tools.CCArgs):]...)
+					args = append(args, ideFlags(opt.Tools, "c")...)
+				}
+				key := digest(strings.Join(append([]string{u.dir, tool}, args...), "\x00"))
+				source := filepath.Join(work, "ide-c-abi", opt.Target, opt.Profile, u.cABI.key[:24], key[:20], "witness.c")
+				if seen[source] {
+					continue
+				}
+				seen[source] = true
+				if err := platform.WriteFile(source, []byte(u.cABI.source()), 0o644); err != nil {
+					return nil, err
+				}
+				args = append(args, "-fsyntax-only", source)
+				commands = append(commands, compileCommand{Directory: u.dir, File: source, Arguments: append([]string{tool}, args...)})
+			}
+		}
+	}
+	return commands, nil
+}
+
+func ideProbeCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
+	b := executor{opt: opt}
+	var commands []compileCommand
+	seen := make(map[string]bool)
+	base := filepath.Join(work, "ide-probes", opt.Target, opt.Profile)
+	for _, p := range plans {
+		for _, u := range p.units {
+			for _, config := range u.configure {
+				visibility := "private"
+				if config.Public {
+					visibility = "public"
+				}
+				for _, probe := range config.Probes {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					pathKey := digest(config.Header + "\x00" + probe.Macro)[:20]
+					macro := probe.Macro[:min(len(probe.Macro), 24)]
+					dir := filepath.Join(base, digest(u.generatedDir)[:20], visibility+"-"+cmp.Or(probe.Style, "01"), macro+"-"+pathKey)
+					if seen[dir] {
+						continue
+					}
+					seen[dir] = true
+					added, err := b.ideProbe(p, u, probe, dir, "cpx_probe_header_"+pathKey)
+					if err != nil {
+						return nil, fmt.Errorf("export probe %s/%s/%s: %w", u.key, config.Header, probe.Macro, err)
+					}
+					commands = append(commands, added...)
+				}
+			}
+		}
+	}
+	return commands, nil
+}
+
+func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker string) ([]compileCommand, error) {
+	source := filepath.Join(dir, "probe.c")
+	if probe.Language == "c++" {
+		source += "pp"
+	}
+	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
+		return nil, err
+	}
+	tool, flags := b.probeCompiler(p, u, probe.Language, true)
+	command := func(file, output, tool string, args []string) compileCommand {
+		return compileCommand{Directory: u.dir, File: file, Output: output, Arguments: append([]string{tool}, args...)}
+	}
+	switch probe.Kind {
+	case "header":
+		output := filepath.Join(dir, "probe.i")
+		args := append(probeGuardFlags(flags, probe, source), "-E", "-o", output)
+		return []compileCommand{command(source, output, tool, args)}, nil
+	case "compile":
+		output := filepath.Join(dir, "probe.ll")
+		return []compileCommand{command(source, output, tool, probeCompileArguments(flags, source, output))}, nil
+	case "link":
+		link, err := b.probeLinkCommand(p, u, probe)
+		if err != nil {
+			return nil, err
+		}
+		object, output := filepath.Join(dir, "probe.o"), filepath.Join(dir, "probe.exe")
+		args := append(slices.Clone(link.flags), "-o", output, object)
+		return []compileCommand{
+			command(source, object, tool, compileArguments(flags, source, object, "")),
+			command(object, output, link.tool, append(args, link.libraries...)),
+		}, nil
+	default:
+		return nil, fmt.Errorf("unsupported probe kind %q", probe.Kind)
+	}
 }
 
 func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {

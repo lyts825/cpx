@@ -2,6 +2,7 @@ package build
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cpx/internal/actioncache"
@@ -24,7 +26,7 @@ const (
 	probeMissingTarget = "cpx-probe-missing"
 )
 
-func (b executor) probeCompiler(p *plan, u *unit, language string) (string, []string) {
+func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) (string, []string) {
 	probeUnit := *u
 	probeUnit.generatedDir = ""
 	probeUnit.cABI = nil
@@ -35,7 +37,13 @@ func (b executor) probeCompiler(p *plan, u *unit, language string) (string, []st
 			probeUnit.standard = newerStandard(p.profile.CXXStandard, newerStandard(u.publicStandard, "c++17"))
 		}
 	}
-	tool, flags := b.nativeCompileFlags(p, &probeUnit, source)
+	var tool string
+	var flags []string
+	if forIDE {
+		tool, flags = compileFlags(b.opt, p, &probeUnit, source, true)
+	} else {
+		tool, flags = b.nativeCompileFlags(p, &probeUnit, source)
+	}
 	// The probe itself lives in the native stage. Preserve the package-local
 	// quoted lookup it would have had as a package translation unit.
 	flags = append(flags, "-iquote", u.dir)
@@ -43,7 +51,9 @@ func (b executor) probeCompiler(p *plan, u *unit, language string) (string, []st
 	if !zigToolchain(b.opt.Tools) {
 		// Windows Clang's private resource directories are exhaustive.
 		flags = append(flags, "-nostdinc")
-		flags = append(flags, ideFlags(b.opt.Tools, language)...)
+		if !forIDE {
+			flags = append(flags, ideFlags(b.opt.Tools, language)...)
+		}
 	}
 	return tool, flags
 }
@@ -76,31 +86,76 @@ func probeSource(probe model.Probe, marker string) string {
 	return source.String()
 }
 
-func (b executor) runProbe(ctx context.Context, p *plan, u *unit, header string, probe model.Probe) (string, bool, error) {
+func probeSettings(config model.Configure, probe model.Probe) []actioncache.Setting {
+	return []actioncache.Setting{
+		{Name: "configure.header", Value: config.Header},
+		{Name: "configure.public", Value: strconv.FormatBool(config.Public)},
+		{Name: "probe.macro", Value: probe.Macro},
+		{Name: "probe.kind", Value: probe.Kind},
+		{Name: "probe.language", Value: probe.Language},
+		{Name: "probe.header", Value: probe.Header},
+		{Name: "probe.symbol", Value: probe.Symbol},
+		{Name: "probe.style", Value: cmp.Or(probe.Style, "01")},
+		{Name: "probe.code-sha256", Value: digest(probe.Code)},
+		{Name: "probe.system-libraries", Value: strings.Join(probe.SystemLibraries, ", ")},
+	}
+}
+
+type probeLinkCommand struct {
+	tool             string
+	flags, libraries []string
+	libraryFiles     []string
+}
+
+func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLinkCommand, error) {
+	libraries, libraryFiles, err := systemLibraries(b.opt.Tools, probe.SystemLibraries)
+	if err != nil {
+		return probeLinkCommand{}, err
+	}
+	linkPlan := *p
+	linkPlan.useCXX, linkPlan.runtimeLibrary = probe.Language == "c++", ""
+	probeUnit := *u
+	probeUnit.kind, probeUnit.cABI = "bin", nil
+	tool, flags := linkFlags(b.opt, &linkPlan, &probeUnit, "probe.exe", "")
+	linker, _ := b.opt.Tools.VerifiedFile("bin/ld.lld.exe")
+	if linker != "" {
+		flags = append(flags, "--ld-path="+linker)
+	}
+	return probeLinkCommand{tool: tool, flags: flags, libraries: libraries, libraryFiles: libraryFiles}, nil
+}
+
+func probeGuardFlags(flags []string, probe model.Probe, source string) []string {
+	guard := scanFlags(flags)
+	if probe.Header != "" {
+		guard = append(guard, "-D"+probeScan+"=1")
+	}
+	return append(guard, "-Wsystem-headers", "-Werror=date-time", source)
+}
+
+func probeCompileArguments(flags []string, source, output string) []string {
+	// Generate target code without passing arbitrary inline assembly
+	// directives to an assembler that can read files beyond the depfile.
+	return append(slices.Clone(flags), "-S", "-emit-llvm", "-o", output, source)
+}
+
+func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.Configure, probe model.Probe) (string, bool, error) {
 	// Each probe's search root contains only its source. Temporary outputs
 	// and concurrent probes cannot change the lookup fingerprint.
 	namespace := filepath.Base(u.generatedDir)
-	pathKey := digest(header + "\x00" + probe.Macro)[:20]
+	pathKey := digest(config.Header + "\x00" + probe.Macro)[:20]
 	root := filepath.Join(b.stage, "probe", namespace, pathKey)
 	source := filepath.Join(root, "source", "probe.c")
 	if probe.Language == "c++" {
 		source += "pp"
 	}
 	marker := "cpx_probe_header_" + pathKey
-	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
-		return "", false, err
-	}
-	if err := os.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
+	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
 		return "", false, err
 	}
 	probeUnit := *u
 	probeUnit.generatedDir = ""
-	tool, flags := b.probeCompiler(p, u, probe.Language)
-	guardFlags := scanFlags(flags)
-	if probe.Header != "" {
-		guardFlags = append(guardFlags, "-D"+probeScan+"=1")
-	}
-	guardFlags = append(guardFlags, "-Wsystem-headers", "-Werror=date-time", source)
+	tool, flags := b.probeCompiler(p, u, probe.Language, false)
+	guardFlags := probeGuardFlags(flags, probe, source)
 	scanArgs := func(dep string, missing bool) []string {
 		mode, target := []string{"-E", "-MD"}, "cpx-probe"
 		if missing {
@@ -112,38 +167,26 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, header string,
 	canonical := append(scanArgs("@cpx-probe-dependencies", false), "@cpx-probe-"+probe.Kind+"-v2")
 	canonical = append(canonical, scanArgs("@cpx-probe-dependencies", true)...)
 	compileArgs := func(output string) []string {
-		// Generate target code without passing arbitrary inline assembly
-		// directives to an assembler that can read files beyond the depfile.
-		return append(slices.Clone(flags), "-S", "-emit-llvm", "-o", output, source)
+		return probeCompileArguments(flags, source, output)
 	}
-	var libraries, libraryFiles []string
-	var linkTool string
-	var linkArgs []string
-	var linker string
+	var link probeLinkCommand
 	if probe.Kind == "compile" {
 		canonical = append(canonical, compileArgs("@cpx-probe-llvm")...)
 	}
 	if probe.Kind == "link" {
 		var err error
-		libraries, libraryFiles, err = systemLibraries(b.opt.Tools, probe.SystemLibraries)
+		link, err = b.probeLinkCommand(p, u, probe)
 		if err != nil {
 			return "", false, err
 		}
-		linkPlan := *p
-		linkPlan.useCXX, linkPlan.runtimeLibrary = probe.Language == "c++", ""
-		probeUnit.kind, probeUnit.cABI = "bin", nil
-		linkTool, linkArgs = linkFlags(b.opt, &linkPlan, &probeUnit, "probe.exe", "")
-		linker, _ = b.opt.Tools.VerifiedFile("bin/ld.lld.exe")
-		if linker != "" {
-			linkArgs = append(linkArgs, "--ld-path="+linker)
-		}
 		canonical = append(canonical, flags...)
-		canonical = append(canonical, "-c", source, "-o", "@cpx-probe-object", linkTool)
-		canonical = append(canonical, linkArgs...)
+		canonical = append(canonical, "-c", source, "-o", "@cpx-probe-object", link.tool)
+		canonical = append(canonical, link.flags...)
 		canonical = append(canonical, "-o", "@cpx-probe-program", "@cpx-probe-object")
-		canonical = append(canonical, libraries...)
+		canonical = append(canonical, link.libraries...)
 	}
-	a := b.action(tool, "configure-"+probe.Kind, u.name+"/"+header+"/"+probe.Macro, p, u, canonical)
+	a := b.action(tool, "configure-"+probe.Kind, u.name+"/"+config.Header+"/"+probe.Macro, p, u, canonical)
+	a.Settings = append(a.Settings, probeSettings(config, probe)...)
 	a.StagingRoot = b.stage
 	a.RequireTracked, a.DeferOutputs = true, false
 	a.MissingDepfileTarget = probeMissingTarget
@@ -151,7 +194,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, header string,
 	for _, header := range probeUnit.generatedHeaders() {
 		a.Inputs = append(a.Inputs, actioncache.Input{Path: header, Kind: "generated-header"})
 	}
-	for _, library := range libraryFiles {
+	for _, library := range link.libraryFiles {
 		a.Inputs = append(a.Inputs, actioncache.Input{Path: library, Kind: "system-library"})
 	}
 	includes, _ := probeUnit.compileInterface()
@@ -214,7 +257,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, header string,
 			supported = err == nil
 		}
 		if probe.Kind == "link" && supported {
-			supported, err = b.linkProbe(ctx, u.dir, source, tool, flags, linkTool, linkArgs, libraries, linker, filepath.Dir(outputs[0]), probe.Symbol)
+			supported, err = b.linkProbe(ctx, u.dir, source, tool, flags, link.tool, link.flags, link.libraries, filepath.Dir(outputs[0]), probe.Symbol)
 			if err != nil {
 				return err
 			}
@@ -334,18 +377,7 @@ func probeUndefined(ctx context.Context, err error, symbol string) bool {
 	return found
 }
 
-func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags []string, linkTool string, linkArgs, libraries []string, linker, output, symbol string) (supported bool, resultErr error) {
-	if linker != "" {
-		path, release, err := platform.ShortProcessPath(linker, b.opt.Tools.Root)
-		if err != nil {
-			return false, err
-		}
-		if release != nil {
-			defer func() { resultErr = errors.Join(resultErr, release()) }()
-		}
-		linkArgs = slices.Clone(linkArgs)
-		linkArgs[len(linkArgs)-1] = "--ld-path=" + path
-	}
+func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags []string, linkTool string, linkArgs, libraries []string, output, symbol string) (supported bool, resultErr error) {
 	link := func(baseline bool) (bool, error) {
 		args := slices.Clone(flags)
 		if baseline {

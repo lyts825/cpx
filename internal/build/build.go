@@ -76,6 +76,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if opt.Tools == nil {
 		return nil, nil, fmt.Errorf("missing native toolchain")
 	}
+	opt.Tools = opt.Tools.WithCompilerDefaults()
 	if opt.Export && (opt.SyncOnly || opt.DependenciesOnly || len(graphs) == 0) {
 		return nil, nil, fmt.Errorf("export requires a build graph with a library")
 	}
@@ -215,6 +216,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
 		scratch: scratch, cache: cache, outputs: new(sync.Map)}
+	if installation != nil {
+		b.export = &installation.trace
+	}
 	outputs, allHits, err := b.executePlans(ctx, plans, stagedProducts)
 	if err != nil {
 		return nil, nil, err

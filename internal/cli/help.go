@@ -105,6 +105,9 @@ func commandHelp(w io.Writer, cmd command) {
 	}
 	fmt.Fprintf(w, "  %-31s %s\n", "-h, --help", "显示此命令的帮助")
 	fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
+	if cmd.name == "build" || cmd.name == "test" {
+		fmt.Fprintln(w, "\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。例如 cpx "+cmd.name+" 'app/*'。")
+	}
 	if cmd.name == "build" {
 		fmt.Fprintln(w, "\n每次只选一种构建模式（--lock-only、--deps-only、--compile-commands、--export、--explain、--bundle）。")
 		fmt.Fprintln(w, "--lock-only 只可同时指定工程、缓存、注册表、JSON 输出及一种锁策略（--frozen、--upgrade、--upgrade-pkg）。")

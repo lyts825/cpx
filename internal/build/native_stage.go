@@ -3,6 +3,7 @@ package build
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ type nativeStage struct {
 	once    sync.Once
 	created bool
 	err     error
+	sandbox nativeToolSandbox
 }
 
 func newNativeStage(work string) *nativeStage {
@@ -37,11 +39,11 @@ func (s *nativeStage) prepare() error {
 
 func (s *nativeStage) close() error {
 	if !s.created {
-		return nil
+		return s.sandbox.close()
 	}
 	if err := platform.RemoveAll(s.path); err != nil {
-		return fmt.Errorf("clean native staging directory %s: %w", s.path, err)
+		return errors.Join(fmt.Errorf("clean native staging directory %s: %w", s.path, err), s.sandbox.close())
 	}
 	s.created = false
-	return nil
+	return s.sandbox.close()
 }

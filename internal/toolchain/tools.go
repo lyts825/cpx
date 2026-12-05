@@ -66,6 +66,43 @@ func (tools *Tools) Close() error {
 	return tools.release()
 }
 
+// WithCompilerDefaults supplies the driver options required to invoke the
+// private LLVM-MinGW toolchain either directly or from a staged Windows root.
+// It leaves caller-owned tool descriptions and other toolchains untouched.
+func (tools *Tools) WithCompilerDefaults() *Tools {
+	if tools.Flavor != "llvm-mingw" || tools.Target != platform.WindowsTarget || tools.Root == "" {
+		return tools
+	}
+	configured := *tools
+	resource := configured.ClangResourceDir
+	if resource == "" {
+		version, versioned := strings.CutPrefix(strings.TrimSuffix(filepath.Base(tools.CC), ".exe"), "clang-")
+		if !versioned || version == "" || strings.Trim(version, "0123456789") != "" {
+			return tools
+		}
+		resource = filepath.Join(tools.Root, "lib", "clang", version)
+	}
+	header := filepath.Join(resource, "include", "stddef.h")
+	if info, err := os.Lstat(header); err != nil || !info.Mode().IsRegular() {
+		return tools
+	}
+	configured.ClangResourceDir = resource
+	defaults := []string{"-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off",
+		"--sysroot=" + tools.Root, "-resource-dir=" + resource}
+	add := func(args []string) []string {
+		result := slices.Clone(args)
+		for _, option := range defaults {
+			if !slices.Contains(result, option) {
+				result = append(result, option)
+			}
+		}
+		return result
+	}
+	configured.CCArgs = add(tools.CCArgs)
+	configured.CXXArgs = add(tools.CXXArgs)
+	return &configured
+}
+
 type tool struct {
 	Path string   `json:"path"`
 	Args []string `json:"args"`
@@ -194,6 +231,10 @@ func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) 
 			return nil, fmt.Errorf("%w: %v. Remove the damaged toolchain directory %s to reinstall", ErrUntrusted, err, root)
 		}
 		tools := metadata.tools(root)
+		if metadata.Flavor == "llvm-mingw" && tools.ClangResourceDir == "" {
+			_ = release()
+			return nil, fmt.Errorf("%w: Clang resource directory is missing from toolchain %s", ErrUntrusted, root)
+		}
 		tools.release = release
 		return tools, nil
 	}
@@ -293,25 +334,13 @@ func (metadata *index) tools(root string) *Tools {
 		CXX: filepath.Join(root, filepath.FromSlash(metadata.CXX.Path)), CXXArgs: metadata.CXX.Args,
 		AR: filepath.Join(root, filepath.FromSlash(metadata.AR.Path)), ARArgs: metadata.AR.Args,
 	}
-	if metadata.Flavor == "llvm-mingw" {
-		// Keep the launch spelling for subprocesses, while deriving input
-		// headers and libraries from the verified, stable toolchain root.
-		args := []string{"-no-canonical-prefixes", "--sysroot=" + root}
-		version, versioned := strings.CutPrefix(strings.TrimSuffix(filepath.Base(tools.CC), ".exe"), "clang-")
-		if versioned && version != "" && strings.Trim(version, "0123456789") == "" {
-			tools.ClangResourceDir = filepath.Join(root, "lib", "clang", version)
-			args = append(args, "-resource-dir="+tools.ClangResourceDir)
-		}
-		tools.CCArgs = append(slices.Clone(tools.CCArgs), args...)
-		tools.CXXArgs = append(slices.Clone(tools.CXXArgs), args...)
-	}
 	for _, dir := range metadata.RuntimeDirs {
 		tools.RuntimeDirs = append(tools.RuntimeDirs, filepath.Join(root, filepath.FromSlash(dir)))
 	}
 	for _, license := range metadata.Licenses {
 		tools.LicenseFiles = append(tools.LicenseFiles, filepath.Join(root, filepath.FromSlash(license)))
 	}
-	return tools
+	return tools.WithCompilerDefaults()
 }
 
 func marker(root, name, content string) bool {

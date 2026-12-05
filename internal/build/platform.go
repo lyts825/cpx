@@ -538,26 +538,10 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 		return systemIncludes([]string{"-resource-dir", lib, "--sysroot=" + filepath.Join(lib, "libc")}, include)
 	}
 	sys := filepath.Join(root, "x86_64-w64-mingw32")
-	sysroot := "--sysroot=" + root
 	var flags []string
-	if !slices.Contains(tools.CCArgs, sysroot) {
-		flags = append(flags, sysroot)
-	}
-	resource := tools.ClangResourceDir
-	if resource == "" {
-		if versions, err := os.ReadDir(filepath.Join(root, "lib", "clang")); err == nil {
-			for _, version := range versions {
-				if version.IsDir() {
-					resource = filepath.Join(root, "lib", "clang", version.Name())
-					flags = append(flags, "-resource-dir="+resource)
-					break
-				}
-			}
-		}
-	}
 	var resourceIncludes string
-	if resource != "" {
-		resourceIncludes = filepath.Join(resource, "include")
+	if tools.ClangResourceDir != "" {
+		resourceIncludes = filepath.Join(tools.ClangResourceDir, "include")
 	}
 	if language == "c++" {
 		flags = systemIncludes(flags, []string{filepath.Join(sys, "include", "c++", "v1"), filepath.Join(root, "include", "c++", "v1")})

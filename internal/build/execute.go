@@ -25,6 +25,7 @@ type executor struct {
 	scratch  *nativeStage
 	cache    *actioncache.Session
 	outputs  *sync.Map
+	export   *exportTrace
 }
 
 func (b executor) logical(p *plan, u *unit, file string) string {
@@ -39,7 +40,8 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	return actioncache.Action{
 		CacheDir: b.opt.CacheDir, Workspace: b.opt.Root, Directory: u.dir, Package: u.pkg,
 		Name: u.key + "/" + name, Kind: kind, ToolID: b.opt.Tools.ID + "/" + b.opt.Target + "/" + p.runtime,
-		Target: b.opt.Target, Profile: b.opt.Profile,
+		Target: b.opt.Target, Profile: b.opt.Profile, TargetName: u.name,
+		Settings: []actioncache.Setting{{Name: "tool.network", Value: "offline-v1"}},
 		Features: features, DeferOutputs: true, PrepareStage: b.scratch.prepare,
 		Args: append([]string{tool}, args...), Environment: b.env, Snapshot: b.snapshot, ImmutableRoots: b.toolchainRoot(),
 	}
@@ -48,6 +50,9 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 func (b executor) runAction(ctx context.Context, action actioncache.Action) (actioncache.Result, error) {
 	result, err := b.cache.Run(ctx, action)
 	if err == nil {
+		if b.export != nil {
+			b.export.recordAction(action, b.stage)
+		}
 		for i, artifact := range result.Artifacts {
 			if artifact != nil {
 				b.outputs.Store(action.Outputs[i], artifact)
@@ -276,7 +281,7 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if u.cABI != nil {
 		witness = b.bindCABIAction(&a, u)
 	}
-	a.Execute = func(ctx context.Context, outputs []string, depfile string) (resultErr error) {
+	a.Execute = func(ctx context.Context, outputs []string, depfile string) error {
 		if witness != "" {
 			if err := b.checkCABIHeader(ctx, u, witness, depfile); err != nil {
 				return err
@@ -286,24 +291,14 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 		if len(outputs) > 1 {
 			importLib = outputs[1]
 		}
-		linkPath, scriptPath := linker, ""
-		if linkPath != "" {
-			path, release, err := platform.ShortProcessPath(linkPath, b.opt.Tools.Root)
-			if err != nil {
-				return err
-			}
-			if release != nil {
-				defer func() { resultErr = errors.Join(resultErr, release()) }()
-			}
-			linkPath = path
-		}
+		var scriptPath string
 		if script != "" {
 			scriptPath = filepath.Join(filepath.Dir(outputs[0]), "cpx-keep-project-debug.ld")
 			if err := os.WriteFile(scriptPath, []byte(reproducibleELFScript), 0o600); err != nil {
 				return err
 			}
 		}
-		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linkPath, scriptPath, inputs, libraries, false)
+		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linker, scriptPath, inputs, libraries, false)
 		if err := b.command(ctx, u.dir, tool, args); err != nil {
 			return err
 		}
@@ -337,6 +332,13 @@ func (b executor) command(ctx context.Context, dir, tool string, args []string) 
 func (b executor) commandOutput(ctx context.Context, dir, tool string, args []string, stdout io.Writer) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	var output bytes.Buffer
+	if stdout == nil {
+		stdout = &output
+	}
+	if handled, err := b.sandboxCommand(ctx, dir, tool, args, stdout, &output); handled {
+		return toolCommandError(tool, output.String(), err)
 	}
 	cmd := exec.CommandContext(ctx, tool)
 	cmd.Dir = dir
@@ -374,17 +376,18 @@ func (b executor) commandOutput(ctx context.Context, dir, tool string, args []st
 		return err
 	}
 	cmd.Args = append(cmd.Args, args...)
-	var output bytes.Buffer
 	cmd.Stderr = &output
-	if stdout == nil {
-		stdout = &output
-	}
 	cmd.Stdout = stdout
-	if err := platform.RunCommand(ctx, cmd); err != nil {
-		if message := strings.TrimSpace(output.String()); message != "" {
-			return fmt.Errorf("%s: %w\n%s", filepath.Base(tool), err, message)
-		}
-		return fmt.Errorf("%s: %w", filepath.Base(tool), err)
+	err = platform.RunToolCommand(ctx, cmd)
+	return toolCommandError(tool, output.String(), err)
+}
+
+func toolCommandError(tool, output string, err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	if message := strings.TrimSpace(output); message != "" {
+		return fmt.Errorf("%s: %w\n%s", filepath.Base(tool), err, message)
+	}
+	return fmt.Errorf("%s: %w", filepath.Base(tool), err)
 }

@@ -68,7 +68,11 @@ func checkCABIClosure(owner, current *unit, seen map[*unit]bool) error {
 }
 
 func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
-	a.ToolID += "/c-abi/v2/" + u.cABI.key
+	a.Settings = append(a.Settings,
+		actioncache.Setting{Name: "c-abi.check", Value: "v2"},
+		actioncache.Setting{Name: "c-abi.contract-sha256", Value: u.cABI.key},
+		actioncache.Setting{Name: "c-abi.exports", Value: strings.Join(u.cABI.exports, ", ")},
+	)
 	a.Inputs = append(a.Inputs, actioncache.Input{Path: u.cABI.header, Kind: "c-abi-header"})
 	a.StagingRoot = b.stage
 	roots := []string{u.dir}

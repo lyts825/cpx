@@ -65,7 +65,7 @@ func (b executor) configureKey(p *plan, u *unit) string {
 	value := []string{u.key, b.opt.Target, b.opt.Profile, p.runtime, string(config)}
 	value = append(value, u.compileFeatures...)
 	for _, language := range []string{"c", "c++"} {
-		tool, flags := b.probeCompiler(p, u, language)
+		tool, flags := b.probeCompiler(p, u, language, false)
 		args := append([]string{u.dir, tool}, flags...)
 		value = append(value, actioncache.LogicalArguments(actioncache.Action{
 			Workspace: b.opt.Root, CacheDir: b.opt.CacheDir, StagingRoot: b.stage,
@@ -97,12 +97,16 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 	var contents strings.Builder
 	fmt.Fprintf(&contents, "#ifndef %s\n#define %s\n", guard, guard)
 	allHits := true
+	var receiptProbes []exportGeneratedProbe
 	for _, probe := range probes {
-		value, hit, err := b.runProbe(ctx, p, u, config.Header, probe)
+		value, hit, err := b.runProbe(ctx, p, u, config, probe)
 		if err != nil {
 			return false, fmt.Errorf("configure %s %s: %s (%s): %w", u.key, config.Header, probe.Macro, probe.Kind, err)
 		}
 		allHits = allHits && hit
+		if b.export != nil {
+			receiptProbes = append(receiptProbes, exportGeneratedProbe{Macro: probe.Macro, Value: value, Style: cmp.Or(probe.Style, "01")})
+		}
 		if value == "0" && probe.Style == "undef" {
 			fmt.Fprintf(&contents, "/* #undef %s */\n", probe.Macro)
 		} else {
@@ -111,10 +115,13 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 	}
 	contents.WriteString("#endif\n")
 	file := u.generatedHeader(config)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	if err := platform.WriteFile(file, []byte(contents.String()), 0o644); err != nil {
 		return false, err
 	}
-	return allHits, os.WriteFile(file, []byte(contents.String()), 0o644)
+	if b.export != nil {
+		b.export.recordHeader(u, config, receiptProbes, contents.String())
+	}
+	return allHits, nil
 }
 
 func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans []*plan, debugMaps map[string]string) (resultErr error) {

@@ -31,6 +31,7 @@ type exportSnapshot struct {
 	inputs       map[string]stagedProduct
 	installFiles map[string]installCopy
 	inventory    *sbom.Inventory
+	trace        exportTrace
 }
 
 type exportHeaderTree struct {
@@ -98,7 +99,7 @@ type exportedOptions struct {
 
 func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnapshot, error) {
 	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[string][]string),
-		installFiles: make(map[string]installCopy)}
+		installFiles: make(map[string]installCopy), trace: exportTrace{components: make(map[string]bool)}}
 	seenUnits := make(map[string]bool)
 	type packageSource struct{ name, version, directory string }
 	packages := make(map[string]packageSource)
@@ -120,10 +121,12 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 				}
 			}
 			packages[key] = source
+			s.trace.components[u.pkg+"/"+u.name] = true
 			if seenUnits[u.key] {
 				continue
 			}
 			seenUnits[u.key] = true
+			s.trace.addDependencyRoot(opt.Root, u)
 			s.protected = append(s.protected, u.dir)
 			for i, dir := range u.publicIncludes {
 				tree := exportHeaderTree{packageDir: u.dir, directory: dir, destination: exportIncludeDir(u, strconv.Itoa(i))}
@@ -321,18 +324,21 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	for _, id := range ids {
 		manifest.Components = append(manifest.Components, components[id])
 	}
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	description, err := exportMetadata("share/cpx/install.json", manifest)
 	if err != nil {
 		return nil, err
 	}
-	data = append(data, '\n')
-	destination := "share/cpx/install.json"
-	sum := sha256.Sum256(data)
-	description := stagedProduct{productFile: productFile{path.Join(exportViewFiles, destination), hex.EncodeToString(sum[:]), exportMetadataMode()}, data: data}
-	if err := s.addInstallFile(destination, description); err != nil {
+	receipt, err := exportMetadata(exportReceiptPath, s.trace.receipt(s.opt, description.digest))
+	if err != nil {
 		return nil, err
 	}
-	outputs = append(outputs, description)
+	for _, file := range []stagedProduct{description, receipt} {
+		destination := strings.TrimPrefix(file.path, exportViewFiles+"/")
+		if err := s.addInstallFile(destination, file); err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, file)
+	}
 	for _, input := range s.inputs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -349,6 +355,16 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		outputs = append(outputs, input)
 	}
 	return outputs, nil
+}
+
+func exportMetadata(destination string, value any) (stagedProduct, error) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return stagedProduct{}, err
+	}
+	data = append(data, '\n')
+	sum := sha256.Sum256(data)
+	return stagedProduct{productFile: productFile{path.Join(exportViewFiles, destination), hex.EncodeToString(sum[:]), exportMetadataMode()}, data: data}, nil
 }
 
 func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtimeFiles []string) (exportedComponent, error) {
@@ -400,7 +416,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 		definitions[name] = define
 		value = strings.Trim(value, `"' `)
-		if strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) || len(value) >= 3 && value[1] == ':' && (value[2] == '/' || value[2] == '\\') {
+		if strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) || exportReceiptValue(define) != define {
 			return exportedComponent{}, fmt.Errorf("public definition %q on %s/%s contains an absolute path", name, u.pkg, u.name)
 		}
 	}
@@ -420,7 +436,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		options = exportedOptions{}
 	}
 	return exportedComponent{Package: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,
-		Features: u.features, Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options, Interface: target}, nil
+		Features: exportReceiptValues(slices.Clone(u.features)), Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options, Interface: target}, nil
 }
 
 func (s *exportSnapshot) checkSources(ctx context.Context) error {
