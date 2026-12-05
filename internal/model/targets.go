@@ -61,6 +61,12 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if err := validateConfigurations(t.Configure); err != nil {
 		return err
 	}
+	if err := validateHeaderMap(t.PublicHeaderMap); err != nil {
+		return err
+	}
+	if err := validateSynthesis(t.Kind, t.Synthesize); err != nil {
+		return err
+	}
 	if err := validateConditions(t.When, false); err != nil {
 		return fmt.Errorf("when: %w", err)
 	}
@@ -96,7 +102,7 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if err := validateTargetDeps(t.Name, t.Dependencies, t.LocalDependencies, deps, libraries); err != nil {
 		return err
 	}
-	sourceCount := len(t.Sources)
+	sourceCount := len(t.Sources) + len(t.Synthesize)
 	for i, platform := range t.Platform {
 		if err := validatePlatform(t.Name, platform, deps, libraries); err != nil {
 			return fmt.Errorf("platform[%d]: %w", i, err)

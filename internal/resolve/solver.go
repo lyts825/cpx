@@ -44,6 +44,7 @@ type requirement struct {
 	original         string
 	version          string
 	features         []string
+	components       []string
 	public           bool
 	dev              bool
 	override         string
@@ -155,8 +156,7 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			return nil, nil, err
 		}
 		host, target := s.platform(key)
-		if !supported(candidate.manifest, host, target, s.job.row.Conditions) ||
-			!hasPotentialLibrary(candidate.manifest, host, target, s.job.row.Conditions, key.context) {
+		if !supported(candidate.manifest, host, target, s.job.row.Conditions) {
 			err := fmt.Errorf("TARGET_UNSUPPORTED: %s: %s has no supported library or host tool for %s", state.paths[key], candidate.id, target)
 			p.add(&incompatibility{terms: []versionTerm{{key, exactVersion(candidate.rank), true}}, err: err})
 			continue
@@ -205,8 +205,10 @@ func (s *solver) validateGraph(selected map[packageKey]*choice, state *solutionS
 			return conflict(key, state.requirements[key])
 		}
 		host, target := s.platform(key)
-		if !hasActiveLibrary(chosen.manifest, host, target, s.job.row.Conditions, state.features[key], key.context) {
-			return fmt.Errorf("TARGET_UNSUPPORTED: %s: %s has no enabled library or host tool for %s with features %v", state.paths[key], chosen.id, target, state.features[key])
+		if err := checkDependencyTargets(chosen, state.requirements[key], key.context, target, func(t model.Target) bool {
+			return model.MatchesFeatureConditions(t.When, host, target, s.job.row.Conditions, state.features[key])
+		}); err != nil {
+			return err
 		}
 	}
 	return checkCycles(state)
@@ -321,7 +323,8 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	return requirement{
 		parent: key, child: packageKey{context, alias}, alias: alias,
 		source: source, original: versionDisplay(dep.Version), version: input.Version, public: dep.Public,
-		features: unique(append(slices.Clone(dep.Features), features...)), override: override, path: path,
+		features: unique(append(slices.Clone(dep.Features), features...)), components: dep.Components,
+		override: override, path: path,
 	}, nil
 }
 

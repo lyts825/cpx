@@ -379,7 +379,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		}
 		solution := lockedSolution(j, nodes, state)
 		if locked && !solution.equal(*previous) {
-			return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges or features differ from verified metadata", j.domain, j.row.Host, j.row.Target)
+			return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges, features or components differ from verified metadata", j.domain, j.row.Host, j.row.Target)
 		}
 		for _, c := range nodes {
 			if c.snapshot == nil {
@@ -392,8 +392,14 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 				if prior == nil || !prior.matches(c.versionRecord) {
 					return nil, nil, fmt.Errorf("LOCK_INVALID: %s has no package record matching the verified registry snapshot", c.id)
 				}
+				if !slices.Equal(prior.SourceFiles, record.SourceFiles) {
+					return nil, nil, fmt.Errorf("LOCK_INVALID: %s source-files differ from verified recipe %s", c.id, record.PortTreeSHA256)
+				}
 				if !slices.Equal(prior.PatchSHA256, record.PatchSHA256) {
 					return nil, nil, fmt.Errorf("LOCK_INVALID: %s patch hashes differ from the verified recipe %s and workspace patch declarations", c.id, record.PortTreeSHA256)
+				}
+				if prior.OverlaySHA256 != record.OverlaySHA256 {
+					return nil, nil, fmt.Errorf("LOCK_INVALID: %s overlay hash differs from the verified recipe %s", c.id, record.PortTreeSHA256)
 				}
 				record.EffectiveSourceTreeSHA256 = prior.EffectiveSourceTreeSHA256
 			}
@@ -439,8 +445,9 @@ func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedP
 			if c.local != nil {
 				dir = c.local.dir
 			} else if patch.info != nil {
+				sourceTreeSHA256 = patch.info.EffectiveTreeSHA256
 				if materialize {
-					dir, sourceTreeSHA256 = patch.dir, patch.info.EffectiveTreeSHA256
+					dir = patch.dir
 				}
 			} else if materialize {
 				digest := c.versionRecord.ArchiveSHA256 + "/" + c.versionRecord.PortTreeSHA256
@@ -455,14 +462,14 @@ func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedP
 			id := c.nodeID(key)
 			node := &model.Node{ID: id, Dir: dir, Manifest: c.manifest,
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
-				SourceTreeImmutable: sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || holdSource != nil)}
+				SourceTreeImmutable: materialize && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || holdSource != nil)}
 			if source != nil {
 				source.nodes = append(source.nodes, node)
 			}
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{
 					ID: result.nodes[edge.child].nodeID(edge.child), Name: edge.alias,
-					Context: edge.child.context, Public: edge.public, Dev: edge.dev, Features: edge.features,
+					Context: edge.child.context, Public: edge.public, Dev: edge.dev, Features: edge.features, Components: edge.components,
 					Request: edge.original, Override: edge.override,
 				})
 			}

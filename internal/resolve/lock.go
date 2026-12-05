@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -26,12 +27,14 @@ type lockFile struct {
 type registryLock = registry.LockRegistryReference
 
 type packageLock struct {
-	ID                        string   `toml:"id"`
-	ArchiveSHA256             string   `toml:"archive-sha256"`
-	SourceTreeSHA256          string   `toml:"source-tree-sha256"`
-	PortTreeSHA256            string   `toml:"port-tree-sha256"`
-	PatchSHA256               []string `toml:"patch-sha256"`
-	EffectiveSourceTreeSHA256 string   `toml:"effective-source-tree-sha256,omitempty"`
+	ID                        string                         `toml:"id"`
+	ArchiveSHA256             string                         `toml:"archive-sha256,omitempty"`
+	SourceFiles               []registry.SourceFileReference `toml:"source-files,omitempty"`
+	SourceTreeSHA256          string                         `toml:"source-tree-sha256"`
+	PortTreeSHA256            string                         `toml:"port-tree-sha256"`
+	PatchSHA256               []string                       `toml:"patch-sha256"`
+	OverlaySHA256             string                         `toml:"overlay-sha256,omitempty"`
+	EffectiveSourceTreeSHA256 string                         `toml:"effective-source-tree-sha256,omitempty"`
 }
 
 type solutionLock struct {
@@ -46,14 +49,15 @@ type solutionLock struct {
 }
 
 type edgeLock struct {
-	From     string   `toml:"from"`
-	To       string   `toml:"to"`
-	Name     string   `toml:"name"`
-	Context  string   `toml:"context"`
-	Public   bool     `toml:"public"`
-	Features []string `toml:"features"`
-	Request  string   `toml:"request"`
-	Override string   `toml:"override,omitempty"`
+	From       string   `toml:"from"`
+	To         string   `toml:"to"`
+	Name       string   `toml:"name"`
+	Context    string   `toml:"context"`
+	Public     bool     `toml:"public"`
+	Features   []string `toml:"features"`
+	Components []string `toml:"components,omitempty" json:",omitempty"`
+	Request    string   `toml:"request"`
+	Override   string   `toml:"override,omitempty"`
 }
 
 func parseLock(data []byte) (*lockFile, error) {
@@ -61,7 +65,7 @@ func parseLock(data []byte) (*lockFile, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock is absent or empty; run cpx build --lock-only")
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&lock); err != nil {
 		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock: %w", err)
 	}
 	if (lock.Format != 1 && lock.Format != lockFormat) || !digestValid(lock.ManifestSHA256) {
@@ -76,17 +80,23 @@ func parseLock(data []byte) (*lockFile, error) {
 	}
 	packages := make(map[string]bool)
 	for _, p := range lock.Packages {
-		if p.ID == "" || packages[p.ID] || !digestValid(p.PortTreeSHA256) || !digestValid(p.SourceTreeSHA256) || !digestValid(p.ArchiveSHA256) {
+		if p.ID == "" || packages[p.ID] || !digestValid(p.PortTreeSHA256) || !digestValid(p.SourceTreeSHA256) {
 			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid package record %q", p.ID)
+		}
+		if err := p.references().ValidateSourceObjects(); err != nil {
+			return nil, fmt.Errorf("LOCK_INVALID: package %q: %w", p.ID, err)
 		}
 		for _, digest := range p.PatchSHA256 {
 			if !digestValid(digest) {
 				return nil, fmt.Errorf("LOCK_INVALID: invalid patch SHA-256 for %q", p.ID)
 			}
 		}
-		if len(p.PatchSHA256) == 0 && p.EffectiveSourceTreeSHA256 != "" ||
-			len(p.PatchSHA256) != 0 && !digestValid(p.EffectiveSourceTreeSHA256) {
-			return nil, fmt.Errorf("LOCK_INVALID: effective source tree SHA-256 for %q must accompany its patch hashes", p.ID)
+		if p.OverlaySHA256 != "" && !digestValid(p.OverlaySHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: invalid overlay SHA-256 for %q", p.ID)
+		}
+		edited := p.OverlaySHA256 != "" || len(p.PatchSHA256) != 0
+		if !edited && p.EffectiveSourceTreeSHA256 != "" || edited && !digestValid(p.EffectiveSourceTreeSHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: effective source tree SHA-256 for %q must accompany its overlay or patch hashes", p.ID)
 		}
 		packages[p.ID] = true
 	}
@@ -97,6 +107,11 @@ func parseLock(data []byte) (*lockFile, error) {
 			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid solution for %s host=%s target=%s", solution.Domain, solution.Host, solution.Target)
 		}
 		solutions[key] = true
+		for _, edge := range solution.Edges {
+			if err := model.ValidateComponents(edge.Components); err != nil {
+				return nil, fmt.Errorf("LOCK_INVALID: solution %d edge %s -> %s: %w", i+1, edge.From, edge.To, err)
+			}
+		}
 		if solution.EdgesFrom == nil {
 			continue
 		}
@@ -151,7 +166,8 @@ func (s solutionLock) equal(other solutionLock) bool {
 		slices.Equal(s.RootFeatures, other.RootFeatures) && maps.Equal(s.Conditions, other.Conditions) &&
 		slices.EqualFunc(s.Edges, other.Edges, func(a, b edgeLock) bool {
 			return a.From == b.From && a.To == b.To && a.Name == b.Name && a.Context == b.Context &&
-				a.Public == b.Public && a.Request == b.Request && a.Override == b.Override && slices.Equal(a.Features, b.Features)
+				a.Public == b.Public && a.Request == b.Request && a.Override == b.Override &&
+				slices.Equal(a.Features, b.Features) && slices.Equal(a.Components, b.Components)
 		})
 }
 
@@ -206,7 +222,15 @@ func selector(j job) string {
 func (p packageLock) matches(version registry.Version) bool {
 	return p.PortTreeSHA256 == version.PortTreeSHA256 &&
 		p.SourceTreeSHA256 == version.SourceTreeSHA256 &&
-		p.ArchiveSHA256 == version.ArchiveSHA256
+		p.ArchiveSHA256 == version.ArchiveSHA256 &&
+		(len(p.SourceFiles) > 0) == (version.SourceKind == "files")
+}
+
+func (p packageLock) references() registry.LockPackageReference {
+	return registry.LockPackageReference{
+		Archive: p.ArchiveSHA256, SourceFiles: p.SourceFiles, Port: p.PortTreeSHA256, Source: p.SourceTreeSHA256,
+		EffectiveSourceTreeSHA256: p.EffectiveSourceTreeSHA256, PatchSHA256: p.PatchSHA256, OverlaySHA256: p.OverlaySHA256,
+	}
 }
 
 func (f *lockFile) references() *registry.LockReferences {
@@ -215,11 +239,7 @@ func (f *lockFile) references() *registry.LockReferences {
 	}
 	references := &registry.LockReferences{Format: f.Format, ManifestSHA256: f.ManifestSHA256, Registries: f.Registries}
 	for _, p := range f.Packages {
-		references.Packages = append(references.Packages, registry.LockPackageReference{
-			Archive: p.ArchiveSHA256, Port: p.PortTreeSHA256, Source: p.SourceTreeSHA256,
-			EffectiveSourceTreeSHA256: p.EffectiveSourceTreeSHA256,
-			PatchSHA256:               p.PatchSHA256,
-		})
+		references.Packages = append(references.Packages, p.references())
 	}
 	return references
 }
@@ -229,6 +249,10 @@ func fromChoice(c *choice, patches []model.Patch) packageLock {
 		ID: c.id, ArchiveSHA256: c.versionRecord.ArchiveSHA256,
 		SourceTreeSHA256: c.versionRecord.SourceTreeSHA256, PortTreeSHA256: c.versionRecord.PortTreeSHA256,
 		PatchSHA256: append([]string{}, c.manifest.Source.Patches...),
+	}
+	if c.recipe != nil {
+		p.SourceFiles = c.recipe.SourceFiles()
+		p.OverlaySHA256 = c.recipe.OverlaySHA256()
 	}
 	for _, patch := range patches {
 		p.PatchSHA256 = append(p.PatchSHA256, patch.SHA256)
@@ -259,7 +283,7 @@ func lockedSolution(j job, nodes map[packageKey]*choice, state *solutionState) s
 		for _, edge := range state.edges[parent] {
 			locked.Edges = append(locked.Edges, edgeLock{
 				From: from, To: nodes[edge.child].nodeID(edge.child), Name: edge.alias,
-				Context: edge.child.context, Public: edge.public, Features: edge.features,
+				Context: edge.child.context, Public: edge.public, Features: edge.features, Components: edge.components,
 				Request: edge.original, Override: edge.override,
 			})
 		}

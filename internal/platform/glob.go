@@ -5,24 +5,31 @@ import "path"
 // MatchPathGlob matches path components using path.Match. A whole **
 // component matches any number of path components, including zero.
 func MatchPathGlob(pattern, file []string) bool {
-	for len(pattern) > 0 {
-		part := pattern[0]
-		pattern = pattern[1:]
-		if part == "**" {
-			for i := 0; i <= len(file); i++ {
-				if MatchPathGlob(pattern, file[i:]) {
-					return true
-				}
+	patternIndex, fileIndex := 0, 0
+	star, starEnd := -1, 0
+	for fileIndex < len(file) {
+		if patternIndex < len(pattern) {
+			part := pattern[patternIndex]
+			if part == "**" {
+				star, starEnd = patternIndex, fileIndex
+				patternIndex++
+				continue
 			}
+			if ok, _ := path.Match(part, file[fileIndex]); ok {
+				patternIndex++
+				fileIndex++
+				continue
+			}
+		}
+		if star == -1 {
 			return false
 		}
-		if len(file) == 0 {
-			return false
-		}
-		if ok, _ := path.Match(part, file[0]); !ok {
-			return false
-		}
-		file = file[1:]
+		// Extend the last recursive wildcard by one component and retry its suffix.
+		starEnd++
+		fileIndex, patternIndex = starEnd, star+1
 	}
-	return len(file) == 0
+	for patternIndex < len(pattern) && pattern[patternIndex] == "**" {
+		patternIndex++
+	}
+	return patternIndex == len(pattern)
 }

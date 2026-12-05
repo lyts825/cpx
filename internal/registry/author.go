@@ -3,7 +3,6 @@ package registry
 import (
 	"archive/zip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,8 +27,14 @@ type Publication struct {
 
 type preparedPort struct {
 	Version
-	archive, recipe string
-	patchedTree     string
+	recipe      string
+	objects     []preparedSourceObject
+	patchedTree string
+}
+
+type preparedSourceObject struct {
+	path, digest string
+	raw          bool
 }
 
 // Publish adds an immutable port revision to an offline directory mirror. It
@@ -83,22 +88,10 @@ func preparePort(ctx context.Context, work, recipeDir, source string) (preparedP
 		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: port.toml: %w", err)
 	}
 	sourceDraft := draft.Source
-	if sourceDraft.Kind != "" && sourceDraft.Kind != "archive" || sourceDraft.StripComponents < 0 || sourceDraft.StripComponents > 1 {
-		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: source must be an archive with strip-components 0 or 1")
+	if err := model.ValidateSourceDraft(sourceDraft); err != nil {
+		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: %w", err)
 	}
-	archive := filepath.Join(work, "archive")
-	if err := stageArchive(ctx, source, archive, sourceDraft.StripComponents); err != nil {
-		return preparedPort{}, err
-	}
-	archiveFile, err := os.Open(archive)
-	if err != nil {
-		return preparedPort{}, err
-	}
-	hash, _, err := hashSourceArchive(archiveFile)
-	if err := errors.Join(err, archiveFile.Close()); err != nil {
-		return preparedPort{}, err
-	}
-	logical, err := inspectArchive(archive, work, sourceDraft.StripComponents, hash, "")
+	actual, objects, logical, err := preparePortSource(ctx, work, source, sourceDraft)
 	if err != nil {
 		return preparedPort{}, err
 	}
@@ -106,13 +99,19 @@ func preparePort(ctx context.Context, work, recipeDir, source string) (preparedP
 	if err != nil {
 		return preparedPort{}, err
 	}
-	sourceTree := treeDigest(logical)
-	patchedTree, err := computePatchedTree(filepath.Join(work, "tree"), logical, patches)
+	entries, err := scanTree(recipe, false, false)
 	if err != nil {
 		return preparedPort{}, err
 	}
-	actual := model.Source{Kind: "archive", SHA256: hash, TreeSHA256: sourceTree, PatchedTreeSHA256: patchedTree,
-		Patches: patchNames, StripComponents: sourceDraft.StripComponents}
+	overlay, err := collectRecipeOverlay(entries)
+	if err != nil {
+		return preparedPort{}, err
+	}
+	patchedTree, err := computePatchedTree(filepath.Join(work, "tree"), logical, recipe, overlay, patches)
+	if err != nil {
+		return preparedPort{}, err
+	}
+	actual.PatchedTreeSHA256, actual.Patches = patchedTree, patchNames
 	manifest, err = authorManifest(manifest, sourceDraft, actual)
 	if err != nil {
 		return preparedPort{}, err
@@ -124,13 +123,70 @@ func preparePort(ctx context.Context, work, recipeDir, source string) (preparedP
 	if err := os.WriteFile(filepath.Join(recipe, "port.toml"), manifest, 0o644); err != nil {
 		return preparedPort{}, err
 	}
-	entries, err := scanTree(recipe, false, false)
+	entries, err = scanTree(recipe, false, false)
 	if err != nil {
 		return preparedPort{}, err
 	}
+	if _, _, err := recipeOverlay(entries, port.Source.PatchedTreeSHA256, len(port.Source.Patches)); err != nil {
+		return preparedPort{}, err
+	}
 	version := Version{Name: port.Port.Name, Version: port.Port.Version, Revision: port.Port.Revision,
-		ArchiveSHA256: hash, SourceTreeSHA256: sourceTree, PortTreeSHA256: treeDigest(entries)}
-	return preparedPort{Version: version, archive: archive, recipe: recipe, patchedTree: patchedTree}, nil
+		ArchiveSHA256: actual.SHA256, SourceTreeSHA256: actual.TreeSHA256, PortTreeSHA256: treeDigest(entries)}
+	if actual.Kind == "files" {
+		version.SourceKind = "files"
+	}
+	return preparedPort{Version: version, objects: objects, recipe: recipe, patchedTree: patchedTree}, nil
+}
+
+func preparePortSource(ctx context.Context, work, source string, actual model.Source) (model.Source, []preparedSourceObject, tree, error) {
+	var inputs sourceInputs
+	var objects []preparedSourceObject
+	if actual.Kind == "files" {
+		info, err := os.Lstat(source)
+		if err != nil {
+			return model.Source{}, nil, nil, err
+		}
+		if !info.IsDir() {
+			return model.Source{}, nil, nil, fmt.Errorf("MANIFEST_INVALID: source.kind files requires a source directory")
+		}
+		seen := make(map[string]bool)
+		for _, file := range sourceFileReferences(actual) {
+			name := filepath.FromSlash(file.Path)
+			inputs.files = append(inputs.files, sourceFileInput{SourceFileReference: file, root: source, name: name})
+			if !seen[file.SHA256] {
+				objects = append(objects, preparedSourceObject{path: filepath.Join(work, "tree", name), digest: file.SHA256, raw: true})
+				seen[file.SHA256] = true
+			}
+		}
+	} else {
+		actual.Kind = "archive"
+		inputs.archive = filepath.Join(work, "archive")
+		if err := stageArchive(ctx, source, inputs.archive, actual.StripComponents); err != nil {
+			return model.Source{}, nil, nil, err
+		}
+		archive, err := os.Open(inputs.archive)
+		if err != nil {
+			return model.Source{}, nil, nil, err
+		}
+		sum, _, err := hashSourceArchive(archive)
+		if err := errors.Join(err, archive.Close()); err != nil {
+			return model.Source{}, nil, nil, err
+		}
+		if actual.SHA256 != "" && !strings.EqualFold(actual.SHA256, sum) {
+			return model.Source{}, nil, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: source.sha256 expected %s, got %s", actual.SHA256, sum)
+		}
+		actual.SHA256 = sum
+		objects = append(objects, preparedSourceObject{path: inputs.archive, digest: sum})
+	}
+	if err := inputs.materialize(ctx, work, actual.StripComponents, actual.IncludeFiles, actual.SHA256, ""); err != nil {
+		return model.Source{}, nil, nil, err
+	}
+	logical, err := loadSourceTreeRecord(work)
+	if err != nil {
+		return model.Source{}, nil, nil, err
+	}
+	actual.TreeSHA256 = treeDigest(logical)
+	return actual, objects, logical, nil
 }
 
 func authorManifest(data []byte, draft, source model.Source) ([]byte, error) {
@@ -157,9 +213,15 @@ func authorManifest(data []byte, draft, source model.Source) ([]byte, error) {
 		fields = make(map[string]any)
 		document["source"] = fields
 	}
-	fields["kind"], fields["sha256"], fields["tree-sha256"] = source.Kind, source.SHA256, source.TreeSHA256
+	fields["kind"], fields["tree-sha256"] = source.Kind, source.TreeSHA256
+	if source.SHA256 != "" {
+		fields["sha256"] = source.SHA256
+	}
 	if len(source.Patches) != 0 {
-		fields["patches"], fields["patched-tree-sha256"] = source.Patches, source.PatchedTreeSHA256
+		fields["patches"] = source.Patches
+	}
+	if source.PatchedTreeSHA256 != "" {
+		fields["patched-tree-sha256"] = source.PatchedTreeSHA256
 	}
 	return toml.Marshal(document)
 }
@@ -210,38 +272,6 @@ func authorPatches(recipe string, names []string) ([]string, []verifiedPatch, er
 		patches = append(patches, verifiedPatch{name: filename, data: data})
 	}
 	return digests, patches, nil
-}
-
-func inspectArchive(archive, work string, strip int, archiveSHA, treeSHA string) (tree, error) {
-	if err := extractArchive(archive, work, strip, archiveSHA, treeSHA); err != nil {
-		return nil, err
-	}
-	data, err := readRegular(work, "tree.json")
-	if err != nil {
-		return nil, err
-	}
-	var logical tree
-	err = json.Unmarshal(data, &logical)
-	return logical, err
-}
-
-func computePatchedTree(base string, logical tree, patches []verifiedPatch) (string, error) {
-	if len(patches) == 0 {
-		return "", nil
-	}
-	editor := sourceEdits{base: base, logical: logical, changed: make(map[string][]byte), names: make(map[string]string, len(logical))}
-	for name := range logical {
-		editor.names[foldPath(name)] = name
-	}
-	for _, patch := range patches {
-		if err := editor.apply(patch.data); err != nil {
-			return "", fmt.Errorf("ARTIFACT_UNTRUSTED: apply %s: %w", patch.name, err)
-		}
-	}
-	if _, err := logical.resolveLinks(); err != nil {
-		return "", err
-	}
-	return treeDigest(logical), nil
 }
 
 func stageArchive(ctx context.Context, source, archive string, strip int) error {

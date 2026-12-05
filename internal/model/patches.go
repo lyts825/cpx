@@ -20,6 +20,7 @@ type Patch struct {
 // SourcePatches records the verified patch order and both tree identities.
 type SourcePatches struct {
 	SHA256              []string
+	OverlaySHA256       string `json:",omitempty"`
 	OriginalTreeSHA256  string
 	EffectiveTreeSHA256 string
 }
@@ -58,14 +59,10 @@ func validatePatch(patch Patch) error {
 }
 
 func validateRecipePatches(source *Source) error {
-	if len(source.Patches) == 0 {
-		if source.PatchedTreeSHA256 != "" {
-			return fmt.Errorf("source.patched-tree-sha256 requires source.patches")
-		}
-		return nil
-	}
-	if !validDigest(source.PatchedTreeSHA256) {
-		return fmt.Errorf("source.patched-tree-sha256 must contain 64 hexadecimal digits when source.patches is nonempty")
+	// A recipe overlay can also supply the patched tree. The registry checks
+	// whether the authenticated recipe directory actually has that overlay.
+	if (len(source.Patches) != 0 || source.PatchedTreeSHA256 != "") && !validDigest(source.PatchedTreeSHA256) {
+		return fmt.Errorf("source.patched-tree-sha256 must contain 64 hexadecimal digits for recipe edits")
 	}
 	source.PatchedTreeSHA256 = strings.ToLower(source.PatchedTreeSHA256)
 	for i, patch := range source.Patches {

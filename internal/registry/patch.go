@@ -121,7 +121,7 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 	if expectedEffective != "" && !validDigest(expectedEffective) {
 		return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: invalid locked source tree digest for %s", id)
 	}
-	if len(recipe.patches)+len(workspace) == 0 {
+	if len(recipe.overlay)+len(recipe.patches)+len(workspace) == 0 {
 		if expectedEffective != "" && expectedEffective != version.SourceTreeSHA256 {
 			return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: unexpected effective source tree SHA-256 for %s", id)
 		}
@@ -147,22 +147,19 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 	if err != nil {
 		return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: %w", id, err)
 	}
-	editor := sourceEdits{base: base, logical: logical, changed: make(map[string][]byte), names: make(map[string]string, len(logical))}
-	for name := range logical {
-		editor.names[foldPath(name)] = name
+	editor := newSourceEdits(base, logical)
+	if len(recipe.overlay)+len(recipe.patches) != 0 {
+		recipeDir := filepath.Join(s.store.cache, "ports", version.PortTreeSHA256)
+		actual, _, err := editor.applyRecipeEdits(recipeDir, recipe.overlay, patches[:len(recipe.patches)])
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", id, err)
+		}
+		if actual != recipe.patchedTree {
+			return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: recipe patched tree SHA-256 mismatch: expected %s, got %s", id, recipe.patchedTree, actual)
+		}
 	}
-	for i, patch := range patches {
-		if err := editor.apply(patch.data); err != nil {
-			return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: apply %s: %w", id, patch.name, err)
-		}
-		if i+1 == len(recipe.patches) {
-			if actual := treeDigest(logical); actual != recipe.patchedTree {
-				return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: recipe patched tree SHA-256 mismatch: expected %s, got %s", id, recipe.patchedTree, actual)
-			}
-			if _, err := logical.resolveLinks(); err != nil {
-				return "", "", fmt.Errorf("%s: recipe patches produced an invalid source link: %w", id, err)
-			}
-		}
+	if err := editor.applyPatches(patches[len(recipe.patches):]); err != nil {
+		return "", "", fmt.Errorf("%s: %w", id, err)
 	}
 	effective := treeDigest(logical)
 	if expectedEffective != "" && effective != expectedEffective {
@@ -183,6 +180,23 @@ type sourceEdits struct {
 	names   map[string]string
 	changed map[string][]byte
 	size    int
+}
+
+func newSourceEdits(base string, logical tree) *sourceEdits {
+	names := make(map[string]string, len(logical))
+	for name := range logical {
+		names[foldPath(name)] = name
+	}
+	return &sourceEdits{base: base, logical: logical, changed: make(map[string][]byte), names: names}
+}
+
+func (edit *sourceEdits) applyPatches(patches []verifiedPatch) error {
+	for _, patch := range patches {
+		if err := edit.apply(patch.data); err != nil {
+			return fmt.Errorf("ARTIFACT_UNTRUSTED: apply %s: %w", patch.name, err)
+		}
+	}
+	return nil
 }
 
 func (edit *sourceEdits) apply(data []byte) error {

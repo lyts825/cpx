@@ -3,6 +3,7 @@ package registry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +38,8 @@ type Version struct {
 	Name             string `json:"name"`
 	Version          string `json:"version"`
 	Revision         int    `json:"revision"`
-	ArchiveSHA256    string `json:"archive-sha256"`
+	ArchiveSHA256    string `json:"archive-sha256,omitempty"`
+	SourceKind       string `json:"source-kind,omitempty"`
 	SourceTreeSHA256 string `json:"source-tree-sha256"`
 	PortTreeSHA256   string `json:"port-tree-sha256"`
 	Yanked           bool   `json:"yanked,omitempty"`
@@ -47,11 +49,15 @@ type Recipe struct {
 	Port    *model.Manifest
 	Version Version
 
-	snapshot    *Snapshot
-	version     Version
-	strip       int
-	patches     []string
-	patchedTree string
+	snapshot      *Snapshot
+	version       Version
+	strip         int
+	includeFiles  []string
+	sourceFiles   []SourceFileReference
+	patches       []string
+	patchedTree   string
+	overlay       tree
+	overlaySHA256 string
 }
 
 // Open loads a local registry. Callers sharing the cache with the collector
@@ -267,8 +273,10 @@ func (s *Store) parseSnapshot(name, expected string, data []byte) (*Snapshot, er
 	for _, version := range raw.Versions {
 		id := version.id(name)
 		_, versionErr := semver.StrictNewVersion(version.Version)
+		validSource := version.SourceKind == "" && validDigest(version.ArchiveSHA256) ||
+			version.SourceKind == "files" && version.ArchiveSHA256 == ""
 		if !isRegistryName(version.Name) || versionErr != nil || version.Revision <= 0 ||
-			!validDigest(version.ArchiveSHA256) || !validDigest(version.SourceTreeSHA256) || !validDigest(version.PortTreeSHA256) {
+			!validSource || !validDigest(version.SourceTreeSHA256) || !validDigest(version.PortTreeSHA256) {
 			return nil, fmt.Errorf("invalid version record %s", id)
 		}
 		if seen[id] {
@@ -311,9 +319,11 @@ func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: %s does not match snapshot %s", id, s.SHA256)
 	}
 	var port *model.Manifest
+	var overlay tree
+	var overlaySHA256 string
 	verify := func(dir string) error {
 		var err error
-		port, err = readPort(dir, version)
+		port, overlay, overlaySHA256, err = readPortTree(dir, version)
 		return err
 	}
 	dest := filepath.Join(s.store.cache, "ports", version.PortTreeSHA256)
@@ -359,32 +369,48 @@ func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 		}
 	}
 	return &Recipe{Port: port, Version: version, snapshot: s, version: version,
-		strip: port.Source.StripComponents, patches: slices.Clone(port.Source.Patches),
-		patchedTree: port.Source.PatchedTreeSHA256}, nil
+		strip: port.Source.StripComponents, includeFiles: slices.Clone(port.Source.IncludeFiles), sourceFiles: sourceFileReferences(port.Source),
+		patches: slices.Clone(port.Source.Patches), patchedTree: port.Source.PatchedTreeSHA256,
+		overlay: overlay, overlaySHA256: overlaySHA256}, nil
 }
 
 func readPort(dir string, version Version) (*model.Manifest, error) {
+	port, _, _, err := readPortTree(dir, version)
+	return port, err
+}
+
+func readPortTree(dir string, version Version) (*model.Manifest, tree, string, error) {
 	const manifestName = "port.toml"
 	var data []byte
 	entries, err := scanTreeReading(dir, false, false, manifestName, &data)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	if actual := treeDigest(entries); actual != version.PortTreeSHA256 {
-		return nil, fmt.Errorf("recipe tree SHA-256 mismatch: expected %s, got %s", version.PortTreeSHA256, actual)
+		return nil, nil, "", fmt.Errorf("recipe tree SHA-256 mismatch: expected %s, got %s", version.PortTreeSHA256, actual)
 	}
 	if entries[manifestName].Kind != fileEntry {
-		return nil, fmt.Errorf("recipe has no regular %s", manifestName)
+		return nil, nil, "", fmt.Errorf("recipe has no regular %s", manifestName)
 	}
 	port, err := model.ParsePort(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
+	}
+	kind := version.SourceKind
+	if kind == "" {
+		kind = "archive"
 	}
 	if port.Port.Name != version.Name || port.Port.Version != version.Version || port.Port.Revision != version.Revision ||
-		port.Source.Kind != "archive" || port.Source.SHA256 != version.ArchiveSHA256 || port.Source.TreeSHA256 != version.SourceTreeSHA256 {
-		return nil, fmt.Errorf("recipe identity or source digests differ from the index")
+		port.Source.Kind != kind || port.Source.SHA256 != version.ArchiveSHA256 || port.Source.TreeSHA256 != version.SourceTreeSHA256 {
+		return nil, nil, "", fmt.Errorf("recipe identity or source digests differ from the index")
 	}
-	return port, nil
+	if kind == "files" {
+		if actual := sourceFileTreeDigest(port.Source.Files); actual != version.SourceTreeSHA256 {
+			return nil, nil, "", fmt.Errorf("source.files tree SHA-256 mismatch: expected %s, got %s", version.SourceTreeSHA256, actual)
+		}
+	}
+	overlay, overlaySHA256, err := recipeOverlay(entries, port.Source.PatchedTreeSHA256, len(port.Source.Patches))
+	return port, overlay, overlaySHA256, err
 }
 
 func (s *Snapshot) Materialize(recipe *Recipe) (string, error) {
@@ -414,13 +440,36 @@ func (s *Snapshot) MaterializeResolved(recipe *Recipe, hold func(func() error)) 
 func (s *Snapshot) materializeBase(recipe *Recipe, hold func(func() error)) (string, error) {
 	version := recipe.version
 	id := version.id(s.Name)
-	archive, err := s.store.archive(id, version.ArchiveSHA256)
+	inputs, err := s.sourceInputs(recipe)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", id, err)
 	}
 	return s.store.cacheSource(id, version.SourceTreeSHA256, hold, func(stage string) error {
-		return extractArchive(archive, stage, recipe.strip, version.ArchiveSHA256, version.SourceTreeSHA256)
+		return inputs.materialize(context.Background(), stage, recipe.strip, recipe.includeFiles, version.ArchiveSHA256, version.SourceTreeSHA256)
 	})
+}
+
+func (s *Snapshot) sourceInputs(recipe *Recipe) (sourceInputs, error) {
+	id := recipe.version.id(s.Name)
+	if recipe.version.SourceKind != "files" {
+		archive, err := s.store.archive(id, recipe.version.ArchiveSHA256)
+		return sourceInputs{archive: archive}, err
+	}
+	var inputs sourceInputs
+	objects := make(map[string]string)
+	for _, file := range recipe.sourceFiles {
+		blob, exists := objects[file.SHA256]
+		if !exists {
+			var err error
+			blob, err = s.store.sourceObject(id+" source file "+file.Path, file.SHA256, true)
+			if err != nil {
+				return sourceInputs{}, err
+			}
+			objects[file.SHA256] = blob
+		}
+		inputs.files = append(inputs.files, sourceFileInput{SourceFileReference: file, root: filepath.Dir(blob), name: filepath.Base(blob)})
+	}
+	return inputs, nil
 }
 
 func (s *Store) cacheSource(id, digest string, hold func(func() error), populate func(string) error) (string, error) {
@@ -519,6 +568,16 @@ func (s *Store) RemoveSource(digest string) error {
 }
 
 func (s *Store) archive(owner, digest string) (string, error) {
+	return s.sourceObject(owner, digest, false)
+}
+
+func (s *Store) sourceObject(owner, digest string, raw bool) (string, error) {
+	kind := "source archive"
+	suffixes := append([]string{""}, sourceArchiveSuffixes...)
+	if raw {
+		kind = "source file"
+		suffixes = []string{""}
+	}
 	dest := filepath.Join(s.cache, "archives", digest)
 	verify := func(dir string) error {
 		file, err := openRegular(dir, "archive")
@@ -526,12 +585,12 @@ func (s *Store) archive(owner, digest string) (string, error) {
 			return err
 		}
 		defer file.Close()
-		actual, _, err := hashSourceArchive(file)
+		actual, _, err := hashSourceObject(file, raw)
 		if err != nil {
 			return err
 		}
 		if actual != digest {
-			return fmt.Errorf("source archive SHA-256 mismatch: expected %s, got %s", digest, actual)
+			return fmt.Errorf("%s SHA-256 mismatch: expected %s, got %s", kind, digest, actual)
 		}
 		return nil
 	}
@@ -540,22 +599,23 @@ func (s *Store) archive(owner, digest string) (string, error) {
 	}
 	err := publishObject(dest, verify, func(stage string) error {
 		if s.local != "" {
-			for _, ext := range append([]string{""}, sourceArchiveSuffixes...) {
+			for _, ext := range suffixes {
 				file, err := openRegular(s.local, filepath.Join("archives", digest+ext))
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
 				if err != nil {
-					return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", digest, err)
+					return fmt.Errorf("ARTIFACT_UNTRUSTED: %s %s: %w", kind, digest, err)
 				}
 				defer file.Close()
-				if _, err := sourceArchiveSize(file); err != nil {
-					return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", digest, err)
+				size, err := sourceObjectSize(file, raw)
+				if err != nil {
+					return fmt.Errorf("ARTIFACT_UNTRUSTED: %s %s: %w", kind, digest, err)
 				}
-				return copyRegular(io.LimitReader(file, maxSourceArchiveInput+1), filepath.Join(stage, "archive"), 0o644)
+				return copyRegular(io.LimitReader(file, size+1), filepath.Join(stage, "archive"), 0o644)
 			}
 		}
-		return s.missing(owner, "source archive", digest)
+		return s.missing(owner, kind, digest)
 	})
 	return filepath.Join(dest, "archive"), err
 }

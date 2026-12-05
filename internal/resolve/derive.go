@@ -46,13 +46,31 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 		state.features[key] = features
 
 		host, target := s.platform(key)
+		targets := []model.Target{s.job.target}
+		if key != root {
+			if err := checkDependencyTargets(current, reqs, key.context, target, func(t model.Target) bool {
+				return potentialTarget(t.When, host, target, s.job.row.Conditions)
+			}); err != nil {
+				return state, graphConflict{key, err}
+			}
+			targets = dependencyRoots(current.manifest, reqs, key.context, func(t model.Target) bool {
+				return model.MatchesFeatureConditions(t.When, host, target, s.job.row.Conditions, features)
+			})
+			if len(targets) == 0 {
+				// A later edge can enable a feature needed by a selected component.
+				// Do not include this package's prerequisites until a root applies.
+				state.edges[key] = nil
+				continue
+			}
+		}
 		var development map[string]model.Dependency
 		if key == root && s.job.target.Kind == "test" {
 			development = current.manifest.DevDependencies
 		}
-		visible := visibleDependencies(current.manifest, s.job.target, key == root, host, target, s.job.row.Conditions, features, key.context)
+		visible := visibleDependencies(current.manifest, targets, key == root, host, target, s.job.row.Conditions, features)
 		_, explicitFeature := s.job.row.Conditions["feature"]
 		featureVisibility := !explicitFeature && featureDependentVisibility(current.manifest, s.job.row.Conditions["profile"])
+		componentVisibility := key != root && componentDependentVisibility(current.manifest, key.context)
 		var edges []requirement
 		aliases := make(map[string]packageKey)
 		for _, list := range []struct {
@@ -88,7 +106,8 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 					}
 					return state, graphConflict{key, err}
 				}
-				req.featureDependent = dep.Optional || !explicitFeature && dep.When["feature"] != "" || !list.build && featureVisibility
+				req.featureDependent = dep.Optional || !explicitFeature && dep.When["feature"] != "" ||
+					componentVisibility || !list.build && featureVisibility
 				req.dev = list.dev
 				edges = append(edges, req)
 				if list.build {
@@ -145,7 +164,7 @@ func (state *solutionState) addRequirement(req requirement) bool {
 		if req.parent != existing.parent || req.alias != existing.alias {
 			continue
 		}
-		changed := !slices.Equal(existing.features, req.features)
+		changed := !slices.Equal(existing.features, req.features) || !slices.Equal(existing.components, req.components)
 		prior[i] = req
 		return changed || pathChanged
 	}
@@ -221,16 +240,8 @@ func activeFeatures(m *model.Manifest, defaults bool, reqs []requirement, rootFe
 	return sortedKeys(sources), enabled, propagated, nil
 }
 
-func isLibrary(kind string) bool {
-	switch kind {
-	case "staticlib", "sharedlib", "lib", "header-only":
-		return true
-	}
-	return false
-}
-
 func nativeDependencyTarget(t model.Target, context string) bool {
-	return isLibrary(t.Kind) || context == "host" && t.Kind == "bin"
+	return model.LibraryTarget(t.Kind) || context == "host" && t.Kind == "bin"
 }
 
 func potentialTarget(when map[string]string, host, target string, conditions map[string]string) bool {
@@ -243,41 +254,16 @@ func potentialTarget(when map[string]string, host, target string, conditions map
 	return model.MatchesConditions(when, host, target, conditions)
 }
 
-func hasPotentialLibrary(m *model.Manifest, host, target string, conditions map[string]string, context string) bool {
-	for _, t := range m.Targets {
-		if nativeDependencyTarget(t, context) && potentialTarget(t.When, host, target, conditions) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasActiveLibrary(m *model.Manifest, host, target string, conditions map[string]string, features []string, context string) bool {
-	for _, t := range m.Targets {
-		if nativeDependencyTarget(t, context) && model.MatchesFeatureConditions(t.When, host, target, conditions, features) {
-			return true
-		}
-	}
-	return false
-}
-
-func visibleDependencies(m *model.Manifest, rootTarget model.Target, root bool, host, target string, conditions map[string]string, features []string, context string) map[string]bool {
+func visibleDependencies(m *model.Manifest, initial []model.Target, root bool, host, target string, conditions map[string]string, features []string) map[string]bool {
 	visible := make(map[string]bool)
 	libs := make(map[string]model.Target)
-	var initial []model.Target
 	for _, t := range m.Targets {
 		if !model.MatchesFeatureConditions(t.When, host, target, conditions, features) {
 			continue
 		}
-		if isLibrary(t.Kind) {
+		if model.LibraryTarget(t.Kind) {
 			libs[t.Name] = t
 		}
-		if !root && nativeDependencyTarget(t, context) {
-			initial = append(initial, t)
-		}
-	}
-	if root {
-		initial = []model.Target{rootTarget}
 	}
 	visited := make(map[string]bool)
 	for len(initial) > 0 {

@@ -36,7 +36,7 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 			if dep.Registry == "" && dep.Version == "" && dep.Path == "" {
 				return fmt.Errorf("overrides.%s: expected registry, version or path", name)
 			}
-			if dep.Public || dep.Optional || dep.Features != nil || dep.When != nil || dep.WholeArchive {
+			if dep.Public || dep.Optional || dep.Features != nil || dep.When != nil || dep.WholeArchive || dep.Components != nil {
 				return fmt.Errorf("overrides.%s: only registry, version and path may be overridden", name)
 			}
 		}
@@ -72,6 +72,9 @@ func validateDependency(dep Dependency, port bool) error {
 	}
 	if err := validateNames(dep.Features); err != nil {
 		return fmt.Errorf("features: %w", err)
+	}
+	if err := ValidateComponents(dep.Components); err != nil {
+		return err
 	}
 	if err := validateConditions(dep.When, false); err != nil {
 		return fmt.Errorf("when: %w", err)

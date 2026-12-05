@@ -27,7 +27,7 @@ func validDigest(value string) bool {
 	return err == nil
 }
 
-func hashFile(file *os.File) (string, error) {
+func hashFile(file io.Reader) (string, error) {
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", err
@@ -95,11 +95,15 @@ func publishObject(destination string, verify func(string) error, create func(st
 	return publishWithCleanup(destination, verify, create, platform.RemoveAll)
 }
 
-func publishWithCleanup(destination string, verify, create func(string) error, cleanup func(string) error) (err error) {
+func publishWithCleanup(destination string, verify, create func(string) error, cleanup func(string) error) error {
+	return publishWithCleanupContext(context.Background(), destination, verify, create, cleanup)
+}
+
+func publishWithCleanupContext(ctx context.Context, destination string, verify, create func(string) error, cleanup func(string) error) (err error) {
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return err
 	}
-	release, err := platform.LeaseFile(context.Background(), destination+".lock", platform.ExclusiveLease)
+	release, err := platform.LeaseFile(ctx, destination+".lock", platform.ExclusiveLease)
 	if err != nil {
 		return err
 	}
@@ -117,6 +121,9 @@ func publishWithCleanup(destination string, verify, create func(string) error, c
 	}
 	if err := verify(stage); err != nil {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: staged object %s: %w", destination, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return platform.PublishNewDirectory(stage, destination)
 }

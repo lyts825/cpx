@@ -194,6 +194,13 @@ func dependencyFields(dep model.Dependency) []string {
 		}
 		fields = append(fields, "features = ["+strings.Join(features, ", ")+"]")
 	}
+	if len(dep.Components) != 0 {
+		components := make([]string, len(dep.Components))
+		for i, component := range dep.Components {
+			components[i] = strconv.Quote(component)
+		}
+		fields = append(fields, "components = ["+strings.Join(components, ", ")+"]")
+	}
 	if dep.When != nil {
 		conditions := make([]string, 0, len(dep.When))
 		for _, key := range sortedKeys(dep.When) {

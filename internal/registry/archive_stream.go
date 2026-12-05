@@ -26,18 +26,30 @@ const (
 )
 
 func sourceArchiveSize(file *os.File) (int64, error) {
+	return sourceObjectSize(file, false)
+}
+
+func sourceObjectSize(file *os.File, raw bool) (int64, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return 0, err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxSourceArchiveInput {
+	if raw {
+		if !info.Mode().IsRegular() || info.Size() > maxSourceArchiveFile {
+			return 0, fmt.Errorf("expected a regular source file of at most %d bytes", int64(maxSourceArchiveFile))
+		}
+	} else if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxSourceArchiveInput {
 		return 0, fmt.Errorf("expected a regular source archive of 1 to %d bytes", int64(maxSourceArchiveInput))
 	}
 	return info.Size(), nil
 }
 
 func hashSourceArchive(file *os.File) (string, int64, error) {
-	size, err := sourceArchiveSize(file)
+	return hashSourceObject(file, false)
+}
+
+func hashSourceObject(file *os.File, raw bool) (string, int64, error) {
+	size, err := sourceObjectSize(file, raw)
 	if err != nil {
 		return "", 0, err
 	}
@@ -47,7 +59,7 @@ func hashSourceArchive(file *os.File) (string, int64, error) {
 		return "", 0, err
 	}
 	if n != size {
-		return "", 0, fmt.Errorf("source archive size changed while reading")
+		return "", 0, fmt.Errorf("source object size changed while reading")
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), size, nil
 }

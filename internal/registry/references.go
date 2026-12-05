@@ -37,11 +37,34 @@ type LockRegistryReference struct {
 }
 
 type LockPackageReference struct {
-	Archive                   string   `toml:"archive-sha256"`
-	Port                      string   `toml:"port-tree-sha256"`
-	Source                    string   `toml:"source-tree-sha256"`
-	EffectiveSourceTreeSHA256 string   `toml:"effective-source-tree-sha256,omitempty"`
-	PatchSHA256               []string `toml:"patch-sha256,omitempty"`
+	Archive                   string                `toml:"archive-sha256,omitempty"`
+	SourceFiles               []SourceFileReference `toml:"source-files,omitempty"`
+	Port                      string                `toml:"port-tree-sha256"`
+	Source                    string                `toml:"source-tree-sha256"`
+	EffectiveSourceTreeSHA256 string                `toml:"effective-source-tree-sha256,omitempty"`
+	PatchSHA256               []string              `toml:"patch-sha256,omitempty"`
+	OverlaySHA256             string                `toml:"overlay-sha256,omitempty"`
+}
+
+// ValidateSourceObjects checks the original input pins before fetching or
+// retaining anything from a lock. A recipe pins either one archive or a set
+// of raw files in canonical path order.
+func (p LockPackageReference) ValidateSourceObjects() error {
+	if p.SourceFiles == nil {
+		if !validDigest(p.Archive) {
+			return fmt.Errorf("invalid locked archive digest")
+		}
+		return nil
+	}
+	if p.Archive != "" || len(p.SourceFiles) == 0 {
+		return fmt.Errorf("expected either a locked archive or a nonempty source-files list")
+	}
+	for i, file := range p.SourceFiles {
+		if !portablePath(file.Path) || !validDigest(file.SHA256) || i > 0 && p.SourceFiles[i-1].Path >= file.Path {
+			return fmt.Errorf("invalid, duplicate or out-of-order locked source file %q", file.Path)
+		}
+	}
+	return nil
 }
 
 func lockObjects(data []byte) ([]string, error) {
@@ -67,10 +90,19 @@ func (lock *LockReferences) objects() ([]string, error) {
 		objects = append(objects, snapshotObject(registry.Name, registry.SHA256))
 	}
 	for _, p := range lock.Packages {
-		if !validDigest(p.Port) || !validDigest(p.Source) || !validDigest(p.Archive) {
+		if !validDigest(p.Port) || !validDigest(p.Source) {
 			return nil, fmt.Errorf("invalid locked package object digest")
 		}
-		objects = append(objects, "ports/"+p.Port, "sources/"+p.Source, "archives/"+p.Archive)
+		if err := p.ValidateSourceObjects(); err != nil {
+			return nil, err
+		}
+		objects = append(objects, "ports/"+p.Port, "sources/"+p.Source)
+		if p.Archive != "" {
+			objects = append(objects, "archives/"+p.Archive)
+		}
+		for _, file := range p.SourceFiles {
+			objects = append(objects, "archives/"+file.SHA256)
+		}
 		if p.EffectiveSourceTreeSHA256 != "" {
 			if !validDigest(p.EffectiveSourceTreeSHA256) {
 				return nil, fmt.Errorf("invalid locked effective source tree digest")
@@ -81,6 +113,9 @@ func (lock *LockReferences) objects() ([]string, error) {
 			if !validDigest(digest) {
 				return nil, fmt.Errorf("invalid locked patch digest")
 			}
+		}
+		if p.OverlaySHA256 != "" && (!validDigest(p.OverlaySHA256) || p.EffectiveSourceTreeSHA256 == "") {
+			return nil, fmt.Errorf("invalid locked overlay or missing effective source tree digest")
 		}
 	}
 	slices.Sort(objects)

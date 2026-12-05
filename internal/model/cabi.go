@@ -41,6 +41,9 @@ func ValidateCABI(abi string, target Target) error {
 		dir = path.Clean(dir)
 		public = public || dir == "." || strings.HasPrefix(header, dir+"/")
 	}
+	for _, mapped := range target.PublicHeaderMap {
+		public = public || mapped == header
+	}
 	if !public {
 		return fail("header %q must be in public-headers", header)
 	}

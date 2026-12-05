@@ -256,6 +256,9 @@ func (w *workspace) inherit(name string, dependency model.Dependency, dir string
 	shared := w.manifest.Workspace.Dependencies[name]
 	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
 	dependency.Features = unique(append(slices.Clone(shared.Features), dependency.Features...))
+	if len(dependency.Components) == 0 {
+		dependency.Components = shared.Components
+	}
 	return dependency, w.root
 }
 
@@ -375,14 +378,16 @@ func packageInputs(m *model.Manifest, legacyProfile bool) any {
 		Dependencies []string
 	}
 	type targetInput struct {
-		Name, Kind   string
-		When         map[string]string
-		Dependencies []string
-		Platform     []platformInput
+		Name, Kind            string
+		When                  map[string]string
+		Dependencies          []string
+		Platform              []platformInput
+		DefaultExportDisabled bool `json:",omitempty"`
 	}
 	targets := make([]targetInput, 0, len(m.Targets))
 	for _, target := range m.Targets {
 		entry := targetInput{Name: target.Name, Kind: target.Kind, When: target.When, Dependencies: target.Dependencies}
+		entry.DefaultExportDisabled = model.LibraryTarget(target.Kind) && target.DefaultExport != nil && !*target.DefaultExport
 		for _, condition := range target.Platform {
 			if len(condition.Dependencies) != 0 && (legacyProfile || condition.When["profile"] == "") {
 				entry.Platform = append(entry.Platform, platformInput{condition.When, condition.Dependencies})

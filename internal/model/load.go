@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -53,6 +54,7 @@ func parse(data []byte, port bool) (*Manifest, error) {
 	// strict typed decoder directly.
 	var doc struct {
 		Manifest
+		RawSource            sourceDocument             `toml:"source"`
 		RawDependencies      map[string]any             `toml:"dependencies"`
 		RawDevDependencies   map[string]any             `toml:"dev-dependencies"`
 		RawBuildDependencies map[string]any             `toml:"build-dependencies"`
@@ -65,6 +67,10 @@ func parse(data []byte, port bool) (*Manifest, error) {
 		return nil, err
 	}
 	m := &doc.Manifest
+	m.Source, err = doc.RawSource.source()
+	if err != nil {
+		return nil, err
+	}
 	m.Workspace = doc.RawWorkspace.Workspace
 	m.Dependencies, err = decodeDependencies("dependencies", doc.RawDependencies)
 	if err != nil {
@@ -150,6 +156,7 @@ func decodeDependencies(field string, raw map[string]any) (map[string]Dependency
 		default:
 			return nil, fmt.Errorf("%s.%s: wanted a version string or dependency table", field, name)
 		}
+		slices.Sort(dep.Components)
 		deps[name] = dep
 	}
 	return deps, nil

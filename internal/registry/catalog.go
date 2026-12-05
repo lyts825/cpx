@@ -155,7 +155,7 @@ func (s *Store) verifyCatalogSnapshots(ctx context.Context, current *Snapshot) (
 			if err != nil {
 				return err
 			}
-			if err := snapshot.verifyMirrorSource(recipe); err != nil {
+			if err := snapshot.verifyMirrorSource(ctx, recipe); err != nil {
 				return err
 			}
 			known[id] = identity
@@ -220,9 +220,9 @@ func historyNames(local, name string) ([]string, error) {
 	return digests, nil
 }
 
-func (s *Snapshot) verifyMirrorSource(recipe *Recipe) (err error) {
+func (s *Snapshot) verifyMirrorSource(ctx context.Context, recipe *Recipe) (err error) {
 	id := recipe.Version.id(s.Name)
-	archive, err := s.store.archive(id, recipe.Version.ArchiveSHA256)
+	inputs, err := s.sourceInputs(recipe)
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,10 @@ func (s *Snapshot) verifyMirrorSource(recipe *Recipe) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, removeCacheTree(work)) }()
-	logical, err := inspectArchive(archive, work, recipe.strip, recipe.Version.ArchiveSHA256, recipe.Version.SourceTreeSHA256)
+	if err := inputs.materialize(ctx, work, recipe.strip, recipe.includeFiles, recipe.Version.ArchiveSHA256, recipe.Version.SourceTreeSHA256); err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	logical, err := loadSourceTreeRecord(work)
 	if err != nil {
 		return fmt.Errorf("%s: %w", id, err)
 	}
@@ -239,7 +242,8 @@ func (s *Snapshot) verifyMirrorSource(recipe *Recipe) (err error) {
 	if err != nil {
 		return err
 	}
-	patched, err := computePatchedTree(filepath.Join(work, "tree"), logical, patches)
+	recipeDir := filepath.Join(s.store.cache, "ports", recipe.Version.PortTreeSHA256)
+	patched, err := computePatchedTree(filepath.Join(work, "tree"), logical, recipeDir, recipe.overlay, patches)
 	if err != nil {
 		return err
 	}

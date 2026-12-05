@@ -192,31 +192,10 @@ func nextMirrorIndex(mirror, name, index, historyDir string, version Version) (p
 }
 
 func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort) error {
-	archive := filepath.Join("archives", port.ArchiveSHA256)
-	existing, err := openRegular(mirror, archive)
-	switch {
-	case err == nil:
-		hash, _, err := hashSourceArchive(existing)
-		if err := errors.Join(err, existing.Close()); err != nil {
+	for _, object := range port.objects {
+		if err := publishMirrorSourceObject(root, mirror, stage, object); err != nil {
 			return err
 		}
-		if hash != port.ArchiveSHA256 {
-			return fmt.Errorf("ARTIFACT_UNTRUSTED: existing archive does not match %s", port.ArchiveSHA256)
-		}
-	case errors.Is(err, fs.ErrNotExist):
-		source, err := os.Open(port.archive)
-		if err != nil {
-			return err
-		}
-		file := filepath.Join(stage, "archive")
-		if err := errors.Join(stageMirrorFile(root, file, source, 0o644), source.Close()); err != nil {
-			return err
-		}
-		if err := renameMirrorPath(root, file, archive); err != nil {
-			return err
-		}
-	default:
-		return err
 	}
 	recipe := filepath.Join("ports", port.PortTreeSHA256)
 	info, err := root.Lstat(recipe)
@@ -261,6 +240,43 @@ func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort
 		}
 	}
 	return renameMirrorPath(root, dir, recipe)
+}
+
+func publishMirrorSourceObject(root *os.Root, mirror, stage string, object preparedSourceObject) error {
+	verify := func(name string) error {
+		file, err := openRegular(mirror, name)
+		if err != nil {
+			return err
+		}
+		hash, _, err := hashSourceObject(file, object.raw)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+		if hash != object.digest {
+			return fmt.Errorf("ARTIFACT_UNTRUSTED: source object %q does not match SHA-256 %s", name, object.digest)
+		}
+		return nil
+	}
+	target := filepath.Join("archives", object.digest)
+	if err := verify(target); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	source, err := openRegular(filepath.Dir(object.path), filepath.Base(object.path))
+	if err != nil {
+		return err
+	}
+	size, err := sourceObjectSize(source, object.raw)
+	if err != nil {
+		return errors.Join(err, source.Close())
+	}
+	file := filepath.Join(stage, "source")
+	if err := errors.Join(stageMirrorFile(root, file, io.LimitReader(source, size+1), 0o644), source.Close()); err != nil {
+		return err
+	}
+	if err := verify(file); err != nil {
+		return err
+	}
+	return renameMirrorPath(root, file, target)
 }
 
 func renameMirrorPath(root *os.Root, old, target string) error {

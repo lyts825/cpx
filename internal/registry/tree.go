@@ -124,11 +124,16 @@ func fileMode(entry treeEntry) fs.FileMode {
 
 func copyPort(source fs.FS, destination string) error {
 	names := make(map[string]string)
+	var overlay overlayBudget
 	return fs.WalkDir(source, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return err
 		}
 		if err := checkPath(names, name); err != nil {
+			return err
+		}
+		overlayFile, err := overlay.record(name, entry.IsDir())
+		if err != nil {
 			return err
 		}
 		target := filepath.Join(destination, filepath.FromSlash(name))
@@ -150,7 +155,25 @@ func copyPort(source fs.FS, destination string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("not a regular recipe file: %s", name)
 		}
-		return copyRegular(file, target, fileMode(treeEntry{Executable: info.Mode().Perm()&0o111 != 0}))
+		mode := fileMode(treeEntry{Executable: info.Mode().Perm()&0o111 != 0})
+		if !overlayFile {
+			return copyRegular(file, target, mode)
+		}
+		before, err := entry.Info()
+		if err != nil || !before.Mode().IsRegular() || !os.SameFile(before, info) {
+			return fmt.Errorf("recipe overlay file %q changed while opening", name)
+		}
+		input, err := overlay.limit(name, file, info.Size())
+		if err != nil {
+			return err
+		}
+		if err := copyRegular(input, target, mode); err != nil {
+			return err
+		}
+		if input.N != 1 {
+			return fmt.Errorf("recipe overlay file %q changed size while copying", name)
+		}
+		return nil
 	})
 }
 
@@ -180,12 +203,20 @@ func scanTreeReading(dir string, links, sealed bool, capture string, data *[]byt
 	defer root.Close()
 	entries := make(tree)
 	names := make(map[string]string)
+	var overlay overlayBudget
 	err = fs.WalkDir(root.FS(), ".", func(name string, info fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return err
 		}
 		if err := checkPath(names, name); err != nil {
 			return err
+		}
+		var overlayFile bool
+		if capture == "port.toml" {
+			overlayFile, err = overlay.record(name, info.IsDir())
+			if err != nil {
+				return err
+			}
 		}
 		if sealed && info.Type()&fs.ModeSymlink == 0 {
 			stat, err := info.Info()
@@ -216,6 +247,22 @@ func scanTreeReading(dir string, links, sealed bool, capture string, data *[]byt
 			if name == capture {
 				*data, err = io.ReadAll(file)
 				actual = digestBytes(*data)
+			} else if overlayFile {
+				before, statErr := root.Lstat(filepath.FromSlash(name))
+				if statErr != nil || !before.Mode().IsRegular() || !os.SameFile(before, stat) {
+					return fmt.Errorf("recipe overlay file %q changed while opening", name)
+				}
+				input, err := overlay.limit(name, file, stat.Size())
+				if err != nil {
+					return err
+				}
+				actual, err = hashFile(input)
+				if err != nil {
+					return err
+				}
+				if input.N != 1 {
+					return fmt.Errorf("recipe overlay file %q changed size while verifying", name)
+				}
 			} else {
 				actual, err = hashFile(file)
 			}

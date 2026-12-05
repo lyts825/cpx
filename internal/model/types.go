@@ -40,6 +40,7 @@ type Dependency struct {
 	Version      string            `toml:"version"`
 	Path         string            `toml:"path"`
 	Features     []string          `toml:"features"`
+	Components   []string          `toml:"components,omitempty" json:",omitempty"`
 	Public       bool              `toml:"public"`
 	Optional     bool              `toml:"optional"`
 	When         map[string]string `toml:"when"`
@@ -64,6 +65,7 @@ type ResolveTarget struct {
 type Target struct {
 	Name              string            `toml:"name"`
 	Kind              string            `toml:"kind"`
+	DefaultExport     *bool             `toml:"default-export,omitempty" json:",omitempty"`
 	When              map[string]string `toml:"when"`
 	Sources           []string          `toml:"sources"`
 	Exclude           []string          `toml:"exclude"`
@@ -78,6 +80,8 @@ type Target struct {
 	Subsystem         string            `toml:"subsystem"`
 	DebugInfo         string            `toml:"debug-info"`
 	PublicHeaders     []string          `toml:"public-headers"`
+	PublicHeaderMap   map[string]string `toml:"public-header-map" json:",omitempty"`
+	Synthesize        []Synthesis       `toml:"synthesize" json:",omitempty"`
 	IncludeDirs       []string          `toml:"includes"`
 	Defines           []string          `toml:"defines"`
 	PublicDefines     []string          `toml:"public-defines"`
@@ -112,6 +116,14 @@ type Asset struct {
 	To   string `toml:"to"`
 }
 
+// Synthesis declares the includes and private macros of one translation unit.
+type Synthesis struct {
+	Name     string   `toml:"name"`
+	Language string   `toml:"language"`
+	Defines  []string `toml:"defines"`
+	Includes []string `toml:"includes"`
+}
+
 type Profile struct {
 	CStandard        string   `toml:"c-standard"`
 	CXXStandard      string   `toml:"cxx-standard"`
@@ -134,12 +146,22 @@ type Profile struct {
 }
 
 type Source struct {
-	Kind              string   `toml:"kind"`
-	SHA256            string   `toml:"sha256"`
-	TreeSHA256        string   `toml:"tree-sha256"`
-	PatchedTreeSHA256 string   `toml:"patched-tree-sha256"`
-	Patches           []string `toml:"patches"`
-	StripComponents   int      `toml:"strip-components"`
+	Kind              string       `toml:"kind"`
+	SHA256            string       `toml:"sha256"`
+	TreeSHA256        string       `toml:"tree-sha256"`
+	PatchedTreeSHA256 string       `toml:"patched-tree-sha256"`
+	Patches           []string     `toml:"patches"`
+	StripComponents   int          `toml:"strip-components"`
+	URLs              []string     `toml:"urls"`
+	IncludeFiles      []string     `toml:"include-files"`
+	Files             []SourceFile `toml:"files"`
+}
+
+// SourceFile pins one literal file path in a source of kind files.
+type SourceFile struct {
+	Path   string   `toml:"path"`
+	SHA256 string   `toml:"sha256"`
+	URLs   []string `toml:"urls"`
 }
 
 type Build struct {
@@ -170,12 +192,13 @@ type Node struct {
 }
 
 type Edge struct {
-	ID       string
-	Name     string
-	Context  string
-	Request  string
-	Override string
-	Public   bool
-	Dev      bool `json:",omitempty"`
-	Features []string
+	ID         string
+	Name       string
+	Context    string
+	Request    string
+	Override   string
+	Public     bool
+	Dev        bool `json:",omitempty"`
+	Features   []string
+	Components []string `json:",omitempty"`
 }

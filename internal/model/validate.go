@@ -95,8 +95,7 @@ func validate(m *Manifest, port bool) error {
 }
 
 func validateProject(m *Manifest) error {
-	if m.Port != (Port{}) || m.Source.Kind != "" || m.Source.SHA256 != "" || m.Source.TreeSHA256 != "" ||
-		m.Source.PatchedTreeSHA256 != "" || m.Source.Patches != nil || m.Source.StripComponents != 0 || m.Build.Driver != "" {
+	if m.Port != (Port{}) || m.Source.configured() || m.Build.Driver != "" {
 		return fmt.Errorf("port, source and build sections are reserved for port.toml")
 	}
 	if m.Package == (Package{}) {
@@ -145,21 +144,7 @@ func validatePort(m *Manifest) error {
 	default:
 		return fmt.Errorf("port.abi %q is unsupported (expected c or c++)", m.Port.ABI)
 	}
-	if m.Source.Kind != "archive" {
-		return fmt.Errorf("source.kind %q is unsupported (expected archive)", m.Source.Kind)
-	}
-	if m.Source.StripComponents < 0 || m.Source.StripComponents > 1 {
-		return fmt.Errorf("source.strip-components must be 0 or 1")
-	}
-	if !validDigest(m.Source.SHA256) {
-		return fmt.Errorf("source.sha256 must contain 64 hexadecimal digits")
-	}
-	if !validDigest(m.Source.TreeSHA256) {
-		return fmt.Errorf("source.tree-sha256 must contain 64 hexadecimal digits")
-	}
-	m.Source.SHA256 = strings.ToLower(m.Source.SHA256)
-	m.Source.TreeSHA256 = strings.ToLower(m.Source.TreeSHA256)
-	if err := validateRecipePatches(&m.Source); err != nil {
+	if err := validateSource(&m.Source, false); err != nil {
 		return err
 	}
 	switch m.Build.Driver {

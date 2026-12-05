@@ -21,7 +21,7 @@ func materializeResolvedPatches(w *workspace, results []resolved, lock *lockFile
 	var pending map[string]*packageLock
 	for i := range lock.Packages {
 		p := &lock.Packages[i]
-		if len(p.PatchSHA256) == 0 {
+		if len(p.PatchSHA256) == 0 && p.OverlaySHA256 == "" {
 			continue
 		}
 		if pending == nil {
@@ -55,7 +55,8 @@ func materializeResolvedPatches(w *workspace, results []resolved, lock *lockFile
 			}
 			p.EffectiveSourceTreeSHA256 = effective
 			applied[p.ID] = appliedPatch{dir: dir, info: &model.SourcePatches{
-				SHA256: p.PatchSHA256, OriginalTreeSHA256: p.SourceTreeSHA256, EffectiveTreeSHA256: effective,
+				SHA256: p.PatchSHA256, OverlaySHA256: p.OverlaySHA256,
+				OriginalTreeSHA256: p.SourceTreeSHA256, EffectiveTreeSHA256: effective,
 			}}
 			delete(pending, p.ID)
 		}

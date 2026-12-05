@@ -21,13 +21,16 @@ var sourceArchiveSuffixes = []string{".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz
 type extractor struct {
 	directory string
 	strip     int
-	prefix    string
+	prefix    [2]string
 	entries   tree
 	names     map[string]string
 	output    int64
 }
 
 func extractArchive(archive, stage string, strip int, archiveSHA, treeSHA string) error {
+	if strip < 0 || strip > 2 {
+		return fmt.Errorf("invalid strip-components %d", strip)
+	}
 	file, err := openRegular(filepath.Dir(archive), filepath.Base(archive))
 	if err != nil {
 		return err
@@ -60,11 +63,7 @@ func extractArchive(archive, stage string, strip int, archiveSHA, treeSHA string
 	if err := x.materializeLinks(treeSHA); err != nil {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", archiveSHA, err)
 	}
-	data, err := json.Marshal(x.entries)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(stage, "tree.json"), data, 0o644)
+	return writeSourceTreeRecord(stage, x.entries)
 }
 
 func (x *extractor) archivePath(raw string, directory bool) (string, error) {
@@ -81,19 +80,30 @@ func (x *extractor) archivePath(raw string, directory bool) (string, error) {
 	if len(name) > 1024 || strings.Count(name, "/") >= 64 || !portablePath(name) {
 		return "", fmt.Errorf("unsafe archive path %q", raw)
 	}
-	if x.strip == 1 {
+	for i := range x.strip {
 		prefix, remaining, present := strings.Cut(name, "/")
 		if !present && !directory {
-			return "", fmt.Errorf("strip-components = 1 requires a common directory: %q", raw)
+			return "", fmt.Errorf("strip-components = %d requires %d common directory components: %q", x.strip, x.strip, raw)
 		}
-		if x.prefix == "" {
-			x.prefix = prefix
-		} else if prefix != x.prefix {
-			return "", fmt.Errorf("strip-components = 1 requires a single directory, found %q and %q", x.prefix, prefix)
+		if x.prefix[i] == "" {
+			x.prefix[i] = prefix
+		} else if prefix != x.prefix[i] {
+			return "", fmt.Errorf("strip-components = %d requires a common directory prefix, found %q and %q", x.strip, x.prefix[i], prefix)
 		}
-		return remaining, nil
+		if !present {
+			return "", nil
+		}
+		name = remaining
 	}
 	return name, nil
+}
+
+func writeSourceTreeRecord(stage string, logical tree) error {
+	data, err := json.Marshal(logical)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stage, "tree.json"), data, 0o644)
 }
 
 func (x *extractor) reserve(name string, entry treeEntry) error {
@@ -219,6 +229,7 @@ func (x *extractor) readZIPFile(entry *zip.File, name string) error {
 func (x *extractor) readTar(source io.Reader) error {
 	decoded := &tarStream{source: source, limit: maxSourceArchiveDecoded}
 	reader := tar.NewReader(decoded)
+	globalHeaders := 0
 	for {
 		start := decoded.read
 		header, err := reader.Next()
@@ -231,6 +242,18 @@ func (x *extractor) readTar(source io.Reader) error {
 		}
 		if err != nil {
 			return err
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			// archive/tar consumes these records through the decoded byte budget.
+			// Their pseudo-paths do not participate in the materialized source tree.
+			globalHeaders++
+			if globalHeaders > maxSourceArchiveEntries {
+				return fmt.Errorf("tar exceeds %d PAX global headers", maxSourceArchiveEntries)
+			}
+			if err := validateGlobalPAX(header.PAXRecords); err != nil {
+				return err
+			}
+			continue
 		}
 		name, err := x.archivePath(header.Name, header.Typeflag == tar.TypeDir)
 		if err != nil {
@@ -259,6 +282,22 @@ func (x *extractor) readTar(source io.Reader) error {
 			return err
 		}
 	}
+}
+
+func validateGlobalPAX(records map[string]string) error {
+	// archive/tar omits PAXRecords if merging a malformed standard field fails.
+	if records == nil {
+		return fmt.Errorf("invalid PAX global metadata: %w", tar.ErrHeader)
+	}
+	if records["path"] != "" || records["linkpath"] != "" || records["size"] != "" {
+		return fmt.Errorf("PAX global metadata cannot set file paths or sizes")
+	}
+	for key, value := range records {
+		if value != "" && strings.HasPrefix(key, "GNU.sparse.") {
+			return fmt.Errorf("PAX global metadata cannot set sparse file layout")
+		}
+	}
+	return nil
 }
 
 func (x *extractor) materializeLinks(expected string) error {

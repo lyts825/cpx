@@ -11,9 +11,10 @@ import (
 
 // Configure describes one generated C/C++ header for a target.
 type Configure struct {
-	Header string  `toml:"header"`
-	Public bool    `toml:"public"`
-	Probes []Probe `toml:"probes"`
+	Header   string  `toml:"header"`
+	Public   bool    `toml:"public"`
+	Probes   []Probe `toml:"probes"`
+	Template string  `toml:"template" json:",omitempty"`
 }
 
 type Probe struct {
@@ -25,18 +26,24 @@ type Probe struct {
 	Symbol          string   `toml:"symbol"`
 	SystemLibraries []string `toml:"system-libraries"`
 	Style           string   `toml:"style" json:",omitempty"`
+	Type            string   `toml:"type" json:",omitempty"`
+	ByteOrder       string   `toml:"byte-order" json:",omitempty"`
 }
 
 var includeSpelling = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*$`)
+var sizeofType = regexp.MustCompile(`^(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*::[ \t]*[A-Za-z_][A-Za-z0-9_]*|[ \t]+[A-Za-z_][A-Za-z0-9_]*|[ \t]*\*)*$`)
 
 type configureDocument struct {
 	Configure
-	RawProbes []probeDocument `toml:"probes"`
+	RawTemplate *string         `toml:"template"`
+	RawProbes   []probeDocument `toml:"probes"`
 }
 
 type probeDocument struct {
 	Probe
-	RawStyle *string `toml:"style"`
+	RawStyle     *string `toml:"style"`
+	RawType      *string `toml:"type"`
+	RawByteOrder *string `toml:"byte-order"`
 }
 
 const configureArrayField = "cpx-internal-configure-array"
@@ -167,6 +174,12 @@ func decodeConfigure(legacy *configureDocument, tables []configureDocument) ([]C
 	configs := make([]Configure, len(tables))
 	for i, table := range tables {
 		config := table.Configure
+		if table.RawTemplate != nil {
+			if err := ValidateConfigureTemplate(*table.RawTemplate); err != nil {
+				return nil, fmt.Errorf("configure[%d]: %w", i, err)
+			}
+			config.Template = *table.RawTemplate
+		}
 		config.Probes = make([]Probe, len(table.RawProbes))
 		for j, doc := range table.RawProbes {
 			probe := doc.Probe
@@ -175,6 +188,18 @@ func decodeConfigure(legacy *configureDocument, tables []configureDocument) ([]C
 					return nil, fmt.Errorf("configure[%d].probes[%d]: style must be 01 or undef", i, j)
 				}
 				probe.Style = *doc.RawStyle
+			}
+			if doc.RawType != nil {
+				if *doc.RawType == "" || probe.Kind != "sizeof" {
+					return nil, fmt.Errorf("configure[%d].probes[%d]: type requires a sizeof probe and a nonempty value", i, j)
+				}
+				probe.Type = *doc.RawType
+			}
+			if doc.RawByteOrder != nil {
+				if probe.Kind != "endian" || (*doc.RawByteOrder != "little" && *doc.RawByteOrder != "big") {
+					return nil, fmt.Errorf("configure[%d].probes[%d]: byte-order requires an endian probe and must be little or big", i, j)
+				}
+				probe.ByteOrder = *doc.RawByteOrder
 			}
 			config.Probes[j] = probe
 		}
@@ -212,6 +237,11 @@ func validateConfigure(config Configure) error {
 	if err := validatePath(config.Header, false, false); err != nil {
 		return fmt.Errorf("header: %w", err)
 	}
+	if config.Template != "" {
+		if err := ValidateConfigureTemplate(config.Template); err != nil {
+			return err
+		}
+	}
 	if len(config.Probes) == 0 || len(config.Probes) > 128 {
 		return fmt.Errorf("probes must contain 1 to 128 entries")
 	}
@@ -224,6 +254,15 @@ func validateConfigure(config Configure) error {
 			return fmt.Errorf("probes[%d]: duplicate macro %q", i, probe.Macro)
 		}
 		macros[probe.Macro] = true
+	}
+	return nil
+}
+
+// ValidateConfigureTemplate checks the portable spelling before reading the
+// template from the effective package source tree.
+func ValidateConfigureTemplate(name string) error {
+	if !includeSpelling.MatchString(name) || validatePath(name, false, false) != nil {
+		return fmt.Errorf("template %q must be a portable relative file path", name)
 	}
 	return nil
 }
@@ -243,6 +282,12 @@ func validateProbe(probe Probe) error {
 	if probe.Header != "" && (!includeSpelling.MatchString(probe.Header) || validatePath(probe.Header, false, false) != nil) {
 		return fmt.Errorf("invalid probe header %q", probe.Header)
 	}
+	if probe.Kind != "sizeof" && probe.Type != "" {
+		return fmt.Errorf("type is only valid for a sizeof probe")
+	}
+	if probe.Kind != "endian" && probe.ByteOrder != "" {
+		return fmt.Errorf("byte-order is only valid for an endian probe")
+	}
 	switch probe.Kind {
 	case "header":
 		if probe.Header == "" || probe.Code != "" || probe.Symbol != "" || len(probe.SystemLibraries) != 0 {
@@ -257,6 +302,20 @@ func validateProbe(probe Probe) error {
 			return fmt.Errorf("a link probe requires a C identifier for symbol and accepts no code")
 		}
 		return validateIncludesAndFlags(nil, nil, nil, probe.SystemLibraries)
+	case "sizeof":
+		if len(probe.Type) > 64<<10 || !sizeofType.MatchString(strings.TrimSpace(probe.Type)) ||
+			probe.Code != "" || probe.Symbol != "" || len(probe.SystemLibraries) != 0 || probe.Style != "" {
+			return fmt.Errorf("a sizeof probe requires a type name and accepts no code, symbol, system-libraries or style")
+		}
+	case "endian":
+		if (probe.ByteOrder != "little" && probe.ByteOrder != "big") || probe.Header != "" ||
+			probe.Code != "" || probe.Symbol != "" || len(probe.SystemLibraries) != 0 {
+			return fmt.Errorf("an endian probe requires byte-order = little or big and accepts no header, code, symbol or system-libraries")
+		}
+	case "define":
+		if !macroName.MatchString(probe.Symbol) || probe.Code != "" || len(probe.SystemLibraries) != 0 {
+			return fmt.Errorf("a define probe requires a macro identifier for symbol and accepts no code or system-libraries")
+		}
 	default:
 		return fmt.Errorf("unsupported kind %q", probe.Kind)
 	}
