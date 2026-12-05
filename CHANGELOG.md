@@ -8,6 +8,14 @@
 
 **工具执行。** Windows 工具使用空能力列表的临时 AppContainer，Linux 使用 seccomp，macOS 使用 Seatbelt。项目程序继续按运行环境的网络策略执行。[隔离设计](DESIGN.md#storage)
 
+**M2 第三方配方。** 归档支持去掉 0、1 或 2 层目录，再按 glob 选取文件。配方也可按 SHA-256 声明裸文件集合。发布和校验沿用 `cpx tree --registry`。静态 overlay 在配方补丁前合并，工作区补丁最后应用。历史归档配方、离线索引及格式 1/2 锁继续可读。使用新字段时，构建和冻结重放需要支持这些字段的 cpx。[发布和校验](README.md#建立本地注册表)
+
+库目标可显式选择组件或由供应包声明默认导出组件。`when.linkage` 可按目标链接形态调整平台分支。开发依赖只供声明包的测试根使用。公开头映射和合成翻译单元可把 STB 风格的单头实现编入独立静态库。[组件选择](README.md#选择库组件和链接条件) · [合成示例](README.md#发布裸文件并合成-stb-实现)
+
+配置头支持 `sizeof`、`endian` 和 `define` 静态探针，以及以探针结果渲染模板。macOS 目标识别 Objective-C 和 Objective-C++ 源码。解析 Objective-C 运行库符号时，需要发行载荷提供对应入口。[配置头和模板](README.md#从目标工具链生成配置头)
+
+Windows LLVM-MinGW 和 Linux Zig 均通过 M2 的 10 类离线配方回归，覆盖 cJSON、stb_image、zlib 和 nlohmann/json。两端全仓 `go vet ./...` 和 `go test -race -count=1 ./...` 均已通过。
+
 Windows x64 在不同工程路径和两套独立空缓存中完成原生构建，生成程序的 SHA-256 和程序输出的 `__FILE__` 逻辑路径均一致。Linux x86_64 的普通用户已运行实际的 Zig 编译、链接、归档和配置探针，测试 HTTPS 服务收到的工具进程及其后代请求为零。macOS ARM64 已交叉构建，正式发布前须通过真机验证。
 
 **已核验。** Windows x64 的 6 项工作区回归通过，覆盖成员筛选、跨成员依赖、多程序拒绝、按成员启用全特性和关闭默认特性。验证命令为 `go test ./internal/resolve ./internal/cli -run 'Test(AllFeatures|WorkspaceWildcard|TemporaryConfigurations)' -count=1 -v`。

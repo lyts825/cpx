@@ -97,7 +97,9 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 `cpx add curated/fmt` 将选中的版本写成兼容约束，例如 `^12.2.0`。显式写 `curated/fmt@*` 可保留通配约束。用 `cpx add --update 'curated/fmt@^12.2.0'` 更新已有声明。只更新锁文件时，运行 `cpx build --lock-only --upgrade-pkg fmt`，或用 `--upgrade` 更新所有包。候选均来自当前离线快照。
 
-将测试框架加在 `[dev-dependencies]` 中，或执行 `cpx add --dev 包名`。该依赖只供本包测试使用。在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。根表里的相对路径以工作区根为基准。用 `cpx test --workspace-package app` 只运行一个成员的测试。
+执行 `cpx add --dev 包名` 将依赖写入 `[dev-dependencies]`，在多包工作区用 `-p app` 选择成员。只有该成员自己的 `test` 目标可用这些依赖。程序、库和下游包的测试均不继承它们，即使下游选择了同包的多个库组件。用 `cpx test --workspace-package app` 只运行 `app` 的测试。
+
+在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。根表里的相对路径以工作区根为基准。
 
 `cpx tree --registry --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`--verify` 校验当前索引、历史快照和引用的材料。
 
@@ -192,6 +194,29 @@ Windows 的 LLVM-MinGW 载荷支持 ASan、UBSan 及二者组合。选择 ASan �
 
 同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。`.S` 由预处理汇编器处理，`.s` 按普通汇编处理。对于汇编器自己的包含指令，cpx 每次重新汇编，再按实际对象内容复用下游归档和链接动作。
 
+### 选择库组件和链接条件
+
+一个包可以用多个 `[[targets]]` 声明库组件。例如，`codec` 提供 `core` 和 `png` 两个库。消费方在依赖声明中按目标名选择所需组件。
+
+```toml
+[dependencies]
+codec = { registry = "local", version = "^1.0", components = ["core", "png"] }
+```
+
+供应方在 `png` 的目标表中设 `default-export = false`，即可让省略 `components` 的依赖只使用 `core`。省略或留空时，cpx 选择适用于当前平台和特性的默认导出库。显式列表也能选择关闭默认导出的库。所选组件的依赖仍随组件解析和链接。
+
+用 `when.linkage` 按库的实际链接形态选择平台分支。下面的宏只在 Windows 构建共享库时启用。通用 `lib` 的链接形态由 profile 决定。程序和测试也可按 profile 的 `linkage` 匹配分支。
+
+```toml
+[[targets.platform]]
+when = { os = "windows", linkage = "shared" }
+defines = ["CODEC_BUILD_DLL"]
+```
+
+### 在 macOS 使用 Objective-C
+
+在 macOS 目标的 `sources` 中加入 `.m` 或 `.mm` 文件。cpx 分别按 Objective-C 和 Objective-C++ 编译，`.mm` 沿用目标的 C++ 标准设置。跨平台库可把这两种源码放在 `when = { os = "macos" }` 的平台分支。最终链接若需要解析 Objective-C 运行库符号，工具链载荷必须提供对应入口。缺件时构建返回 `TARGET_RESOURCE_MISSING`。
+
 ### 建立本地注册表
 
 假设要发布的头文件在 `source/include/` 下，将配方保存为 `recipe/port.toml`。
@@ -218,7 +243,49 @@ cpx tree --registry --publish local --recipe ./recipe --source ./source --regist
 cpx tree --registry --verify --registry-dir ./mirror
 ```
 
-要分发上游归档，将 `--source` 改为归档路径。需要补丁时，将文件放在 `recipe/patches/`，并在配方的 `[source]` 表按顺序列出 `patches = ["fix.patch"]`。命令输出原始源码树摘要和修补后摘要。其他工程可执行 `cpx add local/mathkit --registry-dir <mirror目录>`。
+发布命令将配方和源码写入本地注册表目录。`--verify` 可读取目录或离线 ZIP，并使用临时空缓存复算当前索引、历史快照及引用材料的摘要。两个操作都需要 `--registry`，可加 `--json` 输出结构化结果。其他工程可运行 `cpx add local/mathkit --registry-dir <mirror目录>`。
+
+`--source` 也接受上游归档。配方可在 `[source]` 中设 `strip-components = 0`、`1` 或 `2`，去掉路径开头的指定层数。用 `include-files = ["include/**", "LICENSE"]` 匹配去壳后的路径。cpx 校验原归档的全部字节，再从筛选结果计算 `tree-sha256`。发布整个本地目录时用 `strip-components = 0`。
+
+需要覆盖上游文件时，把普通文件放入 `recipe/overlay/`，其中的路径相对于源码树根。需要补丁时，把文件放在 `recipe/patches/`，并在 `[source]` 中按顺序列出 `patches = ["fix.patch"]`。cpx 先合并 overlay，再应用配方补丁，以 `patched-tree-sha256` 固定结果。发布命令核对已填写的摘要，并在注册表中的配方副本补齐省略的源码树摘要。`urls` 可记录上游来源。本开发版的发布和构建均使用本地输入。[配方与锁格式](DESIGN.md#manifests)
+
+### 发布裸文件并合成 STB 实现
+
+将已取得的上游 `stb_image.h` 放在 `source/stb_image.h`。记录该文件的 SHA-256。把以下配方保存为 `recipe/port.toml`。用 64 个十六进制字符填写文件摘要，版本号按你使用的源码填写。
+
+```toml
+format = 1
+
+[port]
+name = "stb-image"
+version = "2.30.0"
+revision = 1
+
+[source]
+kind = "files"
+
+[[source.files]]
+path = "stb_image.h"
+sha256 = "<stb_image.h 的 SHA-256>"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "stb-image"
+kind = "staticlib"
+
+[targets.public-header-map]
+"stb/stb_image.h" = "stb_image.h"
+
+[[targets.synthesize]]
+name = "stb_impl"
+language = "c"
+defines = ["STB_IMAGE_IMPLEMENTATION"]
+includes = ["stb/stb_image.h"]
+```
+
+沿用上一节的发布和校验命令。`--source` 指向文件集合所在的目录。`files` 配方按声明的相对路径读取文件，逐个校验字节后生成源码树。`public-header-map` 让应用使用 `#include <stb/stb_image.h>`。`synthesize` 生成一个定义实现宏的 C 翻译单元，并将它编入静态库。消费方链接该组件即可。同一依赖图中多条边选择同一组件时，共用同一实现。
 
 ### 在工作区修补第三方源码
 
@@ -229,7 +296,7 @@ cpx tree --registry --verify --registry-dir ./mirror
 "curated/zlib" = [{ path = "patches/fix.patch", sha256 = "<补丁文件的 SHA-256>" }]
 ```
 
-运行 `cpx tree zlib` 查看生效顺序和源码树摘要。cpx 先应用配方的补丁，再按数组顺序应用工作区补丁。补丁中的路径相对于解包后的源码根，每个 hunk 的行号和上下文都必须匹配。迁移工程时一并复制根清单引用的补丁文件。
+运行 `cpx tree zlib` 查看补丁顺序和源码树摘要。cpx 合并 overlay 并应用配方补丁后，再按数组顺序应用工作区补丁。补丁中的路径相对于源码根，每个 hunk 的行号和上下文都必须匹配。迁移工程时一并复制根清单引用的补丁文件。
 
 ### 从目标工具链生成配置头
 
@@ -253,7 +320,37 @@ symbol = "puts"
 
 `kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx build --compile-commands --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
 
-需要多个配置头时，把单表写成多个 `[[targets.configure]]`，每张表后面紧随自己的 `[[targets.configure.probes]]`。例如 `header = "mylib/config.h"` 生成可用 `#include <mylib/config.h>` 引用的头。探针默认 `style = "01"`，测试失败写入 0；对使用 `#ifdef` 的上游代码，可设 `style = "undef"`，失败时输出 `/* #undef 宏名 */`。
+需要多个配置头时，把单表写成多个 `[[targets.configure]]`，每张表后面紧随自己的 `[[targets.configure.probes]]`。例如 `header = "mylib/config.h"` 生成可用 `#include <mylib/config.h>` 引用的头。探针默认 `style = "01"`，测试失败写入 0。对使用 `#ifdef` 的上游代码，可设 `style = "undef"`，失败时输出 `/* #undef 宏名 */`。
+
+将上例的 `[targets.configure]` 改为 `[[targets.configure]]`，即可追加下面这个使用模板的配置头。两个静态探针检查目标上 `unsigned long` 占用的字节数和目标字节序。探针只编译，适用于交叉构建。
+
+```toml
+[[targets.configure]]
+header = "mylib/platform.h"
+template = "include/platform.h.in"
+
+[[targets.configure.probes]]
+macro = "SIZEOF_LONG"
+kind = "sizeof"
+type = "unsigned long"
+
+[[targets.configure.probes]]
+macro = "IS_LITTLE_ENDIAN"
+kind = "endian"
+byte-order = "little"
+```
+
+将模板保存为 `include/platform.h.in`，路径相对于包的有效源码树。
+
+```c
+#ifndef MYLIB_PLATFORM_H
+#define MYLIB_PLATFORM_H
+#define MYLIB_LONG_SIZE @SIZEOF_LONG@
+#cmakedefine01 IS_LITTLE_ENDIAN
+#endif
+```
+
+`kind = "define"` 用 `symbol` 检查一个宏是否已定义。可用 `header` 先包含指定的头，宏值为 0 也视为已定义。模板可直接用 `@宏名@` 取探针值，可用 `#cmakedefine 宏名 值` 输出条件定义，或用 `#cmakedefine01 宏名` 输出 0 或 1。模板引用的名字须在该配置头的探针中声明。
 
 ### 声明纯 C 动态库接口
 
