@@ -1,4 +1,4 @@
-package bundle
+package bininspect
 
 import (
 	"bytes"
@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-func inspectELF(filename string, executable bool) (binaryInfo, error) {
-	var result binaryInfo
+func inspectELF(filename string, executable bool) (Image, error) {
+	var result Image
 	f, err := elf.Open(filename)
 	if err != nil {
 		return result, err
@@ -70,8 +70,8 @@ type dynamicEntry struct {
 	Value uint64
 }
 
-func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter bool) (binaryInfo, error) {
-	var result binaryInfo
+func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter bool) (Image, error) {
+	var result Image
 	if dynamic.Filesz < 16 || dynamic.Filesz%16 != 0 || dynamic.Filesz > 1<<20 {
 		return result, fmt.Errorf("invalid ELF dynamic segment size")
 	}
@@ -140,22 +140,22 @@ func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter b
 		}
 		switch entry.Tag {
 		case elf.DT_NEEDED, elf.DT_FILTER, elf.DT_AUXILIARY:
-			result.imports = append(result.imports, value)
+			result.Imports = append(result.Imports, value)
 		case elf.DT_SONAME:
-			result.identity = value
+			result.Identity = value
 		case elf.DT_RPATH:
 			rpath = append(rpath, strings.Split(value, ":")...)
 		case elf.DT_RUNPATH:
 			runpath = append(runpath, strings.Split(value, ":")...)
 		}
 	}
-	result.search = runpath
+	result.Search = runpath
 	if len(runpath) == 0 {
-		result.search = rpath
+		result.Search = rpath
 	}
 	if versionCount != 0 {
 		var err error
-		result.glibc, err = elfGLIBC(f, elfLoadSegment(f, versionAddress), table, versionCount)
+		result.GLIBC, err = elfGLIBC(f, elfLoadSegment(f, versionAddress), table, versionCount)
 		if err != nil {
 			return result, err
 		}

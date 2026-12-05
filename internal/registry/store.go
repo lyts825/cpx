@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,12 +37,14 @@ type Snapshot struct {
 	Name   string
 	SHA256 string
 	Kind   string
+	Signed bool
 
 	store       *Store
 	versions    map[string][]Version
 	versionsMu  sync.Mutex
 	sparse      *sparseConfigDocument
 	sparseLocal bool
+	signatures  SignaturePolicy
 }
 
 type Version struct {
@@ -50,9 +53,11 @@ type Version struct {
 	Revision          int    `json:"revision"`
 	ArchiveSHA256     string `json:"archive-sha256,omitempty"`
 	SourceKind        string `json:"source-kind,omitempty"`
-	SourceTreeSHA256  string `json:"source-tree-sha256"`
+	SourceTreeSHA256  string `json:"source-tree-sha256,omitempty"`
 	PortTreeSHA256    string `json:"port-tree-sha256"`
 	PortArchiveSHA256 string `json:"port-archive-sha256,omitempty"`
+	PortProofSHA256   string `json:"port-proof-sha256,omitempty"`
+	IndexProofSHA256  string `json:"-"`
 	Yanked            bool   `json:"yanked,omitempty"`
 }
 
@@ -63,10 +68,12 @@ type Recipe struct {
 	snapshot       *Snapshot
 	version        Version
 	strip          int
+	plainTar       bool
 	includeFiles   []string
 	sourceFiles    []SourceFileReference
 	sourceURLs     []string
 	sourceFileURLs map[string][]string
+	artifacts      []model.PrebuiltArtifact
 	patches        []string
 	patchedTree    string
 	overlay        tree
@@ -187,6 +194,11 @@ func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
 	}
 	if s.local != "" {
 		current := filepath.Join("registries", name, "index.json")
+		if expected == "" {
+			if snapshot, err := s.signedMirrorSnapshot(name); snapshot != nil || err != nil {
+				return snapshot, err
+			}
+		}
 		if expected != "" {
 			history := filepath.Join("registries", name, "snapshots", expected+".json")
 			data, err := readRegular(s.local, history)
@@ -280,6 +292,9 @@ func (s *Store) importSnapshot(name, expected string, data []byte, current bool)
 }
 
 func (s *Store) parseSnapshot(name, expected string, data []byte) (*Snapshot, error) {
+	if s.config.TrustFor(name).Required {
+		return nil, fmt.Errorf("required Ed25519 signatures are unavailable in the legacy index for %q", name)
+	}
 	if digest := digestBytes(data); digest != expected {
 		return nil, fmt.Errorf("index SHA-256 mismatch for %s: expected %s, got %s", name, expected, digest)
 	}
@@ -331,6 +346,9 @@ func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 	if !found {
 		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: %s does not match snapshot %s", id, s.SHA256)
 	}
+	if err := s.verifyPortSignature(version); err != nil {
+		return nil, fmt.Errorf("%s: %w", id, err)
+	}
 	var port *model.Manifest
 	var overlay tree
 	var overlaySHA256 string
@@ -356,9 +374,14 @@ func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 	for _, file := range port.Source.Files {
 		fileURLs[file.SHA256] = append(fileURLs[file.SHA256], file.URLs...)
 	}
+	artifacts := slices.Clone(port.Artifacts)
+	for i := range artifacts {
+		artifacts[i].When = maps.Clone(artifacts[i].When)
+		artifacts[i].URLs = slices.Clone(artifacts[i].URLs)
+	}
 	return &Recipe{Port: port, Version: version, snapshot: s, version: version,
 		strip: port.Source.StripComponents, includeFiles: slices.Clone(port.Source.IncludeFiles), sourceFiles: sourceFileReferences(port.Source),
-		sourceURLs: slices.Clone(port.Source.URLs), sourceFileURLs: fileURLs,
+		sourceURLs: slices.Clone(port.Source.URLs), sourceFileURLs: fileURLs, artifacts: artifacts,
 		patches: slices.Clone(port.Source.Patches), patchedTree: port.Source.PatchedTreeSHA256,
 		overlay: overlay, overlaySHA256: overlaySHA256}, nil
 }
@@ -388,6 +411,9 @@ func readPortTree(dir string, version Version) (*model.Manifest, tree, string, e
 	kind := version.SourceKind
 	if kind == "" {
 		kind = "archive"
+	}
+	if kind == PrebuiltSourceKind && port.Build.Driver == "prebuilt" && port.Source.Kind == "" {
+		kind = ""
 	}
 	if port.Port.Name != version.Name || port.Port.Version != version.Version || port.Port.Revision != version.Revision ||
 		port.Source.Kind != kind || port.Source.SHA256 != version.ArchiveSHA256 || port.Source.TreeSHA256 != version.SourceTreeSHA256 {
@@ -442,7 +468,7 @@ func (s *Snapshot) sourceInputs(recipe *Recipe) (sourceInputs, error) {
 	id := recipe.version.id(s.Name)
 	if recipe.version.SourceKind != "files" {
 		archive, err := s.store.sourceObjectFrom(s.Name, id, recipe.version.ArchiveSHA256, false, recipe.sourceURLs)
-		return sourceInputs{archive: archive}, err
+		return sourceInputs{archive: archive, plainTar: recipe.plainTar}, err
 	}
 	var inputs sourceInputs
 	objects := make(map[string]string)
@@ -464,7 +490,11 @@ func (s *Snapshot) sourceInputs(recipe *Recipe) (sourceInputs, error) {
 func (s *Store) cacheSource(id, digest string, hold func(func() error), populate func(string) error) (string, error) {
 	// Older cached materializations had writable entries. Populate a sealed
 	// generation from the verified archive without modifying those objects.
-	dest := s.sourcePath(digest)
+	return s.cacheVerifiedTree(id, digest, s.sourcePaths(digest), hold, populate)
+}
+
+func (s *Store) cacheVerifiedTree(id, digest string, paths []string, hold func(func() error), populate func(string) error) (string, error) {
+	dest := paths[0]
 	var pins *sourcePins
 	if hold != nil && runtime.GOOS == "windows" {
 		pins = new(sourcePins)
@@ -483,7 +513,7 @@ func (s *Store) cacheSource(id, digest string, hold func(func() error), populate
 		return filepath.Join(dir, "tree")
 	}
 	verify := func(dir string) error { return verifyPinnedSource(dir, digest, pins) }
-	for _, cached := range s.sourcePaths(digest) {
+	for _, cached := range paths {
 		if exists, err := verifyObject(cached, verify); exists || err != nil {
 			if err != nil {
 				return "", fmt.Errorf("%s: %w", id, err)
@@ -497,7 +527,7 @@ func (s *Store) cacheSource(id, digest string, hold func(func() error), populate
 		}
 		return verifySource(dir, digest)
 	}
-	if err := publishWithCleanup(dest, verifyPublication, func(stage string) error {
+	if err := publishWithCleanupContext(s.ctx, dest, verifyPublication, func(stage string) error {
 		if err := populate(stage); err != nil {
 			return err
 		}

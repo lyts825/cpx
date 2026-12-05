@@ -34,6 +34,11 @@ func (b executor) toolchainRoot() []actioncache.ImmutableRoot {
 func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 	roots := b.toolchainRoot()
 	add := func(used *unit) {
+		if prebuilt := used.prebuilt; prebuilt != nil && prebuilt.sdk.Immutable {
+			roots = append(roots, actioncache.ImmutableRoot{
+				Path: prebuilt.sdk.Root, Digest: prebuilt.sdk.SHA256, LogicalPath: actioncache.DependencyPath + "sdk/" + prebuilt.sdk.SHA256,
+			})
+		}
 		if used.sourceTreeSHA256 != "" {
 			roots = append(roots, actioncache.ImmutableRoot{
 				Path: used.dir, Digest: used.sourceTreeSHA256, LogicalPath: actioncache.DependencyPath + used.sourceTreeSHA256,

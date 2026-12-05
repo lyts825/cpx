@@ -1,4 +1,4 @@
-package bundle
+package bininspect
 
 import (
 	"bytes"
@@ -8,8 +8,8 @@ import (
 	"io"
 )
 
-func inspectPE(filename string, executable bool) (binaryInfo, error) {
-	var result binaryInfo
+func inspectPE(filename string, executable bool) (Image, error) {
+	var result Image
 	f, err := pe.Open(filename)
 	if err != nil {
 		return result, err
@@ -41,10 +41,10 @@ func inspectPE(filename string, executable bool) (binaryInfo, error) {
 		if err != nil {
 			return result, err
 		}
-		result.imports = append(result.imports, imports...)
+		result.Imports = append(result.Imports, imports...)
 	}
 	if optional.NumberOfRvaAndSizes > pe.IMAGE_DIRECTORY_ENTRY_SECURITY {
-		result.signature = optional.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY].Size != 0
+		result.Signature = optional.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY].Size != 0
 	}
 	return result, nil
 }

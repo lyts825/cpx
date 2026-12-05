@@ -45,24 +45,27 @@ type installCopy struct {
 }
 
 type exportManifest struct {
-	Format     int                 `json:"format"`
-	Target     string              `json:"target"`
-	Profile    string              `json:"profile"`
-	Toolchain  string              `json:"toolchain"`
-	Components []exportedComponent `json:"components"`
+	Format         int                 `json:"format"`
+	Target         string              `json:"target"`
+	Profile        string              `json:"profile"`
+	Toolchain      string              `json:"toolchain"`
+	CompilerTarget string              `json:"compiler_target,omitempty"`
+	Components     []exportedComponent `json:"components"`
 }
 
 type exportedComponent struct {
-	Package         string            `json:"package"`
-	Version         string            `json:"version"`
-	ABI             string            `json:"abi,omitempty"`
-	Revision        int               `json:"revision,omitempty"`
-	Features        []string          `json:"features,omitempty"`
-	Runtime         string            `json:"cxx_runtime,omitempty"`
-	RuntimeFiles    []string          `json:"runtime_files,omitempty"`
-	Licenses        []string          `json:"licenses,omitempty"`
-	CompilerOptions exportedOptions   `json:"compiler_options"`
-	Interface       exportedInterface `json:"interface"`
+	Package               string            `json:"package"`
+	Version               string            `json:"version"`
+	ABI                   string            `json:"abi,omitempty"`
+	Revision              int               `json:"revision,omitempty"`
+	Features              []string          `json:"features,omitempty"`
+	Runtime               string            `json:"cxx_runtime,omitempty"`
+	RuntimeFiles          []string          `json:"runtime_files,omitempty"`
+	Licenses              []string          `json:"licenses,omitempty"`
+	CompilerOptions       exportedOptions   `json:"compiler_options"`
+	Interface             exportedInterface `json:"interface"`
+	DefaultExport         *bool             `json:"default_export,omitempty"`
+	ProfileSettingsSHA256 string            `json:"profile_settings_sha256,omitempty"`
 }
 
 // Keep the format 1 manifest's field names and serialization order.
@@ -72,6 +75,7 @@ type exportedInterface struct {
 	Public, Private                                   []exportedDependency
 	CXX                                               bool
 	CXXStandard                                       int
+	CABI                                              bool `json:",omitempty"`
 }
 
 type exportedDependency struct {
@@ -137,6 +141,18 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 					return nil, fmt.Errorf("export %s/%s public headers: %w", u.pkg, u.name, err)
 				}
 				s.headerTrees = append(s.headerTrees, tree)
+			}
+			if u.prebuilt != nil {
+				for _, name := range u.prebuilt.component.Licenses {
+					file, err := u.prebuilt.verifiedFile(name)
+					if err != nil {
+						return nil, err
+					}
+					if err := s.addInput(file, name, 0o644); err != nil {
+						return nil, err
+					}
+				}
+				continue
 			}
 			if _, ok := s.licenses[u.dir]; !ok {
 				files := licenses(u.dir)
@@ -255,7 +271,8 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		}
 		return s.addInstallFile(destination, file)
 	}
-	manifest := exportManifest{Format: 1, Target: s.opt.Target, Profile: s.opt.Profile, Toolchain: s.opt.Tools.ID}
+	manifest := exportManifest{Format: 1, Target: s.opt.Target, Profile: s.opt.Profile, Toolchain: s.opt.Tools.ID,
+		CompilerTarget: s.opt.Tools.CompilerTarget}
 	components := make(map[string]exportedComponent)
 	usesBinary := false
 	for _, p := range plans {
@@ -294,7 +311,16 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 					return nil, err
 				}
 			}
-			component, err := s.component(p, u, filepath.ToSlash(name), filepath.ToSlash(implib), cxxRuntime)
+			runtimeFiles := slices.Clone(cxxRuntime)
+			if u.prebuilt != nil {
+				runtimeFiles = slices.Clone(u.prebuilt.component.RuntimeFiles)
+				for i, file := range u.runtimeFiles {
+					if err := bind(file, runtimeFiles[i]); err != nil {
+						return nil, err
+					}
+				}
+			}
+			component, err := s.component(p, u, filepath.ToSlash(name), filepath.ToSlash(implib), runtimeFiles)
 			if err != nil {
 				return nil, err
 			}
@@ -348,7 +374,11 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	if err != nil {
 		return nil, err
 	}
-	for _, file := range []stagedProduct{description, receipt} {
+	metadata := []stagedProduct{description, receipt}
+	if s.opt.CMakeBridge {
+		metadata = append(metadata, exportData("lib/cmake/cpx/cpxConfig.cmake", cmakeConfig))
+	}
+	for _, file := range metadata {
 		destination := strings.TrimPrefix(file.path, exportViewFiles+"/")
 		if err := s.addInstallFile(destination, file); err != nil {
 			return nil, err
@@ -378,13 +408,16 @@ func exportMetadata(destination string, value any) (stagedProduct, error) {
 	if err != nil {
 		return stagedProduct{}, err
 	}
-	data = append(data, '\n')
+	return exportData(destination, append(data, '\n')), nil
+}
+
+func exportData(destination string, data []byte) stagedProduct {
 	sum := sha256.Sum256(data)
-	return stagedProduct{productFile: productFile{path.Join(exportViewFiles, destination), hex.EncodeToString(sum[:]), exportMetadataMode()}, data: data}, nil
+	return stagedProduct{productFile: productFile{path.Join(exportViewFiles, destination), hex.EncodeToString(sum[:]), exportMetadataMode()}, data: data}
 }
 
 func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtimeFiles []string) (exportedComponent, error) {
-	target := exportedInterface{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx,
+	target := exportedInterface{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx, CABI: u.cABIBoundary(),
 		CXXStandard: model.CXXLevel(u.publicStandard), Defines: slices.Clone(u.publicDefines)}
 	if generated := u.publicGeneratedDir(); generated != "" {
 		dir := exportIncludeDir(u, "generated")
@@ -455,14 +488,33 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		Warnings: u.warnings, WarningsAsErrors: u.warningsAsErrors, Visibility: u.visibility, Assertions: p.profile.Assertions,
 		Sanitize: p.profile.Sanitize, LTO: p.profile.LTO, Strip: p.profile.Strip, GCSections: p.profile.GCSections}
 	runtimeMode := p.runtime
+	profileSettingsSHA256 := prebuiltProfileDigest(p.profile)
+	if u.cABIBoundary() {
+		runtimeMode, runtimeFiles = "c-only", nil
+	}
 	if u.kind != "sharedlib" {
-		runtimeMode, runtimeFiles = "", nil
+		runtimeFiles = nil
+		if !u.cxx || u.kind == "header-only" {
+			runtimeMode = ""
+		}
 	}
 	if u.kind == "header-only" {
 		options = exportedOptions{}
 	}
+	if u.prebuilt != nil {
+		prior := u.prebuilt.component
+		runtimeMode, notices = prior.Runtime, slices.Clone(prior.Licenses)
+		profileSettingsSHA256 = prior.ProfileSettingsSHA256
+		if u.kind != "header-only" {
+			options.CStandard, options.CXXStandard = prior.Options.CStandard, prior.Options.CXXStandard
+			options.CPU, options.LTO = prior.Options.CPU, prior.Options.LTO
+			options.Exceptions, options.RTTI, options.Assertions = prior.Options.Exceptions, prior.Options.RTTI, prior.Options.Assertions
+			options.Sanitize = slices.Clone(prior.Options.Sanitize)
+		}
+	}
 	return exportedComponent{Package: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,
-		Features: exportReceiptValues(slices.Clone(u.features)), Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options, Interface: target}, nil
+		Features: exportReceiptValues(slices.Clone(u.features)), Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options,
+		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256}, nil
 }
 
 func (s *exportSnapshot) checkSources(ctx context.Context) error {

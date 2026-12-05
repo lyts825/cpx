@@ -30,6 +30,7 @@ type preparedPort struct {
 	recipe      string
 	objects     []preparedSourceObject
 	patchedTree string
+	artifacts   []PackArtifact
 }
 
 type preparedSourceObject struct {
@@ -67,6 +68,17 @@ func Publish(ctx context.Context, mirror, registryName, recipeDir, source string
 }
 
 func preparePort(ctx context.Context, work, recipeDir, source string) (preparedPort, error) {
+	return prepareAuthorPort(ctx, work, recipeDir, source, nil)
+}
+
+type authorPortDraft struct {
+	Source    *model.Source            `toml:"source"`
+	Build     model.Build              `toml:"build"`
+	Port      model.Port               `toml:"port"`
+	Artifacts []model.PrebuiltArtifact `toml:"artifacts"`
+}
+
+func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack *sparsePack) (preparedPort, error) {
 	portRoot, err := os.OpenRoot(recipeDir)
 	if err != nil {
 		return preparedPort{}, err
@@ -83,38 +95,29 @@ func preparePort(ctx context.Context, work, recipeDir, source string) (preparedP
 	if err != nil {
 		return preparedPort{}, err
 	}
-	var draft struct{ Source model.Source }
+	var draft authorPortDraft
 	if err := toml.Unmarshal(manifest, &draft); err != nil {
 		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: port.toml: %w", err)
 	}
-	sourceDraft := draft.Source
-	if err := model.ValidateSourceDraft(sourceDraft); err != nil {
-		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: %w", err)
+	var prepared preparedPort
+	if pack == nil && draft.Build.Driver == "prebuilt" {
+		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with cpx build --pack-port")
 	}
-	actual, objects, logical, err := preparePortSource(ctx, work, source, sourceDraft)
-	if err != nil {
-		return preparedPort{}, err
+	if pack != nil && draft.Build.Driver == "prebuilt" {
+		manifest, prepared.artifacts, prepared.objects, err = pack.prepareArtifacts(ctx, work, manifest, draft)
+		if err != nil {
+			return preparedPort{}, err
+		}
+	} else if pack != nil && pack.options.ArtifactsDir != "" {
+		return preparedPort{}, fmt.Errorf("USAGE: --artifacts-dir requires a prebuilt recipe")
 	}
-	patchNames, patches, err := authorPatches(recipe, sourceDraft.Patches)
-	if err != nil {
-		return preparedPort{}, err
-	}
-	entries, err := scanTree(recipe, false, false)
-	if err != nil {
-		return preparedPort{}, err
-	}
-	overlay, err := collectRecipeOverlay(entries)
-	if err != nil {
-		return preparedPort{}, err
-	}
-	patchedTree, err := computePatchedTree(filepath.Join(work, "tree"), logical, recipe, overlay, patches)
-	if err != nil {
-		return preparedPort{}, err
-	}
-	actual.PatchedTreeSHA256, actual.Patches = patchedTree, patchNames
-	manifest, err = authorManifest(manifest, sourceDraft, actual)
-	if err != nil {
-		return preparedPort{}, err
+	if pack == nil || draft.Build.Driver != "prebuilt" || draft.Source != nil || source != "" {
+		manifest, err = prepareAuthorSource(ctx, work, recipe, source, manifest, draft.Source, pack != nil, &prepared)
+		if err != nil {
+			return preparedPort{}, err
+		}
+	} else {
+		prepared.SourceKind = "prebuilt"
 	}
 	port, err := model.ParsePort(manifest)
 	if err != nil {
@@ -123,19 +126,62 @@ func preparePort(ctx context.Context, work, recipeDir, source string) (preparedP
 	if err := os.WriteFile(filepath.Join(recipe, "port.toml"), manifest, 0o644); err != nil {
 		return preparedPort{}, err
 	}
-	entries, err = scanTree(recipe, false, false)
+	entries, err := scanTree(recipe, false, false)
 	if err != nil {
 		return preparedPort{}, err
 	}
 	if _, _, err := recipeOverlay(entries, port.Source.PatchedTreeSHA256, len(port.Source.Patches)); err != nil {
 		return preparedPort{}, err
 	}
-	version := Version{Name: port.Port.Name, Version: port.Port.Version, Revision: port.Port.Revision,
-		ArchiveSHA256: actual.SHA256, SourceTreeSHA256: actual.TreeSHA256, PortTreeSHA256: treeDigest(entries)}
-	if actual.Kind == "files" {
-		version.SourceKind = "files"
+	prepared.Name, prepared.Version.Version, prepared.Revision = port.Port.Name, port.Port.Version, port.Port.Revision
+	prepared.PortTreeSHA256 = treeDigest(entries)
+	prepared.recipe = recipe
+	return prepared, nil
+}
+
+func prepareAuthorSource(ctx context.Context, work, recipe, source string, manifest []byte, draft *model.Source, requireLicense bool, prepared *preparedPort) ([]byte, error) {
+	if source == "" {
+		return nil, fmt.Errorf("USAGE: packing this recipe requires --source")
 	}
-	return preparedPort{Version: version, objects: objects, recipe: recipe, patchedTree: patchedTree}, nil
+	var sourceDraft model.Source
+	if draft != nil {
+		sourceDraft = *draft
+	}
+	if err := model.ValidateSourceDraft(sourceDraft); err != nil {
+		return nil, fmt.Errorf("MANIFEST_INVALID: %w", err)
+	}
+	actual, objects, logical, err := preparePortSource(ctx, work, source, sourceDraft)
+	if err != nil {
+		return nil, err
+	}
+	patchNames, patches, err := authorPatches(recipe, sourceDraft.Patches)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := scanTree(recipe, false, false)
+	if err != nil {
+		return nil, err
+	}
+	overlay, err := collectRecipeOverlay(entries)
+	if err != nil {
+		return nil, err
+	}
+	var verifyEdit func(*sourceEdits) error
+	if requireLicense {
+		verifyEdit = verifyAuthorLicense
+	}
+	patchedTree, err := inspectPatchedTree(filepath.Join(work, "tree"), logical, recipe, overlay, patches, verifyEdit)
+	if err != nil {
+		return nil, err
+	}
+	actual.PatchedTreeSHA256, actual.Patches = patchedTree, patchNames
+	if actual.Kind == "files" {
+		prepared.SourceKind = "files"
+	}
+	prepared.ArchiveSHA256, prepared.SourceTreeSHA256 = actual.SHA256, actual.TreeSHA256
+	prepared.patchedTree = patchedTree
+	prepared.objects = append(prepared.objects, objects...)
+	return authorManifest(manifest, sourceDraft, actual)
 }
 
 func preparePortSource(ctx context.Context, work, source string, actual model.Source) (model.Source, []preparedSourceObject, tree, error) {

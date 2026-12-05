@@ -33,6 +33,9 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 			return fmt.Errorf("%s.%s: %w", field, name, err)
 		}
 		if field == "overrides" {
+			if dep.URL != "" || dep.Prefix != "" {
+				return fmt.Errorf("overrides.%s: URL and SDK prefix sources belong on dependency declarations", name)
+			}
 			if dep.Registry == "" && dep.Version == "" && dep.Path == "" {
 				return fmt.Errorf("overrides.%s: expected registry, version or path", name)
 			}
@@ -45,8 +48,34 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 }
 
 func validateDependency(dep Dependency, port bool) error {
-	if dep.Workspace && (dep.Registry != "" || dep.Version != "" || dep.Path != "") {
-		return fmt.Errorf("workspace inheritance supplies registry, version and path")
+	if dep.Workspace && (dep.Registry != "" || dep.Version != "" || dep.Path != "" || dep.URL != "" || dep.Prefix != "") {
+		return fmt.Errorf("workspace inheritance supplies the source and version")
+	}
+	if dep.Prefix != "" {
+		if port || dep.Path != "" || dep.Registry != "" || dep.Version != "" || dep.URL != "" {
+			return fmt.Errorf("prefix is a project SDK source and cannot be combined with path, registry, version or url")
+		}
+		if err := validatePath(dep.Prefix, false, true); err != nil {
+			return fmt.Errorf("prefix: %w", err)
+		}
+	}
+	if dep.URL != "" {
+		if err := ValidateSourceURL(dep.URL); err != nil {
+			return fmt.Errorf("url: %w", err)
+		}
+		if !validDigest(dep.SHA256) {
+			return fmt.Errorf("sha256 is required with url and must contain 64 hexadecimal digits")
+		}
+		if dep.Path != "" || dep.Registry != "" {
+			return fmt.Errorf("url cannot be combined with path or registry")
+		}
+		if dep.Port != "" {
+			if err := validateSourcePath(dep.Port, false); err != nil {
+				return fmt.Errorf("port: %w", err)
+			}
+		}
+	} else if dep.SHA256 != "" || dep.Port != "" {
+		return fmt.Errorf("sha256 and port require url")
 	}
 	if dep.Registry != "" && !ValidName(dep.Registry) {
 		return fmt.Errorf("invalid registry name %q", dep.Registry)

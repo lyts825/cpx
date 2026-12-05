@@ -1,4 +1,4 @@
-package bundle
+package bininspect
 
 import (
 	"bytes"
@@ -26,17 +26,17 @@ const (
 	machTypeBundle      = 8
 )
 
-func inspectMachO(filename string, executable bool) (binaryInfo, error) {
+func inspectMachO(filename string, executable bool) (Image, error) {
 	if f, err := macho.Open(filename); err == nil {
 		defer f.Close()
 		return readMachO(f, executable)
 	} else {
 		fat, fatErr := macho.OpenFat(filename)
 		if fatErr == macho.ErrNotFat {
-			return binaryInfo{}, err
+			return Image{}, err
 		}
 		if fatErr != nil {
-			return binaryInfo{}, fatErr
+			return Image{}, fatErr
 		}
 		defer fat.Close()
 		for _, arch := range fat.Arches {
@@ -44,12 +44,12 @@ func inspectMachO(filename string, executable bool) (binaryInfo, error) {
 				return readMachO(arch.File, executable)
 			}
 		}
-		return binaryInfo{}, fmt.Errorf("universal Mach-O has no ARM64 slice")
+		return Image{}, fmt.Errorf("universal Mach-O has no ARM64 slice")
 	}
 }
 
-func readMachO(f *macho.File, executable bool) (binaryInfo, error) {
-	var result binaryInfo
+func readMachO(f *macho.File, executable bool) (Image, error) {
+	var result Image
 	if f.Cpu != macho.CpuArm64 || f.Magic != macho.Magic64 {
 		return result, fmt.Errorf("expected an ARM64 Mach-O image")
 	}
@@ -82,21 +82,21 @@ func readMachO(f *macho.File, executable bool) (binaryInfo, error) {
 			name := string(data[offset : offset+uint64(end)])
 			switch kind {
 			case lcRpath:
-				result.search = append(result.search, name)
+				result.Search = append(result.Search, name)
 			case lcIDDylib:
-				result.identity = name
+				result.Identity = name
 			case lcLoadDyld:
 				if name != "/usr/lib/dyld" {
 					return result, fmt.Errorf("Mach-O loader %q is outside the macOS baseline", name)
 				}
 			default:
-				result.imports = append(result.imports, name)
+				result.Imports = append(result.Imports, name)
 			}
 		case lcVersionMinMacOS:
 			if len(data) < 16 {
 				return result, fmt.Errorf("truncated Mach-O minimum-version command")
 			}
-			result.minimumOS = macVersion(f.ByteOrder.Uint32(data[8:12]))
+			result.MinimumOS = macVersion(f.ByteOrder.Uint32(data[8:12]))
 		case lcBuildVersion:
 			if len(data) < 24 {
 				return result, fmt.Errorf("truncated Mach-O build version command")
@@ -104,7 +104,7 @@ func readMachO(f *macho.File, executable bool) (binaryInfo, error) {
 			if f.ByteOrder.Uint32(data[8:12]) != platformMacOS {
 				return result, fmt.Errorf("Mach-O build platform is outside the macOS baseline")
 			}
-			result.minimumOS = macVersion(f.ByteOrder.Uint32(data[12:16]))
+			result.MinimumOS = macVersion(f.ByteOrder.Uint32(data[12:16]))
 		case lcVersionMinIPhone, lcVersionMinTVOS, lcVersionMinWatchOS:
 			return result, fmt.Errorf("Mach-O minimum-version command is for a non-macOS platform")
 		case lcDyldEnvironment:
@@ -113,13 +113,13 @@ func readMachO(f *macho.File, executable bool) (binaryInfo, error) {
 			if len(data) < 16 || f.ByteOrder.Uint32(data[8:12]) == 0 || f.ByteOrder.Uint32(data[12:16]) == 0 {
 				return result, fmt.Errorf("invalid Mach-O code signature command")
 			}
-			result.signature = true
+			result.Signature = true
 		}
 	}
-	if result.minimumOS == "" {
+	if result.MinimumOS == "" {
 		return result, fmt.Errorf("Mach-O image has no macOS deployment target")
 	}
-	if !result.signature {
+	if !result.Signature {
 		return result, fmt.Errorf("ARM64 Mach-O image has no code signature command")
 	}
 	return result, nil

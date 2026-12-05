@@ -261,11 +261,17 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	var graphs []model.Graph
 	prepareSources := action == buildProject || store.OnlineEnabled() || opt.Fetch
 	if opt.Locked && !prepareSources {
-		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind })
+		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind }) ||
+			slices.ContainsFunc(fresh.Packages, func(pin packageLock) bool { return pin.Kind == directKind })
 	}
 	activeResults := results
 	if consume {
 		activeResults = activeResolutions(results, jobs)
+	}
+	if prepareSources || opt.Locked {
+		if err := preparePrebuilt(activeResults, holdPatchSource); err != nil {
+			return nil, err
+		}
 	}
 	sources, err := prepareGraphSources(activeResults, patches, prepareSources, holdPatchSource)
 	if err != nil {
@@ -285,6 +291,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				return nil, err
 			}
 			register := func() error {
+				if err := confirmDirectPorts(results); err != nil {
+					return err
+				}
 				if err := store.RegisterWorkspaceReferences(root, oldLock.references(), fresh.references()); err != nil {
 					return fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
 				}
@@ -371,19 +380,13 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 		ctx = context.Background()
 	}
 	policy := registry.FetchPolicy{Refresh: !opt.Locked, Fetch: !opt.Locked || opt.Fetch}
-	var config registry.Config
-	if policy.Fetch {
-		var err error
-		config, err = registry.LoadConfig(manifest)
-		if err != nil {
-			return nil, err
-		}
+	// Pinned signature proofs are checked with the local trust configuration
+	// even when neither metadata refresh nor object fetching is allowed.
+	config, err := registry.LoadConfig(manifest)
+	if err != nil {
+		return nil, err
 	}
-	registryDir := config.RegistryDir(opt.RegistryDir)
-	if registryDir == "" && !policy.Fetch {
-		registryDir = os.Getenv("CPX_REGISTRY_DIR")
-	}
-	return registry.OpenWithConfig(ctx, cache, registryDir, config, policy, opt.Progress)
+	return registry.OpenWithConfig(ctx, cache, opt.RegistryDir, config, policy, opt.Progress)
 }
 
 func hasSolutions(old *lockFile, jobs []job) bool {
@@ -396,15 +399,17 @@ func hasSolutions(old *lockFile, jobs []job) bool {
 }
 
 func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile, locked bool, opt Options) ([]resolved, *lockFile, error) {
+	w.sdkHold = opt.HoldSource
 	var results []resolved
 	next := &lockFile{Format: lockFormat, ManifestSHA256: w.hash}
 	snapshots := make(map[string]*registry.Snapshot)
 	recipes := make(map[string]*registry.Recipe)
+	directs := make(map[string]*registry.DirectPackage)
 	packages := make(map[string]packageLock)
 	registries := make(map[string]registryLock)
 	upgradedPackageFound := false
 	for _, j := range jobs {
-		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, previous: old, upgradePackage: opt.UpgradePackage}
+		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, directs: directs, previous: old, upgradePackage: opt.UpgradePackage}
 		previous := old.matching(j)
 		if locked {
 			if previous == nil {
@@ -428,12 +433,30 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		if locked && !solution.equal(*previous) {
 			return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges, features or components differ from verified metadata", j.domain, j.row.Host, j.row.Target)
 		}
-		for _, c := range nodes {
+		for key, c := range nodes {
+			if c.direct != nil {
+				packages[c.id] = fromDirectChoice(c)
+				continue
+			}
 			if c.snapshot == nil {
 				continue
 			}
 			upgradedPackageFound = upgradedPackageFound || c.versionRecord.Name == opt.UpgradePackage
-			record := fromChoice(c, w.manifest.Patches[patchPackage(c)])
+			workspacePatches := w.manifest.Patches[patchPackage(c)]
+			if c.manifest.Build.Driver == "prebuilt" && len(workspacePatches) != 0 {
+				return nil, nil, fmt.Errorf("PATCH_UNSUPPORTED: prebuilt SDK %s cannot be changed by a workspace source patch", c.id)
+			}
+			record := fromChoice(c, workspacePatches)
+			record.Artifacts = packages[c.id].Artifacts
+			if variant := state.artifacts[key]; variant != nil {
+				pin := registry.ArtifactPin(variant)
+				if !slices.Contains(record.Artifacts, pin) {
+					record.Artifacts = append(record.Artifacts, pin)
+				}
+				if locked && (old.pkg(c.id) == nil || !slices.Contains(old.pkg(c.id).Artifacts, pin)) {
+					return nil, nil, fmt.Errorf("LOCK_INVALID: %s prebuilt variant differs from its locked object digests", c.id)
+				}
+			}
 			if locked {
 				prior := old.pkg(c.id)
 				if prior == nil || !prior.matches(c.versionRecord) {
@@ -451,7 +474,9 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 				record.EffectiveSourceTreeSHA256 = prior.EffectiveSourceTreeSHA256
 			}
 			packages[c.id] = record
-			registries[c.snapshot.Name] = registryLock{Name: c.snapshot.Name, Kind: c.snapshot.Kind, SHA256: c.snapshot.SHA256}
+			registries[c.snapshot.Name] = registryLock{
+				Name: c.snapshot.Name, Kind: c.snapshot.Kind, SHA256: c.snapshot.SHA256, Signed: c.snapshot.Signed,
+			}
 		}
 		next.Solutions = append(next.Solutions, solution)
 		results = append(results, resolved{j, nodes, state})
@@ -463,7 +488,9 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		next.Registries = append(next.Registries, registries[key])
 	}
 	for _, key := range sortedKeys(packages) {
-		next.Packages = append(next.Packages, packages[key])
+		p := packages[key]
+		slices.SortFunc(p.Artifacts, func(a, b registry.ArtifactReference) int { return strings.Compare(a.Variant, b.Variant) })
+		next.Packages = append(next.Packages, p)
 	}
 	return results, next, nil
 }
@@ -492,10 +519,10 @@ func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatc
 	for _, result := range resolvedJobs {
 		for _, key := range orderedPackages(result.nodes) {
 			c := result.nodes[key]
-			if c.local != nil || patches[c.id].info != nil {
+			if c.snapshot == nil && c.direct == nil || patches[c.id].info != nil || c.manifest.Build.Driver == "prebuilt" {
 				continue
 			}
-			digest := c.versionRecord.PortTreeSHA256
+			digest := c.sourceObjectKey()
 			if byDigest[digest] != nil {
 				continue
 			}
@@ -522,21 +549,38 @@ func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, source
 		for _, key := range orderedPackages(result.nodes) {
 			c := result.nodes[key]
 			dir, sourceTreeSHA256 := "", ""
+			prebuilt := c.prefix
+			if prepared := result.state.prebuilt[key]; prepared != nil {
+				prebuilt = prepared
+			}
 			patch := patches[c.id]
 			if c.local != nil {
 				dir = c.local.dir
+			} else if prebuilt != nil {
+				dir = prebuilt.Root
 			} else if patch.info != nil {
 				sourceTreeSHA256 = patch.info.EffectiveTreeSHA256
 				if materialized {
 					dir = patch.dir
 				}
-			} else if source := sources[c.versionRecord.PortTreeSHA256]; source != nil {
+			} else if source := sources[c.sourceObjectKey()]; source != nil {
 				dir = source.dir
 				sourceTreeSHA256 = c.versionRecord.SourceTreeSHA256
+				if c.direct != nil {
+					sourceTreeSHA256 = c.direct.Pin.SourceTreeSHA256
+					if effective := c.direct.Pin.PatchedTreeSHA256; effective != "" {
+						sourceTreeSHA256 = effective
+						patch.info = &model.SourcePatches{
+							SHA256: c.manifest.Source.Patches, OverlaySHA256: c.direct.Pin.OverlaySHA256,
+							OriginalTreeSHA256: c.direct.Pin.SourceTreeSHA256, EffectiveTreeSHA256: effective,
+						}
+					}
+				}
 			}
 			id := c.nodeID(key)
-			node := &model.Node{ID: id, Dir: dir, Manifest: c.manifest,
+			node := &model.Node{ID: id, Dir: dir, Manifest: c.graphManifest(),
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
+				Prebuilt:            prebuilt,
 				SourceTreeImmutable: materialized && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || held)}
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{
@@ -574,7 +618,11 @@ func materializeGraphSources(sources []*graphSource, holdSource func(func() erro
 			hold = func(release func() error) { source.release = release }
 		}
 		c := source.choice
-		source.dir, source.err = c.snapshot.MaterializeResolved(c.recipe, hold)
+		if c.direct != nil {
+			source.dir, source.err = c.direct.Materialize(hold)
+		} else {
+			source.dir, source.err = c.snapshot.MaterializeResolved(c.recipe, hold)
+		}
 	}
 	workers := min(4, runtime.GOMAXPROCS(0), len(sources))
 	if workers <= 1 {

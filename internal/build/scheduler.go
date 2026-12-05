@@ -63,11 +63,20 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 				return nil, false, fmt.Errorf("conflicting runtime configurations for %s", p.runtimeFile)
 			} else if previous == "" {
 				destinations[p.runtimeFile] = key
-				files = append(files, pendingProduct{p.runtimeLibrary, p.runtimeFile, 0o755})
+				files = append(files, pendingProduct{source: p.runtimeLibrary, destination: p.runtimeFile, mode: 0o755})
 			}
 		}
 		for _, u := range p.units {
 			main, importLib := outputNames(b.opt.Target, u)
+			if u.prebuilt != nil {
+				prebuiltFiles, output, implib, err := placePrebuiltUnit(p, u, domain, main, importLib, b.opt.Target, destinations)
+				if err != nil {
+					return nil, false, err
+				}
+				files = append(files, prebuiltFiles...)
+				placements = append(placements, placement{u, output, implib})
+				continue
+			}
 			if main == "" {
 				continue
 			}
@@ -205,6 +214,8 @@ func (b executor) artifactConfig(p *plan, u *unit, output, implib string, object
 		if artifact := assigned[provider]; artifact != nil {
 			prerequisites = append(prerequisites, artifact.task)
 			fmt.Fprintln(&key, artifact.key, dependency.wholeArchive)
+		} else if provider.prebuilt != nil {
+			fmt.Fprintln(&key, provider.key, provider.prebuilt.sdk.SHA256, dependency.wholeArchive)
 		}
 	}
 	for _, library := range libraries {

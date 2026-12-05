@@ -47,7 +47,12 @@ var optionSpecs = map[string]optionSpec{
 	"deps-only":           {description: "准备依赖及其构建产物"},
 	"compile-commands":    {description: "为编辑器生成编译数据库"},
 	"export":              {value: "DIR", description: "向指定目录导出库、公开头文件和 cpx 安装清单"},
+	"cmake":               {description: "随 --export 安装供外部 CMake 工程使用的 cpxConfig.cmake"},
 	"export-offline":      {value: "PATH", description: "按现有锁文件导出可离线重放的注册表目录或 ZIP"},
+	"pack-port":           {value: "DIR", description: "校验配方、源码或预编译产物，生成静态稀疏注册表"},
+	"registry-name":       {value: "NAME", description: "设定稀疏注册表名称。已有目录沿用原名，新目录默认为 local"},
+	"artifacts-dir":       {value: "DIR", description: "指定本地预编译归档目录，归档以摘要命名"},
+	"sign-key":            {value: "PEM", description: "用 PKCS#8 PEM 格式的 Ed25519 私钥签名注册表"},
 	"explain":             {description: "查看指定包或目标的动作缓存命中和失效原因"},
 	"bundle":              {description: "生成可执行程序的分发目录"},
 	"sbom":                {description: "在 --bundle 或 --export 交付物中生成 SPDX 2.3 JSON 软件物料清单"},
@@ -113,9 +118,10 @@ func commandHelp(w io.Writer, cmd command) {
 		fmt.Fprintln(w, "\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。例如 cpx "+cmd.name+" 'app/*'。")
 	}
 	if cmd.name == "build" {
-		fmt.Fprintln(w, "\n每次只选一种构建模式（--lock-only、--deps-only、--compile-commands、--export、--export-offline、--explain、--bundle）。")
+		fmt.Fprintln(w, "\n每次只选一种构建模式（--lock-only、--deps-only、--compile-commands、--export、--export-offline、--explain、--bundle、--pack-port）。")
 		fmt.Fprintln(w, "--lock-only 只可同时指定工程、缓存、注册表、--fetch、输出选项及一种锁策略（--frozen、--upgrade、--upgrade-pkg）。")
 		fmt.Fprintln(w, "--export-offline 使用现有锁文件的全部解，接受 --frozen、--fetch、工程、缓存、注册表及输出选项。")
+		fmt.Fprintln(w, "--pack-port 使用本地的 --source 或 --artifacts-dir。用 --registry-dir 或 CPX_REGISTRY_DIR 选择输出目录。")
 		fmt.Fprintln(w, "--explain 需要一个包名或目标作为位置参数，可用 --target、--profile 或 --release 筛选记录。")
 	}
 	if cmd.name == "tree" {

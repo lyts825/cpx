@@ -88,7 +88,11 @@ func registryCommand(ctx context.Context, o options, out, errOut io.Writer) erro
 		if mirror == "" {
 			return usageError("--verify 需要 --registry-dir 或 CPX_REGISTRY_DIR")
 		}
-		report, err = registry.VerifyMirror(ctx, mirror)
+		config, configErr := registry.LoadConfig(nil)
+		if configErr != nil {
+			return configErr
+		}
+		report, err = registry.VerifyMirrorWithConfig(ctx, mirror, config)
 	} else {
 		report, err = queryRegistry(ctx, o, errOut)
 		if err != nil {

@@ -50,6 +50,9 @@ type unit struct {
 	cxx                                 bool
 	objc                                bool
 	output, importLibrary               string
+	prebuilt                            *prebuiltUnit
+	runtimeFiles                        []string
+	defaultExport                       *bool
 }
 
 type plan struct {
@@ -100,7 +103,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 	for _, built := range p.units {
 		p.useCXX = p.useCXX || built.cxx
 		if built.kind == "sharedlib" {
-			shared = shared || built.cABI == nil
+			shared = shared || !built.cABIBoundary()
 			name := built.name
 			if model.OSForTarget(target) == "windows" || model.OSForTarget(target) == "macos" {
 				name = strings.ToLower(name)
@@ -110,11 +113,16 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 			}
 			sharedOutputs[name] = built.key
 		}
-		if !licenseDirs[built.dir] {
+		if built.prebuilt != nil {
+			for _, name := range built.prebuilt.component.Licenses {
+				p.licenseFiles = append(p.licenseFiles, built.prebuilt.file(name))
+			}
+		} else if !licenseDirs[built.dir] {
 			licenseDirs[built.dir] = true
 			p.licenseFiles = append(p.licenseFiles, licenses(built.dir)...)
 		}
 	}
+	p.licenseFiles = unique(p.licenseFiles)
 	p.shared = shared
 	return p, nil
 }
@@ -145,8 +153,14 @@ func library(kind string) bool {
 }
 
 func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
-	node := b.graph.Nodes[id]
+	return b.visitNode(id, b.graph.Nodes[id], selected)
+}
+
+func (b *planner) visitNode(id string, node *model.Node, selected *model.Target) (*unit, error) {
 	key := id + "/" + selected.Name
+	if node.Prebuilt != nil && node.Prebuilt.LocalPrefix {
+		key = "sdk/" + node.Prebuilt.SHA256 + "/" + packageName(node) + "/" + selected.Name
+	}
 	if b.active[key] {
 		return nil, fmt.Errorf("target dependency cycle at %s", key)
 	}
@@ -155,7 +169,8 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	}
 	b.active[key] = true
 	defer delete(b.active, key)
-	if driver := node.Manifest.Build.Driver; driver != "" && driver != "native" && driver != "header-only" {
+	if driver := node.Manifest.Build.Driver; driver != "" && driver != "native" && driver != "header-only" &&
+		(driver != "prebuilt" || node.Prebuilt == nil) {
 		return nil, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: %s requests build driver %q; use native sources or verified pregenerated inputs", key, driver)
 	}
 	dir, err := filepath.Abs(node.Dir)
@@ -177,6 +192,7 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 		visibility:       selected.Visibility,
 		subsystem:        selected.Subsystem,
 		configure:        selected.Configure,
+		defaultExport:    selected.DefaultExport,
 	}
 	if node.SourceTreeImmutable {
 		u.sourceTreeSHA256 = node.SourceTreeSHA256
@@ -255,7 +271,11 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 		u.defines = append(u.defines, "NDEBUG")
 	}
 	allowDev := id == b.graph.Root && selected.Kind == "test"
-	u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, localWhole, buildOnlyDeps, selected.Dependencies == nil, allowDev)
+	if node.Prebuilt != nil && node.Prebuilt.LocalPrefix {
+		u.dependencies, err = b.localPrebuiltDependencies(node.Prebuilt, u.pkg, u.name)
+	} else {
+		u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, localWhole, buildOnlyDeps, selected.Dependencies == nil, allowDev)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -268,6 +288,14 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	u.setFeatureInputs(id, node.Features)
 	if b.dependenciesOnly && id == b.graph.Root {
 		b.units[key] = u
+		return u, nil
+	}
+	if node.Prebuilt != nil {
+		if err := u.bindPrebuilt(node.Prebuilt, selected, node.Features); err != nil {
+			return nil, err
+		}
+		b.units[key] = u
+		b.order = append(b.order, u)
 		return u, nil
 	}
 	u.headerMap, u.synthesis = selected.PublicHeaderMap, selected.Synthesize

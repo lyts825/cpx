@@ -36,12 +36,19 @@ type CatalogVersion struct {
 // VerifyMirror verifies the objects from the supplied mirror and uses an empty
 // inventory so a valid cache cannot mask missing or damaged mirror objects.
 func VerifyMirror(ctx context.Context, mirror string) (_ Catalog, err error) {
+	return VerifyMirrorWithConfig(ctx, mirror, Config{})
+}
+
+// VerifyMirrorWithConfig verifies a local mirror with the configured trust
+// roots and keeps every registry request offline.
+func VerifyMirrorWithConfig(ctx context.Context, mirror string, config Config) (_ Catalog, err error) {
 	stage, err := os.MkdirTemp("", "cpx-registry-verify-")
 	if err != nil {
 		return Catalog{}, err
 	}
 	defer func() { err = errors.Join(err, removeCacheTree(stage)) }()
-	store, err := Open(stage, mirror)
+	config.Registries = nil
+	store, err := OpenWithConfig(ctx, stage, mirror, config, FetchPolicy{}, nil)
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -186,6 +193,9 @@ func (s *Store) verifyCatalogSnapshots(ctx context.Context, current *Snapshot) (
 			if err := snapshot.verifyMirrorSource(ctx, recipe); err != nil {
 				return err
 			}
+			if err := snapshot.verifyMirrorPrebuilt(ctx, recipe); err != nil {
+				return err
+			}
 			known[id] = identity
 		}
 		return nil
@@ -249,6 +259,9 @@ func historyNames(local, name string) ([]string, error) {
 }
 
 func (s *Snapshot) verifyMirrorSource(ctx context.Context, recipe *Recipe) (err error) {
+	if recipe.Version.SourceKind == PrebuiltSourceKind {
+		return nil
+	}
 	id := recipe.Version.id(s.Name)
 	inputs, err := s.sourceInputs(recipe)
 	if err != nil {

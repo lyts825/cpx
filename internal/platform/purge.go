@@ -264,7 +264,7 @@ func cacheNamespaceChild(namespace, name string, child fs.DirEntry) bool {
 	case "registry":
 		if child.IsDir() {
 			switch name {
-			case "archives", "current", "mirrors", "ports", "snapshots", "sources", "workspace-refs":
+			case "archives", "current", "downloads", "metadata", "mirrors", "port-archives", "ports", "prebuilt", "proofs", "sdk", "snapshots", "sources", "workspace-refs":
 				return true
 			}
 			return false

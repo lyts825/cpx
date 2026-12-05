@@ -154,9 +154,13 @@ func updateDependency(value model.Dependency, requested dependencySpec, opt Depe
 	}
 	if requested.source != "" {
 		value.Registry, value.Path = requested.source, ""
+		value.Prefix = ""
+		value.URL, value.SHA256, value.Port = "", "", ""
 	}
 	if opt.Path != "" {
 		value.Registry, value.Path = "", opt.Path
+		value.Prefix = ""
+		value.URL, value.SHA256, value.Port = "", "", ""
 	}
 	if requested.versioned {
 		value.Version = requested.version
@@ -171,6 +175,15 @@ func dependencyFields(dep model.Dependency) []string {
 	}
 	if dep.Path != "" {
 		fields = append(fields, "path = "+strconv.Quote(filepath.ToSlash(dep.Path)))
+	}
+	if dep.Prefix != "" {
+		fields = append(fields, "prefix = "+strconv.Quote(filepath.ToSlash(dep.Prefix)))
+	}
+	if dep.URL != "" {
+		fields = append(fields, "url = "+strconv.Quote(dep.URL), "sha256 = "+strconv.Quote(dep.SHA256))
+		if dep.Port != "" {
+			fields = append(fields, "port = "+strconv.Quote(dep.Port))
+		}
 	}
 	if dep.Registry != "" {
 		fields = append(fields, "registry = "+strconv.Quote(dep.Registry))

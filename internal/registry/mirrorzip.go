@@ -353,7 +353,7 @@ func readMirrorManifest(file *zip.File, layout tree) ([]byte, error) {
 func validMirrorPath(name string, dir bool) bool {
 	parts := strings.Split(name, "/")
 	if len(parts) == 1 {
-		return dir && (name == "archives" || name == "ports" || name == "registries")
+		return dir && (name == "archives" || name == "ports" || name == "registries" || name == "proofs")
 	}
 	switch parts[0] {
 	case "archives":
@@ -368,6 +368,18 @@ func validMirrorPath(name string, dir bool) bool {
 		return validDigest(parts[1])
 	case "ports":
 		return validDigest(parts[1]) && (len(parts) > 2 || dir)
+	case "proofs":
+		if parts[1] != "sha256" {
+			return false
+		}
+		switch len(parts) {
+		case 2:
+			return dir
+		case 3:
+			return dir && len(parts[2]) == 2 && strings.Trim(parts[2], "0123456789abcdef") == ""
+		case 4:
+			return !dir && SignatureProofPath(parts[3]) == name
+		}
 	case "registries":
 		if !isRegistryName(parts[1]) {
 			return false
@@ -376,7 +388,7 @@ func validMirrorPath(name string, dir bool) bool {
 		case 2:
 			return dir
 		case 3:
-			return dir && parts[2] == "snapshots" || !dir && parts[2] == "index.json"
+			return dir && parts[2] == "snapshots" || !dir && (parts[2] == "index.json" || parts[2] == "signed.json")
 		case 4:
 			digest, json := strings.CutSuffix(parts[3], ".json")
 			return !dir && parts[2] == "snapshots" && json && validDigest(digest)

@@ -23,9 +23,11 @@ type choice struct {
 	source        string
 	version       string
 	local         *localPackage
+	direct        *registry.DirectPackage
 	snapshot      *registry.Snapshot
 	versionRecord registry.Version
 	recipe        *registry.Recipe
+	prefix        *model.PrebuiltPackage
 	manifest      *model.Manifest
 }
 
@@ -63,6 +65,8 @@ type solutionState struct {
 	requirements map[packageKey][]requirement
 	edges        map[packageKey][]requirement
 	features     map[packageKey][]string
+	artifacts    map[packageKey]*model.PrebuiltArtifact
+	prebuilt     map[packageKey]*model.PrebuiltPackage
 	paths        map[packageKey]string
 	pairs        []pairing
 }
@@ -73,6 +77,8 @@ type solver struct {
 	job             job
 	snapshots       map[string]*registry.Snapshot
 	recipes         map[string]*registry.Recipe
+	directs         map[string]*registry.DirectPackage
+	directRequests  map[string]registry.DirectRequest
 	constraints     map[string]*semver.Constraints
 	versions        map[string]*semver.Version
 	pinned          *lockFile
@@ -101,6 +107,7 @@ func (s *solver) solve() (map[packageKey]*choice, *solutionState, error) {
 	s.constraints = make(map[string]*semver.Constraints)
 	s.versions = make(map[string]*semver.Version)
 	s.catalogs = make(map[packageKey]*candidateCatalog)
+	s.directRequests = make(map[string]registry.DirectRequest)
 	s.staticRules = make(map[dependencyRule]bool)
 	initial := &choice{id: s.job.root.id, source: s.job.root.dir, version: s.job.root.manifest.Package.Version,
 		local: s.job.root, manifest: s.job.root.manifest}
@@ -212,6 +219,16 @@ func (s *solver) validateGraph(selected map[packageKey]*choice, state *solutionS
 		}); err != nil {
 			return err
 		}
+		if chosen.manifest.Build.Driver == "prebuilt" {
+			artifact, err := chosen.manifest.SelectPrebuiltArtifact(host, target, s.job.row.Conditions, state.features[key])
+			if err != nil {
+				return fmt.Errorf("%s: %w", state.paths[key], err)
+			}
+			if state.artifacts == nil {
+				state.artifacts = make(map[packageKey]*model.PrebuiltArtifact)
+			}
+			state.artifacts[key] = artifact
+		}
 	}
 	return checkCycles(state)
 }
@@ -246,7 +263,7 @@ func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 				}
 				versions = append(versions, version)
 			}
-			snapshot, err = s.store.LockedSparseSnapshot(name, pin.SHA256, versions)
+			snapshot, err = s.store.LockedSparseSnapshotWithProofs(*pin, versions)
 		} else {
 			snapshot, err = s.store.Snapshot(name, pin.SHA256)
 		}
@@ -255,6 +272,11 @@ func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if s.previous != nil {
+		if prior := s.previous.snapshot(name); prior != nil && prior.Signed && !snapshot.Signed {
+			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: registry %q previously used signed metadata and now presents an unsigned snapshot", name)
+		}
 	}
 	s.snapshots[name] = snapshot
 	return snapshot, nil
@@ -290,24 +312,40 @@ func (s *solver) constraint(req string) (*semver.Constraints, error) {
 }
 
 func (s *solver) requirement(key packageKey, current *choice, alias string, dep model.Dependency, context string, features []string, path string) (requirement, error) {
-	dir := ""
-	if current.local != nil {
-		dir = current.local.dir
+	dir := current.dependencyDirectory()
+	archiveRoot, archiveOwner := current.archiveProject()
+	if archiveRoot != "" && dep.Workspace {
+		return requirement{}, fmt.Errorf("MANIFEST_INVALID: %s: an authenticated archive dependency cannot inherit the consumer workspace configuration", path)
 	}
 	dep, dir = s.workspace.inherit(alias, dep, dir)
 	input, dir, overridden := s.workspace.override(alias, dep, dir)
 	source := input.Registry
-	if input.Path != "" {
+	if input.Prefix != "" {
+		if archiveRoot != "" || current.local == nil || dir == "" {
+			return requirement{}, fmt.Errorf("MANIFEST_INVALID: %s: SDK prefixes must be declared by the consumer workspace", path)
+		}
+		location, err := cleanPath(dir, input.Prefix)
+		if err != nil {
+			return requirement{}, err
+		}
+		source = prefixSource + location
+	} else if input.URL != "" {
+		source = s.directSource(alias, input, dir)
+	} else if input.Path != "" {
 		if dir == "" {
 			return requirement{}, fmt.Errorf("MANIFEST_INVALID: %s: published recipe has workspace-relative path %q", path, input.Path)
 		}
 		var err error
-		source, err = cleanPath(dir, input.Path)
+		if archiveRoot != "" && s.workspace.manifest.Overrides[alias].Path == "" {
+			source, err = s.archivedPath(archiveRoot, archiveOwner, dir, input.Path)
+		} else {
+			source, err = cleanPath(dir, input.Path)
+			if err == nil && s.workspace.locals[source] == nil {
+				s.workspace.loadPath(dir, input.Path)
+			}
+		}
 		if err != nil {
 			return requirement{}, err
-		}
-		if s.workspace.locals[source] == nil {
-			s.workspace.loadPath(dir, input.Path)
 		}
 	}
 	if source == "" {
@@ -337,7 +375,9 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	override := ""
 	if overridden {
 		location := source
-		if filepath.IsAbs(location) {
+		if input.URL != "" {
+			location = directPrefix + input.SHA256
+		} else if filepath.IsAbs(location) {
 			location = relative(s.workspace.root, location)
 		}
 		override = "workspace.overrides." + alias + " -> " + location + "@" + versionDisplay(input.Version)

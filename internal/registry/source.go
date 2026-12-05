@@ -57,13 +57,14 @@ type sourceFileInput struct {
 }
 
 type sourceInputs struct {
-	archive string
-	files   []sourceFileInput
+	archive  string
+	files    []sourceFileInput
+	plainTar bool
 }
 
 func (input sourceInputs) materialize(ctx context.Context, stage string, strip int, includes []string, archiveSHA, treeSHA string) error {
 	if input.archive != "" {
-		return extractSelectedArchive(ctx, input.archive, stage, strip, includes, archiveSHA, treeSHA)
+		return extractSelectedArchiveFormat(ctx, input.archive, stage, strip, includes, archiveSHA, treeSHA, input.plainTar)
 	}
 	x := extractor{directory: filepath.Join(stage, "tree"), entries: make(tree), names: make(map[string]string)}
 	if err := os.Mkdir(x.directory, 0o755); err != nil {
@@ -112,9 +113,13 @@ func (x *extractor) addSourceFile(file sourceFileInput) error {
 	return nil
 }
 
-func extractSelectedArchive(ctx context.Context, archive, stage string, strip int, includes []string, archiveSHA, treeSHA string) (err error) {
+func extractSelectedArchive(ctx context.Context, archive, stage string, strip int, includes []string, archiveSHA, treeSHA string) error {
+	return extractSelectedArchiveFormat(ctx, archive, stage, strip, includes, archiveSHA, treeSHA, false)
+}
+
+func extractSelectedArchiveFormat(ctx context.Context, archive, stage string, strip int, includes []string, archiveSHA, treeSHA string, plainTar bool) (err error) {
 	if len(includes) == 0 {
-		return extractArchive(archive, stage, strip, archiveSHA, treeSHA)
+		return extractArchiveWithLayout(archive, stage, strip, archiveSHA, treeSHA, plainTar, nil)
 	}
 	// Authenticate every archive path and link before applying the selection.
 	// Changes to discarded members must still fail the raw archive digest check.
@@ -123,7 +128,7 @@ func extractSelectedArchive(ctx context.Context, archive, stage string, strip in
 		return err
 	}
 	defer func() { err = errors.Join(err, platform.RemoveAll(unfiltered)) }()
-	if err := extractArchive(archive, unfiltered, strip, archiveSHA, ""); err != nil {
+	if err := extractArchiveWithLayout(archive, unfiltered, strip, archiveSHA, "", plainTar, nil); err != nil {
 		return err
 	}
 	logical, err := loadSourceTreeRecord(unfiltered)

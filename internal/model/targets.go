@@ -40,6 +40,10 @@ func validateTargets(m *Manifest, port bool) error {
 		abi = m.Port.ABI
 	}
 	for _, t := range m.Targets {
+		prebuilt := port && m.Build.Driver == "prebuilt"
+		if err := validatePrebuiltTarget(t, prebuilt); err != nil {
+			return fmt.Errorf("targets.%s: %w", t.Name, err)
+		}
 		if err := ValidateCABI(abi, t); err != nil {
 			return err
 		}
@@ -47,7 +51,7 @@ func validateTargets(m *Manifest, port bool) error {
 		if t.Kind == "test" {
 			deps = testDeps
 		}
-		if err := validateTarget(t, deps, libraries); err != nil {
+		if err := validateTarget(t, deps, libraries, prebuilt); err != nil {
 			return fmt.Errorf("targets.%s: %w", t.Name, err)
 		}
 		if port && m.Build.Driver == "header-only" && t.Kind != "header-only" {
@@ -57,7 +61,7 @@ func validateTargets(m *Manifest, port bool) error {
 	return nil
 }
 
-func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool) error {
+func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
 	if err := validateConfigurations(t.Configure); err != nil {
 		return err
 	}
@@ -112,7 +116,10 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if t.Kind == "header-only" && sourceCount != 0 {
 		return fmt.Errorf("header-only targets cannot have sources")
 	}
-	if t.Kind != "header-only" && sourceCount == 0 {
+	if prebuilt && (sourceCount != 0 || len(t.Configure) != 0) {
+		return fmt.Errorf("prebuilt targets cannot compile sources or configure headers")
+	}
+	if t.Kind != "header-only" && sourceCount == 0 && !prebuilt {
 		return fmt.Errorf("a target of kind %q requires sources", t.Kind)
 	}
 	return nil

@@ -80,6 +80,7 @@ func statusFor(code string) int {
 	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
 		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
 		"TARGET_UNSUPPORTED", "RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
+		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING":
 		return 2
 	default:
@@ -222,6 +223,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if err != nil {
 			return err
 		}
+		if mode == "pack-port" {
+			return packPortCommand(ctx, o, out)
+		}
 	}
 	workspacePackage := o.values["workspace-package"]
 	workspaceWildcard := false
@@ -347,7 +351,7 @@ func workspaceTargetScope(command, mode, selector, workspacePackage string) (str
 
 func buildMode(o options) (string, error) {
 	mode := ""
-	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "export-offline", "explain", "bundle"} {
+	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "export-offline", "explain", "bundle", "pack-port"} {
 		if o.values[key] == "" {
 			continue
 		}
@@ -356,7 +360,17 @@ func buildMode(o options) (string, error) {
 		}
 		mode = key
 	}
+	if mode != "pack-port" {
+		for _, key := range []string{"source", "registry-name", "artifacts-dir", "sign-key"} {
+			if o.values[key] != "" {
+				return "", usageError("--%s 需要 --pack-port", key)
+			}
+		}
+	}
 	var allowed []string
+	if o.values["cmake"] != "" && mode != "export" {
+		return "", usageError("--cmake 需要同时指定 --export")
+	}
 	if o.values["sbom"] != "" && mode != "bundle" && mode != "export" {
 		return "", usageError("--sbom 需要同时指定 --bundle 或 --export")
 	}
@@ -377,6 +391,11 @@ func buildMode(o options) (string, error) {
 		if mode == "lock-only" {
 			allowed = append(allowed, "upgrade", "upgrade-pkg")
 		}
+	case "pack-port":
+		if len(o.positional) != 0 {
+			return "", usageError("--pack-port 不接受位置目标")
+		}
+		allowed = []string{"pack-port", "source", "registry-dir", "registry-name", "artifacts-dir", "sign-key", "quiet", "json"}
 	case "explain":
 		if len(o.positional) != 1 {
 			return "", usageError("--explain 需要一个包或目标名")
@@ -632,7 +651,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 		DeferView: func(activate func() error) { activateView = activate },
 		Root:      root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
 		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
-		SBOM: o.values["sbom"] != "",
+		SBOM: o.values["sbom"] != "", CMakeBridge: o.values["cmake"] != "",
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)

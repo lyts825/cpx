@@ -21,7 +21,7 @@ func materializeResolvedPatches(w *workspace, results []resolved, lock *lockFile
 	var pending map[string]*packageLock
 	for i := range lock.Packages {
 		p := &lock.Packages[i]
-		if len(p.PatchSHA256) == 0 && p.OverlaySHA256 == "" {
+		if p.Kind == directKind || len(p.PatchSHA256) == 0 && p.OverlaySHA256 == "" {
 			continue
 		}
 		if pending == nil {

@@ -275,7 +275,7 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 
 func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, []string) {
 	tool, flags := opt.Tools.CC, slices.Clone(opt.Tools.CCArgs)
-	useCXX := p.useCXX && u.cABI == nil
+	useCXX := p.useCXX && !u.cABIBoundary()
 	if useCXX {
 		tool, flags = opt.Tools.CXX, slices.Clone(opt.Tools.CXXArgs)
 	}

@@ -6,15 +6,10 @@ import (
 )
 
 // HTTP validators and interrupted transfers can always be reconstructed.
-// Their lifetimes follow clean --cache --max-age, independently of a
-// workspace's immutable port, archive and source pins.
-func transientRegistryObject(key string) bool {
-	return strings.HasPrefix(key, "metadata/") || strings.HasPrefix(key, "downloads/")
-}
-
+// Their lifetimes follow clean --cache --max-age independently of lock pins.
 func (s *Store) downloadObjects() ([]cachedObject, error) {
 	var found []cachedObject
-	for _, kind := range []string{"metadata", "downloads/archives", "downloads/port-archives"} {
+	for _, kind := range []string{"metadata", "downloads/archives", "downloads/port-archives", "downloads/proofs"} {
 		dir := filepath.Join(s.cache, filepath.FromSlash(kind))
 		entries, err := registryDirEntries(dir)
 		if err != nil {

@@ -103,7 +103,14 @@ func collectRecipeOverlay(entries tree) (tree, error) {
 }
 
 func computePatchedTree(base string, logical tree, recipeDir string, overlay tree, patches []verifiedPatch) (string, error) {
+	return inspectPatchedTree(base, logical, recipeDir, overlay, patches, nil)
+}
+
+func inspectPatchedTree(base string, logical tree, recipeDir string, overlay tree, patches []verifiedPatch, inspect func(*sourceEdits) error) (string, error) {
 	if len(overlay)+len(patches) == 0 {
+		if inspect != nil {
+			return "", inspect(newSourceEdits(base, logical))
+		}
 		return "", nil
 	}
 	edit := newSourceEdits(base, logical)
@@ -115,6 +122,9 @@ func computePatchedTree(base string, logical tree, recipeDir string, overlay tre
 		if err := edit.checkOverlayOutput(resolved); err != nil {
 			return "", fmt.Errorf("ARTIFACT_UNTRUSTED: overlaid source tree: %w", err)
 		}
+	}
+	if inspect != nil {
+		return digest, inspect(edit)
 	}
 	return digest, nil
 }

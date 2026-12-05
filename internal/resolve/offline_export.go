@@ -86,16 +86,36 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		return "", err
 	}
 	byID := make(map[string]*registry.Recipe, len(closure.Packages))
+	directByID := make(map[string]*registry.DirectPackage)
+	artifactByVariant := make(map[prebuiltSelectionKey]bool)
+	var artifacts []registry.OfflineArtifact
 	for _, result := range results {
 		for _, selected := range result.nodes {
 			if selected.recipe != nil {
 				byID[selected.id] = selected.recipe
 			}
+			if selected.direct != nil {
+				directByID[selected.id] = selected.direct
+			}
+		}
+		for _, key := range orderedPackages(result.state.artifacts) {
+			variant, recipe := result.state.artifacts[key], result.nodes[key].recipe
+			target := prebuiltTarget(result.job, key)
+			identity := prebuiltSelectionKey{recipe, variant.VariantID(), target}
+			if !artifactByVariant[identity] {
+				artifacts = append(artifacts, registry.OfflineArtifact{Recipe: recipe, Variant: variant, Target: target})
+				artifactByVariant[identity] = true
+			}
 		}
 	}
 	recipes := make([]*registry.Recipe, 0, len(closure.Packages))
+	directs := make([]*registry.DirectPackage, 0, len(directByID))
 	for _, lockedPackage := range closure.Packages {
-		recipes = append(recipes, byID[lockedPackage.ID])
+		if lockedPackage.Kind == directKind {
+			directs = append(directs, directByID[lockedPackage.ID])
+		} else {
+			recipes = append(recipes, byID[lockedPackage.ID])
+		}
 	}
 	confirm := func() error {
 		if err := unchanged(root, manifest, lockData); err != nil {
@@ -104,13 +124,16 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		if err := confirmWorkspaceInputs(w, manifest, nil); err != nil {
 			return err
 		}
+		if err := confirmDirectPorts(results); err != nil {
+			return err
+		}
 		return checkTransaction(root, true)
 	}
 	protected := []string{input, filepath.Join(root, "cpx.lock")}
 	for _, dir := range sortedKeys(w.locals) {
 		protected = append(protected, filepath.Join(dir, ".git"), filepath.Join(dir, ".cpx"), filepath.Join(dir, "cpx.toml"))
 	}
-	return store.ExportOffline(ctx, destination, closure.Registries, recipes, confirm, protected...)
+	return store.ExportOfflineWithArtifacts(ctx, destination, closure.Registries, recipes, directs, artifacts, confirm, protected...)
 }
 
 func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {

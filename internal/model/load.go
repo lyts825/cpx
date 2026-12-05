@@ -156,6 +156,7 @@ func decodeDependencies(field string, raw map[string]any) (map[string]Dependency
 		default:
 			return nil, fmt.Errorf("%s.%s: wanted a version string or dependency table", field, name)
 		}
+		dep.SHA256 = strings.ToLower(dep.SHA256)
 		slices.Sort(dep.Components)
 		deps[name] = dep
 	}

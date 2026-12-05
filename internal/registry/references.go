@@ -29,19 +29,35 @@ type LockReferences struct {
 	ManifestSHA256 string                  `toml:"manifest-sha256"`
 	Registries     []LockRegistryReference `toml:"registry"`
 	Packages       []LockPackageReference  `toml:"package"`
+	Solutions      []LockSolutionReference `toml:"solution"`
+}
+
+type LockSolutionReference struct {
+	Edges []LockEdgeReference `toml:"edge"`
+}
+
+type LockEdgeReference struct {
+	To string `toml:"to"`
 }
 
 type LockRegistryReference struct {
 	Name   string `toml:"name"`
 	SHA256 string `toml:"snapshot-sha256"`
 	Kind   string `toml:"kind,omitempty"`
+	Signed bool   `toml:"signed,omitempty"`
 }
 
 type LockPackageReference struct {
+	Kind                      string                `toml:"kind,omitempty"`
+	SourceKind                string                `toml:"source-kind,omitempty"`
+	Artifacts                 []ArtifactReference   `toml:"artifacts,omitempty"`
 	Archive                   string                `toml:"archive-sha256,omitempty"`
 	SourceFiles               []SourceFileReference `toml:"source-files,omitempty"`
 	Port                      string                `toml:"port-tree-sha256"`
 	PortArchiveSHA256         string                `toml:"port-archive-sha256,omitempty"`
+	EmbeddedManifestSHA256    string                `toml:"embedded-manifest-sha256,omitempty"`
+	IndexProofSHA256          string                `toml:"index-proof-sha256,omitempty"`
+	PortProofSHA256           string                `toml:"port-proof-sha256,omitempty"`
 	Source                    string                `toml:"source-tree-sha256"`
 	EffectiveSourceTreeSHA256 string                `toml:"effective-source-tree-sha256,omitempty"`
 	PatchSHA256               []string              `toml:"patch-sha256,omitempty"`
@@ -52,6 +68,12 @@ type LockPackageReference struct {
 // retaining anything from a lock. A recipe pins either one archive or a set
 // of raw files in canonical path order.
 func (p LockPackageReference) ValidateSourceObjects() error {
+	if p.SourceKind == PrebuiltSourceKind {
+		if p.Archive != "" || p.SourceFiles != nil || p.Source != "" || len(p.Artifacts) == 0 {
+			return fmt.Errorf("a prebuilt-only lock requires artifact pins and cannot contain source inputs")
+		}
+		return nil
+	}
 	if p.SourceFiles == nil {
 		if !validDigest(p.Archive) {
 			return fmt.Errorf("invalid locked archive digest")
@@ -91,23 +113,52 @@ func (lock *LockReferences) objects() ([]string, error) {
 		}
 		switch registry.Kind {
 		case "":
+			if registry.Signed {
+				return nil, fmt.Errorf("invalid signature flag for historical snapshot %q", registry.Name)
+			}
 			objects = append(objects, snapshotObject(registry.Name, registry.SHA256))
 		case "sparse":
 			// The lock itself contains the sparse candidates. This identity
 			// retains an imported ZIP without pinning a mutable metadata head.
 			objects = append(objects, "sparse/"+registry.Name+"/"+registry.SHA256)
+			if registry.Signed {
+				objects = append(objects, "proofs/"+registry.SHA256)
+			}
 		default:
 			return nil, fmt.Errorf("unknown registry kind %q", registry.Kind)
 		}
 	}
 	for _, p := range lock.Packages {
-		if !validDigest(p.Port) || !validDigest(p.Source) {
+		embedded := p.Kind == "direct" && p.Port == "" && validDigest(p.EmbeddedManifestSHA256)
+		if (!embedded && !validDigest(p.Port)) || (p.SourceKind != PrebuiltSourceKind && !validDigest(p.Source)) {
 			return nil, fmt.Errorf("invalid locked package object digest")
 		}
 		if err := p.ValidateSourceObjects(); err != nil {
 			return nil, err
 		}
-		objects = append(objects, "ports/"+p.Port, "sources/"+p.Source)
+		if p.Source != "" {
+			objects = append(objects, "sources/"+p.Source)
+		}
+		for _, artifact := range p.Artifacts {
+			if err := artifact.Validate(); err != nil {
+				return nil, err
+			}
+			objects = append(objects, "archives/"+artifact.SHA256, "prebuilt/"+artifact.TreeSHA256)
+			if artifact.ReceiptProofSHA256 != "" {
+				objects = append(objects, "proofs/"+artifact.ReceiptProofSHA256)
+			}
+		}
+		if p.Port != "" {
+			objects = append(objects, "ports/"+p.Port)
+		}
+		for _, proof := range []string{p.IndexProofSHA256, p.PortProofSHA256} {
+			if proof != "" {
+				if !validDigest(proof) {
+					return nil, fmt.Errorf("invalid locked signature evidence digest")
+				}
+				objects = append(objects, "proofs/"+proof)
+			}
+		}
 		if p.PortArchiveSHA256 != "" {
 			if !validDigest(p.PortArchiveSHA256) {
 				return nil, fmt.Errorf("invalid locked port archive digest")
@@ -133,6 +184,21 @@ func (lock *LockReferences) objects() ([]string, error) {
 		}
 		if p.OverlaySHA256 != "" && (!validDigest(p.OverlaySHA256) || p.EffectiveSourceTreeSHA256 == "") {
 			return nil, fmt.Errorf("invalid locked overlay or missing effective source tree digest")
+		}
+	}
+	// Compact locks refer back to earlier inline edge tables. Their SDK
+	// identities are already included by scanning each inline edge table.
+	for _, solution := range lock.Solutions {
+		for _, edge := range solution.Edges {
+			id, ok := strings.CutPrefix(strings.TrimPrefix(edge.To, "host:"), "prefix:")
+			if !ok {
+				continue
+			}
+			identity, digest, ok := strings.Cut(id, "#")
+			if !ok || identity == "" || !validDigest(digest) {
+				return nil, fmt.Errorf("invalid SDK prefix lock identity %q", edge.To)
+			}
+			objects = append(objects, "sdk/"+digest)
 		}
 	}
 	slices.Sort(objects)
@@ -314,7 +380,7 @@ func validObjectReference(key string) bool {
 	case "snapshots", "sparse":
 		name, digest, _ := strings.Cut(value, "/")
 		return isRegistryName(name) && validDigest(digest)
-	case "archives", "mirrors", "ports", "port-archives", "sources":
+	case "archives", "mirrors", "ports", "port-archives", "prebuilt", "proofs", "sdk", "sources":
 		return validDigest(value)
 	default:
 		return false

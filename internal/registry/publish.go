@@ -59,6 +59,9 @@ func publishPreparedPort(ctx context.Context, mirror, name string, port prepared
 	if !os.SameFile(info, opened) {
 		return "", fmt.Errorf("ARTIFACT_UNTRUSTED: mirror directory changed")
 	}
+	if err := rejectConflictingSparsePublication(mirror, name); err != nil {
+		return "", err
+	}
 	indexDir := filepath.Join("registries", name)
 	historyDir := filepath.Join(indexDir, "snapshots")
 	for _, dir := range []string{"archives", "ports", "registries", indexDir, historyDir} {
@@ -243,6 +246,10 @@ func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort
 }
 
 func publishMirrorSourceObject(root *os.Root, mirror, stage string, object preparedSourceObject) error {
+	return publishMirrorObjectAt(root, mirror, stage, object, filepath.Join("archives", object.digest))
+}
+
+func publishMirrorObjectAt(root *os.Root, mirror, stage string, object preparedSourceObject, target string) error {
 	verify := func(name string) error {
 		file, err := openRegular(mirror, name)
 		if err != nil {
@@ -257,7 +264,6 @@ func publishMirrorSourceObject(root *os.Root, mirror, stage string, object prepa
 		}
 		return nil
 	}
-	target := filepath.Join("archives", object.digest)
 	if err := verify(target); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -310,7 +316,7 @@ func stageMirrorFile(root *os.Root, name string, data io.Reader, mode fs.FileMod
 
 // A mirror inside either input directory would be included in subsequent
 // revisions. A preparation directory inside an input would copy itself.
-func checkAuthorPaths(work, mirror, recipe, source string) error {
+func checkAuthorPaths(work, mirror string, inputs ...string) error {
 	canonicalWork, err := platform.CanonicalPath(work)
 	if err != nil {
 		return err
@@ -319,7 +325,10 @@ func checkAuthorPaths(work, mirror, recipe, source string) error {
 	if err != nil {
 		return err
 	}
-	for _, input := range []string{recipe, source} {
+	for _, input := range inputs {
+		if input == "" {
+			continue
+		}
 		info, err := os.Lstat(input)
 		if err != nil {
 			return err

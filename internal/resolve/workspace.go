@@ -20,13 +20,17 @@ type workspace struct {
 	rows     []model.ResolveTarget
 	jobs     []job
 	hash     string
+	sdk      map[string]*model.PrebuiltPackage
+	sdkHold  func(func() error)
 }
 
 type localPackage struct {
-	id       string
-	dir      string
-	manifest *model.Manifest
-	err      error
+	id           string
+	dir          string
+	manifest     *model.Manifest
+	err          error
+	archiveRoot  string
+	archiveOwner string
 }
 
 type job struct {
@@ -262,6 +266,8 @@ func (w *workspace) inherit(name string, dependency model.Dependency, dir string
 	}
 	shared := w.manifest.Workspace.Dependencies[name]
 	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
+	dependency.Prefix = shared.Prefix
+	dependency.URL, dependency.SHA256, dependency.Port = shared.URL, shared.SHA256, shared.Port
 	dependency.Features = unique(append(slices.Clone(shared.Features), dependency.Features...))
 	if len(dependency.Components) == 0 {
 		dependency.Components = shared.Components
@@ -276,9 +282,13 @@ func (w *workspace) override(name string, d model.Dependency, dir string) (model
 	}
 	if o.Registry != "" {
 		d.Registry, d.Path = o.Registry, ""
+		d.Prefix = ""
+		d.URL, d.SHA256, d.Port = "", "", ""
 	}
 	if o.Path != "" {
 		d.Registry, d.Path, dir = "", o.Path, w.root
+		d.Prefix = ""
+		d.URL, d.SHA256, d.Port = "", "", ""
 	}
 	if o.Version != "" {
 		d.Version = o.Version

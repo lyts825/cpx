@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -58,9 +59,15 @@ func (s *Store) OnlineEnabled() bool {
 }
 
 type sparseConfigDocument struct {
-	Format   int      `json:"format"`
-	Name     string   `json:"name"`
-	Packages []string `json:"packages,omitempty"`
+	Format             int               `json:"format"`
+	Name               string            `json:"name"`
+	Packages           []string          `json:"packages,omitempty"`
+	TrustedKeys        map[string]string `json:"trusted-keys,omitempty"`
+	RequireSignature   bool              `json:"require-signature,omitempty"`
+	SignatureThreshold int               `json:"signature-threshold,omitempty"`
+
+	signed     bool
+	signatures SignaturePolicy
 }
 
 type sparseIndexDocument struct {
@@ -80,14 +87,51 @@ type sparseMetadataCache struct {
 // LockedSparseSnapshot reconstructs candidates from the exact records in an
 // authenticated lock. It never requests current registry metadata.
 func (s *Store) LockedSparseSnapshot(name, expected string, locked []Version) (*Snapshot, error) {
-	if !isRegistryName(name) || !validDigest(expected) {
-		return nil, fmt.Errorf("LOCK_INVALID: invalid sparse registry identity %q SHA-256 %q", name, expected)
+	return s.LockedSparseSnapshotWithProofs(LockRegistryReference{Name: name, SHA256: expected, Kind: SparseKind}, locked)
+}
+
+// LockedSparseSnapshotWithProofs authenticates only the exact metadata pinned
+// in the lock. A missing proof never causes a request for a mutable endpoint.
+func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked []Version) (*Snapshot, error) {
+	if !isRegistryName(pin.Name) || !validDigest(pin.SHA256) {
+		return nil, fmt.Errorf("LOCK_INVALID: invalid sparse registry identity %q SHA-256 %q", pin.Name, pin.SHA256)
 	}
-	versions, err := parseIndexVersions(name, "", locked, true)
+	versions, err := parseIndexVersions(pin.Name, "", locked, true)
 	if err != nil {
 		return nil, fmt.Errorf("LOCK_INVALID: %w", err)
 	}
-	return &Snapshot{Name: name, SHA256: expected, Kind: SparseKind, store: s, versions: versions}, nil
+	snapshot := &Snapshot{Name: pin.Name, SHA256: pin.SHA256, Kind: SparseKind, Signed: pin.Signed, store: s, versions: versions}
+	if !pin.Signed {
+		if s.config.TrustFor(pin.Name).Required {
+			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: registry %s requires signatures; the lock has no signature proofs", pin.Name)
+		}
+		for _, record := range locked {
+			if record.IndexProofSHA256 != "" || record.PortProofSHA256 != "" {
+				return nil, fmt.Errorf("LOCK_INVALID: signature proofs require a signed registry")
+			}
+		}
+		return snapshot, nil
+	}
+	config := new(sparseConfigDocument)
+	_, err = s.signatureProof(pin.Name, pin.SHA256, signedSize(maxSparseConfig), func(body []byte) error {
+		if err := s.parseAuthenticatedSparseConfig(body, pin.Name, config); err != nil {
+			return err
+		}
+		if !config.signed {
+			return fmt.Errorf("required registry configuration signature is missing")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	snapshot.signatures = config.signatures
+	for _, name := range slices.Sorted(maps.Keys(versions)) {
+		if err := snapshot.verifyLockedIndex(name, versions[name]); err != nil {
+			return nil, err
+		}
+	}
+	return snapshot, nil
 }
 
 func (s *Store) sparseSnapshot(name string) (*Snapshot, error) {
@@ -106,8 +150,8 @@ func (s *Store) sparseSnapshot(name string) (*Snapshot, error) {
 			return nil, nil
 		}
 		config = new(sparseConfigDocument)
-		body, err = s.fetchMetadata(name, "config.json", "", maxSparseConfig, func(body []byte) ([]Version, error) {
-			return nil, parseSparseConfig(body, name, config)
+		body, err = s.fetchMetadata(name, "config.json", "", signedSize(maxSparseConfig), func(body []byte) ([]Version, error) {
+			return nil, s.parseAuthenticatedSparseConfig(body, name, config)
 		})
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, s.missing("registry "+name, "sparse configuration", "")
@@ -116,8 +160,13 @@ func (s *Store) sparseSnapshot(name string) (*Snapshot, error) {
 			return nil, err
 		}
 	}
-	snapshot := &Snapshot{Name: name, SHA256: digestBytes(body), Kind: SparseKind,
-		store: s, versions: make(map[string][]Version), sparse: config, sparseLocal: local}
+	if config.signed {
+		if err := s.rememberSignatureProof(body); err != nil {
+			return nil, err
+		}
+	}
+	snapshot := &Snapshot{Name: name, SHA256: digestBytes(body), Kind: SparseKind, Signed: config.signed,
+		store: s, versions: make(map[string][]Version), sparse: config, sparseLocal: local, signatures: config.signatures}
 	if s.sparseSnapshots == nil {
 		s.sparseSnapshots = make(map[string]*Snapshot)
 	}
@@ -129,18 +178,58 @@ func (s *Store) readLocalSparseConfig() (*sparseConfigDocument, []byte, error) {
 	if s.local == "" {
 		return nil, nil, nil
 	}
-	body, err := readMetadataFile(s.local, "config.json", maxSparseConfig)
+	body, err := readMetadataFile(s.local, "config.json", signedSize(maxSparseConfig))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	var config sparseConfigDocument
 	if err == nil {
-		err = parseSparseConfig(body, "", &config)
+		var identity struct {
+			Name    string `json:"name"`
+			Payload []byte `json:"payload"`
+		}
+		err = json.Unmarshal(body, &identity)
+		if err == nil && identity.Payload != nil {
+			// Use this untrusted identity only to select a local public key.
+			identity.Name = ""
+			err = json.Unmarshal(identity.Payload, &identity)
+		}
+		if err == nil && isRegistryName(identity.Name) {
+			err = s.parseAuthenticatedSparseConfig(body, identity.Name, &config)
+		} else if err == nil {
+			err = fmt.Errorf("invalid sparse registry identity")
+		}
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: local sparse config.json: %w", err)
 	}
 	return &config, body, nil
+}
+
+func (s *Store) parseAuthenticatedSparseConfig(body []byte, name string, config *sparseConfigDocument) error {
+	root := s.config.TrustFor(name)
+	subject := SignatureSubject{Kind: "config", Registry: name, Identity: "config.json"}
+	payload, signed, err := VerifyEnvelope(subject, body, root, maxSparseConfig)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errMetadataSignature, err)
+	}
+	if err := parseSparseConfig(payload, name, config); err != nil {
+		return err
+	}
+	if !signed && (config.RequireSignature || config.TrustedKeys != nil || config.SignatureThreshold != 0) {
+		return fmt.Errorf("registry signing policy lacks a signature from a trusted root")
+	}
+	config.signed = signed
+	config.signatures = root
+	if signed {
+		config.signatures.Required = true
+		if config.TrustedKeys != nil {
+			config.signatures, err = NewSignaturePolicy(true, config.SignatureThreshold, config.TrustedKeys)
+		} else if config.SignatureThreshold != 0 {
+			err = fmt.Errorf("signature-threshold requires explicitly delegated trusted-keys")
+		}
+	}
+	return err
 }
 
 func parseSparseConfig(body []byte, expected string, config *sparseConfigDocument) error {
@@ -175,22 +264,15 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 	}
 	var versions []Version
 	parse := func(body []byte) ([]Version, error) {
-		var index sparseIndexDocument
-		if err := decodeRegistryJSON(body, &index); err != nil {
-			return nil, err
-		}
-		if index.Format != 1 || index.Name != name || index.Versions == nil {
-			return nil, fmt.Errorf("unexpected sparse index format or package name for %q", name)
-		}
-		parsed, err := parseIndexVersions(s.Name, name, index.Versions, true)
-		versions = parsed[name]
+		var err error
+		versions, err = s.authenticatedIndex(name, body)
 		return versions, err
 	}
 	indexPath := sparseIndexPath(name)
+	var body []byte
 	err := fs.ErrNotExist
 	if s.sparseLocal {
-		var body []byte
-		body, err = readMetadataFile(s.store.local, indexPath, maxSparseIndex)
+		body, err = readMetadataFile(s.store.local, indexPath, signedSize(maxSparseIndex))
 		if err == nil {
 			_, err = parse(body)
 		}
@@ -199,16 +281,83 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		_, err = s.store.fetchMetadata(s.Name, indexPath, name, maxSparseIndex, parse)
+		body, err = s.store.fetchMetadata(s.Name, indexPath, name, signedSize(maxSparseIndex), parse)
 	}
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		versions = nil
+	} else if s.Signed {
+		if err := s.store.rememberSignatureProof(body); err != nil {
+			return nil, err
+		}
 	}
 	s.versions[name] = versions
 	return slices.Clone(versions), nil
+}
+
+func (s *Snapshot) authenticatedIndex(name string, body []byte) ([]Version, error) {
+	subject := SignatureSubject{Kind: "index", Registry: s.Name, Identity: name}
+	payload, signed, err := VerifyEnvelope(subject, body, s.signatures, maxSparseIndex)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errMetadataSignature, err)
+	}
+	if signed != s.Signed {
+		return nil, fmt.Errorf("%w: a signed index requires an authenticated registry configuration", errMetadataSignature)
+	}
+	var index sparseIndexDocument
+	if err := decodeRegistryJSON(payload, &index); err != nil {
+		return nil, err
+	}
+	if index.Format != 1 || index.Name != name || index.Versions == nil {
+		return nil, fmt.Errorf("unexpected sparse index format or package name for %q", name)
+	}
+	parsed, err := parseIndexVersions(s.Name, name, index.Versions, true)
+	if err != nil {
+		return nil, err
+	}
+	versions := parsed[name]
+	for i := range versions {
+		if signed {
+			if !validDigest(versions[i].PortProofSHA256) {
+				return nil, fmt.Errorf("signed index lacks a valid recipe signature proof")
+			}
+			versions[i].IndexProofSHA256 = digestBytes(body)
+		} else if versions[i].PortProofSHA256 != "" {
+			return nil, fmt.Errorf("unsigned index contains a recipe signature proof")
+		}
+	}
+	return versions, nil
+}
+
+func (s *Snapshot) verifyLockedIndex(name string, versions []Version) error {
+	digest := versions[0].IndexProofSHA256
+	if !validDigest(digest) {
+		return fmt.Errorf("LOCK_INVALID: missing index signature proof for %s/%s", s.Name, name)
+	}
+	_, err := s.store.signatureProof(s.Name, digest, signedSize(maxSparseIndex), func(body []byte) error {
+		authenticated, err := s.authenticatedIndex(name, body)
+		if err != nil {
+			return err
+		}
+		records := make(map[string]Version, len(authenticated))
+		for _, record := range authenticated {
+			records[record.id(s.Name)] = record
+		}
+		for i, record := range versions {
+			record.Yanked = false
+			expected := records[record.id(s.Name)]
+			yanked := expected.Yanked
+			expected.Yanked = false
+			if expected != record {
+				return fmt.Errorf("signed index does not authenticate lock record %s", record.id(s.Name))
+			}
+			versions[i].Yanked = yanked
+		}
+		return nil
+	})
+	return err
 }
 
 func parseIndexVersions(registry, pkg string, records []Version, sparse bool) (map[string][]Version, error) {
@@ -217,12 +366,15 @@ func parseIndexVersions(registry, pkg string, records []Version, sparse bool) (m
 	for _, version := range records {
 		id := version.id(registry)
 		_, versionErr := semver.StrictNewVersion(version.Version)
-		validSource := version.SourceKind == "" && validDigest(version.ArchiveSHA256) ||
-			version.SourceKind == "files" && version.ArchiveSHA256 == ""
+		validSource := validDigest(version.SourceTreeSHA256) &&
+			(version.SourceKind == "" && validDigest(version.ArchiveSHA256) || version.SourceKind == "files" && version.ArchiveSHA256 == "") ||
+			version.SourceKind == PrebuiltSourceKind && version.ArchiveSHA256 == "" && version.SourceTreeSHA256 == ""
 		validPort := validDigest(version.PortTreeSHA256) &&
 			(validDigest(version.PortArchiveSHA256) || !sparse && version.PortArchiveSHA256 == "")
 		if !isRegistryName(version.Name) || pkg != "" && version.Name != pkg || versionErr != nil || version.Revision <= 0 ||
-			!validSource || !validDigest(version.SourceTreeSHA256) || !validPort {
+			!validSource || !validPort ||
+			version.PortProofSHA256 != "" && !validDigest(version.PortProofSHA256) ||
+			version.IndexProofSHA256 != "" && !validDigest(version.IndexProofSHA256) {
 			return nil, fmt.Errorf("invalid version record %s", id)
 		}
 		if seen[id] {
@@ -337,6 +489,12 @@ func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify fu
 			}
 		}
 	}
+	// A changed local policy or delegated key set may invalidate an old
+	// validator. Obtain a complete document and verify it under current trust.
+	if refresh && errors.Is(err, errMetadataSignature) {
+		cache.Resource, cache.ETag, cache.Body = "", "", nil
+		err = fs.ErrNotExist
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: cached %s: %w", label, err)
 	}
@@ -396,7 +554,7 @@ func rememberSparseVersions(registry string, history, current []Version) ([]Vers
 	for _, versions := range [][]Version{history, current} {
 		for _, version := range versions {
 			id := version.id(registry)
-			version.Yanked = false
+			version.Yanked, version.IndexProofSHA256, version.PortProofSHA256 = false, "", ""
 			if prior, exists := known[id]; exists && prior != version {
 				return nil, fmt.Errorf("%s changed immutable content; publish a new recipe revision", id)
 			}

@@ -25,7 +25,12 @@ type offlineIndex struct {
 
 // ExportOffline publishes an offline mirror from authenticated locked recipes.
 // The caller holds the shared cache lease until publication completes.
-func (s *Store) ExportOffline(ctx context.Context, destination string, references []LockRegistryReference, recipes []*Recipe, confirm func() error, protected ...string) (_ string, resultErr error) {
+func (s *Store) ExportOffline(ctx context.Context, destination string, references []LockRegistryReference, recipes []*Recipe, directs []*DirectPackage, confirm func() error, protected ...string) (_ string, resultErr error) {
+	return s.ExportOfflineWithArtifacts(ctx, destination, references, recipes, directs, nil, confirm, protected...)
+}
+
+// ExportOfflineWithArtifacts also stages the prebuilt variants selected by the lock matrix.
+func (s *Store) ExportOfflineWithArtifacts(ctx context.Context, destination string, references []LockRegistryReference, recipes []*Recipe, directs []*DirectPackage, artifacts []OfflineArtifact, confirm func() error, protected ...string) (_ string, resultErr error) {
 	destination, err := offlineDestination(destination, append(protected, s.local, filepath.Dir(s.cache)))
 	if err != nil {
 		return "", err
@@ -73,7 +78,10 @@ func (s *Store) ExportOffline(ctx context.Context, destination string, reference
 	if err := os.MkdirAll(filepath.Join(content, "registries"), 0o755); err != nil {
 		return "", err
 	}
-	if err := s.stageOfflineMirror(ctx, content, references, recipes); err != nil {
+	if err := s.stageOfflineMirror(ctx, content, references, recipes, directs); err != nil {
+		return "", err
+	}
+	if err := s.stageOfflineArtifacts(ctx, content, artifacts); err != nil {
 		return "", err
 	}
 	layout, err := scanTree(content, false, false)
@@ -206,7 +214,7 @@ func offlineDestinationExists(destination string) error {
 	return fmt.Errorf("offline export output %q already exists with different contents", destination)
 }
 
-func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references []LockRegistryReference, recipes []*Recipe) error {
+func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references []LockRegistryReference, recipes []*Recipe, directs []*DirectPackage) error {
 	indexes := make(map[string]*offlineIndex, len(references))
 	for _, reference := range references {
 		if !isRegistryName(reference.Name) || !validDigest(reference.SHA256) {
@@ -227,7 +235,7 @@ func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references
 			return err
 		}
 		index := indexes[snapshot.Name]
-		if index == nil || index.reference.SHA256 != snapshot.SHA256 {
+		if index == nil || index.reference.SHA256 != snapshot.SHA256 || index.reference.Signed != snapshot.Signed {
 			return fmt.Errorf("LOCK_INVALID: offline package %s differs from its registry snapshot", recipe.Version.id(snapshot.Name))
 		}
 		if err := snapshot.verifyMirrorSource(ctx, recipe); err != nil {
@@ -237,6 +245,17 @@ func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references
 			return fmt.Errorf("%s: %w", recipe.Version.id(snapshot.Name), err)
 		}
 		index.versions = append(index.versions, recipe.Version)
+	}
+	for _, direct := range directs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if direct == nil {
+			return fmt.Errorf("LOCK_INVALID: missing authenticated direct dependency for offline export")
+		}
+		if err := direct.ExportOffline(ctx, stage, objects); err != nil {
+			return err
+		}
 	}
 	names := make([]string, 0, len(indexes))
 	for name := range indexes {
@@ -258,6 +277,11 @@ func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references
 		if err := platform.WriteFile(filepath.Join(where, "index.json"), current, 0o644); err != nil {
 			return err
 		}
+		if index.reference.Signed {
+			if err := s.stageSignedOfflineIndex(ctx, stage, where, index, objects); err != nil {
+				return err
+			}
+		}
 		// Legacy locks authenticate the original snapshot bytes. Its current
 		// projection contains just the recipes shipped in this mirror.
 		if index.reference.Kind == "" && digestBytes(current) != index.reference.SHA256 {
@@ -275,6 +299,29 @@ func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references
 		}
 	}
 	return nil
+}
+
+func (s *Store) stageSignedOfflineIndex(ctx context.Context, stage, where string, index *offlineIndex, staged map[string]bool) error {
+	signed := signedMirrorIndex{Format: 1, Config: index.reference.SHA256, Packages: make(map[string]string)}
+	if err := s.stageSignatureProof(ctx, stage, signed.Config, staged); err != nil {
+		return err
+	}
+	for _, version := range index.versions {
+		if prior, exists := signed.Packages[version.Name]; exists && prior != version.IndexProofSHA256 {
+			return fmt.Errorf("LOCK_INVALID: conflicting index proofs for %s/%s", index.reference.Name, version.Name)
+		}
+		signed.Packages[version.Name] = version.IndexProofSHA256
+		for _, digest := range []string{version.IndexProofSHA256, version.PortProofSHA256} {
+			if err := s.stageSignatureProof(ctx, stage, digest, staged); err != nil {
+				return err
+			}
+		}
+	}
+	body, err := json.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	return platform.WriteFile(filepath.Join(where, "signed.json"), append(body, '\n'), 0o644)
 }
 
 func (s *Store) stageOfflineRecipe(ctx context.Context, stage string, recipe *Recipe, copied map[string]bool) error {

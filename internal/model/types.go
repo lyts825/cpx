@@ -16,6 +16,7 @@ type Manifest struct {
 	Profiles           map[string]Profile    `toml:"profiles"`
 	Source             Source                `toml:"source"`
 	Build              Build                 `toml:"build"`
+	Artifacts          []PrebuiltArtifact    `toml:"artifacts,omitempty" json:",omitempty"`
 	Supports           []map[string]string   `toml:"supports"`
 	PairedDependencies map[string]string     `toml:"paired-dependencies"`
 	Registries         map[string]Registry   `toml:"registries,omitempty" json:"-"`
@@ -41,6 +42,10 @@ type Dependency struct {
 	Registry     string            `toml:"registry"`
 	Version      string            `toml:"version"`
 	Path         string            `toml:"path"`
+	Prefix       string            `toml:"prefix,omitempty" json:",omitempty"`
+	URL          string            `toml:"url,omitempty" json:"-"`
+	SHA256       string            `toml:"sha256,omitempty" json:",omitempty"`
+	Port         string            `toml:"port,omitempty" json:",omitempty"`
 	Features     []string          `toml:"features"`
 	Components   []string          `toml:"components,omitempty" json:",omitempty"`
 	Public       bool              `toml:"public"`
@@ -65,36 +70,39 @@ type ResolveTarget struct {
 }
 
 type Target struct {
-	Name              string            `toml:"name"`
-	Kind              string            `toml:"kind"`
-	DefaultExport     *bool             `toml:"default-export,omitempty" json:",omitempty"`
-	When              map[string]string `toml:"when"`
-	Sources           []string          `toml:"sources"`
-	Exclude           []string          `toml:"exclude"`
-	CStandard         string            `toml:"c-standard"`
-	CXXStandard       string            `toml:"cxx-standard"`
-	Optimization      string            `toml:"optimization"`
-	Warnings          string            `toml:"warnings"`
-	WarningsAsErrors  *bool             `toml:"warnings-as-errors"`
-	Exceptions        *bool             `toml:"exceptions"`
-	RTTI              *bool             `toml:"rtti"`
-	Visibility        string            `toml:"visibility"`
-	Subsystem         string            `toml:"subsystem"`
-	DebugInfo         string            `toml:"debug-info"`
-	PublicHeaders     []string          `toml:"public-headers"`
-	PublicHeaderMap   map[string]string `toml:"public-header-map" json:",omitempty"`
-	Synthesize        []Synthesis       `toml:"synthesize" json:",omitempty"`
-	IncludeDirs       []string          `toml:"includes"`
-	Defines           []string          `toml:"defines"`
-	PublicDefines     []string          `toml:"public-defines"`
-	SystemLibraries   []string          `toml:"system-libraries"`
-	Dependencies      []string          `toml:"dependencies"`
-	LocalDependencies map[string]bool   `toml:"-"`
-	LocalWholeArchive map[string]bool   `toml:"-"`
-	Assets            []Asset           `toml:"assets"`
-	Platform          []Platform        `toml:"platform"`
-	CABI              *CABIContract     `toml:"c-abi"`
-	Configure         []Configure       `toml:"configure" json:",omitempty"`
+	Name                  string            `toml:"name"`
+	Kind                  string            `toml:"kind"`
+	DefaultExport         *bool             `toml:"default-export,omitempty" json:",omitempty"`
+	When                  map[string]string `toml:"when"`
+	Sources               []string          `toml:"sources"`
+	Exclude               []string          `toml:"exclude"`
+	CStandard             string            `toml:"c-standard"`
+	CXXStandard           string            `toml:"cxx-standard"`
+	Optimization          string            `toml:"optimization"`
+	Warnings              string            `toml:"warnings"`
+	WarningsAsErrors      *bool             `toml:"warnings-as-errors"`
+	Exceptions            *bool             `toml:"exceptions"`
+	RTTI                  *bool             `toml:"rtti"`
+	Visibility            string            `toml:"visibility"`
+	Subsystem             string            `toml:"subsystem"`
+	DebugInfo             string            `toml:"debug-info"`
+	PublicHeaders         []string          `toml:"public-headers"`
+	PublicHeaderMap       map[string]string `toml:"public-header-map" json:",omitempty"`
+	Synthesize            []Synthesis       `toml:"synthesize" json:",omitempty"`
+	IncludeDirs           []string          `toml:"includes"`
+	Defines               []string          `toml:"defines"`
+	PublicDefines         []string          `toml:"public-defines"`
+	SystemLibraries       []string          `toml:"system-libraries"`
+	Dependencies          []string          `toml:"dependencies"`
+	LocalDependencies     map[string]bool   `toml:"-"`
+	LocalWholeArchive     map[string]bool   `toml:"-"`
+	Assets                []Asset           `toml:"assets"`
+	Platform              []Platform        `toml:"platform"`
+	CABI                  *CABIContract     `toml:"c-abi"`
+	Configure             []Configure       `toml:"configure" json:",omitempty"`
+	PrebuiltLibrary       string            `toml:"prebuilt-library,omitempty" json:",omitempty"`
+	PrebuiltImportLibrary string            `toml:"prebuilt-import-library,omitempty" json:",omitempty"`
+	PrebuiltRuntimeFiles  []string          `toml:"prebuilt-runtime-files,omitempty" json:",omitempty"`
 }
 
 type Platform struct {
@@ -186,6 +194,8 @@ type Node struct {
 	Deps          []Edge
 	Features      []string
 	SourcePatches *SourcePatches
+	// Prebuilt identifies the validated SDK package selected for this graph node.
+	Prebuilt *PrebuiltPackage
 
 	// Set only for a materialized registry tree verified at Dir during this resolution.
 	SourceTreeSHA256 string

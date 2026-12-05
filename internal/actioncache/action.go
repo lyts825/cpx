@@ -36,6 +36,9 @@ type Setting struct {
 	Name, Value string
 }
 
+// PrebuiltDependencySetting prefixes the SDK identity settings on consumers.
+const PrebuiltDependencySetting = "dependencies.prebuilt."
+
 // Action describes the effective native command. Args should use stable logical
 // paths for staged inputs and outputs. Execute writes the supplied output paths,
 // and compile actions write a complete (-MD) dependency file.

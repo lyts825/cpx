@@ -95,8 +95,8 @@ func validate(m *Manifest, port bool) error {
 }
 
 func validateProject(m *Manifest) error {
-	if m.Port != (Port{}) || m.Source.configured() || m.Build.Driver != "" {
-		return fmt.Errorf("port, source and build sections are reserved for port.toml")
+	if m.Port != (Port{}) || m.Source.configured() || m.Build.Driver != "" || m.Artifacts != nil {
+		return fmt.Errorf("port, source, build and artifacts sections are reserved for port.toml")
 	}
 	if err := ValidateRegistryRoutes(m.Registries, m.Mirrors); err != nil {
 		return err
@@ -147,13 +147,25 @@ func validatePort(m *Manifest) error {
 	default:
 		return fmt.Errorf("port.abi %q is unsupported (expected c or c++)", m.Port.ABI)
 	}
-	if err := validateSource(&m.Source, false); err != nil {
-		return err
-	}
 	switch m.Build.Driver {
 	case "native", "header-only":
+		if m.Artifacts != nil {
+			return fmt.Errorf("artifacts require build.driver = prebuilt")
+		}
+	case "prebuilt":
+		if err := validatePrebuiltArtifacts(m); err != nil {
+			return err
+		}
+		if len(m.Source.Patches) != 0 || m.Source.PatchedTreeSHA256 != "" {
+			return fmt.Errorf("prebuilt artifacts cannot be changed by source patches")
+		}
 	default:
-		return fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: build.driver %q is unsupported (expected native or header-only)", m.Build.Driver)
+		return fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: build.driver %q is unsupported (expected native, header-only or prebuilt)", m.Build.Driver)
+	}
+	if m.Build.Driver != "prebuilt" || m.Source.configured() {
+		if err := validateSource(&m.Source, false); err != nil {
+			return err
+		}
 	}
 	if len(m.Targets) == 0 {
 		return fmt.Errorf("port must declare at least one target")

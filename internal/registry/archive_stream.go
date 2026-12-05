@@ -65,6 +65,10 @@ func hashSourceObject(file *os.File, raw bool) (string, int64, error) {
 }
 
 func (x *extractor) readCompressedTar(source *io.SectionReader, magic [6]byte) error {
+	return x.readArchiveTar(source, magic, false)
+}
+
+func (x *extractor) readArchiveTar(source *io.SectionReader, magic [6]byte, plainTar bool) error {
 	input := bufio.NewReaderSize(source, 64<<10)
 	switch {
 	case string(magic[:2]) == "\x1f\x8b":
@@ -93,6 +97,9 @@ func (x *extractor) readCompressedTar(source *io.SectionReader, magic [6]byte) e
 		defer reader.Close()
 		return x.readTar(reader)
 	default:
+		if plainTar {
+			return x.readTar(input)
+		}
 		return fmt.Errorf("unsupported source archive format; expected ZIP, tar.gz, tar.xz or tar.zst")
 	}
 }

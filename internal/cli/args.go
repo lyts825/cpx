@@ -26,7 +26,7 @@ var commands = []command{
 	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update fetch quiet json", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
 	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev fetch quiet json", "cpx remove fmt zlib -p app"},
 	{"tree", "tree [包名] [选项]\n      cpx tree --registry [[注册表/]包名] [选项]", "显示依赖树、包的引入路径或注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry curated/fmt --json\ncpx tree --registry --registry-dir ./offline-registry\ncpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx tree --registry --verify --registry-dir ./mirror"},
-	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export export-offline explain bundle sbom json", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build --lock-only --frozen --fetch\ncpx build --export-offline ./offline.zip\ncpx build app --explain"},
+	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export cmake export-offline explain bundle sbom json pack-port source registry-name artifacts-dir sign-key", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build --lock-only --frozen --fetch\ncpx build --export-offline ./offline.zip\ncpx build --pack-port ./recipe --source ./upstream.tar.gz --registry-dir ./registry\ncpx build app --explain"},
 	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
 	{"test", "test [目标] [选项] [-- 参数...]", "构建并运行选中的测试，按目标汇总结果", buildFlags + " fail-fast no-run timeout json", "cpx test app-test --frozen\ncpx test --jobs 4 --timeout 30s --json"},
 	{"clean", "clean [--project <PATH>] [--dist]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物、分发目录或本地缓存", "project dist cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --dist\ncpx clean --cache --dry-run --max-age 30d"},
@@ -170,7 +170,7 @@ func parse(cmd command, args []string) (options, error) {
 				return o, usageError("--timeout 需要正时长，例如 30s 或 5m")
 			}
 			o.timeout = d
-		case "workspace-package", "upgrade-pkg":
+		case "workspace-package", "upgrade-pkg", "registry-name":
 			if !model.ValidName(v) {
 				return o, usageError("--%s 需要有效的包名", k)
 			}

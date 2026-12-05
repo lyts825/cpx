@@ -44,6 +44,12 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	if len(u.componentSelection) != 0 {
 		settings = append(settings, actioncache.Setting{Name: "dependencies.components", Value: strings.Join(u.componentSelection, ", ")})
 	}
+	providers := u.linkInputs()
+	for _, provider := range providers {
+		if provider.prebuilt != nil {
+			settings = append(settings, actioncache.Setting{Name: actioncache.PrebuiltDependencySetting + provider.pkg + "/" + provider.name, Value: provider.prebuilt.sdk.SHA256})
+		}
+	}
 	return actioncache.Action{
 		CacheDir: b.opt.CacheDir, Workspace: b.opt.Root, Directory: u.dir, Package: u.pkg,
 		Name: u.key + "/" + name, Kind: kind, ToolID: b.opt.Tools.ID + "/" + b.opt.Target + "/" + p.runtime,
@@ -234,7 +240,7 @@ func plannedLinkInputs(p *plan, u *unit, objects []actioncache.Input) ([]linkInp
 				dependency: lib, wholeArchive: dep.wholeArchive})
 		}
 	}
-	if p.runtimeLibrary != "" && u.cABI == nil {
+	if p.runtimeLibrary != "" && !u.cABIBoundary() {
 		inputs = append(inputs, linkInput{Input: actioncache.Input{Path: p.runtimeLibrary, Kind: "runtime"}})
 	}
 	return inputs, system
@@ -267,8 +273,12 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	inputs, system := plannedLinkInputs(p, u, objects)
 	for i := range inputs {
 		if input := &inputs[i]; input.dependency != nil {
-			input.LogicalPath = b.logical(p, input.dependency, filepath.Base(input.Path))
-			input.Artifact = b.artifact(input.Path)
+			if sdk := input.dependency.prebuilt; sdk != nil {
+				input.LogicalPath = sdk.logicalPath(input.Path)
+			} else {
+				input.LogicalPath = b.logical(p, input.dependency, filepath.Base(input.Path))
+				input.Artifact = b.artifact(input.Path)
+			}
 		}
 	}
 	libraries, libraryFiles, err := systemLibraries(b.opt.Tools, system)

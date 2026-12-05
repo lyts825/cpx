@@ -3,9 +3,9 @@ package bundle
 import (
 	"fmt"
 	"path"
-	"strconv"
 	"strings"
 
+	"cpx/internal/bininspect"
 	osplatform "cpx/internal/platform"
 )
 
@@ -38,43 +38,27 @@ func (p platform) key(name string) string {
 	return name
 }
 
-// Library names in these lists belong to the supported OS baselines. In
-// particular, a shared C++ runtime is part of the OS baseline only on macOS.
-func (p platform) isSystem(name string) bool {
+func (p platform) target() string {
 	switch p {
 	case windows:
-		return osplatform.WindowsSystemDLL(name)
+		return osplatform.WindowsTarget
 	case linux:
-		switch name {
-		case "ld-linux-x86-64.so.2", "libanl.so.1", "libBrokenLocale.so.1", "libc.so.6", "libdl.so.2", "libm.so.6",
-			"libpthread.so.0", "libresolv.so.2", "librt.so.1", "libutil.so.1":
-			return true
-		}
+		return osplatform.LinuxTarget
 	case darwin:
-		if osplatform.DarwinSystemFramework(name) {
-			return true
-		}
-		switch name {
-		case "/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib",
-			"/usr/lib/libicucore.A.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libobjc.A.dylib",
-			"/usr/lib/libresolv.9.dylib", "/usr/lib/libz.1.dylib":
-			return true
-		}
+		return osplatform.MacOSTarget
+	default:
+		return ""
 	}
-	return false
+}
+
+func (p platform) isSystem(name string) bool {
+	return bininspect.SystemImport(p.target(), name)
 }
 
 func (p platform) inspect(filename string, executable bool) (binaryInfo, error) {
-	switch p {
-	case windows:
-		return inspectPE(filename, executable)
-	case linux:
-		return inspectELF(filename, executable)
-	case darwin:
-		return inspectMachO(filename, executable)
-	default:
-		return binaryInfo{}, fmt.Errorf("unknown bundle platform")
-	}
+	info, err := bininspect.Inspect(p.target(), filename, executable)
+	return binaryInfo{imports: info.Imports, search: info.Search, identity: info.Identity,
+		minimumOS: info.MinimumOS, glibc: info.GLIBC, signature: info.Signature}, err
 }
 
 func (p platform) validateSearch(file, app *bundledFile) error {
@@ -86,59 +70,9 @@ func (p platform) validateSearch(file, app *bundledFile) error {
 	return nil
 }
 
-type version [3]uint64
-
-func parseVersion(value string) (version, error) {
-	var result version
-	parts := strings.Split(value, ".")
-	if len(parts) < 2 || len(parts) > len(result) {
-		return result, fmt.Errorf("invalid version %q", value)
-	}
-	for i, part := range parts {
-		number, err := strconv.ParseUint(part, 10, 32)
-		if err != nil {
-			return result, fmt.Errorf("invalid version %q", value)
-		}
-		result[i] = number
-	}
-	return result, nil
-}
-
-func (v version) newerThan(other version) bool {
-	for i, value := range v {
-		if value != other[i] {
-			return value > other[i]
-		}
-	}
-	return false
-}
-
 func (p platform) validateBaseline(file *bundledFile, compilerTarget string) error {
-	var baseline, required, system string
-	var ok bool
-	switch p {
-	case linux:
-		_, baseline, ok = strings.Cut(compilerTarget, "-gnu.")
-		required, system = file.RequiredGLIBC, "glibc"
-	case darwin:
-		_, baseline, ok = strings.Cut(compilerTarget, "-macos.")
-		required, system = file.MinimumOS, "macOS"
-	}
-	if !ok || required == "" {
-		return nil
-	}
-	limit, err := parseVersion(baseline)
-	if err != nil {
-		return fmt.Errorf("invalid deployment baseline in compiler target %q: %w", compilerTarget, err)
-	}
-	actual, err := parseVersion(required)
-	if err != nil {
-		return err
-	}
-	if actual.newerThan(limit) {
-		return fmt.Errorf("%s requires %s %s above the deployment baseline %s", file.source, system, required, baseline)
-	}
-	return nil
+	return bininspect.ValidateBaseline(p.target(), compilerTarget, file.source,
+		bininspect.Image{GLIBC: file.RequiredGLIBC, MinimumOS: file.MinimumOS})
 }
 
 func (p platform) searchDir(entry string, from, app *bundledFile) (string, bool) {

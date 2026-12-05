@@ -22,7 +22,7 @@ type Options struct {
 	Root, Target, Profile, CacheDir string
 	Tools                           *toolchain.Tools
 	SyncOnly, DependenciesOnly      bool
-	Export, SBOM                    bool
+	Export, SBOM, CMakeBridge       bool
 	Jobs                            int
 	Progress                        func(Event)
 	// DeferView lets the caller finish consuming products before switching the
@@ -188,6 +188,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err := selectRuntime(opt.Tools, p); err != nil {
 			return nil, nil, err
 		}
+		if err := validatePrebuiltPlan(ctx, opt.Tools, p); err != nil {
+			return nil, nil, err
+		}
 		if err := configureFrameworks(opt.Tools, p); err != nil {
 			return nil, nil, err
 		}
@@ -230,6 +233,15 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, plan := range plans {
+		for _, unit := range plan.units {
+			if unit.prebuilt != nil {
+				if err := unit.prebuilt.verifyIncludes(ctx); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
 	if err := generated.verify(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -259,7 +271,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 				if u != p.root && u.kind == "sharedlib" {
 					product.RuntimeFiles = append(product.RuntimeFiles, u.output)
 				}
+				product.RuntimeFiles = append(product.RuntimeFiles, u.runtimeFiles...)
 			}
+			product.RuntimeFiles = unique(product.RuntimeFiles)
 			products = append(products, product)
 		}
 	}

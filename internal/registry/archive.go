@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-var sourceArchiveSuffixes = []string{".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst"}
+var sourceArchiveSuffixes = []string{".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar"}
 
 type extractor struct {
 	directory string
@@ -28,6 +28,12 @@ type extractor struct {
 }
 
 func extractArchive(archive, stage string, strip int, archiveSHA, treeSHA string) error {
+	return extractArchiveWithLayout(archive, stage, strip, archiveSHA, treeSHA, false, nil)
+}
+
+// The layout hook selects an authenticated archive's root before any links
+// are resolved or materialized.
+func extractArchiveWithLayout(archive, stage string, strip int, archiveSHA, treeSHA string, plainTar bool, layout func(*extractor) error) error {
 	if strip < 0 || strip > 2 {
 		return fmt.Errorf("invalid strip-components %d", strip)
 	}
@@ -55,10 +61,15 @@ func extractArchive(archive, stage string, strip int, archiveSHA, treeSHA string
 	case bytes.HasPrefix(magic[:], []byte("PK\x03\x04")) || bytes.HasPrefix(magic[:], []byte("PK\x05\x06")):
 		err = x.readZIP(file, size)
 	default:
-		err = x.readCompressedTar(io.NewSectionReader(file, 0, size), magic)
+		err = x.readArchiveTar(io.NewSectionReader(file, 0, size), magic, plainTar)
 	}
 	if err != nil {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", archiveSHA, err)
+	}
+	if layout != nil {
+		if err := layout(&x); err != nil {
+			return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", archiveSHA, err)
+		}
 	}
 	if err := x.materializeLinks(treeSHA); err != nil {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: archive %s: %w", archiveSHA, err)

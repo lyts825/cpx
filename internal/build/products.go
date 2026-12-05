@@ -19,6 +19,7 @@ import (
 type pendingProduct struct {
 	source, destination string
 	mode                os.FileMode
+	expectedSHA256      string
 }
 
 type productFile struct {
@@ -144,6 +145,9 @@ func (b executor) collectProducts(ctx context.Context, root string, pending []pe
 		}
 		if product.mode != 0 {
 			file.mode = product.mode
+		}
+		if product.expectedSHA256 != "" && file.digest != product.expectedSHA256 {
+			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: prebuilt asset %q changed before publication", product.source)
 		}
 		files = append(files, file)
 	}

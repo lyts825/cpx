@@ -260,6 +260,11 @@ func ExplainFiltered(cacheDir, workspace, name, target, profile string) (string,
 			fmt.Fprintln(&out, "  No distinct prior candidate")
 			continue
 		}
+		for _, setting := range current.Evidence.Base.Settings {
+			if component, ok := strings.CutPrefix(setting.Name, PrebuiltDependencySetting); ok {
+				fmt.Fprintf(&out, "  Prebuilt %s from SDK %s\n", component, setting.Value)
+			}
+		}
 		if current.Key == "" || prior.Key == "" {
 			fmt.Fprintln(&out, "  Comparing declared settings without resolved dependencies")
 			describeChanges(&out, declaredEvidence(prior.Evidence), declaredEvidence(current.Evidence))
@@ -332,6 +337,21 @@ func matchingRecords(records []diagnosticRecord, name string) []diagnosticRecord
 			return strings.HasPrefix(record.Name, unit)
 		}) {
 			selected = append(selected, record)
+		}
+	}
+	if len(selected) == 0 {
+		for _, record := range records {
+			for _, setting := range record.Current.Evidence.Base.Settings {
+				component, ok := strings.CutPrefix(setting.Name, PrebuiltDependencySetting)
+				if !ok {
+					continue
+				}
+				pkg, target, _ := strings.Cut(component, "/")
+				if name == component || name == pkg || name == target {
+					selected = append(selected, record)
+					break
+				}
+			}
 		}
 	}
 	return selected

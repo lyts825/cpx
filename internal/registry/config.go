@@ -27,6 +27,7 @@ type Config struct {
 	mirrors     []mirrorRule
 	transport   TransportOptions
 	credentials map[string]string
+	trust       map[string]SignaturePolicy
 }
 
 type mirrorRule struct {
@@ -36,7 +37,10 @@ type mirrorRule struct {
 
 type userRegistry struct {
 	model.Registry
-	TokenEnv *string `toml:"token-env"`
+	TokenEnv           *string           `toml:"token-env"`
+	TrustedKeys        map[string]string `toml:"trusted-keys"`
+	RequireSignature   *bool             `toml:"require-signature"`
+	SignatureThreshold *int              `toml:"signature-threshold"`
 }
 
 type userTransport struct {
@@ -78,7 +82,8 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 	}
 	mirrors := make(map[string]mirrorRule)
 	bindings := make(map[string]credentialBinding)
-	if err := config.loadUserFile(userPath, true, mirrors, bindings); err != nil {
+	trust := make(map[string]userRegistry)
+	if err := config.loadUserFile(userPath, true, mirrors, bindings, trust); err != nil {
 		return Config{}, err
 	}
 	if project != nil {
@@ -86,7 +91,7 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 			return Config{}, err
 		}
 	}
-	if err := config.loadUserFile(overridePath, false, mirrors, bindings); err != nil {
+	if err := config.loadUserFile(overridePath, false, mirrors, bindings, trust); err != nil {
 		return Config{}, err
 	}
 	if mirror != "" {
@@ -100,6 +105,23 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 	}
 	if err := model.ValidateRegistryRoutes(config.Registries, nil); err != nil {
 		return Config{}, err
+	}
+	config.trust = make(map[string]SignaturePolicy, len(trust))
+	for _, name := range slices.Sorted(maps.Keys(trust)) {
+		entry := trust[name]
+		required := entry.RequireSignature != nil && *entry.RequireSignature
+		threshold := 0
+		if entry.SignatureThreshold != nil {
+			threshold = *entry.SignatureThreshold
+			if threshold < 1 {
+				return Config{}, fmt.Errorf("registries.%s.signature-threshold: expected a positive integer", name)
+			}
+		}
+		policy, err := NewSignaturePolicy(required, threshold, entry.TrustedKeys)
+		if err != nil {
+			return Config{}, fmt.Errorf("registries.%s: %w", name, err)
+		}
+		config.trust[name] = policy
 	}
 	for _, name := range slices.Sorted(maps.Keys(bindings)) {
 		binding := bindings[name]
@@ -127,6 +149,11 @@ func (c Config) RegistryDir(override string) string {
 		return override
 	}
 	return c.localDir
+}
+
+// TrustFor returns only the independent policy from the user's configuration.
+func (c Config) TrustFor(name string) SignaturePolicy {
+	return c.trust[strings.ToLower(name)]
 }
 
 // RewriteURL replaces the longest URL prefix on an origin and path boundary.
@@ -203,7 +230,7 @@ func mergeRegistryRoutes(result map[string]model.Registry, rules map[string]mirr
 
 var credentialVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func (c *Config) loadUserFile(name string, optional bool, mirrors map[string]mirrorRule, bindings map[string]credentialBinding) error {
+func (c *Config) loadUserFile(name string, optional bool, mirrors map[string]mirrorRule, bindings map[string]credentialBinding, trust map[string]userRegistry) error {
 	if name == "" {
 		return nil
 	}
@@ -215,13 +242,13 @@ func (c *Config) loadUserFile(name string, optional bool, mirrors map[string]mir
 		return fmt.Errorf("registry configuration: %w", err)
 	}
 	defer file.Close()
-	if err := c.readUserFile(file, mirrors, bindings); err != nil {
+	if err := c.readUserFile(file, mirrors, bindings, trust); err != nil {
 		return fmt.Errorf("registry configuration %s: %w", name, err)
 	}
 	return nil
 }
 
-func (c *Config) readUserFile(file *os.File, mirrors map[string]mirrorRule, bindings map[string]credentialBinding) error {
+func (c *Config) readUserFile(file *os.File, mirrors map[string]mirrorRule, bindings map[string]credentialBinding, trust map[string]userRegistry) error {
 	var doc userRegistryFile
 	if err := toml.NewDecoder(file).DisallowUnknownFields().Decode(&doc); err != nil {
 		var unknown *toml.StrictMissingError
@@ -240,7 +267,30 @@ func (c *Config) readUserFile(file *os.File, mirrors map[string]mirrorRule, bind
 		return err
 	}
 	registries := make(map[string]model.Registry, len(doc.Registries))
-	for name, entry := range doc.Registries {
+	names := make(map[string]bool, len(doc.Registries))
+	for _, name := range slices.Sorted(maps.Keys(doc.Registries)) {
+		entry := doc.Registries[name]
+		key := strings.ToLower(name)
+		if !isRegistryName(name) || names[key] {
+			return fmt.Errorf("invalid or duplicate registry name")
+		}
+		names[key] = true
+		if entry.TrustedKeys != nil || entry.RequireSignature != nil || entry.SignatureThreshold != nil {
+			layer := trust[key]
+			if entry.TrustedKeys != nil {
+				layer.TrustedKeys = entry.TrustedKeys
+			}
+			if entry.RequireSignature != nil {
+				layer.RequireSignature = entry.RequireSignature
+			}
+			if entry.SignatureThreshold != nil {
+				layer.SignatureThreshold = entry.SignatureThreshold
+			}
+			trust[key] = layer
+			if entry.URL == "" && entry.Kind == "" && entry.TokenEnv == nil {
+				continue
+			}
+		}
 		registries[name] = entry.Registry
 	}
 	if err := mergeRegistryRoutes(c.Registries, mirrors, registries, doc.Mirrors); err != nil {

@@ -35,6 +35,24 @@ func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, 
 	if choices, exists := cat.bySource[source]; exists {
 		return choices, nil
 	}
+	if strings.HasPrefix(source, prefixSource) {
+		candidate, err := s.prefixChoice(key, source, path)
+		if err != nil {
+			return nil, err
+		}
+		choices := []*choice{candidate}
+		cat.add(source, choices)
+		return choices, nil
+	}
+	if strings.HasPrefix(source, directPrefix) {
+		candidate, err := s.directChoice(key, source, path)
+		if err != nil {
+			return nil, err
+		}
+		choices := []*choice{candidate}
+		cat.add(source, choices)
+		return choices, nil
+	}
 	if local := s.workspace.locals[source]; local != nil {
 		if local.err != nil {
 			if errors.Is(local.err, os.ErrNotExist) {

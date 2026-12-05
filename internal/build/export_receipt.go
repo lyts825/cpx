@@ -20,16 +20,24 @@ type exportTrace struct {
 	mu            sync.Mutex
 	actions       []exportAction
 	generated     []exportGeneratedHeader
+	prebuilt      []exportPrebuiltComponent
 }
 
 type exportBuildReceipt struct {
-	Format             int                     `json:"format"`
-	InstallationSHA256 string                  `json:"install_sha256"`
-	Target             string                  `json:"target"`
-	Profile            string                  `json:"profile"`
-	Toolchain          string                  `json:"toolchain"`
-	Actions            []exportAction          `json:"actions"`
-	GeneratedHeaders   []exportGeneratedHeader `json:"generated_headers,omitempty"`
+	Format             int                       `json:"format"`
+	InstallationSHA256 string                    `json:"install_sha256"`
+	Target             string                    `json:"target"`
+	Profile            string                    `json:"profile"`
+	Toolchain          string                    `json:"toolchain"`
+	CompilerTarget     string                    `json:"compiler_target,omitempty"`
+	Actions            []exportAction            `json:"actions"`
+	GeneratedHeaders   []exportGeneratedHeader   `json:"generated_headers,omitempty"`
+	PrebuiltComponents []exportPrebuiltComponent `json:"prebuilt_components,omitempty"`
+}
+
+type exportPrebuiltComponent struct {
+	Component string `json:"component"`
+	SHA256    string `json:"sha256"`
 }
 
 type exportAction struct {
@@ -74,12 +82,21 @@ type exportGeneratedProbe struct {
 }
 
 func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
+	if u.prebuilt != nil {
+		evidence := exportPrebuiltComponent{Component: u.pkg + "/" + u.name, SHA256: u.prebuilt.sdk.SHA256}
+		if !slices.Contains(t.prebuilt, evidence) {
+			t.prebuilt = append(t.prebuilt, evidence)
+		}
+	}
 	if exportWithin(workspace, u.dir) {
 		return
 	}
 	name := actioncache.DependencyPath + "local/" + u.pkg
 	if u.sourceTreeSHA256 != "" {
 		name = actioncache.DependencyPath + u.sourceTreeSHA256
+	}
+	if u.prebuilt != nil {
+		name = actioncache.DependencyPath + "sdk/" + u.prebuilt.sdk.SHA256
 	}
 	root := actioncache.ImmutableRoot{Path: u.dir, LogicalPath: name}
 	if !slices.Contains(t.externalRoots, root) {
@@ -167,9 +184,12 @@ func (t *exportTrace) receipt(opt Options, installSHA256 string) exportBuildRece
 		}
 		return cmp.Compare(a.Path, b.Path)
 	})
+	slices.SortFunc(t.prebuilt, func(a, b exportPrebuiltComponent) int {
+		return cmp.Compare(a.Component, b.Component)
+	})
 	return exportBuildReceipt{
 		Format: 1, InstallationSHA256: installSHA256, Target: opt.Target, Profile: opt.Profile,
-		Toolchain: opt.Tools.ID, Actions: t.actions, GeneratedHeaders: t.generated,
+		Toolchain: opt.Tools.ID, CompilerTarget: opt.Tools.CompilerTarget, Actions: t.actions, GeneratedHeaders: t.generated, PrebuiltComponents: t.prebuilt,
 	}
 }
 

@@ -221,12 +221,23 @@ func (s *Store) initializeLegacy() error {
 func inventory(objects []cachedObject) []string {
 	keys := make([]string, 0, len(objects))
 	for _, obj := range objects {
-		if !obj.detached && !strings.HasPrefix(obj.key, "port-archives/") && !transientRegistryObject(obj.key) {
+		if !obj.detached && legacyRegistryObject(obj.key) {
 			keys = append(keys, obj.key)
 		}
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// Only pre-sparse families may contain unregistered objects from before cpx
+// tracked workspace references. New families can always use ordinary GC.
+func legacyRegistryObject(key string) bool {
+	kind, _, _ := strings.Cut(key, "/")
+	switch kind {
+	case "archives", "ports", "sources", "snapshots", "mirrors":
+		return true
+	}
+	return false
 }
 
 func readLegacyInventory(root string) ([]string, error) {
@@ -320,7 +331,7 @@ func (s *Store) cachedObjects() ([]cachedObject, error) {
 		}
 		return nil
 	}
-	for _, kind := range []string{"archives", "ports", "port-archives", "mirrors"} {
+	for _, kind := range []string{"archives", "ports", "port-archives", "prebuilt", "proofs", "mirrors", "sdk"} {
 		if err := add(kind, filepath.Join(s.cache, kind)); err != nil {
 			return nil, err
 		}
@@ -385,7 +396,7 @@ func removeRegistryRecord(path string) error {
 }
 
 func removeCollectedObject(key, path string) error {
-	if strings.HasPrefix(key, "sources/") {
+	if strings.HasPrefix(key, "sources/") || strings.HasPrefix(key, "prebuilt/") || strings.HasPrefix(key, "sdk/") {
 		return removeSourceObject(path)
 	}
 	return platform.RemoveAll(path)
