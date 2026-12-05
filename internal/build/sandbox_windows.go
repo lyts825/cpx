@@ -287,6 +287,7 @@ func (s *sandboxInvocation) outputPath(path string, depfile bool) (string, error
 
 func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, error) {
 	args = slices.Clone(args)
+	preprocessedAssembly := !archiver && slices.Contains(args, "assembler-with-cpp")
 	for i := range args {
 		arg := args[i]
 		var err error
@@ -297,10 +298,11 @@ func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, e
 			if arg != "-Xlinker" {
 				args[i], err = s.outputPath(arg, args[i-1] == "-MF")
 			}
-		case i > 0 && (args[i-1] == "-I" || args[i-1] == "-iquote" || args[i-1] == "-isystem" || args[i-1] == "-include" || args[i-1] == "-isysroot" || args[i-1] == "-T"):
+		case filepath.IsAbs(arg) || i > 0 && (args[i-1] == "-I" || args[i-1] == "-iquote" || args[i-1] == "-isystem" || args[i-1] == "-include" || args[i-1] == "-isysroot" || args[i-1] == "-T"):
 			args[i], err = s.readPath(arg)
-		case filepath.IsAbs(arg):
-			args[i], err = s.readPath(arg)
+			if preprocessedAssembly {
+				args[i] = filepath.ToSlash(args[i])
+			}
 		default:
 			args[i], err = s.rebaseFlag(arg)
 			if strings.HasPrefix(arg, "-ffile-prefix-map=") && args[i] != arg {
@@ -313,7 +315,41 @@ func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, e
 			return nil, err
 		}
 	}
+	if preprocessedAssembly {
+		args = assemblyDebugMaps(args)
+	}
 	return args, nil
+}
+
+func assemblyDebugMaps(args []string) []string {
+	// Clang's preprocessor escapes backslashes and UTF-8 bytes in line
+	// markers. Its integrated assembler keeps the escaped spelling in DWARF.
+	for _, flag := range args {
+		mapping, ok := strings.CutPrefix(flag, "-ffile-prefix-map=")
+		if !ok {
+			continue
+		}
+		from, to, ok := strings.Cut(mapping, "=")
+		if !ok {
+			continue
+		}
+		var escaped strings.Builder
+		for i := range len(from) {
+			c := from[i]
+			switch {
+			case c == '\\':
+				escaped.WriteString(`\\`)
+			case c > '~':
+				fmt.Fprintf(&escaped, `\%03o`, c)
+			default:
+				escaped.WriteByte(c)
+			}
+		}
+		if escaped.String() != from {
+			args = append(args, "-fdebug-prefix-map="+escaped.String()+"="+to)
+		}
+	}
+	return args
 }
 
 func (s *sandboxInvocation) rebaseFlag(arg string) (string, error) {

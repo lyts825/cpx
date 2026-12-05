@@ -140,6 +140,10 @@ func compileArguments(flags []string, source, output, dep string) []string {
 	if dep != "" {
 		args = append(args, "-MD", "-MF", dep, "-MT", "cpx-target")
 	}
+	if sourceLanguage(source) == "assembler-with-cpp" {
+		// Keep Windows backslashes out of the preprocessor's line markers.
+		source = filepath.ToSlash(source)
+	}
 	return append(args, "-c", "-o", output, source)
 }
 
