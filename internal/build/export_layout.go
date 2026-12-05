@@ -239,7 +239,7 @@ func (s *exportSnapshot) hasHeaders(dir string) bool {
 	return false
 }
 
-func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct) ([]stagedProduct, error) {
+func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct, prepareStage func() error) ([]stagedProduct, error) {
 	if err := s.checkSources(ctx); err != nil {
 		return nil, err
 	}
@@ -297,6 +297,22 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			component, err := s.component(p, u, filepath.ToSlash(name), filepath.ToSlash(implib), cxxRuntime)
 			if err != nil {
 				return nil, err
+			}
+			if u.objc && name != "" && !slices.Contains(component.Interface.SystemLibraries, "objc") {
+				if err := prepareStage(); err != nil {
+					return nil, err
+				}
+				relative, err := filepath.Rel(stage, u.output)
+				if err != nil {
+					return nil, err
+				}
+				required, err := exportObjCRuntime(ctx, native[filepath.ToSlash(relative)], u.kind)
+				if err != nil {
+					return nil, fmt.Errorf("inspect Objective-C runtime requirements for %s: %w", u.key, err)
+				}
+				if required {
+					component.Interface.SystemLibraries = append(component.Interface.SystemLibraries, "objc")
+				}
 			}
 			id := u.pkg + "/" + u.name
 			if previous, ok := components[id]; ok && !reflect.DeepEqual(previous, component) {
@@ -378,6 +394,16 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 				return exportedComponent{}, fmt.Errorf("invalid public generated header %q", header)
 			}
 			if err := s.addInput(header, path.Join(dir, filepath.ToSlash(relative)), 0o644); err != nil {
+				return exportedComponent{}, err
+			}
+		}
+		target.IncludeDirs = append(target.IncludeDirs, dir)
+	}
+	if u.mappedHeaders.Path != "" {
+		dir := exportIncludeDir(u, "mapped")
+		for alias := range u.headerMap {
+			header := filepath.Join(u.mappedHeaders.Path, filepath.FromSlash(alias))
+			if err := s.addInput(header, path.Join(dir, alias), 0o644); err != nil {
 				return exportedComponent{}, err
 			}
 		}

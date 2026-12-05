@@ -27,9 +27,21 @@ func sourceLanguage(file string) string {
 		return "c"
 	case ".cc", ".cpp", ".cxx", ".c++", ".cp":
 		return "c++"
+	case ".m":
+		return "objective-c"
+	case ".mm":
+		return "objective-c++"
 	default:
 		return ""
 	}
+}
+
+func cxxLanguage(language string) bool {
+	return language == "c++" || language == "objective-c++"
+}
+
+func objcLanguage(language string) bool {
+	return language == "objective-c" || language == "objective-c++"
 }
 
 func includeDirs(dir string, entries []string) ([]string, error) {

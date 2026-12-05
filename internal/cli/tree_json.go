@@ -37,19 +37,21 @@ type treeNodeResult struct {
 }
 
 type treeEdgeResult struct {
-	From     string   `json:"from,omitempty"`
-	To       string   `json:"to"`
-	Name     string   `json:"name,omitempty"`
-	Context  string   `json:"context,omitempty"`
-	Request  string   `json:"request,omitempty"`
-	Override string   `json:"override,omitempty"`
-	Public   bool     `json:"public,omitempty"`
-	Dev      bool     `json:"dev,omitempty"`
-	Features []string `json:"features,omitempty"`
+	From       string   `json:"from,omitempty"`
+	To         string   `json:"to"`
+	Name       string   `json:"name,omitempty"`
+	Context    string   `json:"context,omitempty"`
+	Request    string   `json:"request,omitempty"`
+	Override   string   `json:"override,omitempty"`
+	Public     bool     `json:"public,omitempty"`
+	Dev        bool     `json:"dev,omitempty"`
+	Features   []string `json:"features,omitempty"`
+	Components []string `json:"components,omitempty"`
 }
 
 type treePatches struct {
 	SHA256              []string `json:"sha256"`
+	OverlaySHA256       string   `json:"overlay_sha256,omitempty"`
 	OriginalTreeSHA256  string   `json:"original_tree_sha256"`
 	EffectiveTreeSHA256 string   `json:"effective_tree_sha256"`
 }
@@ -112,12 +114,12 @@ func treeNode(id string, node *model.Node) treeNodeResult {
 		}
 	}
 	if p := node.SourcePatches; p != nil {
-		entry.Patches = &treePatches{SHA256: p.SHA256, OriginalTreeSHA256: p.OriginalTreeSHA256, EffectiveTreeSHA256: p.EffectiveTreeSHA256}
+		entry.Patches = &treePatches{SHA256: p.SHA256, OverlaySHA256: p.OverlaySHA256, OriginalTreeSHA256: p.OriginalTreeSHA256, EffectiveTreeSHA256: p.EffectiveTreeSHA256}
 	}
 	return entry
 }
 
 func treeEdge(from string, edge model.Edge) treeEdgeResult {
 	return treeEdgeResult{From: from, To: edge.ID, Name: edge.Name, Context: edge.Context, Request: edge.Request,
-		Override: edge.Override, Public: edge.Public, Dev: edge.Dev, Features: edge.Features}
+		Override: edge.Override, Public: edge.Public, Dev: edge.Dev, Features: edge.Features, Components: edge.Components}
 }

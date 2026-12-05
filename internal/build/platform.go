@@ -16,9 +16,13 @@ import (
 const windowsASanDLL = "libclang_rt.asan_dynamic-x86_64.dll"
 
 func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (string, []string) {
-	language := sourceLanguage(source)
+	return compileLanguageFlags(opt, p, u, source, sourceLanguage(source), forIDE)
+}
+
+func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage string, forIDE bool) (string, []string) {
+	language := strings.TrimSuffix(driverLanguage, "-header")
 	tool, prefix := opt.Tools.CC, opt.Tools.CCArgs
-	if language == "c++" {
+	if cxxLanguage(language) {
 		tool, prefix = opt.Tools.CXX, opt.Tools.CXXArgs
 	}
 	zig := zigToolchain(opt.Tools)
@@ -35,16 +39,16 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 		}
 	}
 	flags := slices.Clone(prefix)
-	flags = append(flags, "-x", language)
+	flags = append(flags, "-x", driverLanguage)
 	switch language {
-	case "c++":
+	case "c++", "objective-c++":
 		flags = append(flags, "-std="+u.standard)
 		flags = featureFlag(flags, "exceptions", u.exceptions)
 		flags = featureFlag(flags, "rtti", u.rtti)
 		if model.OSForTarget(opt.Target) == "windows" && p.runtime == "static" {
 			flags = append(flags, "-static", "-Wno-unused-command-line-argument")
 		}
-	case "c":
+	case "c", "objective-c":
 		if u.cStandard != "" {
 			flags = append(flags, "-std="+u.cStandard)
 		}
@@ -55,7 +59,7 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 	if language != "assembler" {
 		flags = append(flags, "-O"+optimization)
 	}
-	if language == "c" || language == "c++" {
+	if language == "c" || cxxLanguage(language) || objcLanguage(language) {
 		flags = append(flags, warningFlags(u.warnings, u.warningsAsErrors)...)
 		flags = append(flags, sanitizerFlags(opt.Tools, p.profile.Sanitize)...)
 		flags = append(flags, ltoFlags(p.profile.LTO)...)
@@ -73,6 +77,17 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 		flags = append(flags, "-fPIC")
 	}
 	inputs := u.compilerInterface()
+	if generated, ok := u.syntheticSources[source]; ok {
+		flags = append(flags, "-iquote", u.dir)
+		for _, define := range generated.defines {
+			name, _, _ := strings.Cut(define, "=")
+			inputs.defines = slices.DeleteFunc(inputs.defines, func(existing string) bool {
+				macro, _, _ := strings.Cut(existing, "=")
+				return macro == name
+			})
+			inputs.defines = append(inputs.defines, define)
+		}
+	}
 	flags = inputs.includeFlags(flags)
 	if language != "assembler" {
 		if zig {
@@ -370,6 +385,15 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 			files = append(files, stub)
 			continue
 		}
+		if tools.Target == model.MacOSTarget && name == "objc" {
+			stub, err := objcRuntimeFile(tools)
+			if err != nil {
+				return nil, nil, err
+			}
+			flags = append(flags, stub)
+			files = append(files, stub)
+			continue
+		}
 		if zigToolchain(tools) && !zigSystemLibrary(tools.Target, name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is unavailable in the %s system library baseline", name, tools.Target)
 		}
@@ -500,7 +524,7 @@ func zigIDECommand(tools *toolchain.Tools, language, optimization string) (strin
 	if optimization != "0" && optimization != "g" {
 		hardening = "_LIBCPP_HARDENING_MODE_NONE"
 	}
-	if language == "c++" {
+	if cxxLanguage(language) {
 		tool = "clang++"
 		// Zig's libc++ headers rely on these defines in place of a generated __config_site.
 		flags = append(flags,
@@ -521,7 +545,7 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 	if zigToolchain(tools) {
 		lib := filepath.Join(root, "lib")
 		var include []string
-		if language == "c++" {
+		if cxxLanguage(language) {
 			include = append(include, filepath.Join(lib, "libcxx", "include"), filepath.Join(lib, "libcxxabi", "include"))
 		}
 		include = append(include, filepath.Join(lib, "include"))
@@ -543,7 +567,7 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 	if tools.ClangResourceDir != "" {
 		resourceIncludes = filepath.Join(tools.ClangResourceDir, "include")
 	}
-	if language == "c++" {
+	if cxxLanguage(language) {
 		flags = systemIncludes(flags, []string{filepath.Join(sys, "include", "c++", "v1"), filepath.Join(root, "include", "c++", "v1")})
 	}
 	return systemIncludes(flags, []string{resourceIncludes, filepath.Join(sys, "include"), filepath.Join(sys, "usr", "include"), filepath.Join(root, "include")})

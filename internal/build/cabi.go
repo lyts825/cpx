@@ -59,6 +59,11 @@ func checkCABIClosure(owner, current *unit, seen map[*unit]bool) error {
 			return cABIConflict(owner, "C ABI requires C implementations; %s uses %q", current.key, filepath.Base(source))
 		}
 	}
+	for _, source := range current.synthesis {
+		if source.Language != "c" {
+			return cABIConflict(owner, "C ABI requires C implementations; %s synthesizes %q as %s", current.key, source.Name, source.Language)
+		}
+	}
 	for _, dependency := range current.dependencies {
 		if err := checkCABIClosure(owner, dependency.unit, seen); err != nil {
 			return err
@@ -115,7 +120,7 @@ func cABIPublicInterface(u *unit) compilationInterface {
 			return
 		}
 		seen[current] = true
-		dirs := slices.Clone(current.publicIncludes)
+		dirs := current.publicHeaderDirs()
 		if dir := current.publicGeneratedDir(); dir != "" {
 			dirs = append([]string{dir}, dirs...)
 		}

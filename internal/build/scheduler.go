@@ -83,12 +83,23 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 			for _, source := range u.sources {
 				tool, flags := b.nativeCompileFlags(p, u, source)
 				command := append([]string{u.dir, u.key, source, tool}, flags...)
-				key := digest(fmt.Sprintf("%q\n%q", command, u.compileFeatures))
+				signature := fmt.Sprintf("%q\n%q", command, u.compileFeatures)
+				if u.platformLinkage != "" {
+					signature += fmt.Sprintf("\nlinkage %q", u.platformLinkage)
+				}
+				if len(u.componentSelection) != 0 {
+					signature += fmt.Sprintf("\n%q", u.componentSelection)
+				}
+				key := digest(signature)
 				object := compiled[key]
 				if object == nil {
 					object = &compiledObject{key: key}
 					directory := filepath.Join(b.stage, "o", strconv.Itoa(len(compiled)))
-					task := &nativeTask{kind: "compile", name: u.pkg + "/" + progressSource(u.dir, source)}
+					name := progressSource(u.dir, source)
+					if generated, ok := u.syntheticSources[source]; ok {
+						name = "synthesize/" + generated.file
+					}
+					task := &nativeTask{kind: "compile", name: u.pkg + "/" + name}
 					task.run = func(ctx context.Context) (bool, error) {
 						input, hit, err := b.compile(ctx, p, u, source, directory, tool, flags)
 						object.input = input
@@ -166,11 +177,17 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 func (b executor) artifactConfig(p *plan, u *unit, output, implib string, objects []*compiledObject, assigned map[*unit]*nativeArtifact) (string, []*nativeTask) {
 	var key strings.Builder
 	fmt.Fprintf(&key, "%q\n", []string{u.key, u.kind, u.dir, filepath.Base(output)})
+	if u.platformLinkage != "" {
+		fmt.Fprintf(&key, "linkage %q\n", u.platformLinkage)
+	}
 	for _, object := range objects {
 		fmt.Fprintln(&key, object.key)
 	}
 	if u.cABI != nil {
 		fmt.Fprintf(&key, "c-abi %s\n%q\n%q\n", u.cABI.key, b.cABICompilerArgs(u, false), b.cABICompilerArgs(u, true))
+	}
+	if len(u.componentSelection) != 0 {
+		fmt.Fprintf(&key, "components %q\n", u.componentSelection)
 	}
 	if u.kind == "staticlib" {
 		return digest(key.String()), nil

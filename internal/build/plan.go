@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 
+	"cpx/internal/actioncache"
 	"cpx/internal/model"
 )
 
 type dependency struct {
 	unit                 *unit
 	public, wholeArchive bool
+	componentSelected    bool
 }
 
 type unit struct {
@@ -25,6 +27,7 @@ type unit struct {
 	cStandard, debugInfo                string
 	optimization, warnings              string
 	visibility, subsystem               string
+	platformLinkage                     string
 	exceptions, rtti, warningsAsErrors  *bool
 	sourceTreeSHA256                    string
 	publicStandard                      string
@@ -36,10 +39,16 @@ type unit struct {
 	features, compileFeatures           []string
 	linkFeatures                        []string
 	dependencies                        []dependency
+	componentSelection                  []string
 	cABI                                *cABIPlan
 	configure                           []model.Configure
 	generatedDir                        string
+	headerMap                           map[string]string
+	synthesis                           []model.Synthesis
+	mappedHeaders                       actioncache.ImmutableRoot
+	syntheticSources                    map[string]syntheticSource
 	cxx                                 bool
+	objc                                bool
 	output, importLibrary               string
 }
 
@@ -132,7 +141,7 @@ func (b *planner) matches(node *model.Node, when map[string]string) bool {
 }
 
 func library(kind string) bool {
-	return kind == "staticlib" || kind == "sharedlib" || kind == "lib" || kind == "header-only"
+	return model.LibraryTarget(kind)
 }
 
 func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
@@ -195,9 +204,22 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	}
 	localWhole := make(map[string]bool, len(selected.LocalWholeArchive))
 	maps.Copy(localWhole, selected.LocalWholeArchive)
-	profileDeps := make(map[string]bool)
+	buildOnlyDeps := make(map[string]string)
+	conditions := b.platformConditions
+	_, legacyLinkage := conditions["linkage"]
+	if !legacyLinkage && slices.ContainsFunc(selected.Platform, func(row model.Platform) bool { return row.When["linkage"] != "" }) {
+		conditions = maps.Clone(conditions)
+		linkage := cmp.Or(b.profile.Linkage, "static")
+		switch u.kind {
+		case "staticlib":
+			linkage = "static"
+		case "sharedlib":
+			linkage = "shared"
+		}
+		conditions["linkage"] = linkage
+	}
 	for _, platform := range selected.Platform {
-		if model.MatchesFeatureConditions(platform.When, b.graph.Host, b.target, b.platformConditions, node.Features) {
+		if model.MatchesFeatureConditions(platform.When, b.graph.Host, b.target, conditions, node.Features) {
 			selectedSources = append(selectedSources, platform.Sources...)
 			u.assets = append(u.assets, platform.Assets...)
 			excludedSources = append(excludedSources, platform.Exclude...)
@@ -206,9 +228,17 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 			u.publicDefines = append(u.publicDefines, platform.PublicDefines...)
 			u.systemLibraries = append(u.systemLibraries, platform.SystemLibraries...)
 			depends = append(depends, platform.Dependencies...)
-			if platform.When["profile"] != "" {
+			linkage, profile := platform.When["linkage"], platform.When["profile"]
+			if linkage != "" {
+				u.platformLinkage = linkage
+			}
+			if !legacyLinkage && linkage != "" {
 				for _, name := range platform.Dependencies {
-					profileDeps[name] = true
+					buildOnlyDeps[name] = fmt.Sprintf("linkage %q", linkage)
+				}
+			} else if profile != "" {
+				for _, name := range platform.Dependencies {
+					buildOnlyDeps[name] = fmt.Sprintf("profile %q", profile)
 				}
 			}
 			for name, public := range platform.LocalDependencies {
@@ -225,14 +255,24 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 		u.defines = append(u.defines, "NDEBUG")
 	}
 	allowDev := id == b.graph.Root && selected.Kind == "test"
-	u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, localWhole, profileDeps, selected.Dependencies == nil, allowDev)
+	u.dependencies, err = b.resolveDependencies(id, node, depends, localPublic, localWhole, buildOnlyDeps, selected.Dependencies == nil, allowDev)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
+	for _, dependency := range u.dependencies {
+		if dependency.componentSelected {
+			u.componentSelection = append(u.componentSelection, dependency.unit.pkg+"/"+dependency.unit.name)
+		}
+	}
+	u.componentSelection = unique(u.componentSelection)
 	u.setFeatureInputs(id, node.Features)
 	if b.dependenciesOnly && id == b.graph.Root {
 		b.units[key] = u
 		return u, nil
+	}
+	u.headerMap, u.synthesis = selected.PublicHeaderMap, selected.Synthesize
+	if len(u.synthesis) != 0 && u.kind != "staticlib" {
+		return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: %s synthesize requires effective static linkage", key)
 	}
 	u.publicIncludes, err = includeDirs(dir, selected.PublicHeaders)
 	if err != nil {
@@ -242,15 +282,21 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s includes: %w", key, err)
 	}
-	if u.kind != "header-only" {
+	if u.kind != "header-only" && (len(selectedSources) != 0 || len(u.synthesis) == 0) {
 		u.sources, err = sourceFiles(dir, selectedSources, excludedSources)
 		if err != nil {
 			return nil, fmt.Errorf("%s sources: %w", key, err)
 		}
 		for _, source := range u.sources {
-			u.cxx = u.cxx || sourceLanguage(source) == "c++"
+			language := sourceLanguage(source)
+			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
+				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s source %q requires Darwin Objective-C support (%s)", key, progressSource(u.dir, source), language)
+			}
+			u.objc = u.objc || objcLanguage(language)
+			u.cxx = u.cxx || cxxLanguage(language)
 		}
 	}
+	u.cxx = u.cxx || slices.ContainsFunc(u.synthesis, func(source model.Synthesis) bool { return source.Language == "c++" })
 	isPort := node.Manifest.Port.Name != ""
 	if selected.CABI != nil {
 		if err := model.ValidateCABI(u.packageABI, *selected); err != nil {
@@ -299,7 +345,7 @@ func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	return u, nil
 }
 
-func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic, localWhole, profileDeps map[string]bool, includeAll, allowDev bool) ([]dependency, error) {
+func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic, localWhole map[string]bool, buildOnlyDeps map[string]string, includeAll, allowDev bool) ([]dependency, error) {
 	var result []dependency
 	edges := make(map[string]model.Edge, len(node.Deps))
 	for _, edge := range node.Deps {
@@ -333,8 +379,8 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 		}
 		edge, ok := edges[name]
 		if !ok { // An optional or platform-specific package can be absent from the graph.
-			if profileDeps[name] {
-				return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: profile %q selects dependency %q outside the resolved graph; select it through ordinary dependencies", b.platformConditions["profile"], name)
+			if condition := buildOnlyDeps[name]; condition != "" {
+				return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: %s selects dependency %q outside the resolved graph; select it through ordinary dependencies", condition, name)
 			}
 			continue
 		}
@@ -343,22 +389,28 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 			whole = node.Manifest.DevDependencies[name].WholeArchive
 		}
 		other := b.graph.Nodes[edge.ID]
-		found, foundStatic := false, false
-		for i := range other.Manifest.Targets {
-			target := &other.Manifest.Targets[i]
-			if library(target.Kind) && b.matches(other, target.When) {
-				found = true
-				u, err := b.visit(edge.ID, target)
-				if err != nil {
-					return nil, err
-				}
-				isStatic := u.kind == "staticlib"
-				foundStatic = foundStatic || isStatic
-				result = append(result, dependency{unit: u, public: edge.Public && !edge.Dev, wholeArchive: whole && isStatic})
-			}
+		targets, missing := model.SelectDependencyTargets(other.Manifest.Targets, edge.Components, false, func(target model.Target) bool {
+			return b.matches(other, target.When)
+		})
+		if len(targets) == 0 || len(missing) > 0 {
+			return nil, fmt.Errorf("TARGET_UNSUPPORTED: dependency %s %s for %s", edge.ID,
+				model.ComponentSelectionError(edge.Components, missing), b.target)
 		}
-		if !found {
-			return nil, fmt.Errorf("TARGET_UNSUPPORTED: dependency %s has no library target for %s", edge.ID, b.target)
+		componentSelected := len(edge.Components) != 0 || slices.ContainsFunc(other.Manifest.Targets, func(target model.Target) bool {
+			return library(target.Kind) && target.DefaultExport != nil && !*target.DefaultExport
+		})
+		foundStatic := false
+		for _, target := range targets {
+			u, err := b.visit(edge.ID, &target)
+			if err != nil {
+				return nil, err
+			}
+			isStatic := u.kind == "staticlib"
+			foundStatic = foundStatic || isStatic
+			result = append(result, dependency{
+				unit: u, public: edge.Public && !edge.Dev, wholeArchive: whole && isStatic,
+				componentSelected: componentSelected,
+			})
 		}
 		if whole && !foundStatic {
 			return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: whole-archive requires a static library in dependency %q", name)
@@ -406,17 +458,24 @@ func (u *unit) compileInterface() (includes, defines []string) {
 
 func (u *unit) compilerInterface() compilationInterface {
 	inputs := compilationInterface{
-		local:   append(append(u.generatedIncludeDirs(), u.includes...), u.publicIncludes...),
+		local:   append(append(u.generatedIncludeDirs(), u.includes...), u.publicHeaderDirs()...),
 		defines: append(slices.Clone(u.defines), u.publicDefines...),
 	}
 	u.visitCompileDependencies(func(used *unit) {
 		if dir := used.publicGeneratedDir(); dir != "" {
 			inputs.system = append(inputs.system, dir)
 		}
-		inputs.system = append(inputs.system, used.publicIncludes...)
+		inputs.system = append(inputs.system, used.publicHeaderDirs()...)
 		inputs.defines = append(inputs.defines, used.publicDefines...)
 	})
 	return inputs.unique()
+}
+
+func (u *unit) publicHeaderDirs() []string {
+	if u.mappedHeaders.Path != "" {
+		return append([]string{u.mappedHeaders.Path}, u.publicIncludes...)
+	}
+	return u.publicIncludes
 }
 
 func (inputs compilationInterface) unique() compilationInterface {

@@ -63,6 +63,9 @@ func (b executor) configureKey(p *plan, u *unit) string {
 	// their generated files a stable logical directory for all downstream keys.
 	config, _ := json.Marshal(u.configure)
 	value := []string{u.key, b.opt.Target, b.opt.Profile, p.runtime, string(config)}
+	if u.platformLinkage != "" {
+		value = append(value, "linkage="+u.platformLinkage)
+	}
 	value = append(value, u.compileFeatures...)
 	for _, language := range []string{"c", "c++"} {
 		tool, flags := b.probeCompiler(p, u, language, false)
@@ -95,7 +98,10 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 	slices.SortFunc(probes, func(a, b model.Probe) int { return cmp.Compare(a.Macro, b.Macro) })
 	guard := "CPX_CONFIG_" + strings.ToUpper(filepath.Base(u.generatedDir)+"_"+digest(config.Header)[:16]) + "_H"
 	var contents strings.Builder
-	fmt.Fprintf(&contents, "#ifndef %s\n#define %s\n", guard, guard)
+	if config.Template == "" {
+		fmt.Fprintf(&contents, "#ifndef %s\n#define %s\n", guard, guard)
+	}
+	values := make(map[string]string, len(probes))
 	allHits := true
 	var receiptProbes []exportGeneratedProbe
 	for _, probe := range probes {
@@ -104,8 +110,12 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 			return false, fmt.Errorf("configure %s %s: %s (%s): %w", u.key, config.Header, probe.Macro, probe.Kind, err)
 		}
 		allHits = allHits && hit
+		values[probe.Macro] = value
 		if b.export != nil {
-			receiptProbes = append(receiptProbes, exportGeneratedProbe{Macro: probe.Macro, Value: value, Style: cmp.Or(probe.Style, "01")})
+			receiptProbes = append(receiptProbes, exportGeneratedProbe{Macro: probe.Macro, Value: value, Style: probeOutputStyle(probe)})
+		}
+		if config.Template != "" {
+			continue
 		}
 		if value == "0" && probe.Style == "undef" {
 			fmt.Fprintf(&contents, "/* #undef %s */\n", probe.Macro)
@@ -113,13 +123,29 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 			fmt.Fprintf(&contents, "#define %s %s\n", probe.Macro, value)
 		}
 	}
-	contents.WriteString("#endif\n")
 	file := u.generatedHeader(config)
-	if err := platform.WriteFile(file, []byte(contents.String()), 0o644); err != nil {
-		return false, err
+	var templateSHA string
+	if config.Template == "" {
+		contents.WriteString("#endif\n")
+		if err := platform.WriteFile(file, []byte(contents.String()), 0o644); err != nil {
+			return false, err
+		}
+	} else {
+		hash, hit, err := b.configureFromTemplate(ctx, p, u, config, probes, values)
+		if err != nil {
+			return false, fmt.Errorf("configure %s %s: %w", u.key, config.Header, err)
+		}
+		templateSHA, allHits = hash, allHits && hit
+		if b.export != nil {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return false, err
+			}
+			contents.Write(data)
+		}
 	}
 	if b.export != nil {
-		b.export.recordHeader(u, config, receiptProbes, contents.String())
+		b.export.recordHeader(u, config, receiptProbes, contents.String(), templateSHA)
 	}
 	return allHits, nil
 }

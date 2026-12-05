@@ -63,12 +63,14 @@ type exportGeneratedHeader struct {
 	SHA256      string                 `json:"sha256"`
 	Public      bool                   `json:"public"`
 	Probes      []exportGeneratedProbe `json:"probes,omitempty"`
+	Template    string                 `json:"template,omitempty"`
+	TemplateSHA string                 `json:"template_sha256,omitempty"`
 }
 
 type exportGeneratedProbe struct {
 	Macro string `json:"macro"`
 	Value string `json:"value"`
-	Style string `json:"style"`
+	Style string `json:"style,omitempty"`
 }
 
 func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
@@ -130,13 +132,14 @@ func (t *exportTrace) recordAction(action actioncache.Action, stage string) {
 	t.actions = append(t.actions, record)
 }
 
-func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exportGeneratedProbe, contents string) {
+func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exportGeneratedProbe, contents, templateSHA string) {
 	component := u.pkg + "/" + u.name
 	if !t.components[component] {
 		return
 	}
 	scope := "private"
-	record := exportGeneratedHeader{Component: component, Public: config.Public, SHA256: digest(contents), Probes: probes}
+	record := exportGeneratedHeader{Component: component, Public: config.Public, SHA256: digest(contents), Probes: probes,
+		Template: config.Template, TemplateSHA: templateSHA}
 	if config.Public {
 		scope = "public"
 		record.InstallPath = path.Join(exportIncludeDir(u, "generated"), config.Header)

@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"slices"
 
 	"cpx/internal/model"
@@ -49,8 +50,13 @@ func sourceComponent(u *unit, node *model.Node) *sbom.Component {
 	if node.SourceTreeImmutable && node.SourceTreeSHA256 != "" {
 		component.ArchiveSHA256 = node.Manifest.Source.SHA256
 		component.TreeSHA256 = node.SourceTreeSHA256
+		for _, file := range node.Manifest.Source.Files {
+			component.RawFiles = append(component.RawFiles, sbom.File{Path: file.Path, SHA256: file.SHA256})
+		}
+		slices.SortFunc(component.RawFiles, func(a, b sbom.File) int { return cmp.Compare(a.Path, b.Path) })
 		if patches := node.SourcePatches; patches != nil {
 			component.OriginalSHA256 = patches.OriginalTreeSHA256
+			component.OverlaySHA256 = patches.OverlaySHA256
 			component.Patches = slices.Clone(patches.SHA256)
 		}
 	}

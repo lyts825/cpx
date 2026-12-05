@@ -51,10 +51,10 @@ var optionSpecs = map[string]optionSpec{
 	"sbom":                {description: "在 --bundle 或 --export 交付物中生成 SPDX 2.3 JSON 软件物料清单"},
 	"json":                {description: "将结构化结果以 JSON 写入标准输出"},
 	"registry":            {description: "查询本地注册表的包、版本、修订、特性和目标"},
-	"verify":              {description: "配合 --registry 校验注册表及其离线材料"},
-	"publish":             {value: "REGISTRY", description: "将配方和源码写入指定的本地注册表"},
+	"verify":              {description: "校验当前索引、历史快照、配方及其引用的离线源码"},
+	"publish":             {value: "REGISTRY", description: "将配方和源码发布到本地注册表目录"},
 	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},
-	"source":              {value: "PATH", description: "指定本地源码目录或上游归档"},
+	"source":              {value: "PATH", description: "指定本地源码目录或上游归档。source.kind = files 要求目录"},
 	"fail-fast":           {description: "测试失败后停止调度新测试"},
 	"no-run":              {description: "仅构建所选测试目标"},
 	"timeout":             {value: "DURATION", description: "每个测试进程的最长运行时间，例如 30s 或 5m"},
@@ -112,6 +112,11 @@ func commandHelp(w io.Writer, cmd command) {
 		fmt.Fprintln(w, "\n每次只选一种构建模式（--lock-only、--deps-only、--compile-commands、--export、--explain、--bundle）。")
 		fmt.Fprintln(w, "--lock-only 只可同时指定工程、缓存、注册表、JSON 输出及一种锁策略（--frozen、--upgrade、--upgrade-pkg）。")
 		fmt.Fprintln(w, "--explain 需要一个包名或目标作为位置参数，可用 --target、--profile 或 --release 筛选记录。")
+	}
+	if cmd.name == "tree" {
+		fmt.Fprintln(w, "\n--publish 和 --verify 都需搭配 --registry，两者互斥。")
+		fmt.Fprintln(w, "--publish 需要 --recipe 和 --source，写入本地注册表目录。--verify 可读取目录或 ZIP。")
+		fmt.Fprintln(w, "用 --registry-dir 或 CPX_REGISTRY_DIR 指定位置，省略包名和 --cache-dir。")
 	}
 	fmt.Fprintln(w, "\n示例")
 	for line := range strings.SplitSeq(cmd.examples, "\n") {

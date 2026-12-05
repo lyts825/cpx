@@ -37,11 +37,18 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	if kind == "link" {
 		features = u.linkFeatures
 	}
+	settings := []actioncache.Setting{{Name: "tool.network", Value: "offline-v1"}}
+	if u.platformLinkage != "" {
+		settings = append(settings, actioncache.Setting{Name: "platform.linkage", Value: u.platformLinkage})
+	}
+	if len(u.componentSelection) != 0 {
+		settings = append(settings, actioncache.Setting{Name: "dependencies.components", Value: strings.Join(u.componentSelection, ", ")})
+	}
 	return actioncache.Action{
 		CacheDir: b.opt.CacheDir, Workspace: b.opt.Root, Directory: u.dir, Package: u.pkg,
 		Name: u.key + "/" + name, Kind: kind, ToolID: b.opt.Tools.ID + "/" + b.opt.Target + "/" + p.runtime,
 		Target: b.opt.Target, Profile: b.opt.Profile, TargetName: u.name,
-		Settings: []actioncache.Setting{{Name: "tool.network", Value: "offline-v1"}},
+		Settings: settings,
 		Features: features, DeferOutputs: true, PrepareStage: b.scratch.prepare,
 		Args: append([]string{tool}, args...), Environment: b.env, Snapshot: b.snapshot, ImmutableRoots: b.toolchainRoot(),
 	}
@@ -74,7 +81,12 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 	name := u.objectName(source)
 	output := filepath.Join(outputDir, name)
 	logicalOutput := b.logical(p, u, name)
-	a := b.action(tool, "compile", filepath.ToSlash(source), p, u, compileArguments(flags, source, logicalOutput, ""))
+	sourceName := filepath.ToSlash(source)
+	generated, synthetic := u.syntheticSources[source]
+	if synthetic {
+		sourceName = "synthesize/" + generated.file
+	}
+	a := b.action(tool, "compile", sourceName, p, u, compileArguments(flags, source, logicalOutput, ""))
 	a.Inputs = []actioncache.Input{{Path: source, Kind: "source"}}
 	for _, header := range u.generatedHeaders() {
 		a.StagingRoot = b.stage
@@ -83,6 +95,11 @@ func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputD
 	includes, _ := u.compileInterface()
 	a.SearchRoots = unique(append([]string{u.dir}, includes...))
 	a.ImmutableRoots = b.compileRoots(u)
+	if synthetic {
+		a.ImmutableRoots = append(a.ImmutableRoots, generated.root)
+		a.Settings = append(a.Settings, generated.settings...)
+		a.Inputs[0].Kind = "synthetic-source"
+	}
 	if strings.ContainsRune(b.opt.Root, '=') || slices.ContainsFunc(a.ImmutableRoots, func(root actioncache.ImmutableRoot) bool {
 		return strings.ContainsRune(root.Path, '=')
 	}) {
@@ -258,6 +275,11 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if err != nil {
 		return false, fmt.Errorf("link %s: %w", u.key, err)
 	}
+	objcStub, objcError := objcLinkRuntime(b.opt.Tools, u, system)
+	if objcStub != "" {
+		libraries = append(libraries, objcStub)
+		libraryFiles = append(libraryFiles, objcStub)
+	}
 	main := b.logical(p, u, filepath.Base(u.output))
 	var importLib string
 	if u.importLibrary != "" {
@@ -304,6 +326,9 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 		}
 		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linker, scriptPath, inputs, libraries, false)
 		if err := b.command(ctx, u.dir, tool, args); err != nil {
+			if objcError != nil && ctx.Err() == nil && objcUnresolved(err) {
+				return fmt.Errorf("%w: %w", objcError, err)
+			}
 			return err
 		}
 		if u.cABI != nil {

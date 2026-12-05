@@ -128,6 +128,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	var viewRelease func() error
 	var install *exportView
+	var generated *generatedInputs
 	closeBuild := func() error {
 		if install != nil {
 			install.close()
@@ -136,7 +137,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if viewRelease != nil {
 			err = viewRelease()
 		}
-		return errors.Join(err, workspaceRelease())
+		return errors.Join(err, generated.close(), workspaceRelease())
 	}
 	defer func() {
 		resultErr = errors.Join(resultErr, cacheRelease())
@@ -148,7 +149,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	state := filepath.Join(opt.Root, ".cpx")
 	work := filepath.Join(state, "work")
 	if len(graphs) == 0 {
-		return nil, closeBuild, syncIDE(ctx, opt, work, nil)
+		return nil, closeBuild, syncIDE(ctx, opt, work, nil, nil)
 	}
 	var workspaceProfiles map[string]model.Profile
 	workspace, err := model.LoadManifest(opt.Root)
@@ -193,14 +194,20 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		plans = append(plans, p)
 	}
 	var installation *exportSnapshot
+	var trace *exportTrace
 	if opt.Export {
 		installation, err = prepareExport(ctx, plans, opt)
 		if err != nil {
 			return nil, nil, err
 		}
+		trace = &installation.trace
+	}
+	generated, err = prepareGeneratedInputs(ctx, opt, work, plans, trace)
+	if err != nil {
+		return nil, nil, err
 	}
 	if opt.SyncOnly {
-		return nil, closeBuild, syncIDE(ctx, opt, work, plans)
+		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
 	}
 	scratch := newNativeStage(work)
 	defer func() { resultErr = errors.Join(resultErr, scratch.close()) }()
@@ -223,8 +230,11 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := generated.verify(ctx); err != nil {
+		return nil, nil, err
+	}
 	if installation != nil {
-		outputs, err = installation.finish(ctx, stagedProducts, plans, outputs)
+		outputs, err = installation.finish(ctx, stagedProducts, plans, outputs, scratch.prepare)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -272,7 +282,8 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err := stageProducts(ctx, stagedProducts, outputs); err != nil {
 			return nil, nil, err
 		}
-		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, scratch.close, opt.DeferView)
+		finishStage := func() error { return errors.Join(generated.verify(ctx), scratch.close()) }
+		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, finishStage, opt.DeferView)
 		if err != nil {
 			return nil, nil, err
 		}

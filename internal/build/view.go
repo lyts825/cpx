@@ -10,6 +10,7 @@ import (
 
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/registry"
 )
 
 const (
@@ -381,6 +382,12 @@ func Clean(ctx context.Context, root string) (resultErr error) {
 		if exists, err := platform.DirectoryExists(dir); err != nil || !exists {
 			resultErr = errors.Join(resultErr, err)
 			continue
+		}
+		if name == "work" {
+			if err := registry.RemoveCacheTree(filepath.Join(dir, "generated")); err != nil {
+				resultErr = errors.Join(resultErr, err)
+				continue
+			}
 		}
 		resultErr = errors.Join(resultErr, platform.RemoveAll(dir))
 	}

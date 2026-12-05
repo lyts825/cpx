@@ -40,6 +40,8 @@ type Component struct {
 	Revision                                  int
 	ArchiveSHA256, TreeSHA256, OriginalSHA256 string
 	Patches, Dependencies                     []string
+	RawFiles                                  []File `json:",omitempty"`
+	OverlaySHA256                             string `json:",omitempty"`
 }
 
 type File struct {
@@ -216,9 +218,17 @@ func (component Component) sourceInfo() string {
 	if component.ArchiveSHA256 != "" {
 		info = append(info, "Verified source archive SHA-256: "+component.ArchiveSHA256)
 	}
+	for _, file := range component.RawFiles {
+		info = append(info, fmt.Sprintf("Verified source file %s SHA-256: %s", file.Path, file.SHA256))
+	}
 	if component.OriginalSHA256 != "" {
-		info = append(info, "Original source tree SHA-256: "+component.OriginalSHA256,
-			"Applied patch SHA-256 in order: "+strings.Join(component.Patches, ", "))
+		info = append(info, "Original source tree SHA-256: "+component.OriginalSHA256)
+	}
+	if component.OverlaySHA256 != "" {
+		info = append(info, "Applied recipe overlay SHA-256: "+component.OverlaySHA256)
+	}
+	if len(component.Patches) > 0 {
+		info = append(info, "Applied patch SHA-256 in order: "+strings.Join(component.Patches, ", "))
 	}
 	if component.ABI != "" {
 		info = append(info, "cpx ABI: "+component.ABI)

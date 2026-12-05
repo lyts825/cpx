@@ -59,6 +59,9 @@ func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) 
 }
 
 func probeSource(probe model.Probe, marker string) string {
+	if staticProbe(probe.Kind) {
+		return staticProbeSource(probe, marker)
+	}
 	if probe.Kind == "compile" {
 		return probe.Code + "\n"
 	}
@@ -87,7 +90,7 @@ func probeSource(probe model.Probe, marker string) string {
 }
 
 func probeSettings(config model.Configure, probe model.Probe) []actioncache.Setting {
-	return []actioncache.Setting{
+	settings := []actioncache.Setting{
 		{Name: "configure.header", Value: config.Header},
 		{Name: "configure.public", Value: strconv.FormatBool(config.Public)},
 		{Name: "probe.macro", Value: probe.Macro},
@@ -95,10 +98,24 @@ func probeSettings(config model.Configure, probe model.Probe) []actioncache.Sett
 		{Name: "probe.language", Value: probe.Language},
 		{Name: "probe.header", Value: probe.Header},
 		{Name: "probe.symbol", Value: probe.Symbol},
-		{Name: "probe.style", Value: cmp.Or(probe.Style, "01")},
+		{Name: "probe.style", Value: probeOutputStyle(probe)},
 		{Name: "probe.code-sha256", Value: digest(probe.Code)},
 		{Name: "probe.system-libraries", Value: strings.Join(probe.SystemLibraries, ", ")},
 	}
+	if probe.Type != "" {
+		settings = append(settings, actioncache.Setting{Name: "probe.type", Value: probe.Type})
+	}
+	if probe.ByteOrder != "" {
+		settings = append(settings, actioncache.Setting{Name: "probe.byte-order", Value: probe.ByteOrder})
+	}
+	return settings
+}
+
+func probeOutputStyle(probe model.Probe) string {
+	if probe.Kind == "sizeof" {
+		return ""
+	}
+	return cmp.Or(probe.Style, "01")
 }
 
 type probeLinkCommand struct {
@@ -126,7 +143,7 @@ func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLi
 
 func probeGuardFlags(flags []string, probe model.Probe, source string) []string {
 	guard := scanFlags(flags)
-	if probe.Header != "" {
+	if probe.Header != "" && !staticProbe(probe.Kind) {
 		guard = append(guard, "-D"+probeScan+"=1")
 	}
 	return append(guard, "-Wsystem-headers", "-Werror=date-time", source)
@@ -138,17 +155,24 @@ func probeCompileArguments(flags []string, source, output string) []string {
 	return append(slices.Clone(flags), "-S", "-emit-llvm", "-o", output, source)
 }
 
+func probeKey(config model.Configure, probe model.Probe) string {
+	return digest(config.Header + "\x00" + probe.Macro)[:20]
+}
+
+func (b executor) probeRoot(u *unit, config model.Configure, probe model.Probe) string {
+	return filepath.Join(b.stage, "probe", filepath.Base(u.generatedDir), probeKey(config, probe))
+}
+
 func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.Configure, probe model.Probe) (string, bool, error) {
 	// Each probe's search root contains only its source. Temporary outputs
 	// and concurrent probes cannot change the lookup fingerprint.
-	namespace := filepath.Base(u.generatedDir)
-	pathKey := digest(config.Header + "\x00" + probe.Macro)[:20]
-	root := filepath.Join(b.stage, "probe", namespace, pathKey)
+	root := b.probeRoot(u, config, probe)
 	source := filepath.Join(root, "source", "probe.c")
 	if probe.Language == "c++" {
 		source += "pp"
 	}
-	marker := "cpx_probe_header_" + pathKey
+	marker := "cpx_probe_header_" + probeKey(config, probe)
+	static := staticProbe(probe.Kind)
 	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
 		return "", false, err
 	}
@@ -165,12 +189,14 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		return append(args, "-MF", dep, "-MT", target)
 	}
 	canonical := append(scanArgs("@cpx-probe-dependencies", false), "@cpx-probe-"+probe.Kind+"-v2")
-	canonical = append(canonical, scanArgs("@cpx-probe-dependencies", true)...)
+	if !static {
+		canonical = append(canonical, scanArgs("@cpx-probe-dependencies", true)...)
+	}
 	compileArgs := func(output string) []string {
 		return probeCompileArguments(flags, source, output)
 	}
 	var link probeLinkCommand
-	if probe.Kind == "compile" {
+	if probe.Kind == "compile" || static {
 		canonical = append(canonical, compileArgs("@cpx-probe-llvm")...)
 	}
 	if probe.Kind == "link" {
@@ -212,6 +238,9 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		if err == nil {
 			return true, nil
 		}
+		if static {
+			return false, err
+		}
 		if probeMissingInclude(ctx, err) {
 			// A fatal missing include aborts Clang before it writes the
 			// normal depfile. -MG records remaining lookups and inputs.
@@ -232,6 +261,24 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		return err
 	}
 	a.Execute = func(ctx context.Context, outputs []string, dep string) error {
+		if static {
+			if _, err := scan(ctx, dep, io.Discard); err != nil {
+				return err
+			}
+			irPath := filepath.Join(filepath.Dir(outputs[0]), "probe.ll")
+			if err := b.command(ctx, u.dir, tool, compileArgs(irPath)); err != nil {
+				return err
+			}
+			ir, err := os.ReadFile(irPath)
+			if err != nil {
+				return err
+			}
+			value, err := readStaticProbeResult(probe, marker, string(ir))
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(outputs[0], []byte(value), 0o644)
+		}
 		header := probe.Header == ""
 		var accepted bool
 		var err error
@@ -276,7 +323,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 	if err != nil {
 		return "", false, err
 	}
-	if string(value) != "0" && string(value) != "1" {
+	if !validProbeResult(probe.Kind, string(value)) {
 		return "", false, fmt.Errorf("invalid verified probe result %q", value)
 	}
 	return string(value), result.Hit, nil

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ type debugPathMaps struct {
 	Mappings map[string]string `json:"mappings"`
 }
 
-func syncIDE(ctx context.Context, opt Options, work string, plans []*plan) error {
+func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs) error {
 	if err := makeBuildDirectory(work); err != nil {
 		return err
 	}
@@ -51,12 +52,16 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan) error
 					debugMaps.Mappings[root.LogicalPath] = root.Path
 				}
 			}
+			for _, source := range u.syntheticSources {
+				debugMaps.Mappings[source.root.LogicalPath] = source.root.Path
+			}
 		}
 	}
 	commands, err := ideCommands(ctx, opt, work, plans)
 	if err != nil {
 		return err
 	}
+	commands = append(commands, ideMappedHeaderCommands(opt, plans)...)
 	probes, err := ideProbeCommands(ctx, opt, work, plans)
 	if err != nil {
 		return err
@@ -67,12 +72,54 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan) error
 		return err
 	}
 	commands = append(commands, witnesses...)
-	publish := func() error { return publishIDE(ctx, work, commands, debugMaps) }
+	publish := func() error {
+		if err := generated.verify(ctx); err != nil {
+			return err
+		}
+		return publishIDE(ctx, work, commands, debugMaps)
+	}
 	if opt.DeferView != nil {
 		opt.DeferView(publish)
 		return nil
 	}
 	return publish()
+}
+
+func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
+	var commands []compileCommand
+	seen := make(map[string]bool)
+	for _, p := range plans {
+		for _, u := range p.units {
+			if u.kind != "header-only" || u.mappedHeaders.Path == "" {
+				continue
+			}
+			header := *u
+			header.standard = cmp.Or(u.publicStandard, p.profile.CXXStandard, "c++20")
+			for _, alias := range slices.Sorted(maps.Keys(u.headerMap)) {
+				source := filepath.Join(u.mappedHeaders.Path, filepath.FromSlash(alias))
+				language := "c"
+				switch strings.ToLower(filepath.Ext(alias)) {
+				case ".hh", ".hpp", ".hxx":
+					language = "c++"
+				case ".h":
+					if u.publicStandard != "" {
+						language = "c++"
+					}
+				default:
+					continue
+				}
+				tool, flags := compileLanguageFlags(opt, p, &header, source, language+"-header", true)
+				args := append([]string{tool}, flags...)
+				args = append(args, "-fsyntax-only", source)
+				key := strings.Join(append([]string{u.dir}, args...), "\x00")
+				if !seen[key] {
+					seen[key] = true
+					commands = append(commands, compileCommand{Directory: u.dir, File: source, Arguments: args})
+				}
+			}
+		}
+	}
+	return commands
 }
 
 func ideCABICommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
@@ -132,9 +179,9 @@ func ideProbeCommands(ctx context.Context, opt Options, work string, plans []*pl
 					if err := ctx.Err(); err != nil {
 						return nil, err
 					}
-					pathKey := digest(config.Header + "\x00" + probe.Macro)[:20]
+					pathKey := probeKey(config, probe)
 					macro := probe.Macro[:min(len(probe.Macro), 24)]
-					dir := filepath.Join(base, digest(u.generatedDir)[:20], visibility+"-"+cmp.Or(probe.Style, "01"), macro+"-"+pathKey)
+					dir := filepath.Join(base, digest(u.generatedDir)[:20], visibility+"-"+cmp.Or(probeOutputStyle(probe), "decimal"), macro+"-"+pathKey)
 					if seen[dir] {
 						continue
 					}
@@ -168,7 +215,7 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 		output := filepath.Join(dir, "probe.i")
 		args := append(probeGuardFlags(flags, probe, source), "-E", "-o", output)
 		return []compileCommand{command(source, output, tool, args)}, nil
-	case "compile":
+	case "compile", "sizeof", "endian", "define":
 		output := filepath.Join(dir, "probe.ll")
 		return []compileCommand{command(source, output, tool, probeCompileArguments(flags, source, output))}, nil
 	case "link":
@@ -244,6 +291,9 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				libraries, _, err := systemLibraries(opt.Tools, systems)
 				if err != nil {
 					return nil, fmt.Errorf("link %s: %w", u.key, err)
+				}
+				if stub, _ := objcLinkRuntime(opt.Tools, u, systems); stub != "" {
+					libraries = append(libraries, stub)
 				}
 				tool, args = linkArguments(opt, p, u, u.output, u.importLibrary, linker, linkScript, linkInputs, libraries, false)
 			}

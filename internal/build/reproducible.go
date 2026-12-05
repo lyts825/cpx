@@ -39,6 +39,9 @@ func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 				Path: used.dir, Digest: used.sourceTreeSHA256, LogicalPath: actioncache.DependencyPath + used.sourceTreeSHA256,
 			})
 		}
+		if used.mappedHeaders.Path != "" {
+			roots = append(roots, used.mappedHeaders)
+		}
 	}
 	add(u)
 	u.visitCompileDependencies(add)
@@ -48,6 +51,9 @@ func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 func (b executor) nativeCompileFlags(p *plan, u *unit, source string) (string, []string) {
 	tool, flags := compileFlags(b.opt, p, u, source, false)
 	maps := b.compilePathMaps(u)
+	if generated, ok := u.syntheticSources[source]; ok {
+		maps = append(maps, generated.root)
+	}
 	if len(u.configure) != 0 || len(u.generatedHeaders()) != 0 {
 		maps = append(maps, actioncache.ImmutableRoot{Path: b.stage, LogicalPath: actioncache.StagingPath})
 	}
@@ -87,6 +93,9 @@ func (b executor) compilePathMaps(u *unit) []actioncache.ImmutableRoot {
 func (u *unit) objectName(source string) string {
 	// The full path of an object never reaches the archive's member table,
 	// but its basename does. Use the source's package-relative spelling.
+	if generated, ok := u.syntheticSources[source]; ok {
+		return translationUnitPrefix + digest("\x00synthesize/" + generated.file)[:20] + ".o"
+	}
 	relative, err := filepath.Rel(u.dir, source)
 	if err != nil {
 		relative = source

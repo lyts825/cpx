@@ -55,9 +55,18 @@ func registryCommand(ctx context.Context, o options, out io.Writer) (resultErr e
 		if o.values["json"] != "" {
 			return writeJSON(out, result)
 		}
-		_, err = fmt.Fprintf(out, "%s/%s@%s#%d\nsnapshot-sha256 %s\narchive-sha256 %s\ntree-sha256 %s\nport-tree-sha256 %s\n",
-			result.Registry, result.Name, result.Version.Version, result.Revision, result.SnapshotSHA256,
-			result.ArchiveSHA256, result.SourceTreeSHA256, result.PortTreeSHA256)
+		_, err = fmt.Fprintf(out, "%s/%s@%s#%d\nsnapshot-sha256 %s\n",
+			result.Registry, result.Name, result.Version.Version, result.Revision, result.SnapshotSHA256)
+		if err == nil {
+			if result.ArchiveSHA256 != "" {
+				_, err = fmt.Fprintf(out, "archive-sha256 %s\n", result.ArchiveSHA256)
+			} else {
+				_, err = fmt.Fprintf(out, "source-kind %s\n", result.SourceKind)
+			}
+		}
+		if err == nil {
+			_, err = fmt.Fprintf(out, "tree-sha256 %s\nport-tree-sha256 %s\n", result.SourceTreeSHA256, result.PortTreeSHA256)
+		}
 		if err == nil && result.PatchedTreeSHA256 != "" {
 			_, err = fmt.Fprintf(out, "patched-tree-sha256 %s\n", result.PatchedTreeSHA256)
 		}

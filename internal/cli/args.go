@@ -25,7 +25,7 @@ var commands = []command{
 	{"new", "new [目录] [选项]", "在当前目录或新目录创建带测试目标的 C 或 C++ 工程", "lib c shared header-only workspace edition", "cpx new hello\ncpx new --lib\ncpx new math --c --shared"},
 	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
 	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev", "cpx remove fmt zlib -p app"},
-	{"tree", "tree [包名] [选项]", "显示依赖树、包的引入路径或离线注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry --registry-dir ./offline-registry"},
+	{"tree", "tree [包名] [选项]", "显示依赖树、包的引入路径或离线注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry --registry-dir ./offline-registry\ncpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx tree --registry --verify --registry-dir ./mirror"},
 	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export explain bundle sbom json", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build app --explain"},
 	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
 	{"test", "test [目标] [选项] [-- 参数...]", "构建并运行选中的测试，按目标汇总结果", buildFlags + " fail-fast no-run timeout json", "cpx test app-test --frozen\ncpx test --jobs 4 --timeout 30s --json"},

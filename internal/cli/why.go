@@ -146,6 +146,9 @@ func writeWhyStep(out *strings.Builder, step whyStep) {
 	if len(edge.Features) != 0 {
 		fmt.Fprintf(out, "  请求特性 %s", strings.Join(edge.Features, ", "))
 	}
+	if len(edge.Components) != 0 {
+		fmt.Fprintf(out, "  请求组件 %s", strings.Join(edge.Components, ", "))
+	}
 	if edge.Override != "" {
 		fmt.Fprintf(out, "  覆盖 %s", edge.Override)
 	}
@@ -157,7 +160,12 @@ func writeWhyDetails(out *strings.Builder, node *model.Node) {
 		fmt.Fprintf(out, "    已启用特性 %s\n", strings.Join(node.Features, ", "))
 	}
 	if p := node.SourcePatches; p != nil {
-		fmt.Fprintf(out, "    已应用补丁 SHA-256（按应用顺序）%s\n", strings.Join(p.SHA256, " → "))
+		if p.OverlaySHA256 != "" {
+			fmt.Fprintf(out, "    配方 overlay SHA-256 %s\n", p.OverlaySHA256)
+		}
+		if len(p.SHA256) != 0 {
+			fmt.Fprintf(out, "    已应用补丁 SHA-256（按应用顺序）%s\n", strings.Join(p.SHA256, " → "))
+		}
 		fmt.Fprintf(out, "    源码树 SHA-256 %s → %s\n", p.OriginalTreeSHA256, p.EffectiveTreeSHA256)
 	}
 }
