@@ -1,4 +1,4 @@
-// Package registry loads and verifies content-addressed local registry objects.
+// Package registry loads and verifies content-addressed registry objects.
 package registry
 
 import (
@@ -15,49 +15,62 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/Masterminds/semver/v3"
+	"sync"
 
 	"cpx/internal/model"
+	"cpx/internal/platform"
 )
 
 type Store struct {
-	cache string
-	local string
+	cache           string
+	local           string
+	ctx             context.Context
+	config          Config
+	policy          FetchPolicy
+	transport       ObjectTransport
+	metadataMu      sync.Mutex
+	sparseSnapshots map[string]*Snapshot
 }
 
 type Snapshot struct {
 	Name   string
 	SHA256 string
+	Kind   string
 
-	store    *Store
-	versions map[string][]Version
+	store       *Store
+	versions    map[string][]Version
+	versionsMu  sync.Mutex
+	sparse      *sparseConfigDocument
+	sparseLocal bool
 }
 
 type Version struct {
-	Name             string `json:"name"`
-	Version          string `json:"version"`
-	Revision         int    `json:"revision"`
-	ArchiveSHA256    string `json:"archive-sha256,omitempty"`
-	SourceKind       string `json:"source-kind,omitempty"`
-	SourceTreeSHA256 string `json:"source-tree-sha256"`
-	PortTreeSHA256   string `json:"port-tree-sha256"`
-	Yanked           bool   `json:"yanked,omitempty"`
+	Name              string `json:"name"`
+	Version           string `json:"version"`
+	Revision          int    `json:"revision"`
+	ArchiveSHA256     string `json:"archive-sha256,omitempty"`
+	SourceKind        string `json:"source-kind,omitempty"`
+	SourceTreeSHA256  string `json:"source-tree-sha256"`
+	PortTreeSHA256    string `json:"port-tree-sha256"`
+	PortArchiveSHA256 string `json:"port-archive-sha256,omitempty"`
+	Yanked            bool   `json:"yanked,omitempty"`
 }
 
 type Recipe struct {
 	Port    *model.Manifest
 	Version Version
 
-	snapshot      *Snapshot
-	version       Version
-	strip         int
-	includeFiles  []string
-	sourceFiles   []SourceFileReference
-	patches       []string
-	patchedTree   string
-	overlay       tree
-	overlaySHA256 string
+	snapshot       *Snapshot
+	version        Version
+	strip          int
+	includeFiles   []string
+	sourceFiles    []SourceFileReference
+	sourceURLs     []string
+	sourceFileURLs map[string][]string
+	patches        []string
+	patchedTree    string
+	overlay        tree
+	overlaySHA256  string
 }
 
 // Open loads a local registry. Callers sharing the cache with the collector
@@ -70,7 +83,7 @@ func Open(cacheDir, registryDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{cache: filepath.Join(cache, "registry")}
+	store := &Store{cache: filepath.Join(cache, "registry"), ctx: context.Background()}
 	if err := store.initializeLegacy(); err != nil {
 		return nil, fmt.Errorf("CACHE_FAILED: initialize registry inventory: %w", err)
 	}
@@ -110,6 +123,9 @@ func isRegistryName(name string) bool {
 
 func (s *Store) Names() ([]string, error) {
 	names := make(map[string]bool)
+	for name := range s.config.Registries {
+		names[name] = true
+	}
 	current := filepath.Join(s.cache, "current")
 	entries, err := os.ReadDir(current)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -122,6 +138,13 @@ func (s *Store) Names() ([]string, error) {
 		}
 	}
 	if s.local != "" {
+		config, _, err := s.readLocalSparseConfig()
+		if err != nil {
+			return nil, err
+		}
+		if config != nil {
+			names[config.Name] = true
+		}
 		registries := filepath.Join(s.local, "registries")
 		entries, err := os.ReadDir(registries)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -150,8 +173,8 @@ func (s *Store) Names() ([]string, error) {
 	return result, nil
 }
 
-// Snapshot loads the current offline index, or the exact index named by the
-// digest in a lock file. A newer current index cannot replace a pinned index.
+// Snapshot loads a current registry snapshot or the exact historical offline
+// index digest. Use LockedSparseSnapshot to replay a sparse lock.
 func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
 	if !isRegistryName(name) || expected != "" && !validDigest(expected) {
 		return nil, fmt.Errorf("invalid registry snapshot identity %q SHA-256 %q", name, expected)
@@ -161,8 +184,6 @@ func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
 		if cached != nil || err != nil {
 			return cached, err
 		}
-	} else if s.local == "" {
-		return s.currentSnapshot(name)
 	}
 	if s.local != "" {
 		current := filepath.Join("registries", name, "index.json")
@@ -185,6 +206,9 @@ func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
 		}
 	}
 	if expected == "" {
+		if snapshot, err := s.sparseSnapshot(name); snapshot != nil || err != nil {
+			return snapshot, err
+		}
 		return s.currentSnapshot(name)
 	}
 	return nil, s.missing("registry "+name, "index snapshot", expected)
@@ -268,24 +292,11 @@ func (s *Store) parseSnapshot(name, expected string, data []byte) (*Snapshot, er
 	if decoder.Decode(new(any)) != io.EOF || raw.Format != 1 || raw.Name != name || raw.Versions == nil {
 		return nil, fmt.Errorf("unexpected index format or registry name for %q", name)
 	}
-	snapshot := &Snapshot{Name: name, SHA256: expected, store: s, versions: make(map[string][]Version)}
-	seen := make(map[string]bool)
-	for _, version := range raw.Versions {
-		id := version.id(name)
-		_, versionErr := semver.StrictNewVersion(version.Version)
-		validSource := version.SourceKind == "" && validDigest(version.ArchiveSHA256) ||
-			version.SourceKind == "files" && version.ArchiveSHA256 == ""
-		if !isRegistryName(version.Name) || versionErr != nil || version.Revision <= 0 ||
-			!validSource || !validDigest(version.SourceTreeSHA256) || !validDigest(version.PortTreeSHA256) {
-			return nil, fmt.Errorf("invalid version record %s", id)
-		}
-		if seen[id] {
-			return nil, fmt.Errorf("duplicate version record %s", id)
-		}
-		seen[id] = true
-		snapshot.versions[version.Name] = append(snapshot.versions[version.Name], version)
+	versions, err := parseIndexVersions(name, "", raw.Versions, false)
+	if err != nil {
+		return nil, err
 	}
-	return snapshot, nil
+	return &Snapshot{Name: name, SHA256: expected, store: s, versions: versions}, nil
 }
 
 func (v Version) id(registry string) string {
@@ -303,13 +314,15 @@ func (s *Store) missing(owner, kind, digest string) error {
 }
 
 func (s *Snapshot) Versions(name string) []Version {
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
 	return append([]Version(nil), s.versions[name]...)
 }
 
 func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 	id := version.id(s.Name)
 	found := false
-	for _, candidate := range s.versions[version.Name] {
+	for _, candidate := range s.Versions(version.Name) {
 		if candidate == version {
 			found = true
 			break
@@ -332,44 +345,20 @@ func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 		return nil, fmt.Errorf("%s: %w", id, err)
 	}
 	if !exists {
-		err := publishObject(dest, verify, func(stage string) error {
-			if s.store.local == "" {
-				return s.store.missing(id, "recipe tree", version.PortTreeSHA256)
-			}
-			root, err := os.OpenRoot(s.store.local)
-			if errors.Is(err, fs.ErrNotExist) {
-				return s.store.missing(id, "recipe tree", version.PortTreeSHA256)
-			}
-			if err != nil {
-				return err
-			}
-			defer root.Close()
-			name := filepath.Join("ports", version.PortTreeSHA256)
-			for _, current := range []string{"ports", name} {
-				info, err := root.Lstat(current)
-				if errors.Is(err, fs.ErrNotExist) {
-					return s.store.missing(id, "recipe tree", version.PortTreeSHA256)
-				}
-				if err != nil {
-					return err
-				}
-				if !info.IsDir() {
-					return fmt.Errorf("ARTIFACT_UNTRUSTED: invalid recipe directory %s", filepath.Join(s.store.local, current))
-				}
-			}
-			localPort, err := root.OpenRoot(name)
-			if err != nil {
-				return err
-			}
-			defer localPort.Close()
-			return copyPort(localPort.FS(), stage)
-		})
+		err := publishWithCleanupContext(s.store.ctx, dest, verify, func(stage string) error {
+			return s.importPort(version, stage)
+		}, platform.RemoveAll)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)
 		}
 	}
+	fileURLs := make(map[string][]string, len(port.Source.Files))
+	for _, file := range port.Source.Files {
+		fileURLs[file.SHA256] = append(fileURLs[file.SHA256], file.URLs...)
+	}
 	return &Recipe{Port: port, Version: version, snapshot: s, version: version,
 		strip: port.Source.StripComponents, includeFiles: slices.Clone(port.Source.IncludeFiles), sourceFiles: sourceFileReferences(port.Source),
+		sourceURLs: slices.Clone(port.Source.URLs), sourceFileURLs: fileURLs,
 		patches: slices.Clone(port.Source.Patches), patchedTree: port.Source.PatchedTreeSHA256,
 		overlay: overlay, overlaySHA256: overlaySHA256}, nil
 }
@@ -452,7 +441,7 @@ func (s *Snapshot) materializeBase(recipe *Recipe, hold func(func() error)) (str
 func (s *Snapshot) sourceInputs(recipe *Recipe) (sourceInputs, error) {
 	id := recipe.version.id(s.Name)
 	if recipe.version.SourceKind != "files" {
-		archive, err := s.store.archive(id, recipe.version.ArchiveSHA256)
+		archive, err := s.store.sourceObjectFrom(s.Name, id, recipe.version.ArchiveSHA256, false, recipe.sourceURLs)
 		return sourceInputs{archive: archive}, err
 	}
 	var inputs sourceInputs
@@ -461,7 +450,7 @@ func (s *Snapshot) sourceInputs(recipe *Recipe) (sourceInputs, error) {
 		blob, exists := objects[file.SHA256]
 		if !exists {
 			var err error
-			blob, err = s.store.sourceObject(id+" source file "+file.Path, file.SHA256, true)
+			blob, err = s.store.sourceObjectFrom(s.Name, id+" source file "+file.Path, file.SHA256, true, recipe.sourceFileURLs[file.SHA256])
 			if err != nil {
 				return sourceInputs{}, err
 			}
@@ -572,6 +561,13 @@ func (s *Store) archive(owner, digest string) (string, error) {
 }
 
 func (s *Store) sourceObject(owner, digest string, raw bool) (string, error) {
+	return s.sourceObjectFrom("", owner, digest, raw, nil)
+}
+
+func (s *Store) sourceObjectFrom(registry, owner, digest string, raw bool, upstream []string) (string, error) {
+	if !validDigest(digest) {
+		return "", fmt.Errorf("ARTIFACT_UNTRUSTED: invalid source SHA-256 %q", digest)
+	}
 	kind := "source archive"
 	suffixes := append([]string{""}, sourceArchiveSuffixes...)
 	if raw {
@@ -597,25 +593,18 @@ func (s *Store) sourceObject(owner, digest string, raw bool) (string, error) {
 	if exists, err := verifyObject(dest, verify); exists || err != nil {
 		return filepath.Join(dest, "archive"), err
 	}
-	err := publishObject(dest, verify, func(stage string) error {
-		if s.local != "" {
-			for _, ext := range suffixes {
-				file, err := openRegular(s.local, filepath.Join("archives", digest+ext))
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
-				}
-				if err != nil {
-					return fmt.Errorf("ARTIFACT_UNTRUSTED: %s %s: %w", kind, digest, err)
-				}
-				defer file.Close()
-				size, err := sourceObjectSize(file, raw)
-				if err != nil {
-					return fmt.Errorf("ARTIFACT_UNTRUSTED: %s %s: %w", kind, digest, err)
-				}
-				return copyRegular(io.LimitReader(file, size+1), filepath.Join(stage, "archive"), 0o644)
-			}
-		}
-		return s.missing(owner, kind, digest)
-	})
+	maxBytes := int64(maxSourceArchiveInput)
+	if raw {
+		maxBytes = maxSourceArchiveFile
+	}
+	localPaths := make([]string, 0, len(suffixes)+1)
+	for _, ext := range suffixes {
+		localPaths = append(localPaths, filepath.Join("archives", digest+ext))
+	}
+	remotePath := sparseArchivePath(digest)
+	localPaths = append(localPaths, remotePath)
+	err := publishWithCleanupContext(s.ctx, dest, verify, func(stage string) error {
+		return s.fetchBlob(registry, "archives", owner, kind, digest, remotePath, localPaths, upstream, maxBytes, raw, filepath.Join(stage, "archive"))
+	}, platform.RemoveAll)
 	return filepath.Join(dest, "archive"), err
 }

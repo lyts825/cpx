@@ -18,6 +18,8 @@ type Manifest struct {
 	Build              Build                 `toml:"build"`
 	Supports           []map[string]string   `toml:"supports"`
 	PairedDependencies map[string]string     `toml:"paired-dependencies"`
+	Registries         map[string]Registry   `toml:"registries,omitempty" json:"-"`
+	Mirrors            map[string]string     `toml:"mirrors,omitempty" json:"-"`
 }
 
 type Package struct {

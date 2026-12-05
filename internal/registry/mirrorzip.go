@@ -31,6 +31,16 @@ const (
 	mirrorManifestPath   = ".cpx-mirror.json"
 )
 
+type mirrorManifestFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+type mirrorManifestDocument struct {
+	Format int                  `json:"format"`
+	Files  []mirrorManifestFile `json:"files"`
+}
+
 type mirrorRange struct {
 	offset int64
 	data   []byte
@@ -299,6 +309,9 @@ func mirrorManifestMember(files []*zip.File) *zip.File {
 }
 
 func readMirrorManifest(file *zip.File, layout tree) ([]byte, error) {
+	if file == nil {
+		return nil, fmt.Errorf("missing ZIP mirror manifest")
+	}
 	source, err := file.Open()
 	if err != nil {
 		return nil, err
@@ -311,19 +324,14 @@ func readMirrorManifest(file *zip.File, layout tree) ([]byte, error) {
 	if uint64(len(data)) != file.UncompressedSize64 || crc32.ChecksumIEEE(data) != file.CRC32 {
 		return nil, fmt.Errorf("invalid ZIP mirror manifest bytes")
 	}
-	var manifest struct {
-		Format int `json:"format"`
-		Files  []struct {
-			Path   string `json:"path"`
-			SHA256 string `json:"sha256"`
-		} `json:"files"`
-	}
+	var manifest mirrorManifestDocument
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&manifest); err != nil {
 		return nil, fmt.Errorf("invalid ZIP mirror manifest: %w", err)
 	}
-	if decoder.Decode(new(any)) != io.EOF || manifest.Format != 1 || len(manifest.Files) == 0 {
+	if decoder.Decode(new(any)) != io.EOF || manifest.Format != 1 || manifest.Files == nil ||
+		len(manifest.Files) == 0 && (len(layout) != 1 || layout["registries"].Kind != directoryEntry) {
 		return nil, fmt.Errorf("invalid ZIP mirror manifest format")
 	}
 	for _, file := range manifest.Files {

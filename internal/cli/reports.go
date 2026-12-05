@@ -28,6 +28,27 @@ type buildProductResult struct {
 	Path    string `json:"path,omitempty"`
 }
 
+type dependencyResult struct {
+	Command string `json:"command"`
+	Path    string `json:"path"`
+}
+
+func writeDependencyResult(out io.Writer, o options, command, path string, err error) error {
+	if err == nil && o.values["json"] != "" {
+		return writeJSON(out, dependencyResult{Command: command, Path: path})
+	}
+	return writeResult(out, path, err)
+}
+
+func writeBuildPath(out io.Writer, o options, mode, path string, err error) error {
+	if err == nil && o.values["json"] != "" {
+		report := newBuildResult(mode, "", "")
+		report.Path = path
+		return writeJSON(out, report)
+	}
+	return writeResult(out, path, err)
+}
+
 func newBuildResult(mode, target, profile string) buildResult {
 	if mode == "" {
 		mode = "build"

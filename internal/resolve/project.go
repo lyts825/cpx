@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,11 +22,14 @@ import (
 type BuildCommit func(activate func() error) error
 
 type Options struct {
+	Context           context.Context
 	Target            string
 	RegistryDir       string
 	CacheDir          string
 	Profile           string
 	Locked            bool
+	Fetch             bool
+	Progress          func(registry.FetchProgress)
 	Features          []string
 	AllFeatures       bool
 	NoDefaultFeatures bool
@@ -62,12 +66,12 @@ func Project(root string, opt Options) ([]model.Graph, error) {
 }
 
 // Inspect resolves the active graphs without changing the project manifest or
-// lock file. A patched package also verifies its effective source tree.
+// lock file. It prepares sources in online mode or when explicitly fetching.
 func Inspect(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, inspectProject, dependencyMutation{})
 }
 
-// Refresh updates all declared solutions without preparing source objects.
+// Refresh updates all declared solutions and prepares missing online objects.
 func Refresh(root string, opt Options) error {
 	_, err := run(root, opt, refreshProject, dependencyMutation{})
 	return err
@@ -122,6 +126,11 @@ func RemoveDependenciesWithOptions(root string, names []string, opt Options, edi
 }
 
 func run(root string, opt Options, action projectAction, mutation dependencyMutation) ([]model.Graph, error) {
+	if opt.Context != nil {
+		if err := opt.Context.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := opt.validateRowSelection(); err != nil {
 		return nil, err
 	}
@@ -146,10 +155,6 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if err != nil {
 		return nil, err
 	}
-	store, err := openRegistry(opt)
-	if err != nil {
-		return nil, err
-	}
 	consume := action == buildProject || action == inspectProject
 	readOnly := opt.Locked || action == inspectProject
 	allowTemporary := consume && !opt.Locked && opt.hasRowSelection()
@@ -168,6 +173,14 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	beforeLock, err := readOptional(lockPath)
+	if err != nil {
+		return nil, err
+	}
+	rootManifest, err := model.ParseManifest(beforeManifest)
+	if err != nil {
+		return nil, fmt.Errorf("MANIFEST_INVALID: %s: %w", manifestPath, err)
+	}
+	store, err := openRegistry(opt, rootManifest)
 	if err != nil {
 		return nil, err
 	}
@@ -246,11 +259,20 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var graphs []model.Graph
-	if action == buildProject || action == inspectProject {
-		graphs, err = makeGraphs(jobs, results, patches, action == buildProject, opt.HoldSource)
-		if err != nil {
-			return nil, err
-		}
+	prepareSources := action == buildProject || store.OnlineEnabled() || opt.Fetch
+	if opt.Locked && !prepareSources {
+		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind })
+	}
+	activeResults := results
+	if consume {
+		activeResults = activeResolutions(results, jobs)
+	}
+	sources, err := prepareGraphSources(activeResults, patches, prepareSources, holdPatchSource)
+	if err != nil {
+		return nil, err
+	}
+	if consume {
+		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil)
 	}
 	if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
@@ -323,7 +345,7 @@ func confirmWorkspaceInputs(w *workspace, manifest []byte, edit *manifestEdit) e
 	return confirmWorkspacePatchFiles(w)
 }
 
-func openRegistry(opt Options) (*registry.Store, error) {
+func registryCacheDir(opt Options) (string, error) {
 	cache := opt.CacheDir
 	if cache == "" {
 		if supplied := os.Getenv("CPX_CACHE_DIR"); supplied != "" {
@@ -331,12 +353,37 @@ func openRegistry(opt Options) (*registry.Store, error) {
 		} else {
 			root, err := os.UserCacheDir()
 			if err != nil {
-				return nil, err
+				return "", err
 			}
 			cache = filepath.Join(root, "cpx")
 		}
 	}
-	return registry.Open(cache, opt.RegistryDir)
+	return cache, nil
+}
+
+func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error) {
+	cache, err := registryCacheDir(opt)
+	if err != nil {
+		return nil, err
+	}
+	ctx := opt.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	policy := registry.FetchPolicy{Refresh: !opt.Locked, Fetch: !opt.Locked || opt.Fetch}
+	var config registry.Config
+	if policy.Fetch {
+		var err error
+		config, err = registry.LoadConfig(manifest)
+		if err != nil {
+			return nil, err
+		}
+	}
+	registryDir := config.RegistryDir(opt.RegistryDir)
+	if registryDir == "" && !policy.Fetch {
+		registryDir = os.Getenv("CPX_REGISTRY_DIR")
+	}
+	return registry.OpenWithConfig(ctx, cache, registryDir, config, policy, opt.Progress)
 }
 
 func hasSolutions(old *lockFile, jobs []job) bool {
@@ -404,7 +451,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 				record.EffectiveSourceTreeSHA256 = prior.EffectiveSourceTreeSHA256
 			}
 			packages[c.id] = record
-			registries[c.snapshot.Name] = registryLock{Name: c.snapshot.Name, SHA256: c.snapshot.SHA256}
+			registries[c.snapshot.Name] = registryLock{Name: c.snapshot.Name, Kind: c.snapshot.Kind, SHA256: c.snapshot.SHA256}
 		}
 		next.Solutions = append(next.Solutions, solution)
 		results = append(results, resolved{j, nodes, state})
@@ -421,17 +468,52 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 	return results, next, nil
 }
 
-func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedPatch, materialize bool, holdSource func(func() error)) ([]model.Graph, error) {
+func activeResolutions(results []resolved, jobs []job) []resolved {
+	type jobKey struct{ domain, selector string }
+	selected := make(map[jobKey]bool, len(jobs))
+	for _, j := range jobs {
+		selected[jobKey{j.domain, selector(j)}] = true
+	}
+	var active []resolved
+	for _, result := range results {
+		if j := result.job; selected[jobKey{j.domain, selector(j)}] {
+			active = append(active, result)
+		}
+	}
+	return active
+}
+
+func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatch, prepare bool, holdSource func(func() error)) (map[string]*graphSource, error) {
+	if !prepare {
+		return nil, nil
+	}
 	byDigest := make(map[string]*graphSource)
 	var sources []*graphSource
+	for _, result := range resolvedJobs {
+		for _, key := range orderedPackages(result.nodes) {
+			c := result.nodes[key]
+			if c.local != nil || patches[c.id].info != nil {
+				continue
+			}
+			digest := c.versionRecord.PortTreeSHA256
+			if byDigest[digest] != nil {
+				continue
+			}
+			source := &graphSource{choice: c, job: result.job, path: result.state.paths[key]}
+			byDigest[digest] = source
+			sources = append(sources, source)
+		}
+	}
+	if err := materializeGraphSources(sources, holdSource); err != nil {
+		return nil, err
+	}
+	return byDigest, nil
+}
+
+func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, sources map[string]*graphSource, materialized, held bool) []model.Graph {
 	var graphs []model.Graph
 	for _, result := range resolvedJobs {
 		j := result.job
-		if !slices.ContainsFunc(jobs, func(active job) bool {
-			return active.domain == j.domain && selector(active) == selector(j)
-		}) {
-			continue
-		}
 		graph := model.Graph{
 			Root: j.root.id, TargetName: j.target.Name,
 			Host: j.row.Host, Target: j.row.Target, Conditions: j.row.Conditions,
@@ -440,32 +522,22 @@ func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedP
 		for _, key := range orderedPackages(result.nodes) {
 			c := result.nodes[key]
 			dir, sourceTreeSHA256 := "", ""
-			var source *graphSource
 			patch := patches[c.id]
 			if c.local != nil {
 				dir = c.local.dir
 			} else if patch.info != nil {
 				sourceTreeSHA256 = patch.info.EffectiveTreeSHA256
-				if materialize {
+				if materialized {
 					dir = patch.dir
 				}
-			} else if materialize {
-				digest := c.versionRecord.ArchiveSHA256 + "/" + c.versionRecord.PortTreeSHA256
-				source = byDigest[digest]
-				if source == nil {
-					source = &graphSource{choice: c, job: j, path: result.state.paths[key]}
-					byDigest[digest] = source
-					sources = append(sources, source)
-				}
+			} else if source := sources[c.versionRecord.PortTreeSHA256]; source != nil {
+				dir = source.dir
 				sourceTreeSHA256 = c.versionRecord.SourceTreeSHA256
 			}
 			id := c.nodeID(key)
 			node := &model.Node{ID: id, Dir: dir, Manifest: c.manifest,
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
-				SourceTreeImmutable: materialize && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || holdSource != nil)}
-			if source != nil {
-				source.nodes = append(source.nodes, node)
-			}
+				SourceTreeImmutable: materialized && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || held)}
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{
 					ID: result.nodes[edge.child].nodeID(edge.child), Name: edge.alias,
@@ -477,23 +549,19 @@ func makeGraphs(jobs []job, resolvedJobs []resolved, patches map[string]appliedP
 		}
 		graphs = append(graphs, graph)
 	}
-	if err := materializeGraphSources(sources, holdSource); err != nil {
-		return nil, err
-	}
 	slices.SortFunc(graphs, func(a, b model.Graph) int {
 		if order := strings.Compare(a.Root, b.Root); order != 0 {
 			return order
 		}
 		return strings.Compare(a.TargetName, b.TargetName)
 	})
-	return graphs, nil
+	return graphs
 }
 
 type graphSource struct {
 	choice  *choice
 	job     job
 	path    string
-	nodes   []*model.Node
 	dir     string
 	release func() error
 	err     error
@@ -543,9 +611,6 @@ func materializeGraphSources(sources []*graphSource, holdSource func(func() erro
 	for _, source := range sources {
 		if source.release != nil {
 			holdSource(source.release)
-		}
-		for _, node := range source.nodes {
-			node.Dir = source.dir
 		}
 	}
 	return nil

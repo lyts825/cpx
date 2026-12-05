@@ -87,6 +87,8 @@ type solver struct {
 
 type unavailableMetadata struct{ error }
 
+func (e unavailableMetadata) Unwrap() error { return e.error }
+
 type graphConflict struct {
 	key packageKey
 	err error
@@ -225,14 +227,32 @@ func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 	if snapshot := s.snapshots[name]; snapshot != nil {
 		return snapshot, nil
 	}
-	expected := ""
+	var snapshot *registry.Snapshot
+	var err error
 	if s.pinned != nil {
-		expected = s.pinned.snapshot(name)
-		if expected == "" {
+		pin := s.pinned.snapshot(name)
+		if pin == nil {
 			return nil, fmt.Errorf("LOCK_INVALID: missing registry snapshot for %q", name)
 		}
+		if pin.Kind == registry.SparseKind {
+			var versions []registry.Version
+			for _, record := range s.pinned.Packages {
+				if !strings.HasPrefix(record.ID, name+"/") {
+					continue
+				}
+				version, err := record.version(name)
+				if err != nil {
+					return nil, err
+				}
+				versions = append(versions, version)
+			}
+			snapshot, err = s.store.LockedSparseSnapshot(name, pin.SHA256, versions)
+		} else {
+			snapshot, err = s.store.Snapshot(name, pin.SHA256)
+		}
+	} else {
+		snapshot, err = s.store.Snapshot(name, "")
 	}
-	snapshot, err := s.store.Snapshot(name, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -293,11 +313,13 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	if source == "" {
 		var err error
 		if s.pinned != nil {
-			if id := s.preferred[packageKey{context, alias}]; id != "" {
-				source, _, _ = strings.Cut(id, "/")
+			id := s.preferred[packageKey{context, alias}]
+			var found bool
+			source, _, found = strings.Cut(id, "/")
+			if !found || !model.ValidName(source) {
+				return requirement{}, unavailableMetadata{fmt.Errorf("LOCK_INVALID: %s has no locked registry source for %q", path, alias)}
 			}
-		}
-		if source == "" {
+		} else {
 			if s.defaultRegistry == "" {
 				s.defaultRegistry, err = defaultSource(s.store)
 			}

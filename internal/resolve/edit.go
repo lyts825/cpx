@@ -216,7 +216,10 @@ func highestDeclaredVersion(w *workspace, store *registry.Store, dir, name strin
 		return nil, err
 	}
 	var best *semver.Version
-	candidates := snapshot.Versions(name)
+	candidates, err := snapshot.PackageVersions(name)
+	if err != nil {
+		return nil, err
+	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("OFFLINE_OBJECT_MISSING: package %s missing from registry %s snapshot %s", name, value.Registry, snapshot.SHA256)
 	}

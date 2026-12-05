@@ -215,7 +215,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return cleanCommand(ctx, o, out)
 	case "tree":
 		if registryMode(o) {
-			return registryCommand(ctx, o, out)
+			return registryCommand(ctx, o, out, errOut)
 		}
 	case "build":
 		mode, err = buildMode(o)
@@ -258,8 +258,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return writeResult(out, s, err)
 	}
 	opt := resolve.Options{
-		Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
+		Context: ctx, Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
 		Profile: o.values["profile"], Locked: o.values["frozen"] != "",
+		Fetch: o.values["fetch"] != "", Progress: o.downloadProgress(errOut),
 		AllFeatures:       o.values["all-features"] != "",
 		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
 		WorkspacePackage: workspacePackage, Upgrade: o.values["upgrade"] != "",
@@ -288,11 +289,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			Optional: o.values["optional"] != "", Features: o.features,
 			Dev: o.values["dev"] != "", Update: o.values["update"] != "",
 		})
-		return writeResult(out, lock, err)
+		return writeDependencyResult(out, o, name, lock, err)
 	case "remove":
-		return writeResult(out, lock, resolve.RemoveDependenciesWithOptions(root, o.positional, opt, resolve.DependencyOptions{
+		err := resolve.RemoveDependenciesWithOptions(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Dev: o.values["dev"] != "",
-		}))
+		})
+		return writeDependencyResult(out, o, name, lock, err)
 	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
@@ -310,16 +312,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		return printWhy(out, graphs, query)
 	}
-	if mode == "lock-only" {
-		if err := resolve.Refresh(root, opt); err != nil {
-			return err
-		}
-		if o.values["json"] != "" {
-			report := newBuildResult(mode, "", "")
-			report.Path = lock
-			return writeJSON(out, report)
-		}
-		return writeResult(out, lock, nil)
+	switch mode {
+	case "lock-only":
+		return writeBuildPath(out, o, mode, lock, resolve.Refresh(root, opt))
+	case "export-offline":
+		path, err := resolve.ExportOffline(root, o.values["export-offline"], opt)
+		return writeBuildPath(out, o, mode, path, err)
 	}
 	return buildCommand(ctx, name, mode, root, o, opt, out, errOut)
 }
@@ -349,7 +347,7 @@ func workspaceTargetScope(command, mode, selector, workspacePackage string) (str
 
 func buildMode(o options) (string, error) {
 	mode := ""
-	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "explain", "bundle"} {
+	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "export-offline", "explain", "bundle"} {
 		if o.values[key] == "" {
 			continue
 		}
@@ -371,11 +369,14 @@ func buildMode(o options) (string, error) {
 		}
 	}
 	switch mode {
-	case "lock-only":
+	case "lock-only", "export-offline":
 		if len(o.positional) != 0 {
-			return "", usageError("--lock-only 不接受位置目标")
+			return "", usageError("--%s 不接受位置目标", mode)
 		}
-		allowed = []string{"lock-only", "project", "cache-dir", "registry-dir", "frozen", "upgrade", "upgrade-pkg", "json"}
+		allowed = []string{mode, "project", "cache-dir", "registry-dir", "frozen", "fetch", "quiet", "json"}
+		if mode == "lock-only" {
+			allowed = append(allowed, "upgrade", "upgrade-pkg")
+		}
 	case "explain":
 		if len(o.positional) != 1 {
 			return "", usageError("--explain 需要一个包或目标名")
@@ -384,7 +385,7 @@ func buildMode(o options) (string, error) {
 	default:
 		return mode, nil
 	}
-	if mode == "lock-only" && o.values["release"] != "" {
+	if o.values["release"] != "" && !slices.Contains(allowed, "release") {
 		return "", usageError("--%s 不接受 --release", mode)
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.values)) {
@@ -744,7 +745,7 @@ func buildCommand(ctx context.Context, name, mode, root string, o options, opt r
 }
 
 func (o options) progress(w io.Writer) func(build.Event) {
-	if o.structured || o.values["quiet"] != "" || o.values["json"] != "" {
+	if !o.showProgress() {
 		return nil
 	}
 	hits := 0
@@ -761,6 +762,25 @@ func (o options) progress(w io.Writer) func(build.Event) {
 		}
 		if e.Completed == e.Total {
 			fmt.Fprintf(w, "缓存命中 %d/%d，执行 %d 个动作。\n", hits, e.Total, e.Total-hits)
+		}
+	}
+}
+
+func (o options) showProgress() bool {
+	return !o.structured && o.values["quiet"] == "" && o.values["json"] == ""
+}
+
+func (o options) downloadProgress(w io.Writer) func(registry.FetchProgress) {
+	if !o.showProgress() {
+		return nil
+	}
+	return func(e registry.FetchProgress) {
+		if e.Done {
+			fmt.Fprintf(w, "已下载 %q（%d 字节）\n", e.Label, e.Downloaded)
+		} else if e.Total < 0 {
+			fmt.Fprintf(w, "下载 %q（%d 字节）\n", e.Label, e.Downloaded)
+		} else {
+			fmt.Fprintf(w, "下载 %q（%d/%d 字节）\n", e.Label, e.Downloaded, e.Total)
 		}
 	}
 }

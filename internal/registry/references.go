@@ -34,12 +34,14 @@ type LockReferences struct {
 type LockRegistryReference struct {
 	Name   string `toml:"name"`
 	SHA256 string `toml:"snapshot-sha256"`
+	Kind   string `toml:"kind,omitempty"`
 }
 
 type LockPackageReference struct {
 	Archive                   string                `toml:"archive-sha256,omitempty"`
 	SourceFiles               []SourceFileReference `toml:"source-files,omitempty"`
 	Port                      string                `toml:"port-tree-sha256"`
+	PortArchiveSHA256         string                `toml:"port-archive-sha256,omitempty"`
 	Source                    string                `toml:"source-tree-sha256"`
 	EffectiveSourceTreeSHA256 string                `toml:"effective-source-tree-sha256,omitempty"`
 	PatchSHA256               []string              `toml:"patch-sha256,omitempty"`
@@ -87,7 +89,16 @@ func (lock *LockReferences) objects() ([]string, error) {
 		if !isRegistryName(registry.Name) || !validDigest(registry.SHA256) {
 			return nil, fmt.Errorf("invalid locked snapshot for registry %q", registry.Name)
 		}
-		objects = append(objects, snapshotObject(registry.Name, registry.SHA256))
+		switch registry.Kind {
+		case "":
+			objects = append(objects, snapshotObject(registry.Name, registry.SHA256))
+		case "sparse":
+			// The lock itself contains the sparse candidates. This identity
+			// retains an imported ZIP without pinning a mutable metadata head.
+			objects = append(objects, "sparse/"+registry.Name+"/"+registry.SHA256)
+		default:
+			return nil, fmt.Errorf("unknown registry kind %q", registry.Kind)
+		}
 	}
 	for _, p := range lock.Packages {
 		if !validDigest(p.Port) || !validDigest(p.Source) {
@@ -97,6 +108,12 @@ func (lock *LockReferences) objects() ([]string, error) {
 			return nil, err
 		}
 		objects = append(objects, "ports/"+p.Port, "sources/"+p.Source)
+		if p.PortArchiveSHA256 != "" {
+			if !validDigest(p.PortArchiveSHA256) {
+				return nil, fmt.Errorf("invalid locked port archive digest")
+			}
+			objects = append(objects, "port-archives/"+p.PortArchiveSHA256)
+		}
 		if p.Archive != "" {
 			objects = append(objects, "archives/"+p.Archive)
 		}
@@ -222,7 +239,7 @@ func (r *workspaceRecord) update(verified, pending []string, mirror string) bool
 		var snapshots []string
 		for _, objects := range [][]string{r.Lock, pending} {
 			for _, object := range objects {
-				if strings.HasPrefix(object, "snapshots/") {
+				if registrySnapshotReference(object) {
 					snapshots = append(snapshots, object)
 				}
 			}
@@ -283,7 +300,7 @@ func readWorkspaceRecord(dir, name string) (workspaceRecord, error) {
 			return record, fmt.Errorf("invalid mirror identity")
 		}
 		for _, snapshot := range snapshots {
-			if !strings.HasPrefix(snapshot, "snapshots/") || !validObjectReference(snapshot) {
+			if !registrySnapshotReference(snapshot) || !validObjectReference(snapshot) {
 				return record, fmt.Errorf("invalid snapshot in mirror reference")
 			}
 		}
@@ -294,14 +311,18 @@ func readWorkspaceRecord(dir, name string) (workspaceRecord, error) {
 func validObjectReference(key string) bool {
 	kind, value, _ := strings.Cut(key, "/")
 	switch kind {
-	case "snapshots":
+	case "snapshots", "sparse":
 		name, digest, _ := strings.Cut(value, "/")
 		return isRegistryName(name) && validDigest(digest)
-	case "archives", "mirrors", "ports", "sources":
+	case "archives", "mirrors", "ports", "port-archives", "sources":
 		return validDigest(value)
 	default:
 		return false
 	}
+}
+
+func registrySnapshotReference(key string) bool {
+	return strings.HasPrefix(key, "snapshots/") || strings.HasPrefix(key, "sparse/")
 }
 
 func writeJSONRecord(dir, name string, value any) error {

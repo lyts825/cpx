@@ -98,6 +98,9 @@ func validateProject(m *Manifest) error {
 	if m.Port != (Port{}) || m.Source.configured() || m.Build.Driver != "" {
 		return fmt.Errorf("port, source and build sections are reserved for port.toml")
 	}
+	if err := ValidateRegistryRoutes(m.Registries, m.Mirrors); err != nil {
+		return err
+	}
 	if m.Package == (Package{}) {
 		if len(m.Workspace.Members) == 0 || len(m.Targets) != 0 {
 			return fmt.Errorf("package is required for a project with targets or without workspace members")
@@ -127,8 +130,8 @@ func validateProject(m *Manifest) error {
 func validatePort(m *Manifest) error {
 	if m.Package != (Package{}) || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
 		m.Workspace.DefaultTarget != "" || m.Workspace.Dependencies != nil || m.DevDependencies != nil ||
-		m.Profiles != nil || m.Overrides != nil || m.Patches != nil {
-		return fmt.Errorf("package, workspace, profiles, overrides and patches sections are reserved for cpx.toml")
+		m.Profiles != nil || m.Overrides != nil || m.Patches != nil || m.Registries != nil || m.Mirrors != nil {
+		return fmt.Errorf("package, workspace, profiles, overrides, patches, registries and mirrors sections are reserved for cpx.toml")
 	}
 	if err := validatePackageID("port", m.Port.Name, m.Port.Version); err != nil {
 		return err

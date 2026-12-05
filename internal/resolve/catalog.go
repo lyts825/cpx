@@ -53,7 +53,10 @@ func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, 
 	if err != nil {
 		return nil, unavailableMetadata{fmt.Errorf("%s: %w", path, err)}
 	}
-	versions := snapshot.Versions(key.name)
+	versions, err := snapshot.PackageVersions(key.name)
+	if err != nil {
+		return nil, unavailableMetadata{fmt.Errorf("%s: %w", path, err)}
+	}
 	var choices []*choice
 	for _, version := range versions {
 		id := packageID(snapshot.Name, version)
@@ -150,8 +153,12 @@ func (s *solver) verifyPreviousCandidate(candidate *choice) error {
 	if s.previous == nil {
 		return nil
 	}
-	if record := s.previous.pkg(candidate.id); record != nil && !record.matches(candidate.versionRecord) {
-		return unavailableMetadata{fmt.Errorf("ARTIFACT_UNTRUSTED: %s changed immutable content in registry snapshot %s; publish a new recipe revision", candidate.id, candidate.snapshot.SHA256)}
+	if record := s.previous.pkg(candidate.id); record != nil {
+		v := candidate.versionRecord
+		wireChanged := record.PortArchiveSHA256 != "" && v.PortArchiveSHA256 != "" && record.PortArchiveSHA256 != v.PortArchiveSHA256
+		if wireChanged || !record.matchesTrees(v) {
+			return unavailableMetadata{fmt.Errorf("ARTIFACT_UNTRUSTED: %s changed immutable content in registry snapshot %s; publish a new recipe revision", candidate.id, candidate.snapshot.SHA256)}
+		}
 	}
 	return nil
 }

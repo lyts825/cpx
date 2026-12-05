@@ -17,16 +17,16 @@ type command struct {
 
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
-const graphFlags = projectFlags + matrixFlags + " frozen workspace-package"
-const buildFlags = graphFlags + " profile release verify-toolchain verbose quiet jobs"
+const graphFlags = projectFlags + matrixFlags + " frozen fetch quiet workspace-package"
+const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs"
 
 // Each command declares its options in help order.
 var commands = []command{
 	{"new", "new [目录] [选项]", "在当前目录或新目录创建带测试目标的 C 或 C++ 工程", "lib c shared header-only workspace edition", "cpx new hello\ncpx new --lib\ncpx new math --c --shared"},
-	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
-	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev", "cpx remove fmt zlib -p app"},
-	{"tree", "tree [包名] [选项]", "显示依赖树、包的引入路径或离线注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry --registry-dir ./offline-registry\ncpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx tree --registry --verify --registry-dir ./mirror"},
-	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export explain bundle sbom json", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build app --explain"},
+	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update fetch quiet json", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
+	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev fetch quiet json", "cpx remove fmt zlib -p app"},
+	{"tree", "tree [包名] [选项]\n      cpx tree --registry [[注册表/]包名] [选项]", "显示依赖树、包的引入路径或注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry curated/fmt --json\ncpx tree --registry --registry-dir ./offline-registry\ncpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx tree --registry --verify --registry-dir ./mirror"},
+	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export export-offline explain bundle sbom json", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build --lock-only --frozen --fetch\ncpx build --export-offline ./offline.zip\ncpx build app --explain"},
 	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
 	{"test", "test [目标] [选项] [-- 参数...]", "构建并运行选中的测试，按目标汇总结果", buildFlags + " fail-fast no-run timeout json", "cpx test app-test --frozen\ncpx test --jobs 4 --timeout 30s --json"},
 	{"clean", "clean [--project <PATH>] [--dist]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物、分发目录或本地缓存", "project dist cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --dist\ncpx clean --cache --dry-run --max-age 30d"},
@@ -138,6 +138,9 @@ func parse(cmd command, args []string) (options, error) {
 		}
 		k, v, assigned := strings.Cut(a[2:], "=")
 		if !slices.Contains(allowed, k) {
+			if k == "frozen" && (cmd.name == "add" || cmd.name == "remove") {
+				return o, usageError("%s 不支持选项 --frozen。可用 cpx build --lock-only --frozen --fetch 按现有锁文件补齐缓存", cmd.name)
+			}
 			return o, usageError("%s 不支持选项 --%s", cmd.name, k)
 		}
 		if _, exists := o.values[k]; exists && k != "condition" {

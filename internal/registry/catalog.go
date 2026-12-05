@@ -22,6 +22,7 @@ type Catalog struct {
 type CatalogRegistry struct {
 	Name      string           `json:"name"`
 	SHA256    string           `json:"sha256"`
+	Kind      string           `json:"kind,omitempty"`
 	Versions  []CatalogVersion `json:"versions"`
 	Snapshots []string         `json:"snapshots,omitempty"`
 }
@@ -82,13 +83,14 @@ func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Cata
 		if err != nil {
 			return Catalog{}, err
 		}
-		result := CatalogRegistry{Name: name, SHA256: snapshot.SHA256, Versions: []CatalogVersion{}}
-		for _, version := range snapshot.allVersions() {
+		versions, err := snapshot.catalogVersions(ctx, packageName)
+		if err != nil {
+			return Catalog{}, err
+		}
+		result := CatalogRegistry{Name: name, SHA256: snapshot.SHA256, Kind: snapshot.Kind, Versions: []CatalogVersion{}}
+		for _, version := range versions {
 			if err := ctx.Err(); err != nil {
 				return Catalog{}, err
-			}
-			if packageName != "" && packageName != version.Name {
-				continue
 			}
 			recipe, err := snapshot.Recipe(version)
 			if err != nil {
@@ -110,7 +112,33 @@ func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Cata
 	return report, nil
 }
 
+func (s *Snapshot) catalogVersions(ctx context.Context, name string) ([]Version, error) {
+	if name != "" {
+		versions, err := s.PackageVersions(name)
+		slices.SortFunc(versions, compareVersions)
+		return versions, err
+	}
+	if s.sparse != nil {
+		var versions []Version
+		for _, pkg := range s.sparse.Packages {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			loaded, err := s.PackageVersions(pkg)
+			if err != nil {
+				return nil, err
+			}
+			versions = append(versions, loaded...)
+		}
+		slices.SortFunc(versions, compareVersions)
+		return versions, nil
+	}
+	return s.allVersions(), nil
+}
+
 func (s *Snapshot) allVersions() []Version {
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
 	var result []Version
 	for _, versions := range s.versions {
 		result = append(result, versions...)

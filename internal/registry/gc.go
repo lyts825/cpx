@@ -221,7 +221,7 @@ func (s *Store) initializeLegacy() error {
 func inventory(objects []cachedObject) []string {
 	keys := make([]string, 0, len(objects))
 	for _, obj := range objects {
-		if !obj.detached {
+		if !obj.detached && !strings.HasPrefix(obj.key, "port-archives/") && !transientRegistryObject(obj.key) {
 			keys = append(keys, obj.key)
 		}
 	}
@@ -320,7 +320,7 @@ func (s *Store) cachedObjects() ([]cachedObject, error) {
 		}
 		return nil
 	}
-	for _, kind := range []string{"archives", "ports", "mirrors"} {
+	for _, kind := range []string{"archives", "ports", "port-archives", "mirrors"} {
 		if err := add(kind, filepath.Join(s.cache, kind)); err != nil {
 			return nil, err
 		}
@@ -345,7 +345,8 @@ func (s *Store) cachedObjects() ([]cachedObject, error) {
 			}
 		}
 	}
-	return found, nil
+	transient, err := s.downloadObjects()
+	return append(found, transient...), err
 }
 
 func registryDirEntries(dir string) ([]fs.DirEntry, error) {

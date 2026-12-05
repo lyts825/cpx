@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cpx/internal/model"
 	"cpx/internal/registry"
+	"github.com/Masterminds/semver/v3"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -32,6 +34,7 @@ type packageLock struct {
 	SourceFiles               []registry.SourceFileReference `toml:"source-files,omitempty"`
 	SourceTreeSHA256          string                         `toml:"source-tree-sha256"`
 	PortTreeSHA256            string                         `toml:"port-tree-sha256"`
+	PortArchiveSHA256         string                         `toml:"port-archive-sha256,omitempty"`
 	PatchSHA256               []string                       `toml:"patch-sha256"`
 	OverlaySHA256             string                         `toml:"overlay-sha256,omitempty"`
 	EffectiveSourceTreeSHA256 string                         `toml:"effective-source-tree-sha256,omitempty"`
@@ -71,17 +74,29 @@ func parseLock(data []byte) (*lockFile, error) {
 	if (lock.Format != 1 && lock.Format != lockFormat) || !digestValid(lock.ManifestSHA256) {
 		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock has an unsupported format or invalid manifest SHA-256")
 	}
-	names := make(map[string]bool)
+	names := make(map[string]string)
 	for _, snapshot := range lock.Registries {
-		if snapshot.Name == "" || names[snapshot.Name] || !digestValid(snapshot.SHA256) {
+		if _, exists := names[snapshot.Name]; !model.ValidName(snapshot.Name) || exists || !digestValid(snapshot.SHA256) ||
+			snapshot.Kind != "" && snapshot.Kind != registry.SparseKind {
 			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid registry snapshot %q", snapshot.Name)
 		}
-		names[snapshot.Name] = true
+		names[snapshot.Name] = snapshot.Kind
 	}
 	packages := make(map[string]bool)
 	for _, p := range lock.Packages {
 		if p.ID == "" || packages[p.ID] || !digestValid(p.PortTreeSHA256) || !digestValid(p.SourceTreeSHA256) {
 			return nil, fmt.Errorf("LOCK_INVALID: duplicate or invalid package record %q", p.ID)
+		}
+		if p.PortArchiveSHA256 != "" && !digestValid(p.PortArchiveSHA256) {
+			return nil, fmt.Errorf("LOCK_INVALID: invalid port archive SHA-256 for %q", p.ID)
+		}
+		if name, _, _ := strings.Cut(p.ID, "/"); names[name] == registry.SparseKind {
+			if p.PortArchiveSHA256 == "" {
+				return nil, fmt.Errorf("LOCK_INVALID: sparse package %q lacks a port archive SHA-256", p.ID)
+			}
+			if _, err := p.version(name); err != nil {
+				return nil, err
+			}
 		}
 		if err := p.references().ValidateSourceObjects(); err != nil {
 			return nil, fmt.Errorf("LOCK_INVALID: package %q: %w", p.ID, err)
@@ -205,13 +220,14 @@ func (f *lockFile) pkg(id string) *packageLock {
 	return nil
 }
 
-func (f *lockFile) snapshot(name string) string {
-	for _, snapshot := range f.Registries {
+func (f *lockFile) snapshot(name string) *registryLock {
+	for i := range f.Registries {
+		snapshot := &f.Registries[i]
 		if snapshot.Name == name {
-			return snapshot.SHA256
+			return snapshot
 		}
 	}
-	return ""
+	return nil
 }
 
 func selector(j job) string {
@@ -220,15 +236,41 @@ func selector(j job) string {
 }
 
 func (p packageLock) matches(version registry.Version) bool {
+	return p.PortArchiveSHA256 == version.PortArchiveSHA256 && p.matchesTrees(version)
+}
+
+func (p packageLock) matchesTrees(version registry.Version) bool {
 	return p.PortTreeSHA256 == version.PortTreeSHA256 &&
 		p.SourceTreeSHA256 == version.SourceTreeSHA256 &&
 		p.ArchiveSHA256 == version.ArchiveSHA256 &&
 		(len(p.SourceFiles) > 0) == (version.SourceKind == "files")
 }
 
+func (p packageLock) version(registryName string) (registry.Version, error) {
+	packageID, prefixOK := strings.CutPrefix(p.ID, registryName+"/")
+	name, tail, atOK := strings.Cut(packageID, "@")
+	version, revisionText, hashOK := strings.Cut(tail, "#")
+	_, versionErr := semver.StrictNewVersion(version)
+	revision, revisionErr := strconv.Atoi(revisionText)
+	if !prefixOK || !atOK || !hashOK || !model.ValidName(name) || versionErr != nil ||
+		revisionErr != nil || revision <= 0 || strconv.Itoa(revision) != revisionText {
+		return registry.Version{}, fmt.Errorf("LOCK_INVALID: invalid sparse package identity %q", p.ID)
+	}
+	sourceKind := ""
+	if len(p.SourceFiles) > 0 {
+		sourceKind = "files"
+	}
+	return registry.Version{
+		Name: name, Version: version, Revision: revision, SourceKind: sourceKind,
+		ArchiveSHA256: p.ArchiveSHA256, SourceTreeSHA256: p.SourceTreeSHA256,
+		PortTreeSHA256: p.PortTreeSHA256, PortArchiveSHA256: p.PortArchiveSHA256,
+	}, nil
+}
+
 func (p packageLock) references() registry.LockPackageReference {
 	return registry.LockPackageReference{
 		Archive: p.ArchiveSHA256, SourceFiles: p.SourceFiles, Port: p.PortTreeSHA256, Source: p.SourceTreeSHA256,
+		PortArchiveSHA256:         p.PortArchiveSHA256,
 		EffectiveSourceTreeSHA256: p.EffectiveSourceTreeSHA256, PatchSHA256: p.PatchSHA256, OverlaySHA256: p.OverlaySHA256,
 	}
 }
@@ -248,7 +290,8 @@ func fromChoice(c *choice, patches []model.Patch) packageLock {
 	p := packageLock{
 		ID: c.id, ArchiveSHA256: c.versionRecord.ArchiveSHA256,
 		SourceTreeSHA256: c.versionRecord.SourceTreeSHA256, PortTreeSHA256: c.versionRecord.PortTreeSHA256,
-		PatchSHA256: append([]string{}, c.manifest.Source.Patches...),
+		PortArchiveSHA256: c.versionRecord.PortArchiveSHA256,
+		PatchSHA256:       append([]string{}, c.manifest.Source.Patches...),
 	}
 	if c.recipe != nil {
 		p.SourceFiles = c.recipe.SourceFiles()

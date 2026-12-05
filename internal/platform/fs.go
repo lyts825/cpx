@@ -35,13 +35,19 @@ func CreateFile(path string, data []byte, mode fs.FileMode) (created bool, err e
 		_, err := out.Write(data)
 		return err
 	}, func(from, to string) error {
-		if err := retryFileOperation(func() error { return publishNewFile(from, to) }); err != nil {
-			return err
-		}
-		created = true
-		return syncDirectory(filepath.Dir(to))
+		created, err = PublishNewFile(from, to)
+		return err
 	})
 	return created, err
+}
+
+// PublishNewFile publishes a completed file without replacing the destination.
+// The caller must sync and close the file before publication.
+func PublishNewFile(stage, dest string) (published bool, err error) {
+	if err := retryFileOperation(func() error { return publishNewFile(stage, dest) }); err != nil {
+		return false, err
+	}
+	return true, syncDirectory(filepath.Dir(dest))
 }
 
 func writeStagedFile(path string, mode fs.FileMode, write func(io.Writer) error, publish func(string, string) error) error {

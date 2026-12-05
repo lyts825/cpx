@@ -78,6 +78,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		if len(m.Workspace.Dependencies) != 0 {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [workspace.dependencies]; declare them in the workspace root", path)
 		}
+		if len(m.Registries) != 0 || len(m.Mirrors) != 0 {
+			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares registry configuration; declare it in the workspace root", path)
+		}
 		w.members[dir] = &localPackage{id: "workspace:" + m.Package.Name, dir: dir, manifest: m}
 	}
 	memberNames := make(map[string]string)
@@ -217,6 +220,10 @@ func (w *workspace) loadPath(dir, name string) {
 	if p.err == nil && len(p.manifest.Patches) != 0 {
 		p.manifest = nil
 		p.err = fmt.Errorf("MANIFEST_INVALID: path dependency %q declares [patches]; declare them in the workspace root", p.id)
+	}
+	if p.err == nil && (len(p.manifest.Registries) != 0 || len(p.manifest.Mirrors) != 0) {
+		p.manifest = nil
+		p.err = fmt.Errorf("MANIFEST_INVALID: path dependency %q declares registry configuration; declare it in the workspace root", p.id)
 	}
 	if p.err == nil {
 		p.err = w.checkInheritedDependencies(p)
