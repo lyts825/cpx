@@ -1,6 +1,7 @@
 package actioncache
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,12 @@ type ImmutableRoot struct {
 	LogicalPath  string
 }
 
+// Setting describes non-command inputs to an action such as generated header
+// visibility or the rendering policy for a probe.
+type Setting struct {
+	Name, Value string
+}
+
 // Action describes the effective native command. Args should use stable logical
 // paths for staged inputs and outputs. Execute writes the supplied output paths,
 // and compile actions write a complete (-MD) dependency file.
@@ -41,8 +48,10 @@ type Action struct {
 	Kind           string
 	Target         string // Identifies the diagnostic history for this target triple.
 	Profile        string // Identifies the diagnostic history for this build profile.
+	TargetName     string // Identifies the build target within its package.
 	ToolID         string
 	Features       []string
+	Settings       []Setting
 	Args           []string
 	Environment    []string
 	Inputs         []Input
@@ -104,7 +113,8 @@ type baseKey struct {
 	SearchRoots    []rootInput
 	ImmutableRoots []rootInput
 	OutputNames    []string
-	Features       []string `json:",omitempty"`
+	Features       []string  `json:",omitempty"`
+	Settings       []Setting `json:",omitempty"`
 }
 
 type evidence struct {
@@ -204,6 +214,10 @@ func prepare(a *Action) error {
 	}
 	a.Environment = effectiveEnvironment(a.Environment)
 	a.Features = slices.Compact(slices.Sorted(slices.Values(a.Features)))
+	a.Settings = slices.Clone(a.Settings)
+	slices.SortFunc(a.Settings, func(a, b Setting) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Value, b.Value))
+	})
 	a.Outputs = slices.Clone(a.Outputs)
 	outputs := make(map[string]bool)
 	for i := range a.Outputs {

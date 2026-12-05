@@ -179,14 +179,22 @@ func searchRoots(a Action) []string {
 	return roots
 }
 
-func readBase(a Action, fresh bool) (baseKey, error) {
+func declaredBase(a Action) baseKey {
 	base := baseKey{
 		Workspace: a.logicalPath(a.Workspace), Directory: a.logicalPath(a.Directory), Kind: a.Kind, ToolID: a.ToolID,
-		Args: a.keyArguments(), Environment: a.keyEnvironment(), Features: a.Features,
+		Args: a.keyArguments(), Environment: a.keyEnvironment(), Features: a.Features, Settings: a.Settings,
 	}
 	for _, root := range a.ImmutableRoots {
 		base.ImmutableRoots = append(base.ImmutableRoots, rootInput{Path: a.logicalPath(root.Path), Digest: root.Digest})
 	}
+	for _, out := range a.Outputs {
+		base.OutputNames = append(base.OutputNames, filepath.Base(out))
+	}
+	return base
+}
+
+func readBase(a Action, fresh bool) (baseKey, error) {
+	base := declaredBase(a)
 	for _, input := range a.Inputs {
 		if a.Scan != nil && input.Kind == "source" {
 			if err := verifyDepfilePath(input.Path); err != nil {
@@ -221,9 +229,6 @@ func readBase(a Action, fresh bool) (baseKey, error) {
 			}
 			base.SearchRoots = append(base.SearchRoots, rootInput{Path: a.logicalPath(root), Digest: digest})
 		}
-	}
-	for _, out := range a.Outputs {
-		base.OutputNames = append(base.OutputNames, filepath.Base(out))
 	}
 	return base, nil
 }
@@ -645,4 +650,27 @@ func parseDepfile(data string) ([]string, error) {
 		return nil, errDepfile
 	}
 	return paths, nil
+}
+
+// RebaseDepfile restores the paths in a native compiler's single-target make
+// dependency file to the spellings used by the action cache.
+func RebaseDepfile(data, target string, restore func(string) (string, error)) (string, error) {
+	paths, err := parseDepfile(data)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	out.WriteString(target)
+	out.WriteByte(':')
+	escape := strings.NewReplacer("$", "$$", " ", "\\ ", "\t", "\\\t", "#", "\\#")
+	for _, path := range paths {
+		path, err = restore(path)
+		if err != nil {
+			return "", err
+		}
+		out.WriteByte(' ')
+		out.WriteString(escape.Replace(filepath.ToSlash(path)))
+	}
+	out.WriteByte('\n')
+	return out.String(), nil
 }

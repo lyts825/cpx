@@ -22,6 +22,12 @@ func LogicalArguments(a Action) []string {
 	return a.keyArguments()
 }
 
+// LogicalEnvironment normalizes environment paths as an action key does.
+func LogicalEnvironment(a Action) []string {
+	a.paths = pathMappings(a)
+	return a.keyEnvironment()
+}
+
 type pathMapping struct {
 	disk    string
 	logical string

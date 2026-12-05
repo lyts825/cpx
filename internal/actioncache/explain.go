@@ -24,10 +24,11 @@ type diagnosticAction struct {
 }
 
 type diagnosticRecord struct {
-	Workspace string
-	Package   string
-	Name      string
-	Kind      string
+	Workspace  string
+	Package    string
+	Name       string
+	Kind       string
+	TargetName string `json:",omitempty"`
 	diagnosticConfiguration
 	Current  diagnosticAction
 	Previous diagnosticAction
@@ -55,16 +56,23 @@ func (s store) diagnostics(workspace string) string {
 }
 
 func (s store) record(a Action, result Result, value evidence) error {
-	record := diagnosticRecord{Workspace: a.Workspace, Package: a.Package, Name: a.Name, Kind: a.Kind,
+	record := diagnosticRecord{Workspace: a.Workspace, Package: a.Package, Name: a.Name, Kind: a.Kind, TargetName: a.TargetName,
 		diagnosticConfiguration: diagnosticConfiguration{Target: a.Target, Profile: a.Profile}}
 	id := record.identity()
 	path := filepath.Join(s.diagnostics(a.Workspace), digestName(id)+".json")
-	value.Base.Features = a.Features
+	if result.Key == "" {
+		value.Base = declaredBase(a)
+		for _, root := range a.SearchRoots {
+			value.Base.SearchRoots = append(value.Base.SearchRoots, rootInput{Path: a.logicalPath(root)})
+		}
+	} else {
+		value.Base.Features = a.Features
+	}
 	current := diagnosticAction{
 		Key: result.Key, Discovery: result.declaredKey, Hit: result.Hit, Scanned: result.Scanned,
 		Reason: result.Reason, Evidence: value,
 	}
-	if previous, ok := loadMatchingDiagnostic(path, record); ok && previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
+	if previous, ok := loadMatchingDiagnostic(path, record); ok && previous.Workspace == a.Workspace && previous.TargetName == record.TargetName && reflect.DeepEqual(previous.Current, current) {
 		return nil
 	}
 	release, err := s.lock(context.Background(), id)
@@ -74,11 +82,11 @@ func (s store) record(a Action, result Result, value evidence) error {
 	defer release()
 	record.Current = current
 	if previous, ok := loadMatchingDiagnostic(path, record); ok {
-		if previous.Workspace == a.Workspace && reflect.DeepEqual(previous.Current, current) {
+		if previous.Workspace == a.Workspace && previous.TargetName == record.TargetName && reflect.DeepEqual(previous.Current, current) {
 			return nil
 		}
 		record.Previous = previous.Previous
-		if validDigest(previous.Current.Key) && previous.Current.Key != result.Key {
+		if previous.Current.present() && !previous.Current.sameInputs(current) {
 			record.Previous = previous.Current
 		}
 	} else if record.diagnosticConfiguration != (diagnosticConfiguration{}) {
@@ -95,6 +103,17 @@ func (s store) record(a Action, result Result, value evidence) error {
 		}
 	}
 	return writeJSON(path, record)
+}
+
+func (a diagnosticAction) present() bool {
+	return validDigest(a.Key) || a.Reason != "" && a.Evidence.Base.Kind != ""
+}
+
+func (a diagnosticAction) sameInputs(b diagnosticAction) bool {
+	if a.Key != "" || b.Key != "" {
+		return a.Key == b.Key
+	}
+	return reflect.DeepEqual(a.Evidence, b.Evidence)
 }
 
 func loadMatchingDiagnostic(path string, expected diagnosticRecord) (diagnosticRecord, bool) {
@@ -224,23 +243,41 @@ func ExplainFiltered(cacheDir, workspace, name, target, profile string) (string,
 		}
 		if current.Key == "" {
 			fmt.Fprintf(&out, "  Cache disabled (%s)\n", current.Reason)
-			continue
+		} else {
+			operation := "executed"
+			if current.Hit {
+				operation = "restored"
+			}
+			if current.Scanned {
+				operation += " after dependency scan"
+			}
+			fmt.Fprintf(&out, "  %s %s\n", operation, current.Key)
 		}
-		operation := "executed"
-		if current.Hit {
-			operation = "restored"
-		}
-		if current.Scanned {
-			operation += " after dependency scan"
-		}
-		fmt.Fprintf(&out, "  %s %s\n", operation, current.Key)
-		if !validDigest(prior.Key) {
+		if !prior.present() {
+			for _, setting := range current.Evidence.Base.Settings {
+				fmt.Fprintf(&out, "  %s = %q\n", setting.Name, setting.Value)
+			}
 			fmt.Fprintln(&out, "  No distinct prior candidate")
 			continue
 		}
-		describeChanges(&out, prior.Evidence, current.Evidence)
+		if current.Key == "" || prior.Key == "" {
+			fmt.Fprintln(&out, "  Comparing declared settings without resolved dependencies")
+			describeChanges(&out, declaredEvidence(prior.Evidence), declaredEvidence(current.Evidence))
+		} else {
+			describeChanges(&out, prior.Evidence, current.Evidence)
+		}
 	}
 	return out.String(), nil
+}
+
+func declaredEvidence(value evidence) evidence {
+	value.Base.Inputs = nil
+	value.Reads = nil
+	value.Base.SearchRoots = slices.Clone(value.Base.SearchRoots)
+	for i := range value.Base.SearchRoots {
+		value.Base.SearchRoots[i].Digest = ""
+	}
+	return value
 }
 
 func matchingRecords(records []diagnosticRecord, name string) []diagnosticRecord {
@@ -268,6 +305,11 @@ func matchingRecords(records []diagnosticRecord, name string) []diagnosticRecord
 		}
 		name := record.Name
 		if strings.HasPrefix(record.Kind, "configure-") {
+			if i := strings.LastIndex(name, "/"+target+"/"+target+"/"); i >= 0 {
+				end := i + 2 + len(target)
+				units[record.Package] = append(units[record.Package], name[:end])
+				continue
+			}
 			if i := strings.LastIndexByte(name, '/'); i >= 0 {
 				name = name[:i]
 			}
@@ -279,7 +321,14 @@ func matchingRecords(records []diagnosticRecord, name string) []diagnosticRecord
 		}
 	}
 	for _, record := range records {
-		if slices.ContainsFunc(units[record.Package], func(unit string) bool {
+		if pkg != "" && pkg != record.Package {
+			continue
+		}
+		if record.TargetName != "" {
+			if record.TargetName == target {
+				selected = append(selected, record)
+			}
+		} else if slices.ContainsFunc(units[record.Package], func(unit string) bool {
 			return strings.HasPrefix(record.Name, unit)
 		}) {
 			selected = append(selected, record)
@@ -303,6 +352,9 @@ func describeChanges(out *strings.Builder, prior, current evidence) {
 	if !slices.Equal(a.Features, b.Features) {
 		fmt.Fprintf(out, "  Enabled build features changed: %q → %q\n", a.Features, b.Features)
 	}
+	if !slices.Equal(a.Settings, b.Settings) {
+		describeSettings(out, a.Settings, b.Settings)
+	}
 	if !slices.Equal(a.Environment, b.Environment) {
 		fmt.Fprintln(out, "  Effective environment changed")
 		describeEnvironment(out, a.Environment, b.Environment)
@@ -320,6 +372,29 @@ func describeChanges(out *strings.Builder, prior, current evidence) {
 	}
 	describeInputs(out, a.Inputs, b.Inputs, "Ordered declared inputs changed")
 	describeInputs(out, prior.Reads, current.Reads, "Resolved compiler dependencies changed")
+}
+
+func describeSettings(out *strings.Builder, prior, current []Setting) {
+	before, after := make(map[string][]string), make(map[string][]string)
+	for _, setting := range prior {
+		before[setting.Name] = append(before[setting.Name], setting.Value)
+	}
+	for _, setting := range current {
+		after[setting.Name] = append(after[setting.Name], setting.Value)
+	}
+	for _, name := range slices.Sorted(maps.Keys(before)) {
+		switch old, now := before[name], after[name]; {
+		case now == nil:
+			fmt.Fprintf(out, "  Removed setting %s: %q\n", name, old)
+		case !slices.Equal(old, now):
+			fmt.Fprintf(out, "  Changed setting %s: %q → %q\n", name, old, now)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(after)) {
+		if before[name] == nil {
+			fmt.Fprintf(out, "  Added setting %s: %q\n", name, after[name])
+		}
+	}
 }
 
 func describeArguments(out *strings.Builder, prior, current []string) {
