@@ -45,7 +45,7 @@ func dependencyTable(dev bool) string {
 	return "dependencies"
 }
 
-func editDependency(root string, rootData []byte, store *registry.Store, mutation dependencyMutation, action projectAction) (*manifestEdit, error) {
+func editDependency(root string, rootData []byte, overrides map[string]model.Dependency, store *registry.Store, mutation dependencyMutation, action projectAction) (*manifestEdit, error) {
 	edit, err := selectManifest(root, rootData, mutation.opt.Package)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func editDependency(root string, rootData []byte, store *registry.Store, mutatio
 		specs = []string{dependency.Package.Name}
 	}
 	edit.dev = mutation.opt.Dev
-	edit.after, edit.automatic, err = prepareDependencyAdd(edit.before, store, specs, mutation.opt)
+	edit.after, edit.automatic, err = prepareDependencyAdd(edit.before, store, specs, mutation.opt, overrides)
 	return edit, err
 }
 

@@ -96,21 +96,18 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 	manifestAfter := equalContent(manifest, record.AfterManifest)
 	lockBefore := equalContent(lock, record.BeforeLock)
 	lockAfter := equalContent(lock, record.AfterLock)
+	conflict := fmt.Errorf("WORKSPACE_TRANSACTION_CONFLICT: %s or cpx.lock changed after the interrupted update; preserve %s and review the current files", manifestName, path)
 	if !(manifestBefore || manifestAfter) || !(lockBefore || lockAfter) {
-		return fmt.Errorf("WORKSPACE_TRANSACTION_CONFLICT: %s or cpx.lock changed after the interrupted update; preserve %s and review the current files", manifestName, path)
+		return conflict
 	}
 	if rollback || !manifestAfter || !lockAfter {
 		if !manifestBefore {
-			if err := atomicWrite(manifestPath, record.BeforeManifest); err != nil {
+			if err := restorePublishedFile(manifestPath, record.AfterManifest, record.BeforeManifest, conflict); err != nil {
 				return err
 			}
 		}
 		if !lockBefore {
-			if record.BeforeLock == nil {
-				if err := platform.Remove(lockPath); err != nil {
-					return err
-				}
-			} else if err := atomicWrite(lockPath, record.BeforeLock); err != nil {
+			if err := restorePublishedFile(lockPath, record.AfterLock, record.BeforeLock, conflict); err != nil {
 				return err
 			}
 		}
@@ -134,10 +131,17 @@ func commitBoth(root string, edit *manifestEdit, beforeLock, afterLock []byte) e
 	if err := atomicWrite(path, data); err != nil {
 		return err
 	}
+	lockPath := filepath.Join(root, "cpx.lock")
+	if err := unchangedFiles(manifestPath, lockPath, edit.before, beforeLock); err != nil {
+		return errors.Join(err, platform.Remove(path))
+	}
 	if err := atomicWrite(manifestPath, edit.after); err != nil {
 		return errors.Join(err, recoverTransaction(root, false, true))
 	}
-	if err := atomicWrite(filepath.Join(root, "cpx.lock"), afterLock); err != nil {
+	if err := unchangedFiles(manifestPath, lockPath, edit.after, beforeLock); err != nil {
+		return errors.Join(err, recoverTransaction(root, false, true))
+	}
+	if err := atomicWrite(lockPath, afterLock); err != nil {
 		return errors.Join(err, recoverTransaction(root, false, true))
 	}
 	return platform.Remove(path)
@@ -178,11 +182,15 @@ func checkedEditPath(root, name string) (string, error) {
 }
 
 func unchanged(root string, beforeManifest, beforeLock []byte) error {
-	manifest, err := readOptional(filepath.Join(root, "cpx.toml"))
+	return unchangedFiles(filepath.Join(root, "cpx.toml"), filepath.Join(root, "cpx.lock"), beforeManifest, beforeLock)
+}
+
+func unchangedFiles(manifestPath, lockPath string, beforeManifest, beforeLock []byte) error {
+	manifest, err := readOptional(manifestPath)
 	if err != nil {
 		return err
 	}
-	lock, err := readOptional(filepath.Join(root, "cpx.lock"))
+	lock, err := readOptional(lockPath)
 	if err != nil {
 		return err
 	}
@@ -212,13 +220,13 @@ func deferredBuildLock(w *workspace, manifest, before, after []byte, register fu
 		if !equalContent(current, before) && !equalContent(current, after) {
 			return errWorkspaceChanged
 		}
+		if err := register(); err != nil {
+			return err
+		}
 		if err := unchanged(w.root, manifest, current); err != nil {
 			return err
 		}
 		if err := confirmWorkspaceInputs(w, manifest, nil); err != nil {
-			return err
-		}
-		if err := register(); err != nil {
 			return err
 		}
 		write := !equalContent(current, after)
@@ -234,13 +242,24 @@ func deferredBuildLock(w *workspace, manifest, before, after []byte, register fu
 			if !write {
 				return err
 			}
-			if current == nil {
-				return errors.Join(err, platform.Remove(path))
-			}
-			return errors.Join(err, atomicWrite(path, current))
+			return errors.Join(err, restorePublishedFile(path, after, current, errWorkspaceChanged))
 		}
 		return nil
 	}
+}
+
+func restorePublishedFile(path string, published, previous []byte, conflict error) error {
+	actual, err := readOptional(path)
+	if err != nil {
+		return err
+	}
+	if !equalContent(actual, published) {
+		return conflict
+	}
+	if previous == nil {
+		return platform.Remove(path)
+	}
+	return atomicWrite(path, previous)
 }
 
 func equalContent(a, b []byte) bool {

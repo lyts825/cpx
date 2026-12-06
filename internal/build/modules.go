@@ -20,6 +20,7 @@ type builtModule struct {
 	provider     *moduleUnit
 	input        actioncache.Input
 	task         *nativeTask
+	verifyInputs func() error
 	sourceSHA256 string
 	sdkSource    string
 	sdkSHA256    string
@@ -137,10 +138,10 @@ func (b executor) prepareModules(ctx context.Context, plans []*plan) (bool, erro
 	if err := runNativeTasks(ctx, tasks, b.opt.Jobs, observe); err != nil {
 		return false, err
 	}
-	return allHits, verifyModuleSources(plans)
+	return allHits, nil
 }
 
-func verifyModuleSources(plans []*plan) error {
+func verifyModuleInputs(plans []*plan) error {
 	for _, p := range plans {
 		if p.modules == nil {
 			continue
@@ -157,6 +158,11 @@ func verifyModuleSources(plans []*plan) error {
 			}
 			if actual != module.sourceSHA256 {
 				return fmt.Errorf("WORKSPACE_CHANGED: module interface %s changed during the build", source)
+			}
+			if module.verifyInputs != nil {
+				if err := module.verifyInputs(); err != nil {
+					return fmt.Errorf("WORKSPACE_CHANGED: module %s: %w", provider.provides, err)
+				}
 			}
 		}
 	}
@@ -279,6 +285,7 @@ func (b executor) compileBMI(ctx context.Context, p *plan, product *builtModule,
 		product.sdkSource, product.sdkSHA256 = sdkOutput, strings.TrimPrefix(artifact.Digest(), "sha256:")
 	}
 	product.input = input
+	product.verifyInputs = result.Verify
 	return result.Hit, nil
 }
 

@@ -62,10 +62,7 @@ func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	if exists, err := bundleDirectoryExists(state); err != nil || !exists {
 		return false, err
 	}
-	dist := filepath.Join(state, "dist")
-	if exists, err := bundleDirectoryExists(dist); err != nil || !exists {
-		return false, err
-	}
+	// A first publisher can hold the lease before creating dist.
 	unlock, acquired, err := platformfs.TryLeaseFile(filepath.Join(state, distLeaseName), platformfs.ExclusiveLease)
 	if err != nil || !acquired {
 		return err == nil, err
@@ -74,6 +71,7 @@ func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	dist := filepath.Join(state, "dist")
 	if exists, err := bundleDirectoryExists(dist); err != nil || !exists {
 		return false, err
 	}

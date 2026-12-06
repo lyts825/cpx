@@ -417,7 +417,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 }
 
 func (a Action) attachVerifier(result *Result, preliminary string, reads []fileInput) {
-	if a.RequireTracked && a.session != nil {
+	if a.session != nil {
 		result.Verify = func() error { return verifyInputs(a, preliminary, reads) }
 	}
 }

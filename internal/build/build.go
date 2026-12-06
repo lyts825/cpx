@@ -244,6 +244,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		b.modulesPrepared = true
 	}
 	if opt.SyncOnly {
+		if err := verifyModuleInputs(plans); err != nil {
+			return nil, nil, err
+		}
 		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
 	}
 	outputs, allHits, err := b.executePlans(ctx, plans, stagedProducts)
@@ -251,7 +254,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, err
 	}
 	allHits = allHits && moduleHits
-	if err := verifyModuleSources(plans); err != nil {
+	if err := verifyModuleInputs(plans); err != nil {
 		return nil, nil, err
 	}
 	for _, plan := range plans {

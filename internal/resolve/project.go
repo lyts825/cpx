@@ -186,7 +186,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	var edit *manifestEdit
 	if action == addDependency || action == removeDependency {
-		edit, err = editDependency(root, beforeManifest, store, mutation, action)
+		edit, err = editDependency(root, beforeManifest, rootManifest.Overrides, store, mutation, action)
 		if err != nil {
 			return nil, err
 		}
@@ -299,6 +299,12 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				}
 				return nil
 			}
+			deferWrite := action == buildProject && opt.DeferLockWrite != nil
+			if !deferWrite {
+				if err := register(); err != nil {
+					return nil, err
+				}
+			}
 			if err := unchanged(root, beforeManifest, beforeLock); err != nil {
 				return nil, err
 			}
@@ -308,10 +314,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			if err := confirmWorkspaceInputs(w, manifest, edit); err != nil {
 				return nil, err
 			}
-			if action == buildProject && opt.DeferLockWrite != nil {
+			if deferWrite {
 				opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, body, register))
-			} else if err := register(); err != nil {
-				return nil, err
 			} else if edit != nil {
 				if err := commitBoth(root, edit, beforeLock, body); err != nil {
 					return nil, err

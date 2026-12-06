@@ -10,32 +10,16 @@ import (
 	"unicode/utf8"
 )
 
-// scanPreprocessedModule reads active tokens from the translation unit. Use
-// the preprocessor's include-entry/exit markers to distinguish the main file
-// from textual headers, while leaving #line within the main file effective.
+// scanPreprocessedModule reads active tokens from the translation unit,
+// including declarations from textually included headers.
 func scanPreprocessedModule(input io.Reader) (moduleUnit, error) {
 	reader := bufio.NewReader(input)
 	var lexer moduleLexer
 	var scan moduleStatements
-	depth := 0
-	discard := func(string) error { return nil }
 	for {
 		line, err := reader.ReadString('\n')
-		if enter, leave, marker := moduleLineMarker(line); marker && lexer.rawEnd == "" && !lexer.comment {
-			switch {
-			case enter:
-				depth++
-			case leave && depth > 0:
-				depth--
-			}
-		} else {
-			emit := discard
-			if depth == 0 {
-				emit = scan.token
-			}
-			if parseErr := lexer.line(line, emit); parseErr != nil {
-				return moduleUnit{}, parseErr
-			}
+		if parseErr := lexer.line(line, scan.token); parseErr != nil {
+			return moduleUnit{}, parseErr
 		}
 		if err == io.EOF {
 			break

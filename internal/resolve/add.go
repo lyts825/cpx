@@ -55,7 +55,7 @@ func parseDependencySpec(spec, path string) (dependencySpec, error) {
 }
 
 func addManifestDependencies(data []byte, store *registry.Store, specs []string, opt DependencyOptions) ([]byte, error) {
-	result, _, err := prepareDependencyAdd(data, store, specs, opt)
+	result, _, err := prepareDependencyAdd(data, store, specs, opt, nil)
 	return result, err
 }
 
@@ -64,7 +64,7 @@ type dependencyEntry struct {
 	value model.Dependency
 }
 
-func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions) ([]byte, map[string]bool, error) {
+func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions, overrides map[string]model.Dependency) ([]byte, map[string]bool, error) {
 	if opt.Dev && opt.Public {
 		return nil, nil, fmt.Errorf("USAGE: --dev dependencies are private")
 	}
@@ -119,7 +119,8 @@ func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, op
 				return nil, nil, err
 			}
 		}
-		if existing == "" && value.Registry == "" && value.Path == "" {
+		override := overrides[name]
+		if existing == "" && value.Registry == "" && value.Path == "" && override.Registry == "" && override.Path == "" {
 			if fallbackSource == "" {
 				fallbackSource, err = defaultSource(store)
 				if err != nil {

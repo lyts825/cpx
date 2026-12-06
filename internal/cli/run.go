@@ -56,17 +56,38 @@ var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
 // Classify maps a diagnostic to the published process exit status. The inner
 // package can provide a more specific cause, e.g. a bad archive during build.
 func Classify(err error) (string, int) {
+	if code := diagnosticCode(err); code != "" {
+		return code, statusFor(code)
+	}
 	code := "CONFIG_INVALID"
 	var e *phaseError
 	if errors.As(err, &e) {
 		code = e.code
 	}
-	for _, fields := range diagnostic.FindAllStringSubmatch(err.Error(), -1) {
-		if status := statusFor(fields[1]); status != 0 {
-			return fields[1], status
-		}
-	}
 	return code, statusFor(code)
+}
+
+func diagnosticCode(err error) string {
+	for err != nil {
+		// Tool stderr and quoted source lines follow the error heading. Only
+		// the heading of each cause can supply a cpx diagnostic code.
+		heading, _, _ := strings.Cut(err.Error(), "\n")
+		for _, fields := range diagnostic.FindAllStringSubmatch(heading, -1) {
+			if statusFor(fields[1]) != 0 {
+				return fields[1]
+			}
+		}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, cause := range joined.Unwrap() {
+				if code := diagnosticCode(cause); code != "" {
+					return code
+				}
+			}
+			break
+		}
+		err = errors.Unwrap(err)
+	}
+	return ""
 }
 
 func statusFor(code string) int {
