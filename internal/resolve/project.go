@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"cpx/internal/model"
 	"cpx/internal/registry"
@@ -28,6 +29,8 @@ type Options struct {
 	CacheDir          string
 	Profile           string
 	Locked            bool
+	Frozen            bool
+	Offline           bool
 	Fetch             bool
 	Progress          func(registry.FetchProgress)
 	Features          []string
@@ -37,6 +40,8 @@ type Options struct {
 	WorkspacePackage  string
 	Upgrade           bool
 	UpgradePackage    string
+	UpgradePackages   []string
+	Report            *ResolutionReport
 	HoldSource        func(release func() error)
 	// DeferLockWrite lets native commands publish a newly solved lock after their
 	// work succeeds. The commit rechecks the workspace under its write lease.
@@ -90,7 +95,7 @@ func AddDependency(root, spec string, opt Options, dep DependencyOptions) error 
 
 // AddDependencies adds all requested dependencies in one workspace transaction.
 func AddDependencies(root string, specs []string, opt Options, edit DependencyOptions) error {
-	if opt.Locked {
+	if opt.Locked || opt.Frozen {
 		return fmt.Errorf("LOCK_INVALID: cpx add requires a writable lock file")
 	}
 	if len(specs) == 0 && edit.Path == "" {
@@ -115,7 +120,7 @@ func RemoveDependencies(root string, names []string, opt Options, pkg string) er
 
 // RemoveDependenciesWithOptions selects the regular or development dependency table.
 func RemoveDependenciesWithOptions(root string, names []string, opt Options, edit DependencyOptions) error {
-	if opt.Locked {
+	if opt.Locked || opt.Frozen {
 		return fmt.Errorf("LOCK_INVALID: cpx remove requires a writable lock file")
 	}
 	if len(names) == 0 {
@@ -134,12 +139,21 @@ func run(root string, opt Options, action projectAction, mutation dependencyMuta
 	if err := opt.validateRowSelection(); err != nil {
 		return nil, err
 	}
-	if opt.Upgrade || opt.UpgradePackage != "" {
-		if action != refreshProject || opt.Locked || opt.Upgrade && opt.UpgradePackage != "" {
-			return nil, fmt.Errorf("USAGE: choose either --upgrade or --upgrade-pkg with cpx build --lock-only without --frozen")
+	if opt.Locked && opt.Frozen {
+		return nil, fmt.Errorf("USAGE: --locked and --frozen cannot be combined")
+	}
+	if opt.Offline && opt.Fetch {
+		return nil, fmt.Errorf("USAGE: --offline and --fetch cannot be combined")
+	}
+	upgrades := upgradeTargets(opt)
+	if opt.Upgrade || len(upgrades) != 0 {
+		if action != refreshProject || opt.Locked || opt.Frozen || opt.Upgrade && len(upgrades) != 0 {
+			return nil, fmt.Errorf("USAGE: choose either --upgrade or --upgrade-package with cpx lock without --locked or --frozen")
 		}
-		if opt.UpgradePackage != "" && !model.ValidName(opt.UpgradePackage) {
-			return nil, fmt.Errorf("USAGE: invalid upgrade package name %q", opt.UpgradePackage)
+		for _, pkg := range upgrades {
+			if !model.ValidName(pkg) {
+				return nil, fmt.Errorf("USAGE: invalid upgrade package name %q", pkg)
+			}
 		}
 	}
 	for attempt := 0; ; attempt++ {
@@ -151,13 +165,15 @@ func run(root string, opt Options, action projectAction, mutation dependencyMuta
 }
 
 func runOnce(root string, opt Options, action projectAction, mutation dependencyMutation) ([]model.Graph, error) {
+	started := time.Now()
 	root, err := cleanPath(".", root)
 	if err != nil {
 		return nil, err
 	}
+	pinned := opt.Locked || opt.Frozen
 	consume := action == buildProject || action == inspectProject
-	readOnly := opt.Locked || action == inspectProject
-	allowTemporary := consume && !opt.Locked && opt.hasRowSelection()
+	readOnly := pinned || action == inspectProject
+	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
 		return nil, err
@@ -197,8 +213,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	oldLock, lockErr := parseLock(beforeLock)
-	if lockErr == nil && oldLock.ManifestSHA256 != w.hash {
-		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx build --lock-only")
+	if lockErr == nil && oldLock.ManifestSHA256 != w.hash && !opt.Frozen {
+		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx lock")
 	}
 	jobs := w.jobs
 	temporary := false
@@ -216,7 +232,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: the workspace has no applicable root target")
 	}
 	replay := consume && !temporary && lockErr == nil && hasSolutions(oldLock, jobs)
-	useLock := opt.Locked || replay
+	useLock := pinned || replay
 	if useLock && lockErr != nil {
 		return nil, lockErr
 	}
@@ -259,8 +275,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var graphs []model.Graph
-	prepareSources := action == buildProject || store.OnlineEnabled() || opt.Fetch
-	if opt.Locked && !prepareSources {
+	prepareSources := action == buildProject || store.OnlineEnabled() && !opt.Offline || opt.Fetch
+	if pinned && !prepareSources {
 		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind }) ||
 			slices.ContainsFunc(fresh.Packages, func(pin packageLock) bool { return pin.Kind == directKind })
 	}
@@ -268,7 +284,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if consume {
 		activeResults = activeResolutions(results, jobs)
 	}
-	if prepareSources || opt.Locked {
+	if prepareSources || pinned {
 		if err := preparePrebuilt(activeResults, holdPatchSource); err != nil {
 			return nil, err
 		}
@@ -280,6 +296,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if consume {
 		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil)
 	}
+	lockChanged := false
 	if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
 			return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
@@ -290,6 +307,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			if err != nil {
 				return nil, err
 			}
+			lockChanged = !bytes.Equal(beforeLock, body)
 			register := func() error {
 				if err := confirmDirectPorts(results); err != nil {
 					return err
@@ -320,7 +338,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				if err := commitBoth(root, edit, beforeLock, body); err != nil {
 					return nil, err
 				}
-			} else if !bytes.Equal(beforeLock, body) {
+			} else if lockChanged {
 				if err := atomicWrite(lockPath, body); err != nil {
 					return nil, err
 				}
@@ -331,8 +349,12 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			}
 		}
 	}
-	if action == refreshProject || edit != nil {
-		return nil, nil
+	if opt.Report != nil {
+		reportLock := fresh
+		if useLock && oldLock != nil {
+			reportLock = oldLock
+		}
+		*opt.Report = buildResolutionReport(oldLock, reportLock, lockChanged, useLock, time.Since(started))
 	}
 	if readOnly || temporary || replay && len(w.manifest.Patches) != 0 {
 		if err := unchanged(root, beforeManifest, beforeLock); err != nil {
@@ -344,6 +366,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		if err := checkTransaction(root, true); err != nil {
 			return nil, err
 		}
+	}
+	if action == refreshProject || edit != nil {
+		return nil, nil
 	}
 	return graphs, nil
 }
@@ -383,7 +408,10 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	policy := registry.FetchPolicy{Refresh: !opt.Locked, Fetch: !opt.Locked || opt.Fetch}
+	policy := registry.FetchPolicy{
+		Refresh: !opt.Offline && !opt.Locked && !opt.Frozen,
+		Fetch:   !opt.Offline && (!opt.Frozen || opt.Fetch),
+	}
 	// Pinned signature proofs are checked with the local trust configuration
 	// even when neither metadata refresh nor object fetching is allowed.
 	config, err := registry.LoadConfig(manifest)
@@ -391,6 +419,19 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 		return nil, err
 	}
 	return registry.OpenWithConfig(ctx, cache, opt.RegistryDir, config, policy, opt.Progress)
+}
+
+func upgradeTargets(opt Options) []string {
+	var targets []string
+	if opt.UpgradePackage != "" {
+		targets = append(targets, opt.UpgradePackage)
+	}
+	for _, name := range opt.UpgradePackages {
+		if name != "" && !slices.Contains(targets, name) {
+			targets = append(targets, name)
+		}
+	}
+	return targets
 }
 
 func hasSolutions(old *lockFile, jobs []job) bool {
@@ -411,20 +452,24 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 	directs := make(map[string]*registry.DirectPackage)
 	packages := make(map[string]packageLock)
 	registries := make(map[string]registryLock)
-	upgradedPackageFound := false
+	upgradeSet := make(map[string]bool)
+	for _, name := range upgradeTargets(opt) {
+		upgradeSet[name] = true
+	}
+	upgradedFound := make(map[string]bool, len(upgradeSet))
 	for _, j := range jobs {
-		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, directs: directs, previous: old, upgradePackage: opt.UpgradePackage}
+		s := &solver{workspace: w, store: store, job: j, snapshots: snapshots, recipes: recipes, directs: directs, previous: old, upgradePackages: upgradeSet}
 		previous := old.matching(j)
 		if locked {
 			if previous == nil {
-				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run cpx build --lock-only", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
+				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run cpx lock", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
 			}
 			s.pinned = old
 		}
 		if !opt.Upgrade {
 			s.preferred = previous.preferences()
 			for key := range s.preferred {
-				if key.name == opt.UpgradePackage || opt.forgetPreferences[key.name] {
+				if upgradeSet[key.name] || opt.forgetPreferences[key.name] {
 					delete(s.preferred, key)
 				}
 			}
@@ -445,7 +490,9 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			if c.snapshot == nil {
 				continue
 			}
-			upgradedPackageFound = upgradedPackageFound || c.versionRecord.Name == opt.UpgradePackage
+			if upgradeSet[c.versionRecord.Name] {
+				upgradedFound[c.versionRecord.Name] = true
+			}
 			workspacePatches := w.manifest.Patches[patchPackage(c)]
 			if c.manifest.Build.Driver == "prebuilt" && len(workspacePatches) != 0 {
 				return nil, nil, fmt.Errorf("PATCH_UNSUPPORTED: prebuilt SDK %s cannot be changed by a workspace source patch", c.id)
@@ -485,8 +532,10 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		next.Solutions = append(next.Solutions, solution)
 		results = append(results, resolved{j, nodes, state})
 	}
-	if opt.UpgradePackage != "" && !upgradedPackageFound {
-		return nil, nil, fmt.Errorf("USAGE: workspace resolutions have no registry dependency named %q", opt.UpgradePackage)
+	for _, name := range upgradeTargets(opt) {
+		if !upgradedFound[name] {
+			return nil, nil, fmt.Errorf("USAGE: workspace resolutions have no registry dependency named %q", name)
+		}
 	}
 	for _, key := range sortedKeys(registries) {
 		next.Registries = append(next.Registries, registries[key])

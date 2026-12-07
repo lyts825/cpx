@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -22,6 +23,7 @@ type Options struct {
 	Root, Target, Profile, CacheDir string
 	Tools                           *toolchain.Tools
 	SyncOnly, DependenciesOnly      bool
+	AutoIDE                         bool
 	Export, SBOM, CMakeBridge       bool
 	Jobs                            int
 	Progress                        func(Event)
@@ -186,7 +188,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err != nil {
 			return nil, nil, err
 		}
-		p, err := planGraph(graph, opt.Target, profile, opt.DependenciesOnly)
+		p, err := planGraph(graph, opt.Target, profile, opt.DependenciesOnly && !opt.AutoIDE)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -249,7 +251,20 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
 	}
-	outputs, allHits, err := b.executePlans(ctx, plans, stagedProducts)
+	buildPlans := plans
+	if opt.DependenciesOnly && opt.AutoIDE {
+		// Keep the full graph for the IDE, but omit root compile and link
+		// actions from the dependency build.
+		buildPlans = make([]*plan, len(plans))
+		for i, p := range plans {
+			dependencies := *p
+			dependencies.units = slices.DeleteFunc(slices.Clone(p.units), func(u *unit) bool {
+				return u == p.root
+			})
+			buildPlans[i] = &dependencies
+		}
+	}
+	outputs, allHits, err := b.executePlans(ctx, buildPlans, stagedProducts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -302,6 +317,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 	}
 	var view string
+	var activateView func() error
 	files := make([]productFile, len(outputs))
 	for i, output := range outputs {
 		files[i] = output.productFile
@@ -321,10 +337,21 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 			return nil, nil, err
 		}
 		finishStage := func() error { return errors.Join(generated.verify(ctx), scratch.close()) }
-		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, finishStage, opt.DeferView)
+		var deferView func(func() error)
+		if opt.DeferView != nil || opt.AutoIDE {
+			deferView = func(activate func() error) { activateView = activate }
+		}
+		view, viewRelease, err = publish(ctx, stagedProducts, state, opt.Target, opt.Profile, generation, files, finishStage, deferView)
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+	if opt.AutoIDE && !opt.SyncOnly {
+		if err := syncIDEAnd(ctx, opt, work, plans, generated, activateView); err != nil {
+			return nil, nil, err
+		}
+	} else if opt.DeferView != nil && activateView != nil {
+		opt.DeferView(activateView)
 	}
 	if installation != nil {
 		install = &exportView{root: view, snapshot: installation, verified: files}

@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"cpx/internal/cli"
@@ -26,7 +24,12 @@ func main() {
 	if err != nil {
 		code, status := cli.Classify(err)
 		if inv.JSON {
-			failure := diagnostic{Code: code, Host: model.HostTarget(), Detail: err.Error()}
+			failure := diagnostic{
+				Code:   code,
+				Host:   model.HostTarget(),
+				Detail: err.Error(),
+				Hint:   cli.ExtractHint(err, code),
+			}
 			if len(inv.Args) != 0 {
 				failure.Command = inv.Args[0]
 			}
@@ -45,7 +48,7 @@ func main() {
 			}
 			_ = json.NewEncoder(os.Stderr).Encode(failure)
 		} else {
-			fmt.Fprintf(os.Stderr, "cpx [%s] %s。%s\n", code, cli.DiagnosticSummary(code), strings.TrimPrefix(err.Error(), code+": "))
+			cli.FormatDiagnostic(os.Stderr, err, inv.Color)
 		}
 		os.Exit(status)
 	}
@@ -58,6 +61,7 @@ type diagnostic struct {
 	Target      string `json:"target,omitempty"`
 	Subject     string `json:"subject,omitempty"`
 	Detail      string `json:"detail"`
+	Hint        string `json:"hint,omitempty"`
 	ChildExit   *int   `json:"child_exit,omitempty"`
 	ChildStatus string `json:"child_status,omitempty"`
 }

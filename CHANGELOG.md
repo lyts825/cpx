@@ -1,5 +1,29 @@
 # 软件版本记录
 
+## 2.0.0-dev 开发版 · 2026-12-07
+
+- `init` 支持递归源码 glob。项目命令可从工作区成员目录选中当前成员。`add` 直接更新已有依赖，支持 `pkg>=1.2`、`pkg==1.2.0` 等简写。
+- `run` 可直接编译单文件。脚本使用内联 TOML 和可重复的 `--with`，合成工作区位于用户缓存。
+- `lock` 将锁校验和网络策略独立控制。锁定模式按摘要补件，冻结模式默认断网。沿用格式 1 清单，继续读取格式 1 和格式 2 锁。
+- `sync`、`build`、`run` 和 `test` 自动更新编译数据库及调试路径映射，内容相同则跳过写入。`tree` 支持深度限制和反向依赖。
+- 终端显示依赖变更、首次解包和下载进度。热缓存 `run` 在全命中时保持静默。诊断增加可选 `hint`，退出码沿用 1.x 约定。Shell 补全从命令元数据生成。
+
+### 从 1.x 迁移
+
+| 1.x | 2.0 |
+| --- | --- |
+| `cpx new [目录]` | `cpx init [目录]` |
+| `cpx build --lock-only` | `cpx lock`，校验用 `cpx lock --check`，定向升级用 `cpx lock -P <包名>` |
+| `cpx build --deps-only` / `--compile-commands` | `cpx sync` / `cpx sync --ide-only` |
+| `cpx build --export <目录>` / `--export-offline <路径>` | `cpx export -o <目录>` / `cpx export --offline-mirror <路径>` |
+| `cpx build <目标> --explain` | `cpx explain <目标>` |
+| `cpx build --pack-port <配方目录>` | `cpx registry pack <配方目录>` |
+| `cpx tree --registry` / `--verify` / `--publish` | `cpx registry list` / `verify` / `publish` |
+| `cpx clean --cache` / `--purge-cache` | `cpx cache prune` / `cpx cache clean` |
+| `cpx add <包名> --update` | `cpx add <包名>` |
+
+Windows x64 通过全仓 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 与 WSL Linux x86_64 的打包版各通过 42 次 CLI 调用。Linux 在独立网络命名空间中以普通用户运行。Windows 的专项测试覆盖 IDE 输出增量更新和视图发布失败回滚。macOS ARM64 已交叉打包，真机运行待验。
+
 ## 1.2.0-rc.2 候选版 · 2026-12-06
 
 - **依赖与锁文件**　`cpx add 包名` 可直接使用工作区 `[overrides]` 指定的本地路径或注册表。发布流程在登记缓存引用后重验清单和锁文件。视图激活失败时，只有内容仍匹配本次发布值才会回滚锁文件。检测到外部编辑或删除时，保留该操作并返回冲突原因。

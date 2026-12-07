@@ -57,8 +57,8 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	if err != nil {
 		return "", err
 	}
-	if locked.ManifestSHA256 != w.hash {
-		return "", fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx build --lock-only")
+	if locked.ManifestSHA256 != w.hash && !opt.Frozen {
+		return "", fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx lock")
 	}
 	jobs, err := offlineJobs(w, locked)
 	if err != nil {
@@ -72,7 +72,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	}
 	resolution := Options{
 		Context: ctx, CacheDir: cache, RegistryDir: input, Progress: opt.Progress,
-		Locked: true, Fetch: !opt.Locked || opt.Fetch,
+		Locked: !opt.Frozen, Frozen: opt.Frozen, Offline: opt.Offline, Fetch: opt.Fetch,
 	}
 	store, err := openRegistry(resolution, w.manifest)
 	if err != nil {
@@ -138,7 +138,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 
 func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 	if len(lock.Solutions) == 0 {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock contains no solutions; run cpx build --lock-only")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock contains no solutions; run cpx lock")
 	}
 	jobs := w.jobs
 	if len(w.manifest.Workspace.ResolveTargets) == 0 && lock.Solutions[0].Host != model.HostTarget() {
@@ -155,7 +155,7 @@ func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 		}
 	}
 	if len(jobs) != len(lock.Solutions) || !hasSolutions(lock, jobs) {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock does not match the complete resolution matrix; run cpx build --lock-only")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock does not match the complete resolution matrix; run cpx lock")
 	}
 	return jobs, nil
 }

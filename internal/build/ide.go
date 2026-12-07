@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -33,6 +34,10 @@ type debugPathMaps struct {
 }
 
 func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs) error {
+	return syncIDEAnd(ctx, opt, work, plans, generated, nil)
+}
+
+func syncIDEAnd(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs, activateView func() error) error {
 	if err := makeBuildDirectory(work); err != nil {
 		return err
 	}
@@ -81,7 +86,7 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, gener
 		if err := generated.verify(ctx); err != nil {
 			return err
 		}
-		return publishIDE(ctx, work, commands, debugMaps)
+		return publishIDE(ctx, work, commands, debugMaps, activateView)
 	}
 	if opt.DeferView != nil {
 		opt.DeferView(publish)
@@ -341,7 +346,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 	return commands, nil
 }
 
-func publishIDE(ctx context.Context, work string, commands []compileCommand, debugMaps debugPathMaps) (resultErr error) {
+func publishIDE(ctx context.Context, work string, commands []compileCommand, debugMaps debugPathMaps, activateView func() error) (resultErr error) {
 	state := filepath.Dir(work)
 	dest, backup := filepath.Join(state, "ide"), filepath.Join(work, "ide-previous")
 	release, err := platform.LeaseFile(ctx, filepath.Join(state, "leases", "ide.lock"), platform.ExclusiveLease)
@@ -352,6 +357,34 @@ func publishIDE(ctx context.Context, work string, commands []compileCommand, deb
 	hasDest, err := platform.RecoverDirectory(dest, backup)
 	if err != nil {
 		return err
+	}
+	if hasDest {
+		unchanged := true
+		for _, file := range []struct {
+			name  string
+			value any
+		}{
+			{"compile_commands.json", commands},
+			{"debug-maps.json", debugMaps},
+		} {
+			var encoded bytes.Buffer
+			encoder := json.NewEncoder(&encoded)
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(file.value); err != nil {
+				return err
+			}
+			existing, err := os.ReadFile(filepath.Join(dest, file.name))
+			if err != nil || !bytes.Equal(existing, encoded.Bytes()) {
+				unchanged = false
+				break
+			}
+		}
+		if unchanged {
+			if activateView != nil {
+				return activateView()
+			}
+			return nil
+		}
 	}
 	stage, err := os.MkdirTemp(work, "ide-stage-")
 	if err != nil {
@@ -383,5 +416,5 @@ func publishIDE(ctx context.Context, work string, commands []compileCommand, deb
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return platform.PublishDirectory(stage, dest, backup, hasDest)
+	return platform.PublishDirectoryAnd(stage, dest, backup, hasDest, activateView)
 }

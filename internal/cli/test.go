@@ -152,7 +152,7 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 	if o.values["json"] != "" {
 		return subject, errors.Join(firstFailure, writeJSON(out, report))
 	}
-	return subject, errors.Join(firstFailure, writeTestText(out, errOut, report, noRun, o.values["quiet"] != "", duration))
+	return subject, errors.Join(firstFailure, writeTestText(out, errOut, report, noRun, o.values["quiet"] != "", o.color, duration))
 }
 
 func runTest(ctx context.Context, runner productRunner, product build.Product, stdin io.Reader, timeout time.Duration) testResult {
@@ -175,7 +175,8 @@ func runTest(ctx context.Context, runner productRunner, product build.Product, s
 	return result
 }
 
-func writeTestText(out, errOut io.Writer, report testReport, noRun, quiet bool, duration time.Duration) error {
+func writeTestText(out, errOut io.Writer, report testReport, noRun, quiet bool, colorMode string, duration time.Duration) error {
+	ui := newTerminalUI(out, colorMode)
 	for _, result := range report.Tests {
 		if _, err := io.WriteString(out, result.Stdout); err != nil {
 			return err
@@ -197,22 +198,23 @@ func writeTestText(out, errOut io.Writer, report testReport, noRun, quiet bool, 
 			}
 			continue
 		}
-		status := "PASS"
+		status := ui.boldGreen("PASS")
 		switch result.Status {
 		case "failed":
-			status = "FAIL"
 			if result.TimedOut {
-				status = "TIMEOUT"
+				status = ui.boldRed("TIMEOUT")
+			} else {
+				status = ui.boldRed("FAIL")
 			}
 		case "skipped":
-			status = "SKIP"
+			status = ui.yellow("SKIP")
 		}
-		if _, err := fmt.Fprintf(out, "%s  %s  %s\n", status, result.Name, time.Duration(result.Duration)*time.Millisecond); err != nil {
+		if _, err := fmt.Fprintf(out, "%s  %s  %s\n", status, result.Name, ui.dim(formatDuration(time.Duration(result.Duration)*time.Millisecond))); err != nil {
 			return err
 		}
 	}
 	if !quiet && !noRun {
-		_, err := fmt.Fprintf(out, "测试通过 %d，失败 %d，耗时 %s。\n", report.Passed, report.Failed, duration.Round(time.Millisecond))
+		_, err := fmt.Fprintf(out, "测试通过 %d，失败 %d，耗时 %s。\n", report.Passed, report.Failed, ui.dim(formatDuration(duration)))
 		return err
 	}
 	return nil

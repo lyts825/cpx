@@ -141,6 +141,12 @@ func PublishNewDirectory(stage, dest string) error {
 // PublishDirectory installs a verified stage. A failed move keeps or restores
 // the previous directory. RecoverDirectory must run first under the same lock.
 func PublishDirectory(stage, dest, backup string, hasDest bool) error {
+	return PublishDirectoryAnd(stage, dest, backup, hasDest, nil)
+}
+
+// PublishDirectoryAnd retains the backup until the caller's final publication
+// succeeds. The caller must hold the same destination lock throughout.
+func PublishDirectoryAnd(stage, dest, backup string, hasDest bool, commit func() error) error {
 	restore := func(err error) error {
 		if hasDest {
 			if recoverErr := Rename(backup, dest); recoverErr != nil {
@@ -163,11 +169,19 @@ func PublishDirectory(stage, dest, backup string, hasDest bool) error {
 	if err := publishDirectoryStage(stage, dest); err != nil {
 		return restore(err)
 	}
-	if err := syncRename(stage, dest); err != nil {
+	revert := func(err error) error {
 		if revertErr := rename(dest, stage); revertErr != nil {
 			return errors.Join(err, fmt.Errorf("revert published directory %s: %w", dest, revertErr))
 		}
 		return restore(errors.Join(err, syncRename(dest, stage)))
+	}
+	if err := syncRename(stage, dest); err != nil {
+		return revert(err)
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return revert(err)
+		}
 	}
 	// A reader can hold the previous directory open on Windows. The next
 	// publisher can resume cleanup while the newly published output is usable.

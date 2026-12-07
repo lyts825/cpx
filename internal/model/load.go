@@ -136,6 +136,11 @@ func decodeTable(fields map[string]any, out any) error {
 	return decode(data, out)
 }
 
+// DecodeDependencyTable reads the project forms of a dependencies table.
+func DecodeDependencyTable(raw map[string]any) (map[string]Dependency, error) {
+	return decodeDependencies("dependencies", raw)
+}
+
 func decodeDependencies(field string, raw map[string]any) (map[string]Dependency, error) {
 	if raw == nil {
 		return nil, nil

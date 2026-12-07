@@ -29,8 +29,27 @@ type dependencySpec struct {
 	versioned             bool
 }
 
+func splitDependencySpec(spec string) (name, rangeText string, versioned bool) {
+	if n, r, ok := strings.Cut(spec, "@"); ok {
+		return n, r, true
+	}
+	for i := 0; i < len(spec); i++ {
+		switch spec[i] {
+		case '>', '<', '=', '^', '~', '!':
+			r := spec[i:]
+			if strings.HasPrefix(r, "==") {
+				r = "=" + strings.TrimPrefix(r, "==")
+			} else if strings.HasPrefix(r, "~=") {
+				r = "~" + strings.TrimPrefix(r, "~=")
+			}
+			return spec[:i], r, true
+		}
+	}
+	return spec, "", false
+}
+
 func parseDependencySpec(spec, path string) (dependencySpec, error) {
-	name, rangeText, versioned := strings.Cut(spec, "@")
+	name, rangeText, versioned := splitDependencySpec(spec)
 	source, packageText, qualified := strings.Cut(name, "/")
 	if qualified {
 		name = packageText
@@ -109,9 +128,6 @@ func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, op
 			return nil, nil, fmt.Errorf("MANIFEST_INVALID: dependency %q is not declared in [%s]", name, field)
 		}
 		if existing != "" {
-			if !opt.Update {
-				return nil, nil, fmt.Errorf("MANIFEST_INVALID: dependency %q already exists in cpx.toml; use cpx add --update to edit it", existing)
-			}
 			name = existing
 			replace[name] = true
 			value, err = updateDependency(group[name], dependency, opt)
@@ -225,57 +241,149 @@ func dependencyFields(dep model.Dependency) []string {
 	return fields
 }
 
+func formatTOMLKey(name string) string {
+	if len(name) == 0 {
+		return strconv.Quote(name)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return strconv.Quote(name)
+		}
+	}
+	return name
+}
+
+func nodeEndOffset(node *unstable.Node) int {
+	end := int(node.Raw.Offset) + int(node.Raw.Length)
+	children := node.Children()
+	for children.Next() {
+		if childEnd := nodeEndOffset(children.Node()); childEnd > end {
+			end = childEnd
+		}
+	}
+	return end
+}
+
+func lineEndOffset(data []byte, offset int) int {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(data) {
+		return len(data)
+	}
+	if idx := bytes.IndexByte(data[offset:], '\n'); idx >= 0 {
+		return offset + idx + 1
+	}
+	return len(data)
+}
+
+func formatInlineDependencyLine(dep dependencyEntry, nl string) string {
+	return formatTOMLKey(dep.name) + " = { " + strings.Join(dependencyFields(dep.value), ", ") + " }" + nl
+}
+
 func insertManifestDependencies(data []byte, field string, dependencies []dependencyEntry) ([]byte, error) {
+	nl := manifestNewline(data)
 	var parser unstable.Parser
 	parser.Reset(data)
+	inRoot := true
+	inTargetTable := false
+	foundTargetTable := false
+	tableInsertAt := -1
+	dottedInsertAt := -1
 	for parser.NextExpression() {
 		node := parser.Expression()
-		if node.Kind == unstable.Table || node.Kind == unstable.ArrayTable {
-			break
+		switch node.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			inRoot = false
+			if inTargetTable {
+				inTargetTable = false
+			}
+			if node.Kind == unstable.Table {
+				keys := tomlKeys(node)
+				if len(keys) == 1 && keys[0] == field {
+					inTargetTable = true
+					foundTargetTable = true
+					tableInsertAt = lineEndOffset(data, nodeEndOffset(node))
+				}
+			}
+		case unstable.KeyValue:
+			if inRoot {
+				keys := tomlKeys(node)
+				if len(keys) == 1 && keys[0] == field {
+					table := node.Value()
+					if table.Kind != unstable.InlineTable {
+						return nil, fmt.Errorf("MANIFEST_INVALID: %s must be a TOML table", field)
+					}
+					at := int(table.Raw.Offset) + 1
+					entries := make([]string, 0, len(dependencies))
+					for _, dependency := range dependencies {
+						entry := strings.Join(dependencyFields(dependency.value), ", ")
+						entries = append(entries, formatTOMLKey(dependency.name)+" = { "+entry+" }")
+					}
+					insert := " " + strings.Join(entries, ", ")
+					if table.Child() != nil {
+						insert += ","
+					} else {
+						insert += " "
+					}
+					out := make([]byte, 0, len(data)+len(insert))
+					out = append(out, data[:at]...)
+					out = append(out, insert...)
+					out = append(out, data[at:]...)
+					return out, nil
+				}
+				if len(keys) >= 2 && keys[0] == field {
+					dottedInsertAt = lineEndOffset(data, nodeEndOffset(node.Value()))
+				}
+			}
+			if inTargetTable {
+				tableInsertAt = lineEndOffset(data, nodeEndOffset(node.Value()))
+			}
 		}
-		if node.Kind != unstable.KeyValue {
-			continue
-		}
-		keys := node.Key()
-		if !keys.Next() || string(keys.Node().Data) != field || keys.Next() {
-			continue
-		}
-		table := node.Value()
-		if table.Kind != unstable.InlineTable {
-			return nil, fmt.Errorf("MANIFEST_INVALID: %s must be a TOML table", field)
-		}
-		at := int(table.Raw.Offset) + 1
-		entries := make([]string, 0, len(dependencies))
-		for _, dependency := range dependencies {
-			entry := strings.Join(dependencyFields(dependency.value), ", ")
-			entries = append(entries, strconv.Quote(dependency.name)+" = { "+entry+" }")
-		}
-		insert := " " + strings.Join(entries, ", ")
-		if table.Child() != nil {
-			insert += ","
-		} else {
-			insert += " "
-		}
-		out := make([]byte, 0, len(data)+len(insert))
-		out = append(out, data[:at]...)
-		out = append(out, insert...)
-		out = append(out, data[at:]...)
-		return out, nil
 	}
 	if err := parser.Error(); err != nil {
 		return nil, err
 	}
-	nl := manifestNewline(data)
+	if foundTargetTable && tableInsertAt >= 0 {
+		var insertion bytes.Buffer
+		if tableInsertAt > 0 && data[tableInsertAt-1] != '\n' {
+			insertion.WriteString(nl)
+		}
+		for _, dependency := range dependencies {
+			insertion.WriteString(formatInlineDependencyLine(dependency, nl))
+		}
+		out := make([]byte, 0, len(data)+insertion.Len())
+		out = append(out, data[:tableInsertAt]...)
+		out = append(out, insertion.Bytes()...)
+		out = append(out, data[tableInsertAt:]...)
+		return out, nil
+	}
+	if dottedInsertAt >= 0 {
+		var insertion bytes.Buffer
+		if dottedInsertAt > 0 && data[dottedInsertAt-1] != '\n' {
+			insertion.WriteString(nl)
+		}
+		for _, dependency := range dependencies {
+			insertion.WriteString(field + "." + formatInlineDependencyLine(dependency, nl))
+		}
+		out := make([]byte, 0, len(data)+insertion.Len())
+		out = append(out, data[:dottedInsertAt]...)
+		out = append(out, insertion.Bytes()...)
+		out = append(out, data[dottedInsertAt:]...)
+		return out, nil
+	}
 	var result bytes.Buffer
 	result.Write(data)
 	if len(data) != 0 && data[len(data)-1] != '\n' {
 		result.WriteString(nl)
 	}
+	if len(data) != 0 {
+		result.WriteString(nl)
+	}
+	result.WriteString("[" + field + "]" + nl)
 	for _, dependency := range dependencies {
-		result.WriteString(nl + "[" + field + "." + strconv.Quote(dependency.name) + "]" + nl)
-		for _, assignment := range dependencyFields(dependency.value) {
-			result.WriteString(assignment + nl)
-		}
+		result.WriteString(formatInlineDependencyLine(dependency, nl))
 	}
 	return result.Bytes(), nil
 }

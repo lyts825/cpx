@@ -11,50 +11,234 @@ import (
 )
 
 type command struct {
-	name, usage, description string
-	flags, examples          string
+	name, group, usage, description string
+	flags, notes, examples          string
+	subcommands                     []command
 }
 
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
-const graphFlags = projectFlags + matrixFlags + " frozen fetch quiet workspace-package"
+const lockNetFlags = " locked frozen offline fetch"
+const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools"
 
 // Each command declares its options in help order.
 var commands = []command{
-	{"new", "new [目录] [选项]", "在当前目录或新目录创建带测试目标的 C 或 C++ 工程", "lib c shared header-only workspace edition", "cpx new hello\ncpx new --lib\ncpx new math --c --shared"},
-	{"add", "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]", "添加或更新直接依赖并更新工作区锁文件", projectFlags + " package public optional features path dev update fetch quiet json", "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util -p app"},
-	{"remove", "remove <包名>... [选项]", "移除直接依赖并更新工作区锁文件", projectFlags + " package dev fetch quiet json", "cpx remove fmt zlib -p app"},
-	{"tree", "tree [包名] [选项]\n      cpx tree --registry [[注册表/]包名] [选项]", "显示依赖树、包的引入路径或注册表目录", graphFlags + " json registry verify publish recipe source", "cpx tree --frozen\ncpx tree fmt --frozen\ncpx tree --registry curated/fmt --json\ncpx tree --registry --registry-dir ./offline-registry\ncpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx tree --registry --verify --registry-dir ./mirror"},
-	{"build", "build [目标] [选项]", "构建目标、生成锁文件和准备交付产物", buildFlags + " lock-only upgrade upgrade-pkg deps-only compile-commands export cmake export-offline explain bundle sbom json pack-port source registry-name artifacts-dir sign-key", "cpx build app --release --bundle\ncpx build lib --export ../sdk\ncpx build --lock-only\ncpx build --lock-only --upgrade-pkg fmt\ncpx build --lock-only --frozen --fetch\ncpx build --export-offline ./offline.zip\ncpx build --pack-port ./recipe --source ./upstream.tar.gz --registry-dir ./registry\ncpx build app --explain"},
-	{"run", "run [目标] [选项] [-- 参数...]", "构建并运行一个可执行目标", buildFlags, "cpx run app -- --help"},
-	{"test", "test [目标] [选项] [-- 参数...]", "构建并运行选中的测试，按目标汇总结果", buildFlags + " fail-fast no-run timeout json", "cpx test app-test --frozen\ncpx test --jobs 4 --timeout 30s --json"},
-	{"clean", "clean [--project <PATH>] [--dist]\n      cpx clean --cache [选项]\n      cpx clean --purge-cache [选项]", "清理项目构建产物、分发目录或本地缓存", "project dist cache purge-cache cache-dir dry-run max-age", "cpx clean\ncpx clean --dist\ncpx clean --cache --dry-run --max-age 30d"},
+	{
+		name: "init", group: "项目与依赖",
+		usage:       "init [目录|脚本文件] [选项]",
+		description: "创建或初始化 C/C++ 工程、工作区或单文件脚本",
+		flags:       "lib c shared header-only workspace script edition quiet",
+		notes:       "省略目录时在当前目录初始化工程并保留已有文件；传入 --script 时创建带 // /// cpx 内联元数据的单文件脚本。",
+		examples:    "cpx init hello\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
+	},
+	{
+		name: "add", group: "项目与依赖",
+		usage:       "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]\n      cpx add --script <文件> <[注册表/]包名[@约束]>... [选项]",
+		description: "添加或更新直接依赖并刷新锁文件（默认幂等）",
+		flags:       projectFlags + " package public optional features path dev script offline fetch quiet json",
+		notes:       "默认幂等：重复添加已有依赖时直接更新其约束、特性或来源。在工作区子目录运行时自动识别当前成员包。\n支持 pkg@^1.2、pkg>=1.2、pkg==1.2.0 等约束写法。传入 --script 时直接编辑源码顶部的 // /// cpx 块。",
+		examples:    "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev curated/fmt\ncpx add --script demo.cpp curated/fmt@^12.2.0",
+	},
+	{
+		name: "remove", group: "项目与依赖",
+		usage:       "remove <包名>... [选项]\n      cpx remove --script <文件> <包名>... [选项]",
+		description: "移除直接依赖并更新工作区锁文件",
+		flags:       projectFlags + " package dev script offline fetch quiet json",
+		notes:       "在工作区子目录运行时自动识别当前成员包。传入 --script 时移除源码顶部 // /// cpx 中的依赖。",
+		examples:    "cpx remove fmt zlib\ncpx remove fmt -p app --dev\ncpx remove --script demo.cpp fmt",
+	},
+	{
+		name: "lock", group: "项目与依赖",
+		usage:       "lock [选项]",
+		description: "生成、检查或升级工作区通用锁文件 cpx.lock",
+		flags:       "project cache-dir registry-dir check locked frozen offline fetch upgrade upgrade-package quiet json",
+		notes:       "--check（或 --locked）仅校验锁文件是否最新而不改写磁盘；--frozen 跳过刷新检查。\n-U/--upgrade 升级全部依赖，-P/--upgrade-package <包名> 可重复指定定向升级的包。",
+		examples:    "cpx lock\ncpx lock --check\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
+	},
+	{
+		name: "sync", group: "项目与依赖",
+		usage:       "sync [目标] [选项]",
+		description: "同步依赖构建产物并更新 IDE 编译数据库（compile_commands.json）",
+		flags:       buildFlags + " no-ide ide-only json",
+		notes:       "默认准备全部适用目标的依赖并同步 .cpx/ide/compile_commands.json 与 debug-maps.json。\n使用 --ide-only 仅刷新编译数据库，使用 --no-ide 仅构建依赖。",
+		examples:    "cpx sync\ncpx sync --locked\ncpx sync --ide-only\ncpx sync 'app/*' --release",
+	},
+	{
+		name: "run", group: "构建与运行",
+		usage:       "run [目标|脚本文件] [选项] [-- 参数...]",
+		description: "构建并运行可执行目标，或直接零配置运行单个 C/C++ 文件",
+		flags:       buildFlags + " with script edition no-ide",
+		notes:       "热缓存命中且无编译动作时静默启动程序，直接输出程序结果。\n传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，自动读取 // /// cpx 内联元数据，支持可重复的 -w/--with 临时依赖。",
+		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with curated/fmt hello.cpp -- arg1",
+	},
+	{
+		name: "test", group: "构建与运行",
+		usage:       "test [目标] [选项] [-- 参数...]",
+		description: "构建并运行选中的测试目标，按目标汇总结果",
+		flags:       buildFlags + " fail-fast no-run timeout no-ide json",
+		notes:       "在多包工作区可用 '包名/*' 选择该成员的所有测试目标。",
+		examples:    "cpx test\ncpx test app-test --locked\ncpx test --jobs 4 --timeout 30s --json",
+	},
+	{
+		name: "build", group: "构建与运行",
+		usage:       "build [目标] [选项]",
+		description: "构建项目目标，可选生成独立应用分发目录",
+		flags:       buildFlags + " bundle sbom no-ide json",
+		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。",
+		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
+	},
+	{
+		name: "tree", group: "构建与运行",
+		usage:       "tree [包名] [选项]",
+		description: "显示依赖树、限制深度或反查依赖引入路径",
+		flags:       graphFlags + " depth invert json",
+		notes:       "省略包名时展开各根目标的依赖树；指定包名时显示其引入路径、版本约束和特性。\n-d/--depth 限制展开层数，--invert 以叶子包或指定包为根反查依赖方。",
+		examples:    "cpx tree\ncpx tree --depth 2\ncpx tree --invert\ncpx tree fmt --locked",
+	},
+	{
+		name: "export", group: "构建与运行",
+		usage:       "export [目标] -o <目录> [选项]\n      cpx export --offline-mirror <目录或ZIP> [选项]",
+		description: "导出库 SDK 安装前缀（含可选 CMake 桥接与 SBOM）或离线注册表镜像",
+		flags:       buildFlags + " output cmake sbom offline-mirror json",
+		notes:       "导出 SDK 使用 -o/--output <目录>；导出当前锁文件的离线镜像使用 --offline-mirror <目录或ZIP>（两者互斥）。",
+		examples:    "cpx export -o ../sdk\ncpx export lib -o ../sdk --cmake --sbom --locked\ncpx export --offline-mirror ../hello-offline.zip",
+	},
+	{
+		name: "explain", group: "构建与运行",
+		usage:       "explain <包或目标> [选项]",
+		description: "查看指定包或目标的动作缓存命中和重编译原因",
+		flags:       "project cache-dir target profile release json",
+		notes:       "可按 --target、--profile 或 --release 筛选本地缓存诊断记录。",
+		examples:    "cpx explain app\ncpx explain fmt --release",
+	},
+	{
+		name: "clean", group: "构建与运行",
+		usage:       "clean [选项]",
+		description: "清理当前工程构建视图、工作目录、IDE 输出或分发目录",
+		flags:       "project dist quiet",
+		notes:       "默认清理 .cpx/ 下的构建视图、工作目录与 IDE 数据；--dist 仅清理 .cpx/dist/ 应用分发目录。\n全局共享缓存请使用 cpx cache prune 或 cpx cache clean 管理。",
+		examples:    "cpx clean\ncpx clean --dist",
+	},
+	{
+		name: "registry", group: "注册表与缓存",
+		usage:       "registry <list|verify|publish|pack> [选项]",
+		description: "查询、校验、发布与打包本地或在线稀疏注册表",
+		examples:    "cpx registry list fmt\ncpx registry verify --registry-dir ./mirror\ncpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
+		subcommands: []command{
+			{
+				name: "list", usage: "registry list [[注册表/]包名] [选项]",
+				description: "查询本地或在线注册表中的包、版本、修订、特性和支持平台",
+				flags:       "project cache-dir registry-dir locked frozen offline fetch quiet json",
+				notes:       "支持在工程外直接配合 --registry-dir 查询；--offline 或 --frozen 仅查本地目录与缓存。",
+				examples:    "cpx registry list\ncpx registry list curated/fmt --registry-dir ./offline-registry.zip",
+			},
+			{
+				name: "verify", usage: "registry verify [选项]",
+				description: "使用临时空缓存校验本地注册表目录或离线 ZIP 的全部快照与对象",
+				flags:       "registry-dir quiet json",
+				notes:       "需要通过 --registry-dir 或 CPX_REGISTRY_DIR 指定注册表路径。",
+				examples:    "cpx registry verify --registry-dir ./mirror",
+			},
+			{
+				name: "publish", usage: "registry publish <注册表> --recipe <目录> --source <路径> [选项]",
+				description: "将配方和源码发布到本地注册表目录",
+				flags:       "registry-dir recipe source quiet json",
+				notes:       "原料和配方校验通过后才更新当前索引，保留历史快照。",
+				examples:    "cpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror",
+			},
+			{
+				name: "pack", usage: "registry pack <配方目录> [选项]",
+				description: "校验配方、源码或预编译产物，生成静态稀疏注册表并支持 Ed25519 签名",
+				flags:       "source registry-dir registry-name artifacts-dir sign-key quiet json",
+				notes:       "用 --registry-dir 或 CPX_REGISTRY_DIR 指定输出目录，可选 --sign-key <PEM> 签名。",
+				examples:    "cpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site\ncpx registry pack ./recipe --artifacts-dir ./artifacts --registry-dir ./site --sign-key ./key.pem",
+			},
+		},
+	},
+	{
+		name: "cache", group: "注册表与缓存",
+		usage:       "cache <dir|prune|clean> [选项]",
+		description: "查看、回收或清空全局本地缓存",
+		examples:    "cpx cache dir\ncpx cache prune --dry-run --max-age 30d\ncpx cache clean --dry-run",
+		subcommands: []command{
+			{
+				name: "dir", usage: "cache dir [--cache-dir <DIR>]",
+				description: "打印当前生效的全局缓存目录路径",
+				flags:       "cache-dir",
+				examples:    "cpx cache dir",
+			},
+			{
+				name: "prune", usage: "cache prune [选项]",
+				description: "按保留时限回收过期的动作缓存、注册表对象和历史工具链",
+				flags:       "project cache-dir dry-run max-age quiet",
+				notes:       "存在其他活动 cpx 进程时跳过本次回收，不会中断正在运行的构建。",
+				examples:    "cpx cache prune --dry-run --max-age 30d\ncpx cache prune --max-age 7d",
+			},
+			{
+				name: "clean", usage: "cache clean [选项]",
+				description: "清空指定或默认的本地缓存目录",
+				flags:       "cache-dir dry-run quiet",
+				notes:       "保留缓存根目录本身；活动命令占用缓存时返回 WORKSPACE_BUSY。",
+				examples:    "cpx cache clean --dry-run --cache-dir ./cpx-cache\ncpx cache clean --cache-dir ./cpx-cache",
+			},
+		},
+	},
+	{
+		name: "version", group: "工具",
+		usage:       "version [选项]",
+		description: "显示 cpx 版本号和主机目标三元组",
+		flags:       "json",
+		examples:    "cpx version\ncpx --version",
+	},
+	{
+		name: "help", group: "工具",
+		usage:       "help [命令 [子命令]]",
+		description: "显示全局帮助或指定命令的详细帮助",
+		examples:    "cpx help\ncpx help run\ncpx help cache prune",
+	},
+	{
+		name: "generate-shell-completion", group: "工具",
+		usage:       "generate-shell-completion <powershell|bash|zsh|fish>",
+		description: "生成指定 Shell 的自动补全脚本",
+		examples:    "cpx generate-shell-completion powershell | Out-String | Invoke-Expression\ncpx generate-shell-completion bash > ~/.local/share/bash-completion/completions/cpx",
+	},
 }
 
 type options struct {
-	values     map[string]string
-	features   []string
-	conditions map[string]string
-	positional []string
-	forward    []string
-	jobs       int
-	timeout    time.Duration
-	help       bool
-	structured bool
+	values          map[string]string
+	features        []string
+	conditions      map[string]string
+	with            []string
+	upgradePackages []string
+	positional      []string
+	forward         []string
+	jobs            int
+	depth           int
+	hasDepth        bool
+	timeout         time.Duration
+	help            bool
+	helpLong        bool
+	structured      bool
+	color           string
+	releaseScript   func() error
 }
 
-// Invocation keeps global diagnostics separate from arguments forwarded to a child.
+// Invocation keeps global diagnostics and color settings separate from arguments
+// forwarded to a child process.
 type Invocation struct {
 	Args       []string
 	JSON       bool
+	Color      string
 	Executable string
 }
 
 func ParseInvocation(args []string) (Invocation, error) {
-	inv := Invocation{Args: make([]string, 0, len(args))}
+	inv := Invocation{Args: make([]string, 0, len(args)), Color: "auto"}
 	var problem error
-	seen := false
+	seenDiag := false
+	seenColor := false
+	jsonResult := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -62,23 +246,48 @@ func ParseInvocation(args []string) (Invocation, error) {
 			break
 		}
 		key, value, assigned := strings.Cut(a, "=")
-		if key != "--diagnostic-format" {
+		switch key {
+		case "--diagnostic-format":
+			if !assigned && i+1 < len(args) && args[i+1] == "json" {
+				i++
+				value = args[i]
+			}
+			if value != "json" {
+				problem = usageError("--diagnostic-format 需要参数 json")
+			} else {
+				inv.JSON = true
+			}
+			if seenDiag {
+				problem = usageError("选项 --diagnostic-format 重复")
+			}
+			seenDiag = true
+		case "--color":
+			if !assigned {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					problem = usageError("--color 需要参数 auto、always 或 never")
+					seenColor = true
+					continue
+				}
+				i++
+				value = args[i]
+			}
+			switch value {
+			case "auto", "always", "never":
+				inv.Color = value
+			default:
+				problem = usageError("--color 仅接受 auto、always 或 never，收到 %q", value)
+			}
+			if seenColor {
+				problem = usageError("选项 --color 重复")
+			}
+			seenColor = true
+		default:
+			jsonResult = jsonResult || a == "--json"
 			inv.Args = append(inv.Args, a)
-			continue
 		}
-		if !assigned && i+1 < len(args) && args[i+1] == "json" {
-			i++
-			value = args[i]
-		}
-		if value != "json" {
-			problem = usageError("--diagnostic-format 需要参数 json")
-		} else {
-			inv.JSON = true
-		}
-		if seen {
-			problem = usageError("选项 --diagnostic-format 重复")
-		}
-		seen = true
+	}
+	if inv.JSON || jsonResult {
+		inv.Color = "never"
 	}
 	return inv, problem
 }
@@ -113,8 +322,12 @@ func usageError(format string, args ...any) error {
 	return fmt.Errorf("USAGE: "+format, args...)
 }
 
+func repeatableOption(key string) bool {
+	return key == "condition" || key == "with" || key == "upgrade-package"
+}
+
 func parse(cmd command, args []string) (options, error) {
-	o := options{values: make(map[string]string)}
+	o := options{values: make(map[string]string), color: "auto"}
 	allowed := strings.Fields(cmd.flags)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -125,29 +338,38 @@ func parse(cmd command, args []string) (options, error) {
 			o.forward = args[i+1:]
 			break
 		}
-		if a == "--help" || a == "-h" {
+		if a == "--help" {
+			o.help = true
+			o.helpLong = true
+			continue
+		}
+		if a == "-h" {
 			o.help = true
 			continue
 		}
-		if !strings.HasPrefix(a, "-") {
+		if !strings.HasPrefix(a, "-") || a == "-" {
 			o.positional = append(o.positional, a)
 			continue
 		}
 		a = shortOption(cmd, a)
 		if !strings.HasPrefix(a, "--") {
-			return o, usageError("未知选项 %s", a)
+			return o, withHint(usageError("未知选项 %s", a), fmt.Sprintf("运行 `cpx %s --help` 查看可用选项", cmd.name))
 		}
 		k, v, assigned := strings.Cut(a[2:], "=")
 		if !slices.Contains(allowed, k) {
-			if k == "frozen" && (cmd.name == "add" || cmd.name == "remove") {
-				return o, usageError("%s 不支持选项 --frozen。可用 cpx build --lock-only --frozen --fetch 按现有锁文件补齐缓存", cmd.name)
+			if (k == "frozen" || k == "locked") && (cmd.name == "add" || cmd.name == "remove") {
+				return o, withHint(
+					usageError("%s 不支持选项 --%s", cmd.name, k),
+					"编辑依赖需要更新锁文件；若需按现有锁补齐缓存，请运行 `cpx lock --locked --fetch`",
+				)
 			}
-			return o, usageError("%s 不支持选项 --%s", cmd.name, k)
+			return o, withHint(usageError("%s 不支持选项 --%s", cmd.name, k), suggestFlag(cmd.name, k, allowed))
 		}
-		if _, exists := o.values[k]; exists && k != "condition" {
+		if _, exists := o.values[k]; exists && !repeatableOption(k) {
 			return o, usageError("选项 --%s 重复", k)
 		}
-		if optionSpecs[k].value == "" {
+		takesValue := optionSpecs[k].value != "" && !(k == "script" && initAllowsBareScript(cmd))
+		if !takesValue {
 			if assigned {
 				return o, usageError("--%s 是无值开关", k)
 			}
@@ -171,10 +393,29 @@ func parse(cmd command, args []string) (options, error) {
 				return o, usageError("--timeout 需要正时长，例如 30s 或 5m")
 			}
 			o.timeout = d
-		case "workspace-package", "upgrade-pkg", "registry-name":
+		case "workspace-package", "registry-name":
 			if !model.ValidName(v) {
 				return o, usageError("--%s 需要有效的包名", k)
 			}
+		case "upgrade-package":
+			if !model.ValidName(v) {
+				return o, usageError("--%s 需要有效的包名", k)
+			}
+			if !slices.Contains(o.upgradePackages, v) {
+				o.upgradePackages = append(o.upgradePackages, v)
+			}
+		case "with":
+			if strings.TrimSpace(v) == "" {
+				return o, usageError("--with 需要非空依赖声明")
+			}
+			o.with = append(o.with, v)
+		case "depth":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return o, usageError("--depth 需要非负整数，收到 %q", v)
+			}
+			o.depth = n
+			o.hasDepth = true
 		case "jobs":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
@@ -204,8 +445,20 @@ func parse(cmd command, args []string) (options, error) {
 		}
 		o.values[k] = v
 	}
+	if o.help {
+		return o, nil
+	}
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
+	}
+	if o.values["locked"] != "" && o.values["frozen"] != "" {
+		return o, usageError("--locked 和 --frozen 不能同时使用")
+	}
+	if o.values["offline"] != "" && o.values["fetch"] != "" {
+		return o, usageError("--offline 和 --fetch 不能同时使用")
+	}
+	if o.values["no-ide"] != "" && o.values["ide-only"] != "" {
+		return o, usageError("--no-ide 和 --ide-only 不能同时使用")
 	}
 	if o.values["no-run"] != "" && (o.timeout > 0 || o.values["fail-fast"] != "" || len(o.forward) > 0) {
 		return o, usageError("--no-run 只构建测试目标，不能同时指定 --timeout、--fail-fast 或测试程序参数")
@@ -226,6 +479,15 @@ func lookup(name string) (command, bool) {
 	for _, cmd := range commands {
 		if cmd.name == name {
 			return cmd, true
+		}
+	}
+	return command{}, false
+}
+
+func lookupSubcommand(parent command, name string) (command, bool) {
+	for _, sub := range parent.subcommands {
+		if sub.name == name {
+			return sub, true
 		}
 	}
 	return command{}, false

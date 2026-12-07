@@ -101,7 +101,7 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 	}
 	var prepared preparedPort
 	if pack == nil && draft.Build.Driver == "prebuilt" {
-		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with cpx build --pack-port")
+		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with cpx registry pack")
 	}
 	if pack != nil && draft.Build.Driver == "prebuilt" {
 		manifest, prepared.artifacts, prepared.objects, err = pack.prepareArtifacts(ctx, work, manifest, draft)

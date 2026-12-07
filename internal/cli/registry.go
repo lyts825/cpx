@@ -15,50 +15,85 @@ import (
 	"cpx/internal/registry"
 )
 
-func registryMode(o options) bool {
-	for _, flag := range []string{"registry", "verify", "publish", "recipe", "source"} {
-		if o.values[flag] != "" {
-			return true
-		}
+func registryCommand(ctx context.Context, parent command, args []string, inv Invocation, out, errOut io.Writer) error {
+	if len(args) == 0 {
+		commandHelp(out, parent, inv.Color, false)
+		return nil
 	}
-	return false
-}
-
-func registryCommand(ctx context.Context, o options, out, errOut io.Writer) error {
-	if o.values["registry"] == "" {
-		return usageError("注册表操作需要 --registry")
+	if args[0] == "-h" || args[0] == "--help" {
+		commandHelp(out, parent, inv.Color, args[0] == "--help")
+		return nil
 	}
-	verify, publish := o.values["verify"] != "", o.values["publish"]
-	maintenance := verify || publish != ""
-	if verify && publish != "" {
-		return usageError("--verify 和 --publish 只能选择一个")
+	sub, ok := lookupSubcommand(parent, args[0])
+	if !ok {
+		return withHint(
+			usageError("registry 未知子命令 %q", args[0]),
+			suggestSubcommand(parent.name, args[0], subcommandNames(parent)),
+		)
 	}
-	if maintenance && (len(o.positional) != 0 || o.values["cache-dir"] != "") {
-		return usageError("校验或发布注册表时不接受包名和 --cache-dir")
+	o, err := parse(sub, args[1:])
+	if err != nil {
+		return err
 	}
-	allowed := []string{"registry", "registry-dir", "quiet", "json"}
-	if maintenance {
-		allowed = append(allowed, "verify", "publish", "recipe", "source")
-	} else {
-		allowed = append(allowed, "project", "cache-dir", "frozen", "fetch", "recipe", "source")
-	}
-	for _, flag := range slices.Sorted(maps.Keys(o.values)) {
-		if !slices.Contains(allowed, flag) {
-			return usageError("tree --registry 不接受 --%s", flag)
-		}
-	}
-	if publish == "" && (o.values["recipe"] != "" || o.values["source"] != "") {
-		return usageError("--recipe 和 --source 需要 --publish")
-	}
-	if o.values["frozen"] != "" && o.values["fetch"] != "" {
-		return usageError("注册表目录查询没有固定的锁记录。可用 cpx tree --frozen --fetch 按工程锁文件补齐缓存")
+	o.color = inv.Color
+	o.structured = inv.JSON
+	if o.help {
+		commandHelp(out, sub, inv.Color, o.helpLong)
+		return nil
 	}
 	mirror := o.values["registry-dir"]
 	if mirror == "" {
 		mirror = os.Getenv("CPX_REGISTRY_DIR")
 	}
-	if publish != "" {
-		result, err := registry.Publish(ctx, mirror, publish, o.values["recipe"], o.values["source"])
+	switch sub.name {
+	case "list":
+		if len(o.positional) > 1 {
+			return usageError("用法  cpx %s", sub.usage)
+		}
+		if len(o.positional) == 1 && strings.TrimSpace(o.positional[0]) == "" {
+			return usageError("registry list 需要非空包名")
+		}
+		if (o.values["frozen"] != "" || o.values["locked"] != "") && o.values["fetch"] != "" {
+			return usageError("注册表目录查询没有固定的锁记录，不能同时使用 --frozen/--locked 和 --fetch")
+		}
+		report, err := queryRegistry(ctx, o, errOut)
+		if err != nil {
+			return err
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, report)
+		}
+		return printRegistryCatalog(out, report, false)
+	case "verify":
+		if len(o.positional) != 0 {
+			return usageError("用法  cpx %s", sub.usage)
+		}
+		if mirror == "" {
+			return usageError("registry verify 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+		}
+		config, configErr := registry.LoadConfig(nil)
+		if configErr != nil {
+			return configErr
+		}
+		report, err := registry.VerifyMirrorWithConfig(ctx, mirror, config)
+		if err != nil {
+			return err
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, report)
+		}
+		return printRegistryCatalog(out, report, true)
+	case "publish":
+		if len(o.positional) != 1 || strings.TrimSpace(o.positional[0]) == "" {
+			return usageError("用法  cpx %s", sub.usage)
+		}
+		if o.values["recipe"] == "" || o.values["source"] == "" {
+			return usageError("registry publish 需要 --recipe 和 --source")
+		}
+		if mirror == "" {
+			return usageError("registry publish 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+		}
+		result, err := registry.Publish(ctx, mirror, o.positional[0], o.values["recipe"], o.values["source"])
 		if err != nil {
 			return err
 		}
@@ -81,31 +116,14 @@ func registryCommand(ctx context.Context, o options, out, errOut io.Writer) erro
 			_, err = fmt.Fprintf(out, "patched-tree-sha256 %s\n", result.PatchedTreeSHA256)
 		}
 		return err
-	}
-	var report registry.Catalog
-	var err error
-	if verify {
-		if mirror == "" {
-			return usageError("--verify 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+	case "pack":
+		if len(o.positional) != 1 || strings.TrimSpace(o.positional[0]) == "" {
+			return usageError("用法  cpx %s", sub.usage)
 		}
-		config, configErr := registry.LoadConfig(nil)
-		if configErr != nil {
-			return configErr
-		}
-		report, err = registry.VerifyMirrorWithConfig(ctx, mirror, config)
-	} else {
-		report, err = queryRegistry(ctx, o, errOut)
-		if err != nil {
-			return err
-		}
+		return packPortCommand(ctx, o.positional[0], o, out)
+	default:
+		return usageError("registry 未知子命令 %q", sub.name)
 	}
-	if err != nil {
-		return err
-	}
-	if o.values["json"] != "" {
-		return writeJSON(out, report)
-	}
-	return printRegistryCatalog(out, report, verify)
 }
 
 func queryRegistry(ctx context.Context, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {
@@ -126,7 +144,7 @@ func queryRegistry(ctx context.Context, o options, errOut io.Writer) (_ registry
 		return registry.Catalog{}, phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
-	online := o.values["frozen"] == ""
+	online := o.values["frozen"] == "" && o.values["locked"] == "" && o.values["offline"] == ""
 	store, err := registry.OpenWithConfig(ctx, cache, config.RegistryDir(o.values["registry-dir"]), config,
 		registry.FetchPolicy{Refresh: online, Fetch: online}, o.downloadProgress(errOut))
 	if err != nil {

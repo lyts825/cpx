@@ -10,13 +10,13 @@ import (
 	"cpx/internal/registry"
 )
 
-func packPortCommand(ctx context.Context, o options, out io.Writer) error {
+func packPortCommand(ctx context.Context, recipeDir string, o options, out io.Writer) error {
 	destination := o.values["registry-dir"]
 	if destination == "" {
 		destination = os.Getenv("CPX_REGISTRY_DIR")
 	}
 	result, err := registry.PackPort(ctx, registry.PackOptions{
-		Directory: o.values["pack-port"], RegistryDir: destination, RegistryName: o.values["registry-name"],
+		Directory: recipeDir, RegistryDir: destination, RegistryName: o.values["registry-name"],
 		Source: o.values["source"], ArtifactsDir: o.values["artifacts-dir"], SignKey: o.values["sign-key"],
 	})
 	if err != nil {

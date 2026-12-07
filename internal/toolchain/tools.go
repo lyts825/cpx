@@ -149,10 +149,26 @@ func Open(cacheDir, target string) (*Tools, error) {
 	return OpenContext(context.Background(), cacheDir, target, false)
 }
 
+// InstallEvent reports progress during first-run extraction of the embedded toolchain.
+type InstallEvent struct {
+	Target   string
+	Flavor   string
+	Done     bool
+	Files    int
+	Total    int
+	Duration time.Duration
+}
+
 // OpenContext acquires a shared lease on an installed and verified toolchain.
 // verifyFull additionally authenticates the archive and checks the complete
 // installed tree against the authenticated member index.
 func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) (*Tools, error) {
+	return OpenContextWithProgress(ctx, cacheDir, target, verifyFull, nil)
+}
+
+// OpenContextWithProgress is like OpenContext and invokes progress when
+// unpacking the embedded toolchain into the cache for the first time.
+func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verifyFull bool, progress func(InstallEvent)) (*Tools, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -205,7 +221,7 @@ func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) 
 				return nil, fmt.Errorf("lock toolchain for installation: %w", err)
 			}
 			if acquired {
-				err := ensureInstalled(ctx, root, metadata)
+				err := ensureInstalled(ctx, root, metadata, progress)
 				if err := errors.Join(err, write()); err != nil {
 					return nil, err
 				}
@@ -240,7 +256,7 @@ func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) 
 	}
 }
 
-func ensureInstalled(ctx context.Context, root string, metadata *index) error {
+func ensureInstalled(ctx context.Context, root string, metadata *index, progress func(InstallEvent)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -254,7 +270,7 @@ func ensureInstalled(ctx context.Context, root string, metadata *index) error {
 	if hasDest && published(root, bundleSHA256) {
 		return nil
 	}
-	if err := install(ctx, metadata, root, hasDest); err != nil {
+	if err := install(ctx, metadata, root, hasDest, progress); err != nil {
 		return fmt.Errorf("install toolchain %s: %w", bundleSHA256, err)
 	}
 	return nil

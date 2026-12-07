@@ -25,8 +25,8 @@ type whyResult struct {
 	matches []whyMatch
 }
 
-func printWhy(out io.Writer, graphs []model.Graph, name string) error {
-	results, err := explainWhy(graphs, name)
+func printWhy(out io.Writer, graphs []model.Graph, name string, opt treeOptions) error {
+	results, err := explainWhy(graphs, name, opt)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func printWhy(out io.Writer, graphs []model.Graph, name string) error {
 	return err
 }
 
-func explainWhy(graphs []model.Graph, name string) ([]whyResult, error) {
+func explainWhy(graphs []model.Graph, name string, opt treeOptions) ([]whyResult, error) {
 	if name == "" {
 		return nil, usageError("tree 需要包名")
 	}
@@ -98,12 +98,20 @@ func explainWhy(graphs []model.Graph, name string) ([]whyResult, error) {
 			for parent := arrival.from; parent != graph.Root; parent = parents[parent].from {
 				chain = append(chain, parents[parent])
 			}
+			if opt.hasDepth && len(chain) > opt.maxDepth {
+				continue
+			}
 			slices.Reverse(chain)
 			result.matches = append(result.matches, whyMatch{node: graph.Nodes[arrival.edge.ID], path: chain})
 		}
-		results = append(results, result)
+		if len(result.matches) != 0 {
+			results = append(results, result)
+		}
 	}
 	if len(results) == 0 {
+		if opt.hasDepth {
+			return nil, usageError("在深度 %d 内未找到 %q", opt.maxDepth, name)
+		}
 		if len(checked) == 0 {
 			return nil, usageError("没有包含 %q 的解析图", name)
 		}

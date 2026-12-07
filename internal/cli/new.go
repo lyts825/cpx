@@ -21,11 +21,26 @@ type templateFile struct{ name, body string }
 type projectTemplate struct {
 	kind, edition   string
 	useC, workspace bool
+	script          bool
 }
 
 func newProjectTemplate(o options) (projectTemplate, error) {
-	t := projectTemplate{kind: "bin", useC: o.values["c"] != "", workspace: o.values["workspace"] != ""}
-	shared, headerOnly := o.values["shared"] != "", o.values["header-only"] != ""
+	t := projectTemplate{
+		kind:      "bin",
+		useC:      o.values["c"] != "",
+		workspace: o.values["workspace"] != "",
+		script:    o.values["script"] != "",
+	}
+	if t.script && len(o.positional) == 1 {
+		if t.useC && !scriptUsesC(o.positional[0]) {
+			return t, usageError("--c 脚本需要 .c 或 .m 扩展名")
+		}
+		t.useC = scriptUsesC(o.positional[0])
+	}
+	shared, headerOnly, lib := o.values["shared"] != "", o.values["header-only"] != "", o.values["lib"] != ""
+	if t.script && (shared || headerOnly || lib || t.workspace) {
+		return t, usageError("--script 不能与 --lib、--shared、--header-only 或 --workspace 一起使用")
+	}
 	switch {
 	case shared && headerOnly:
 		return t, usageError("--shared 和 --header-only 只能选择一个")
@@ -33,7 +48,7 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 		t.kind = "sharedlib"
 	case headerOnly:
 		t.kind = "header-only"
-	case o.values["lib"] != "":
+	case lib:
 		t.kind = "staticlib"
 	}
 	if t.useC {
@@ -133,7 +148,7 @@ int main(void) {
 		files = append(files, templateFile{"src/greeting." + extension, include + greeting})
 	}
 	if len(files) != 0 {
-		fmt.Fprintf(&manifest, "sources = [%q]\n", files[0].name)
+		fmt.Fprintf(&manifest, "sources = [%q]\n", "src/**/*."+extension)
 	}
 	manifest.WriteString("public-headers = [\"include\"]\n")
 	if t.useC {
@@ -147,7 +162,7 @@ name = %q
 kind = "test"
 sources = [%q]
 public-headers = ["include"]
-`, name+"-test", testSource)
+`, name+"-test", "tests/**/*."+extension)
 	if t.useC {
 		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
 	}
@@ -162,22 +177,109 @@ public-headers = ["include"]
 	return manifest.String(), append(files, templateFile{"include/" + headerName, header}, templateFile{testSource, smoke})
 }
 
-func createProject(path string, template projectTemplate) (string, error) {
-	return writeProjectTemplate(path, template, true)
-}
-
-func initProject(path string, template projectTemplate) (string, error) {
-	return writeProjectTemplate(path, template, false)
-}
-
-func writeProjectTemplate(path string, template projectTemplate, createDirectory bool) (_ string, resultErr error) {
+func createScriptFile(path string, template projectTemplate) (_ string, resultErr error) {
+	if path == "" {
+		if template.useC {
+			path = "main.c"
+		} else {
+			path = "main.cpp"
+		}
+	}
 	dest, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
+	if !isScriptPath(dest) {
+		return "", usageError("脚本文件 %q 需要 C/C++ 源文件扩展名（如 .cpp 或 .c）", path)
+	}
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if canonical, err := scriptEditPath(dest); err == nil {
+		dest = canonical
+		dir = filepath.Dir(dest)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	release, acquired, err := platform.TryDirectoryLease(dir)
+	if err != nil {
+		return "", err
+	}
+	if !acquired {
+		return "", fmt.Errorf("WORKSPACE_BUSY: 脚本目录正在被另一个 cpx 进程修改")
+	}
+	defer releaseAfter(&resultErr, release)
+	if info, err := os.Stat(dest); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", usageError("脚本路径 %q 应指向普通源文件", path)
+		}
+		data, err := os.ReadFile(dest)
+		if err != nil {
+			return "", err
+		}
+		meta, span, err := parseScriptMetadata(data)
+		if err != nil || span.found {
+			return dest, err
+		}
+		meta.Edition, meta.ListStyleDeps = template.edition, true
+		updated, err := updateScriptMetadata(data, span, meta)
+		if err != nil {
+			return "", err
+		}
+		return dest, writeFileIfChanged(dest, updated, info.Mode().Perm())
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	var body string
+	if template.useC {
+		body = fmt.Sprintf(`// /// cpx
+// edition = %q
+// dependencies = []
+// ///
+
+#include <stdio.h>
+
+int main(void) {
+    puts("Hello from cpx script!");
+    return 0;
+}
+`, template.edition)
+	} else {
+		body = fmt.Sprintf(`// /// cpx
+// edition = %q
+// dependencies = []
+// ///
+
+#include <iostream>
+
+int main() {
+    std::cout << "Hello from cpx script!\n";
+}
+`, template.edition)
+	}
+	if _, err := platform.CreateFile(dest, templateBytes(body), 0o644); err != nil {
+		return "", fmt.Errorf("无法创建脚本 %s: %w", dest, err)
+	}
+	return dest, nil
+}
+
+func createProject(path string, template projectTemplate) (string, string, error) {
+	return writeProjectTemplate(path, template, true)
+}
+
+func initProject(path string, template projectTemplate) (string, string, error) {
+	return writeProjectTemplate(path, template, false)
+}
+
+func writeProjectTemplate(path string, template projectTemplate, createDirectory bool) (_ string, _ string, resultErr error) {
+	dest, err := filepath.Abs(path)
+	if err != nil {
+		return "", "", err
+	}
 	name := filepath.Base(dest)
 	if createDirectory && (!projectName.MatchString(name) || !model.ValidName(name)) {
-		return "", usageError("工程目录名 %q 必须以字母开头，仅使用字母、数字、- 或 _，并避开系统保留名称", name)
+		return "", "", usageError("工程目录名 %q 必须以字母开头，仅使用字母、数字、- 或 _，并避开系统保留名称", name)
 	}
 	if !createDirectory {
 		name = initPackageName(name)
@@ -216,25 +318,25 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 	for _, dir := range directories {
 		if createDirectory || dir != dest {
 			if err := ensureProjectDirectory(dir, &created); err != nil {
-				return "", err
+				return "", "", err
 			}
 		} else if exists, err := platform.DirectoryExists(dir); err != nil {
-			return "", err
+			return "", "", err
 		} else if !exists {
-			return "", fmt.Errorf("工程目录 %s 不存在: %w", dir, os.ErrNotExist)
+			return "", "", fmt.Errorf("工程目录 %s 不存在: %w", dir, os.ErrNotExist)
 		}
 		release, acquired, err := platform.TryDirectoryLease(dir)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if !acquired {
 			// The owner may already be using directories created by this attempt.
 			created = nil
-			return "", usageError("工程目录 %s 正在初始化", dir)
+			return "", "", usageError("工程目录 %s 正在初始化", dir)
 		}
 		releases = append(releases, release)
 		if err := checkProjectMetadata(dir); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	for _, file := range files {
@@ -248,16 +350,16 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 			if _, err := os.Lstat(full); err == nil {
 				continue
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return "", err
+				return "", "", err
 			}
 		case "cpx.toml":
 			if err := checkProjectMetadata(base); err != nil {
-				return "", err
+				return "", "", err
 			}
 		}
 		if dir := filepath.Dir(full); dir != base {
 			if err := ensureProjectDirectory(dir, &created); err != nil {
-				return "", err
+				return "", "", err
 			}
 		}
 		made, err := platform.CreateFile(full, templateBytes(file.body), 0o644)
@@ -268,18 +370,18 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 			if file.name == ".gitignore" && errors.Is(err, os.ErrExist) {
 				continue
 			}
-			return "", fmt.Errorf("无法创建 %s: %w", full, err)
+			return "", "", fmt.Errorf("无法创建 %s: %w", full, err)
 		}
 	}
 	if err := checkProjectMetadata(dest); err != nil {
-		return "", err
+		return "", "", err
 	}
 	manifestPath := filepath.Join(dest, "cpx.toml")
 	committed, err = platform.CreateFile(manifestPath, templateBytes(manifest), 0o644)
 	if err != nil {
-		return "", fmt.Errorf("无法发布 %s: %w", manifestPath, err)
+		return "", "", fmt.Errorf("无法发布 %s: %w", manifestPath, err)
 	}
-	return dest, nil
+	return dest, name, nil
 }
 
 func ensureProjectDirectory(dir string, created *[]string) error {

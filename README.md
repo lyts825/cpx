@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
-本轮候选版本为 **1.2.0-rc.2**。工程清单沿用格式 1。新写入的 `cpx.lock` 使用格式 2，复用同一矩阵中相同的非空依赖边表。Windows x64 使用 LLVM-MinGW 和 UCRT。Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前开发版本为 **2.0.0-dev**（采用 `uv` 风格的扁平命令体系、单文件 C/C++ 脚本模式与终端体验优化）。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT；Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-1.2.0-rc.2 的三个平台发行文件和精选离线套件在 `dist/1.2.0-rc.2/`。macOS ARM64 的真机验收是正式发布 1.2.0 的前置条件。[本轮候选版校验清单](dist/1.2.0-rc.2/SHA256SUMS)
+本页命令使用 2.0。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
 
 ## 构建第一个工程
 
@@ -12,38 +12,66 @@ Windows 在存放发行文件的目录中打开 PowerShell。下列命令使用�
 
 ```powershell
 $cpx = (Resolve-Path .\cpx-windows-amd64.exe).Path
-& $cpx new hello
+& $cpx init hello
 Set-Location hello
 & $cpx run
 ```
 
-最后一条命令输出 `Hello from hello!`。可继续执行 `& $cpx test` 运行模板中的测试。如要试用静态库模板，从上级目录执行 `& $cpx new greeter --lib`，进入 `greeter` 后运行 `& $cpx test`。
-
-构建进度默认写入标准错误流。Windows PowerShell 5.1 脚本若将 `$ErrorActionPreference` 设为 `'Stop'` 并用 `2>&1` 合并输出流，进度行可能使脚本停止。可用 `& $cpx run -q` 关闭进度，或用 `2> run.stderr.log` 单独保存错误流，再检查 `$LASTEXITCODE`。
+最后一条命令输出 `Hello from hello!`。热缓存再次运行 `cpx run` 时默认静默直接启动程序，不输出多余构建进度。可继续执行 `& $cpx test` 运行模板中的测试。如要试用静态库模板，从上级目录执行 `& $cpx init greeter --lib`，进入 `greeter` 后运行 `& $cpx test`。生成的工程模板默认使用 `src/**/*.cpp` 和 `tests/**/*.cpp` 递归 glob，在 `src/` 下新增源文件无需手动修改 `cpx.toml`。
 
 Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`，真机运行待验。[版本记录](CHANGELOG.md)
 
 ```sh
 chmod +x ./cpx-linux-amd64
 cpx="$PWD/cpx-linux-amd64"
-"$cpx" new hello
+"$cpx" init hello
 cd hello
 "$cpx" run
 ```
 
-首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --frozen` 重放有效的锁。
+首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
 
-cpx 可用 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx build --lock-only`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx lock`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+
+## 单文件 C/C++ 脚本模式（零样板运行）
+
+无需创建 `cpx.toml`，可以直接编译并运行任意单个 `.cpp` / `.c` 源文件；支持用可重复的 `-w`/`--with` 传入临时依赖，或在源码顶部写入对标 PEP 723 的 `// /// cpx` 内联元数据块：
+
+```sh
+cpx init --script hello.cpp
+cpx add --script hello.cpp curated/fmt@^12.2.0
+cpx run hello.cpp --registry-dir ../cpx-offline-registry.zip
+cpx run --with curated/nlohmann-json hello.cpp -- --arg1
+```
+
+源码中的内联元数据支持简洁依赖列表或标准 `[dependencies]` 表：
+
+```cpp
+// /// cpx
+// edition = "c++20"
+// dependencies = [
+//   "curated/fmt@^12.2.0",
+// ]
+// ///
+
+#include <fmt/format.h>
+
+int main() {
+    fmt::print("Hello from single-file cpx!\n");
+}
+```
+
+脚本的合成清单、锁和产物位于全局缓存的 `scripts/<sha256(绝对路径)[:16]>/`。程序继承调用目录及标准输入输出。全命中时，cpx 静默启动程序。内联元数据还可声明 `defines`、`system-libraries`、`registries`、`mirrors` 和 `profiles`。同名的 `--with` 依赖覆盖本次运行的内联声明。
 
 <a id="online-registry"></a>
 
 ## 下载第三方库并离线构建
 
-配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用 1.2.0-rc.2。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
+配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用 2.0.0-dev。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
 
 ### 配置注册表并构建
 
-先用 `cpx new hello` 创建工程并进入 `hello`。在工程根的 `cpx.toml` 末尾加上以下表。将示例地址替换为你有权使用的注册表地址，注册表名须与服务端 `config.json` 中的 `name` 一致。下面假设服务端注册表名为 `demo`，其中已有 `fmt` 配方。
+先用 `cpx init hello` 创建工程并进入 `hello`。在工程根的 `cpx.toml` 末尾加上以下表。将示例地址替换为你有权使用的注册表地址，注册表名须与服务端 `config.json` 中的 `name` 一致。下面假设服务端注册表名为 `demo`，其中已有 `fmt` 配方。
 
 ```toml
 [registries.demo]
@@ -51,44 +79,45 @@ kind = "sparse"
 url = "https://packages.example.com/cpx"
 ```
 
-可从相同的注册表查询包名、版本、配方修订、特性和支持条件。`cpx tree --registry` 查询包列表，指定包名时只查询对应包。项目配置写好后，在工程根运行以下命令。
+可从相同的注册表查询包名、版本、配方修订、特性和支持条件。`cpx registry list` 查询包列表，指定包名时只查询对应包。项目配置写好后，在工程根运行以下命令。
 
 ```sh
-cpx tree --registry fmt
+cpx registry list fmt
 cpx add demo/fmt
 cpx build
 ```
 
-`cpx add demo/fmt` 把依赖写入 `cpx.toml`，并将版本、配方及源码摘要写入 `cpx.lock`。可将下节的 fmt 示例写入 `src/main.cpp`，再运行 `cpx run` 检查程序输出。下载进度写到标准错误流，可用 `-q`、`--json` 或 `--diagnostic-format=json` 关闭。
+`cpx add demo/fmt` 把依赖以简洁行内表写入 `[dependencies]`，更新 `cpx.lock`，并在标准错误流打印解析耗时与 `+ fmt ...` 变更 diff。可将下节的 fmt 示例写入 `src/main.cpp`，再运行 `cpx run` 检查程序输出。下载进度写到标准错误流，可用 `-q`、`--json` 或 `--diagnostic-format=json` 关闭。
 
 ### 导出 ZIP 并在空缓存中重放
 
 在联网机器上，从工程根导出当前锁中全部解所需的注册表材料。用 `.zip` 后缀生成 ZIP，用目录名生成目录。
 
 ```sh
-cpx build --export-offline ../hello-offline.zip
+cpx export --offline-mirror ../hello-offline.zip
 ```
 
 把工程源码、`cpx.toml`、`cpx.lock`、所用的工作区补丁或本地包，以及 ZIP 复制到离线机器。目标平台须有对应的锁定解，并使用支持这些锁字段的 cpx。假设 ZIP 放在工程上级目录，在离线机器的工程根运行以下命令。`../hello-empty-cache` 应是一个尚未使用的缓存路径。
 
 ```sh
-cpx build --frozen --registry-dir ../hello-offline.zip --cache-dir ../hello-empty-cache
+cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../hello-empty-cache
 ```
 
-`--export-offline` 包含锁中依赖的配方、源码和重放所需的注册表信息。ZIP 内的 `.cpx-mirror.json` 记录每个文件的 SHA-256。应用分发用 `--bundle`，库安装前缀用 `--export`。离线镜像独立于这两种交付物。
+`cpx export --offline-mirror` 包含锁中依赖的配方、源码和重放所需的注册表信息。ZIP 内的 `.cpx-mirror.json` 记录每个文件的 SHA-256。应用分发用 `cpx build --bundle`，库安装前缀用 `cpx export -o <目录>`。离线镜像独立于这两种交付物。
 
-验证某个工程的离线交付，可以在空缓存中执行 `cpx build --frozen --registry-dir offline.zip`。历史格式的锁需要其原始索引快照，导出会逐字节保留该快照，并只复制锁选中的版本。`tree --registry --verify` 会检查快照中列出的所有版本，适合校验保存了全部历史材料的注册表。
+验证某个工程的离线交付，可以在空缓存中执行 `cpx build --locked --offline --registry-dir offline.zip`。历史格式的锁需要其原始索引快照，导出会逐字节保留该快照，并只复制锁选中的版本。`cpx registry verify` 会检查快照中列出的所有版本，适合校验保存了全部历史材料的注册表。
 
-### 联网选项与配置来源
+### 联网选项与锁语义
 
-| 调用方式 | 获取规则 |
+| 调用方式 | 获取与锁规则 |
 | --- | --- |
 | 未配置在线注册表 | 依赖查询和构建只读本地输入，网络请求为零 |
-| 已配置在线注册表 | `add`、`remove`、`build`、`run`、`test`、`tree` 按需刷新索引和获取缺件。`--fetch` 可显式请求补件 |
-| `--frozen` | 严格离线并保留现有锁文件。缺少锁定对象时报告 `OFFLINE_OBJECT_MISSING` |
-| `--frozen --fetch` | 只可下载锁定 SHA-256 对应的缺件，索引和锁文件保持原样。可用 `cpx build --lock-only --frozen --fetch` 补齐完整矩阵 |
+| 已配置在线注册表（默认） | 按需刷新索引、更新 `cpx.lock` 并下载缺件 |
+| `--locked` | 严格校验 `cpx.lock` 与清单一致且不改写锁文件；在线模式下按锁定 SHA-256 补齐缺件，搭配 `--offline` 则严格零网络 |
+| `--frozen` | 直接复用现有 `cpx.lock`，跳过刷新检查且默认不联网；搭配 `--fetch` 只按锁定摘要补齐缺件 |
+| `--offline` | 严格断网，禁止任何网络请求（与 `--fetch` 互斥）；缺少对象时报告 `OFFLINE_OBJECT_MISSING` |
 
-`add` 和 `remove` 会编辑锁文件，因此只能在非冻结模式下运行。`cpx tree --registry --frozen` 只查询本地目录或缓存。离线导出始终使用现有锁，默认允许在线补件。导出也可加 `--frozen` 强制离线。
+`add` 和 `remove` 会编辑锁文件，因此不接受 `--locked` 或 `--frozen`，但可配合 `--offline` 离线编辑。`cpx lock --locked` 可从已配置的在线注册表按现有锁补齐完整矩阵的缓存对象。`cpx registry list --offline`（或 `--frozen`）只查询本地目录或缓存。
 
 `--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
 
@@ -142,80 +171,62 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 
 ## 常用操作
 
-`cpx`、`cpx --help` 和 `cpx -h` 列出全部 8 个命令，分别是 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean`。用 `cpx build --help` 查看单条命令的参数。
+`cpx -h` 按任务分组列出命令。`cpx <命令> -h` 显示精简用法，`cpx <命令> --help` 或 `cpx help <命令> [子命令]` 显示详细说明。默认仅在终端使用颜色。可用 `NO_COLOR`、`CLICOLOR_FORCE` 或 `--color` 调整，`TERM=dumb` 关闭自动着色。
 
 | 任务 | 命令或路径 |
 | --- | --- |
-| 在当前目录创建工程 | `cpx new` 或 `cpx new --lib`。cpx 会检查并保留已有文件 |
-| 创建 C 工程或工作区 | `cpx new math --workspace --c --edition c17 --shared`。静态库用 `--lib`，纯头文件库用 `--header-only`；默认生成 C++20 应用 |
-| 选择目标和配置 | `cpx build 包名/目标名 --release`。默认配置为 `debug` |
-| 选择锁文件中的特性组合 | `cpx build --frozen --features threading --condition mode=fast`。可重复指定不同的 `--condition`，用 `--no-default-features` 关闭默认特性 |
-| 添加工作区成员的本地依赖 | `cpx add util -p app --path ../util --public --features small`。本地路径相对于所选成员 |
-| 批量移除直接依赖 | `cpx remove fmt zstd -p app`。同一事务更新成员清单和工作区锁文件 |
-| 查看依赖关系 | `cpx tree` 按根目标展开依赖。用 `cpx tree fmt` 查看 fmt 的引入路径、版本约束和特性 |
-| 查询注册表中的包 | `cpx tree --registry fmt`。可用 `--registry-dir` 指定本地镜像 |
-| 为断网机器准备依赖 | `cpx build --export-offline ../hello-offline.zip`。在目标机器用 `cpx build --frozen --registry-dir ../hello-offline.zip` 重放 |
-| 限制并行编译 | `cpx build -j 4` 或 `cpx build --jobs 4`。不指定时按可用逻辑 CPU 数调度 |
-| 查看或关闭进度 | 默认在标准错误流显示实际执行的动作和缓存命中数。`-v` 列出命中动作，`-q` 关闭构建进度。程序和测试仍能输出到终端 |
-| 运行测试组 | `cpx test --jobs 4 --timeout 30s` 并发运行测试，按包和目标名输出各自耗时。默认串行。`--fail-fast` 在首次失败后停止派发，`--no-run` 只构建 |
-| 传递程序参数 | 在子目录执行 `cpx run app -- ./input.json`，程序从调用目录读取文件。测试程序在所属包目录运行 |
-| 交付应用 | `cpx build app --release --bundle --sbom`。复制整个 `.cpx/dist/<三元组>/release/app/`，其中包含入口、运行依赖、资源、许可、`bundle.json` 和可选的 SPDX 清单 |
-| 导出库及安装清单 | `cpx build --frozen --export ../sdk`。可在 `build` 后写根目标名 |
-| 使用另一个工程的 SDK | 在依赖项写 `prefix = "../sdk/<内容摘要>"`。使用导出命令打印的安装前缀 |
-| 建立静态注册表 | `cpx build --pack-port ./recipe --source ./source --registry-dir ./site`。可用 `--sign-key` 签名 |
-| 接入编辑器和调试器 | `cpx build --compile-commands` 在 `.cpx/ide/` 生成 `compile_commands.json` 和 `debug-maps.json`。向 clangd 指定 `--compile-commands-dir=.cpx/ide`，按后者配置 LLDB 或 GDB 的源码路径映射 |
-| 检查重编译原因 | `cpx build 包名 --explain --release`，可加 `--target` 筛选三元组。有本地构建记录时可查看动作键、命中情况以及参数、环境或搜索路径的变化 |
-| 清理工程生成文件 | `cpx clean` 清理当前工程的构建视图、临时工作目录和 IDE 输出。分发目录和共享缓存可继续使用 |
-| 只清理分发目录 | `cpx clean --dist`。1.0.0 生成的旧布局也在该目录中 |
-| 查看可回收缓存 | `cpx clean --cache --dry-run --max-age 30d`。核对结果后运行 `cpx clean --cache --max-age 30d` |
-| 清空专用缓存 | `cpx clean --purge-cache --cache-dir ./cpx-cache --dry-run` 预演。去掉 `--dry-run` 后清除该缓存中的工具链、源码、注册表和构建动作。用 `--cache-dir` 定位专用缓存 |
-| 完整复核工具链 | `cpx build --compile-commands --verify-toolchain`。按内嵌载荷检查工具、头文件、库以及额外或缺失的文件 |
-| 查看版本与管理器的第三方许可 | `cpx --version`（或 `cpx -V`）和 `cpx --licenses` |
-| 在脚本中判断失败原因 | `cpx build --frozen --diagnostic-format=json` 将错误码、命令和原因写入标准错误流。也可将该选项放在命令前。子进程失败时附带退出状态 |
-| 在 CI 中读取结果 | `cpx build --json`、`cpx tree --json`、`cpx test --json` 将结果写入标准输出。可另加 `--diagnostic-format=json` 保留结构化错误和原有退出码 |
+| 在当前目录或新目录初始化工程 | `cpx init`、`cpx init hello` 或 `cpx init --lib`；默认生成 `src/**/*.cpp` 递归 glob |
+| 创建 C 工程、工作区或单文件脚本 | `cpx init math --c --edition c17 --shared`；单文件脚本用 `cpx init --script demo.cpp` |
+| 直接运行单个 C/C++ 文件 | `cpx run demo.cpp` 或 `cpx run --with curated/fmt demo.cpp -- arg1` |
+| 添加或更新直接依赖（默认幂等） | `cpx add curated/fmt "curated/zlib>=1.3"`；在工作区成员目录内自动识别当前包，也可用 `-p app` 显式指定；脚本用 `--script demo.cpp` |
+| 批量移除直接依赖 | `cpx remove fmt zstd`（或 `-p app`、`--dev`、`--script demo.cpp`） |
+| 生成、校验或升级锁文件 | `cpx lock`、`cpx lock --check`、`cpx lock -P fmt -P zlib`、`cpx lock --upgrade`（`-U`） |
+| 同步依赖与 IDE 编译数据库 | `cpx sync` 构建依赖并更新 `.cpx/ide/compile_commands.json` 和 `debug-maps.json`。只刷新 IDE 数据时用 `cpx sync --ide-only` |
+| 选择目标和配置 | `cpx build 包名/目标名 --release`（默认 `debug`，构建成功后自动维护 `compile_commands.json`，可用 `--no-ide` 关闭） |
+| 选择锁文件中的特性组合 | `cpx build --locked --features threading --condition mode=fast`；`--no-default-features` 关闭默认特性 |
+| 查看或反查依赖树 | `cpx tree`、`cpx tree --depth 2`、`cpx tree --invert`、`cpx tree fmt` |
+| 查询、校验、发布与打包注册表 | `cpx registry list [包名]`、`cpx registry verify`、`cpx registry publish`、`cpx registry pack ./recipe` |
+| 为断网机器准备离线依赖镜像 | `cpx export --offline-mirror ../hello-offline.zip`；离线机器用 `cpx build --locked --offline --registry-dir ../hello-offline.zip` |
+| 限制并行编译与输出详细度 | `cpx build -j 4`；`-v` 显示缓存命中动作，`-q` 关闭状态摘要；`--color auto\|always\|never` 控制着色 |
+| 运行测试组 | `cpx test --jobs 4 --timeout 30s`；`--fail-fast` 在首次失败后停止，`--no-run` 只构建 |
+| 传递程序参数 | `cpx run app -- ./input.json`（程序继承调用目录） |
+| 交付应用 | `cpx build app --release --bundle --sbom` |
+| 导出库及 CMake 桥接 | `cpx export -o ../sdk --cmake --sbom --locked` |
+| 检查重编译原因 | `cpx explain 包名 --release`，可加 `--target` 筛选三元组 |
+| 清理工程生成文件或分发目录 | `cpx clean`（清理 `.cpx/`）；`cpx clean --dist`（只清理分发目录） |
+| 管理全局缓存 | `cpx cache dir`、`cpx cache prune --dry-run --max-age 30d`、`cpx cache clean --dry-run` |
+| 完整复核工具链 | `cpx sync --ide-only --verify-toolchain` |
+| 查看版本、许可与 Shell 补全 | `cpx version`（`-V`/`--version`）、`cpx --licenses`、`cpx generate-shell-completion powershell\|bash\|zsh\|fish` |
+| 在脚本和 CI 中读取结构化结果 | `cpx build/test/tree/lock/sync/export/explain --json`，配合 `--diagnostic-format=json` 输出带 `code`/`detail`/`hint` 的结构化错误 |
 
-`add` 和 `remove` 都可以一次处理多个直接依赖。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。`add` 的 `--public`、`--optional` 和 `--features` 作用于本批全部依赖。`--path` 每次只添加一个依赖。
+`add` 和 `remove` 都可以一次处理多个直接依赖，且 `add` 默认幂等（重复添加直接更新约束、特性或来源）。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。在虚拟工作区子包目录运行 `add`、`remove`、`build`、`sync`、`run`、`test`、`tree` 或 SDK 版 `export` 时，省略项目和目标选择即可自动选中当前成员。
 
-`cpx add curated/fmt` 将选中的版本写成兼容约束，例如 `^12.2.0`。显式写 `curated/fmt@*` 可保留通配约束。用 `cpx add --update 'curated/fmt@^12.2.0'` 更新已有声明。按当前注册表的候选更新锁文件时，运行 `cpx build --lock-only --upgrade-pkg fmt`，或用 `--upgrade` 更新所有包。
+`cpx add curated/fmt` 将选中的版本写成兼容约束（如 `^12.2.0`），以简洁行内表插入 `[dependencies]` 节下。显式写 `curated/fmt@*` 可保留通配约束，也支持 `curated/fmt>=12.0`、`curated/fmt==12.2.0` 写法。按当前注册表更新锁文件时，运行 `cpx lock -P fmt`（可重复指定多个 `-P`）或 `cpx lock --upgrade`（`-U`）。
 
-执行 `cpx add --dev 包名` 将依赖写入 `[dev-dependencies]`，在多包工作区用 `-p app` 选择成员。只有该成员自己的 `test` 目标可用这些依赖。程序、库和下游包的测试均不继承它们，即使下游选择了同包的多个库组件。用 `cpx test --workspace-package app` 只运行 `app` 的测试。
+执行 `cpx add --dev 包名` 将依赖写入 `[dev-dependencies]`。只有该成员自己的 `test` 目标可用这些依赖。用 `cpx test --workspace-package app` 或 `cpx test "app/*"` 只运行 `app` 的测试。
 
-在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。根表里的相对路径以工作区根为基准。
+在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。
 
-`cpx tree --registry --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`--verify` 校验当前索引、历史快照和引用的材料。
+`cpx registry list --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`cpx registry verify` 校验当前索引、历史快照和引用的材料。
 
-`build`、`test` 和 `run` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。该选项等价于 `--profile release`。显式使用 `--profile` 时省略 `--release`。
+`build`、`sync`、`test`、`run` 与 `export` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。`cpx build "app/*"`、`cpx test "app/*"`、`cpx tree "app/*"` 选择成员 `app` 的全部适用目标。
 
-`cpx build "app/*"`、`cpx test "app/*"` 和 `cpx tree "app/*"` 分别在成员 `app` 内选择构建目标、测试目标和依赖树。`cpx run "app/*"` 要求该成员只有一个符合条件的程序目标。保留引号，避免 shell 展开星号。
+## 从 1.x 迁移到 2.0
 
-`--frozen` 要求现有锁文件与本次请求匹配，并按原样保留锁文件。单独生成锁文件可运行 `cpx build --lock-only`，加上 `--frozen` 可校验完整矩阵。只需准备和构建依赖时，运行 `cpx build --deps-only`。
+2.0 将 1.x 中重载在 `build`、`tree`、`clean` 上的模式开关拆分为直观的 `uv` 风格一级命令；若误用旧命令或开关，cpx 会直接打印对应的迁移 `hint`。
 
-cpx 用 Windows AppContainer、Linux seccomp 或 macOS Seatbelt 约束工具进程的网络访问。该约束用于编译、链接、归档和配置探针。`run` 和 `test` 启动的项目程序按运行环境的网络策略执行。[工具进程隔离](DESIGN.md#storage)
-
-`--project` 指定工程目录或清单。`--cache-dir` 覆盖 `CPX_CACHE_DIR` 和系统默认用户缓存。`--registry-dir` 覆盖 `CPX_REGISTRY_DIR`。工作区生成文件位于 `.cpx/`。
-
-Windows 上，普通用户可用 PowerShell 5.1 的 `Remove-Item -LiteralPath $cache -Recurse -Force` 删除 0.2.1 新建的闲置缓存，`$cache` 指向专用缓存目录。清理 0.2.0 遗留的受保护源码，或上次删除只完成了一部分时，使用上表的 `cpx clean --purge-cache`。该命令保留缓存根目录，活动命令占用缓存时返回 `WORKSPACE_BUSY` 和退出码 2。
-
-`-t` 选择目标三元组。构建类命令的 `-p` 选择配置，`add` 和 `remove` 的 `-p` 选择包。向应用透传参数时写在 `--` 之后，例如 `cpx run hello -- --quiet`。
-
-## 从 0.7.0 迁移脚本
-
-升级到 1.0.0 前，请按下表改写旧脚本。已移除的命令、别名和选项会返回 `USAGE`，退出码为 2。
-
-| 0.7.0 | 1.0.0 |
+| 1.x 命令 | 2.0 命令 |
 | --- | --- |
-| `cpx init [目录]` | 进入要初始化的目录，运行 `cpx new` |
-| `cpx why 包名` | `cpx tree 包名` |
-| `cpx resolve` | `cpx build --lock-only`。处理完整矩阵，省略目标、特性、条件和配置筛选 |
-| `cpx install`、`cpx sync` | 分别改用 `cpx build --deps-only` 和 `cpx build --compile-commands` |
-| `cpx export [目标] --output 目录` | `cpx build [目标] --export 目录`。原脚本使用默认路径时，补上输出目录 |
-| `cpx abi-explain 包名` | `cpx build 包名 --explain` |
-| `cpx gc`、`cpx gc --purge-cache` | 分别改用 `cpx clean --cache` 和 `cpx clean --purge-cache`。清空时用 `--cache-dir` 指定缓存，省略 `--project` 和 `--max-age` |
-| `cpx help`、`cpx help 命令` | 分别改用 `cpx --help` 和 `cpx 命令 --help` |
-| `cpx version`、`cpx licenses` | 分别改用 `cpx --version` 和 `cpx --licenses` |
-| `b`、`r`、`t`、`rm` | 分别改用 `build`、`run`、`test` 和 `remove` |
-| `--locked`、`--name 目标` | 分别改用 `--frozen` 和位置参数 `目标` |
-| `--offline`、`new --bin`、`add/remove --profile 配置` | 删除这些选项。1.0.0 默认离线，1.2.0-rc.1 在配置在线注册表后可联网。`new` 默认创建应用工程。添加和移除依赖按整个矩阵求解 |
+| `cpx new [目录]` | `cpx init [目录]`（并新增 `cpx init --script`） |
+| `cpx build --lock-only [--upgrade\|--upgrade-pkg pkg]` | `cpx lock [--upgrade\|-P pkg]`（校验锁用 `cpx lock --check`） |
+| `cpx build --deps-only`、`cpx build --compile-commands` | `cpx sync`、`cpx sync --ide-only` |
+| `cpx build [目标] --export <目录>` | `cpx export [目标] -o <目录>` |
+| `cpx build --export-offline <路径>` | `cpx export --offline-mirror <路径>` |
+| `cpx build <目标> --explain` | `cpx explain <目标>` |
+| `cpx build --pack-port <配方>` | `cpx registry pack <配方>` |
+| `cpx tree --registry [包名]` / `--verify` / `--publish` | `cpx registry list [包名]` / `verify` / `publish` |
+| `cpx clean --cache`、`cpx clean --purge-cache` | `cpx cache prune`、`cpx cache clean`（查看路径用 `cpx cache dir`） |
+| `cpx add --update <pkg>` | 直接运行 `cpx add <pkg>`（默认幂等） |
 
 ## 编译条件与接口
 
@@ -253,7 +264,7 @@ when = { feature = "threading", mode = "fast" }
 defines = ["APP_THREADS=1"]
 ```
 
-运行 `cpx build --lock-only` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
+运行 `cpx lock` 锁定所有声明行，再运行 `cpx build --frozen --features threading --condition mode=fast` 选择第二行。要保留同一组附加特性并关闭默认特性，在矩阵中另声明 `root-features = ["threading"]` 并传入 `--no-default-features`。
 
 `build`、`test`、`run` 和 `tree` 支持 `--all-features`。例如 `cpx tree "app/*" --all-features` 启用成员 `app` 声明的全部根特性。可加 `--no-default-features` 关闭默认特性的自动启用，互斥规则仍生效。未登记的组合可在已有的主机与目标配对上临时求解，原锁文件保留原字节。加 `--frozen` 时须有匹配的矩阵行和锁定解。
 
@@ -320,8 +331,8 @@ public-headers = ["include"]
 ```
 
 ```sh
-cpx tree --registry --publish local --recipe ./recipe --source ./source --registry-dir ./mirror
-cpx tree --registry --verify --registry-dir ./mirror
+cpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror
+cpx registry verify --registry-dir ./mirror
 ```
 
 发布命令将配方和源码写入本地注册表目录。`--verify` 可读取目录或离线 ZIP，并使用临时空缓存复算当前索引、历史快照及引用材料的摘要。两个操作都需要 `--registry`，可加 `--json` 输出结构化结果。其他工程可运行 `cpx add local/mathkit --registry-dir <mirror目录>`。
@@ -399,7 +410,7 @@ header = "stdio.h"
 symbol = "puts"
 ```
 
-`kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx build --compile-commands --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
+`kind = "compile"` 接受 `code`，其内容是一段可独立编译的 C 或 C++ 翻译单元。默认语言为 C，可用 `language = "c++"` 切换。探针只编译或链接，结果来自发行文件中的目标工具链。锁定依赖后，可用 `cpx sync --ide-only --frozen` 准备配置头，在首次完整构建之前接入编辑器。要让消费方包含这个头，在 `[targets.configure]` 中设 `public = true`。
 
 需要多个配置头时，把单表写成多个 `[[targets.configure]]`，每张表后面紧随自己的 `[[targets.configure.probes]]`。例如 `header = "mylib/config.h"` 生成可用 `#include <mylib/config.h>` 引用的头。探针默认 `style = "01"`，测试失败写入 0。对使用 `#ifdef` 的上游代码，可设 `style = "undef"`，失败时输出 `/* #undef 宏名 */`。
 
@@ -477,7 +488,7 @@ outputs = ["version.h"]
 variables = { PRODUCT = "meter" }
 ```
 
-若生成动作读取另一项的输出，用 `depends-on` 列出前置生成动作的名称，并在 `inputs` 中写出该输出的相对路径。`cpx build --compile-commands` 会准备生成输入，之后可用 `cpx build <目标> --explain` 查看实际构建中已记录的 `generate/<名称>` 动作和输入变化。
+若生成动作读取另一项的输出，用 `depends-on` 列出前置生成动作的名称，并在 `inputs` 中写出该输出的相对路径。`cpx sync --ide-only` 会准备生成输入，之后可用 `cpx explain <目标>` 查看实际构建中已记录的 `generate/<名称>` 动作和输入变化。
 
 编译数据库的生成器条目引用 `.cpx/work/ide-generators/<摘要>.json`。这份描述记录生成器声明，以及输入和输出的 SHA-256。条目中的重放命令重新准备生成输入，保留本次的目标选择、构建配置和原生工具授权。
 
@@ -497,7 +508,7 @@ args = ["${input:data/version.txt}", "${output:generated/version.h}"]
 
 WASI 生成器使用 Preview 1 命令入口。它从只读 `/in` 读取声明的文件，并把声明的输出写到 `/out`。如果模块来自构建依赖，设置 `tool = "codegen"`，并在 `module` 中填写相对于该依赖源码根目录的 `.wasm` 路径。`[build-dependencies]` 按主机求解。用 `[paired-dependencies]` 可关联需要配套版本的主机生成器与目标库。参数中的 `${input:路径}` 和 `${output:路径}` 各自占一个完整参数。
 
-原生工具须由同一工作区的成员提供。比如在应用成员中声明 `[build-dependencies]` 的 `codegen = { path = "../codegen" }`，再在生成动作中写 `kind = "tool"` 和 `tool = "codegen/write_header"`。应用和 `codegen` 都须列在工作区成员中，`write_header` 是 `codegen` 的二进制目标名。每次运行时显式传 `cpx build --allow-native-tools`，`run`、`test` 和 `build --compile-commands` 也可带此选项。缺少执行许可、工具来源不合规或无法建立执行隔离时，cpx 报告 `OFFLINE_TOOL_UNSUPPORTED`。Linux 的原生生成器需要 Landlock ABI 3 或更新版本。
+原生工具须由同一工作区的成员提供。比如在应用成员中声明 `[build-dependencies]` 的 `codegen = { path = "../codegen" }`，再在生成动作中写 `kind = "tool"` 和 `tool = "codegen/write_header"`。应用和 `codegen` 都须列在工作区成员中，`write_header` 是 `codegen` 的二进制目标名。每次运行时显式传 `cpx build --allow-native-tools`，`run`、`test` 和 `sync --ide-only` 也可带此选项。缺少执行许可、工具来源不合规或无法建立执行隔离时，cpx 报告 `OFFLINE_TOOL_UNSUPPORTED`。Linux 的原生生成器需要 Landlock ABI 3 或更新版本。
 
 内置和 WASI 生成动作可命中缓存。原生生成器每次调用都会执行。生成内容一致时，下游仍可复用编译和链接结果。
 
@@ -566,28 +577,28 @@ int main() {
 在 `app` 目录下生成锁文件、运行程序并导出编译数据库。运行成功时程序返回 0。
 
 ```sh
-cpx build --lock-only
-cpx run --frozen
-cpx build --frozen --compile-commands
+cpx lock
+cpx run --locked
+cpx sync --ide-only --locked
 ```
 
 cpx 先完成生成和扫描，再按导入关系构建二进制模块接口（BMI）。当前 Windows LLVM-MinGW 和 Linux Zig 发行载荷使用编译器预处理，由 cpx 读取预处理输出中的命名模块声明。带经校验 `clang-scan-deps` 的 Clang 载荷可读取 P1689 格式。导入须有可见的模块提供者，模块重名和循环依赖会在编译前报告。导出的编译数据库为使用方记录实际的模块文件参数。[模块调度](DESIGN.md#module-scheduling)
 
-也可以用 `cpx build --frozen --export ../sdk` 导出应用依赖的 `mathkit` 库。按[私有 SDK 用法](#在另一个工程使用私有-sdk)将应用依赖切换到导出的前缀，再运行 `cpx build --lock-only` 和 `cpx run --frozen`。安装前缀随库携带模块接口源文件及其 SHA-256。cpx 校验后为消费方构建 BMI，并链接 SDK 中已有的接口对象。
+也可以用 `cpx export --frozen -o ../sdk` 导出应用依赖的 `mathkit` 库。按[私有 SDK 用法](#在另一个工程使用私有-sdk)将应用依赖切换到导出的前缀，再运行 `cpx lock` 和 `cpx run --frozen`。安装前缀随库携带模块接口源文件及其 SHA-256。cpx 校验后为消费方构建 BMI，并链接 SDK 中已有的接口对象。
 
 ## 导出库与安装清单
 
 在含有库目标或库依赖的工程中运行以下命令。可在 `build` 后写 `包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
 
 ```sh
-cpx build --frozen --export ../sdk
+cpx export -o ../sdk --locked
 ```
 
 用 `--export` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。[在另一个工程使用安装前缀](#binary-dependencies)
 
-通过头文件提供接口的库可以用 CMake 桥接配置导入。假设包和目标名均为 `plainmath`，在库工程执行 `cpx build plainmath --export ../sdk --cmake`，然后把打印的完整前缀传给消费工程的 `-DCMAKE_PREFIX_PATH`。使用与 SDK 目标和 ABI 相容的编译器，并在消费方的 `CMakeLists.txt` 中链接所需组件。
+通过头文件提供接口的库可以用 CMake 桥接配置导入。假设包和目标名均为 `plainmath`，在库工程执行 `cpx export plainmath -o ../sdk --cmake`，然后把打印的完整前缀传给消费工程的 `-DCMAKE_PREFIX_PATH`。使用与 SDK 目标和 ABI 相容的编译器，并在消费方的 `CMakeLists.txt` 中链接所需组件。
 
 ```cmake
 find_package(cpx CONFIG REQUIRED)
@@ -642,7 +653,7 @@ kind = "staticlib"
 配方可用 `prebuilt-library` 指定库文件。共享库使用 `kind = "sharedlib"`，并可用 `prebuilt-import-library` 指定 Windows 导入库，用 `prebuilt-runtime-files` 列出附带的运行文件。路径均相对于安装前缀，须与安装清单一致。C++ ABI 还需在 `abi-contract` 中指定 `cxx-runtime = "static"` 或 `"shared"`。
 
 ```sh
-cpx build --pack-port ./recipe --artifacts-dir ./artifacts --registry-dir ./binary-site --registry-name demo
+cpx registry pack ./recipe --artifacts-dir ./artifacts --registry-dir ./binary-site --registry-name demo
 ```
 
 制包校验归档并补齐 `tree-sha256` 和 `receipt-sha256`，把结果写入已发布的配方。在消费工程中，将解析矩阵设为包已发布的目标，再使用与 SDK 一致的构建配置和工具链。以下命令假设 `binary-site` 位于消费工程的上级目录。
@@ -659,7 +670,7 @@ cpx build --frozen --registry-dir ../binary-site
 假设库工程的包名为 `mathkit`，对外目标也叫 `mathkit`。从库工程的根目录导出安装前缀。
 
 ```sh
-cpx build mathkit --export ../sdk
+cpx export mathkit -o ../sdk
 ```
 
 在应用工程的 `[dependencies]` 表中加入以下依赖。用导出命令实际打印的目录替换路径，`prefix` 指向含 `.cpx-install.json` 的那一层。目录内还需有 `share/cpx/install.json` 和 `share/cpx/build-receipt.json`。依赖名对应已安装的包名，`components` 中填写实际导出的库目标名。
@@ -682,7 +693,7 @@ tiny-math = { url = "https://sources.example.com/tiny-math-1.2.3.zip", sha256 = 
 
 `sha256` 固定原始归档字节。`cpx.toml` 可位于归档根目录或唯一的顶层目录，声明的包名须与依赖名相同。上游没有清单时，可在同一依赖项加上 `port = "ports/tiny-math.toml"`。路径相对于声明依赖的清单，配方须声明同名包和相同的 `source.sha256`。也可指向包含 `port.toml` 的配方目录。测试专用的直连依赖可以写在 `[dev-dependencies]`。
 
-将依赖写入清单后运行 `cpx build`，再用 `cpx build --export-offline ../source-inputs.zip` 为离线机器准备所需对象。缓存缺件时，`--frozen --fetch` 只允许获取锁中已固定的归档。在线下载沿用注册表获取层的 HTTPS、镜像和凭据规则。未配置在线注册表时，可从本地镜像或缓存取得归档。
+将依赖写入清单后运行 `cpx build`，再用 `cpx export --offline-mirror ../source-inputs.zip` 为离线机器准备所需对象。缓存缺件时，`--frozen --fetch` 只允许获取锁中已固定的归档。在线下载沿用注册表获取层的 HTTPS、镜像和凭据规则。未配置在线注册表时，可从本地镜像或缓存取得归档。
 
 <a id="pack-port"></a>
 
@@ -691,24 +702,24 @@ tiny-math = { url = "https://sources.example.com/tiny-math-1.2.3.zip", sha256 = 
 将 `port.toml` 和补丁放入配方目录。源码可提供本地目录或上游归档。裸文件集合使用包含这些文件的目录。有效源码树的根目录须包含 `LICENSE`、`LICENCE` 或 `COPYING` 等命名的非空许可文件。以下命令把已有的 `recipe` 和 `source` 打包到 `site`。
 
 ```sh
-cpx build --pack-port ./recipe --source ./source --registry-dir ./site --registry-name demo
+cpx registry pack ./recipe --source ./source --registry-dir ./site --registry-name demo
 ```
 
 制包会校验声明的摘要和补丁，并输出配方、源码及有效树的摘要。可加 `--json` 读取结果。`--registry-name` 省略时，已有目录沿用原名，新目录使用 `local`。`--registry-dir` 也可由 `CPX_REGISTRY_DIR` 提供。
 
-打包结果可直接作为本地注册表查询和消费，也可把目录内的文件放到 HTTPS 静态服务。服务以 `config.json` 所在目录作为注册表根。发布后按在线注册表流程查询或添加包。为某个工程准备 ZIP 时，从该工程的现有锁运行 `cpx build --export-offline`。[在线注册表流程](#online-registry)
+打包结果可直接作为本地注册表查询和消费，也可把目录内的文件放到 HTTPS 静态服务。服务以 `config.json` 所在目录作为注册表根。发布后按在线注册表流程查询或添加包。为某个工程准备 ZIP 时，从该工程的现有锁运行 `cpx export --offline-mirror`。[在线注册表流程](#online-registry)
 
 ### 使用 Ed25519 签名
 
 为制包命令加上 `--sign-key`，传入 PKCS#8 PEM 格式的 Ed25519 私钥文件。将私钥放在制包输入和输出目录之外。发布时只复制注册表输出目录。客户端应通过独立可信渠道取得公钥。
 
 ```sh
-cpx build --pack-port ./recipe --source ./source --registry-dir ./signed-site --registry-name demo --sign-key ./publisher.pem
+cpx registry pack ./recipe --source ./source --registry-dir ./signed-site --registry-name demo --sign-key ./publisher.pem
 ```
 
 为预编译配方签名时，使用 `--artifacts-dir` 配合 `--sign-key`。制包会为已验证的构建收据写入独立的签名证明，原归档按已有摘要保存。
 
-在客户端的 `registries.toml` 声明注册表地址和公钥。键名为 `pack-port` 输出的 `signing-key`，即原始 32 字节公钥的 SHA-256 指纹。值为这 32 字节的标准 Base64 编码，可从发布者的 `config.json` 载荷中读取 `trusted-keys`。将示例地址、指纹和公钥替换为实际发布值。
+在客户端的 `registries.toml` 声明注册表地址和公钥。键名为 `cpx registry pack` 输出的 `signing-key`，即原始 32 字节公钥的 SHA-256 指纹。值为这 32 字节的标准 Base64 编码，可从发布者的 `config.json` 载荷中读取 `trusted-keys`。将示例地址、指纹和公钥替换为实际发布值。
 
 ```toml
 [registries.demo]

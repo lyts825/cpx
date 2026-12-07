@@ -41,13 +41,8 @@ func validate(m *Manifest, port bool) error {
 	} else if err := validateProject(m); err != nil {
 		return err
 	}
-	for _, name := range sortedKeys(m.Profiles) {
-		if !ValidName(name) {
-			return fmt.Errorf("invalid profile name %q", name)
-		}
-		if err := validateProfile(m.Profiles[name]); err != nil {
-			return fmt.Errorf("profiles.%s: %w", name, err)
-		}
+	if err := validateProfiles(m.Profiles); err != nil {
+		return err
 	}
 	if err := validateDependencies("dependencies", m.Dependencies, port); err != nil {
 		return err
@@ -92,6 +87,18 @@ func validate(m *Manifest, port bool) error {
 		return err
 	}
 	return validateTargets(m, port)
+}
+
+func validateProfiles(profiles map[string]Profile) error {
+	for _, name := range sortedKeys(profiles) {
+		if !ValidName(name) {
+			return fmt.Errorf("invalid profile name %q", name)
+		}
+		if err := validateProfile(profiles[name]); err != nil {
+			return fmt.Errorf("profiles.%s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func validateProject(m *Manifest) error {

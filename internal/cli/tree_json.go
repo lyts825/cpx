@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"strings"
 
 	"cpx/internal/model"
 )
@@ -9,17 +10,28 @@ import (
 type treeResult struct {
 	Command string            `json:"command"`
 	Package string            `json:"package,omitempty"`
+	Depth   *int              `json:"depth,omitempty"`
+	Invert  bool              `json:"invert,omitempty"`
 	Graphs  []treeGraphResult `json:"graphs"`
 }
 
 type treeGraphResult struct {
-	Root       string            `json:"root"`
-	TargetName string            `json:"target_name"`
-	Host       string            `json:"host"`
-	Target     string            `json:"target"`
-	Conditions map[string]string `json:"conditions,omitempty"`
-	Nodes      []treeNodeResult  `json:"nodes,omitempty"`
-	Matches    []treeMatchResult `json:"matches,omitempty"`
+	Root       string               `json:"root"`
+	TargetName string               `json:"target_name"`
+	Host       string               `json:"host"`
+	Target     string               `json:"target"`
+	Conditions map[string]string    `json:"conditions,omitempty"`
+	Nodes      []treeNodeResult     `json:"nodes,omitempty"`
+	Inverted   []invertedNodeResult `json:"inverted,omitempty"`
+	Matches    []treeMatchResult    `json:"matches,omitempty"`
+}
+
+type invertedNodeResult struct {
+	ID         string               `json:"id"`
+	Name       string               `json:"name,omitempty"`
+	Version    string               `json:"version,omitempty"`
+	Repeated   bool                 `json:"repeated,omitempty"`
+	Dependents []invertedNodeResult `json:"dependents,omitempty"`
 }
 
 type treeMatchResult struct {
@@ -57,15 +69,45 @@ type treePatches struct {
 }
 
 func printTreeJSON(out io.Writer, graphs []model.Graph, name string) error {
-	report := treeResult{Command: "tree", Package: name}
+	return printTreeJSONWithOptions(out, graphs, name, treeOptions{})
+}
+
+func printTreeJSONWithOptions(out io.Writer, graphs []model.Graph, name string, opt treeOptions) error {
+	report := treeResult{Command: "tree", Package: name, Invert: opt.invert}
+	if opt.hasDepth {
+		d := opt.maxDepth
+		report.Depth = &d
+	}
 	ordered := orderedTrees(graphs)
-	if name == "" {
-		if len(ordered) == 0 {
-			return usageError("没有可展示的依赖图")
+	if len(ordered) == 0 {
+		return usageError("没有可展示的依赖图")
+	}
+	if opt.invert {
+		var checked []string
+		for _, graph := range ordered {
+			checked = append(checked, whyScope(graph))
+			roots, parents, err := invertedGraphRoots(graph, name)
+			if err != nil {
+				return err
+			}
+			if len(roots) == 0 {
+				continue
+			}
+			entry := treeGraph(graph)
+			for _, rootID := range roots {
+				entry.Inverted = append(entry.Inverted, buildInvertedNodeResult(graph, parents, rootID, opt))
+			}
+			report.Graphs = append(report.Graphs, entry)
 		}
+		if len(report.Graphs) == 0 && name != "" {
+			return usageError("解析图中未找到 %q，已检查 %s", name, strings.Join(checked, "、"))
+		}
+		return writeJSON(out, report)
+	}
+	if name == "" {
 		for _, graph := range ordered {
 			result := treeGraph(graph)
-			if err := walkTree(graph, func(id, _ string, node *model.Node, repeated bool, edges []model.Edge) {
+			if err := walkTreeWithDepth(graph, opt, func(id, _ string, node *model.Node, repeated bool, edges []model.Edge) {
 				if repeated {
 					return
 				}
@@ -80,7 +122,7 @@ func printTreeJSON(out io.Writer, graphs []model.Graph, name string) error {
 			report.Graphs = append(report.Graphs, result)
 		}
 	} else {
-		results, err := explainWhy(ordered, name)
+		results, err := explainWhy(ordered, name, opt)
 		if err != nil {
 			return err
 		}
@@ -99,6 +141,34 @@ func printTreeJSON(out io.Writer, graphs []model.Graph, name string) error {
 		}
 	}
 	return writeJSON(out, report)
+}
+
+func buildInvertedNodeResult(graph model.Graph, parents map[string][]string, start string, opt treeOptions) invertedNodeResult {
+	visiting := make(map[string]bool)
+	var walk func(id string, depth int) invertedNodeResult
+	walk = func(id string, depth int) invertedNodeResult {
+		node := graph.Nodes[id]
+		item := invertedNodeResult{ID: id}
+		if node.Manifest != nil {
+			item.Name, item.Version = node.Manifest.Package.Name, node.Manifest.Package.Version
+			if item.Name == "" {
+				item.Name, item.Version = node.Manifest.Port.Name, node.Manifest.Port.Version
+			}
+		}
+		if _, seen := visiting[id]; seen {
+			item.Repeated = true
+			return item
+		}
+		visiting[id] = true
+		if !opt.hasDepth || depth < opt.maxDepth {
+			for _, parentID := range parents[id] {
+				item.Dependents = append(item.Dependents, walk(parentID, depth+1))
+			}
+		}
+		visiting[id] = false
+		return item
+	}
+	return walk(start, 0)
 }
 
 func treeGraph(graph model.Graph) treeGraphResult {

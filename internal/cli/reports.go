@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"cpx/internal/build"
+	"cpx/internal/resolve"
 )
 
 func writeJSON(out io.Writer, value any) error {
@@ -12,13 +13,14 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
-	Command  string               `json:"command"`
-	Mode     string               `json:"mode"`
-	Target   string               `json:"target,omitempty"`
-	Profile  string               `json:"profile,omitempty"`
-	Path     string               `json:"path,omitempty"`
-	Message  string               `json:"message,omitempty"`
-	Products []buildProductResult `json:"products"`
+	Command    string               `json:"command"`
+	Mode       string               `json:"mode"`
+	Target     string               `json:"target,omitempty"`
+	Profile    string               `json:"profile,omitempty"`
+	Path       string               `json:"path,omitempty"`
+	Message    string               `json:"message,omitempty"`
+	DurationMs int64                `json:"duration_ms,omitempty"`
+	Products   []buildProductResult `json:"products"`
 }
 
 type buildProductResult struct {
@@ -29,31 +31,65 @@ type buildProductResult struct {
 }
 
 type dependencyResult struct {
-	Command string `json:"command"`
-	Path    string `json:"path"`
+	Command       string                   `json:"command"`
+	Path          string                   `json:"path"`
+	TotalPackages int                      `json:"total_packages,omitempty"`
+	Added         []resolve.PackageSummary `json:"added,omitempty"`
+	Removed       []resolve.PackageSummary `json:"removed,omitempty"`
+	Updated       []resolve.PackageUpdate  `json:"updated,omitempty"`
+	LockChanged   bool                     `json:"lock_changed,omitempty"`
+	DurationMs    int64                    `json:"duration_ms,omitempty"`
 }
 
-func writeDependencyResult(out io.Writer, o options, command, path string, err error) error {
-	if err == nil && o.values["json"] != "" {
-		return writeJSON(out, dependencyResult{Command: command, Path: path})
+func writeDependencyResult(out, errOut io.Writer, o options, command, path string, report resolve.ResolutionReport, err error) error {
+	if err != nil {
+		return err
 	}
-	return writeResult(out, path, err)
-}
-
-func writeBuildPath(out io.Writer, o options, mode, path string, err error) error {
-	if err == nil && o.values["json"] != "" {
-		report := newBuildResult(mode, "", "")
-		report.Path = path
-		return writeJSON(out, report)
+	if o.values["json"] != "" {
+		return writeJSON(out, dependencyResult{
+			Command:       command,
+			Path:          path,
+			TotalPackages: report.TotalPackages,
+			Added:         report.Added,
+			Removed:       report.Removed,
+			Updated:       report.Updated,
+			LockChanged:   report.LockChanged,
+			DurationMs:    report.Duration.Milliseconds(),
+		})
 	}
-	return writeResult(out, path, err)
+	if o.showProgress() {
+		writeResolutionSummary(errOut, o.color, report, false)
+	}
+	return nil
 }
 
-func newBuildResult(mode, target, profile string) buildResult {
+func writeLockResult(out, errOut io.Writer, o options, path string, report resolve.ResolutionReport, checkOnly bool, err error) error {
+	if err != nil {
+		return err
+	}
+	if o.values["json"] != "" {
+		return writeJSON(out, dependencyResult{
+			Command:       "lock",
+			Path:          path,
+			TotalPackages: report.TotalPackages,
+			Added:         report.Added,
+			Removed:       report.Removed,
+			Updated:       report.Updated,
+			LockChanged:   report.LockChanged,
+			DurationMs:    report.Duration.Milliseconds(),
+		})
+	}
+	if o.showProgress() {
+		writeResolutionSummary(errOut, o.color, report, checkOnly)
+	}
+	return nil
+}
+
+func newCommandResult(command, mode, target, profile string) buildResult {
 	if mode == "" {
-		mode = "build"
+		mode = command
 	}
-	return buildResult{Command: "build", Mode: mode, Target: target, Profile: profile, Products: []buildProductResult{}}
+	return buildResult{Command: command, Mode: mode, Target: target, Profile: profile, Products: []buildProductResult{}}
 }
 
 func productResult(p build.Product, path string) buildProductResult {

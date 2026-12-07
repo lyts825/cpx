@@ -80,7 +80,7 @@ type edgeLock struct {
 func parseLock(data []byte) (*lockFile, error) {
 	var lock lockFile
 	if len(data) == 0 {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock is absent or empty; run cpx build --lock-only")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock is absent or empty; run cpx lock")
 	}
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&lock); err != nil {
 		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock: %w", err)

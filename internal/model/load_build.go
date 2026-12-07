@@ -123,6 +123,21 @@ func decodeProfiles(raw map[string]profileDocument) (map[string]Profile, error) 
 	return profiles, nil
 }
 
+// ValidateProfilesTOML applies the project profile syntax to inline documents.
+func ValidateProfilesTOML(data []byte) error {
+	var doc struct {
+		Profiles map[string]profileDocument `toml:"profiles"`
+	}
+	if err := decode(data, &doc); err != nil {
+		return err
+	}
+	profiles, err := decodeProfiles(doc.Profiles)
+	if err != nil {
+		return err
+	}
+	return validateProfiles(profiles)
+}
+
 func decodeDebugInfo(raw any) (string, error) {
 	switch value := raw.(type) {
 	case nil:

@@ -153,50 +153,98 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) error
 }
 
 func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (resultErr error) {
+	if inv.Color == "" {
+		inv.Color = "auto"
+	}
 	args := inv.Args
 	if len(args) == 0 {
-		indexHelp(out)
+		indexHelp(out, inv.Color, false)
 		return nil
 	}
 	name := args[0]
 	switch name {
 	case "-h", "--help":
-		switch len(args) {
-		case 1:
-			indexHelp(out)
-		case 2:
-			cmd, found := lookup(args[1])
-			if !found {
-				return usageError("未知命令 %q", args[1])
-			}
-			commandHelp(out, cmd)
-		default:
-			return usageError("%s 最多接受一个命令名", name)
-		}
-		return nil
-	case "--version", "-V", "--licenses":
+		return helpArgs(out, inv.Color, name == "--help", args[1:])
+	case "--version", "-V":
+		args = append([]string{"version"}, args[1:]...)
+		name = "version"
+	case "--licenses":
 		if len(args) != 1 {
 			return usageError("%s 不接受其他参数", name)
 		}
-		if name == "--licenses" {
-			return notices.Write(out)
-		}
-		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
-		return err
+		return notices.Write(out)
 	}
 	cmd, found := lookup(name)
 	if !found {
-		return usageError("未知命令 %q；使用 cpx --help 查看命令", name)
+		return withHint(usageError("未知命令 %q", name), suggestCommand(name))
+	}
+	switch name {
+	case "help":
+		return helpArgs(out, inv.Color, true, args[1:])
+	case "registry":
+		return registryCommand(ctx, cmd, args[1:], inv, out, errOut)
+	case "cache":
+		return cacheCommand(ctx, cmd, args[1:], inv, out, errOut)
+	case "generate-shell-completion":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			commandHelp(out, cmd, inv.Color, args[1] == "--help")
+			return nil
+		}
+		return completionCommand(args[1:], out)
 	}
 	o, err := parse(cmd, args[1:])
 	if err != nil {
 		return err
 	}
+	o.color = inv.Color
+	o.structured = inv.JSON
 	if o.help {
-		commandHelp(out, cmd)
+		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
 	}
-	o.structured = inv.JSON
+	if name == "version" {
+		if len(o.positional) != 0 {
+			return usageError("用法  cpx %s", cmd.usage)
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, map[string]string{
+				"version": version.String(),
+				"host":    toolchain.HostTarget(),
+			})
+		}
+		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
+		return err
+	}
+	// Handle script mode for add/remove/run before project validation.
+	if (name == "add" || name == "remove") && o.values["script"] != "" {
+		if name == "add" && len(o.positional) == 0 && o.values["path"] == "" {
+			return usageError("用法  cpx %s", cmd.usage)
+		}
+		if name == "add" && o.values["path"] != "" && len(o.positional) > 1 {
+			return usageError("--path 一次只能添加一个本地包")
+		}
+		if name == "remove" && len(o.positional) == 0 {
+			return usageError("用法  cpx %s", cmd.usage)
+		}
+		return editScriptDependenciesCommand(name, o, out, errOut)
+	}
+	if name == "run" {
+		if o.values["script"] != "" {
+			forwarded := append(slices.Clone(o.positional), o.forward...)
+			return runScriptCommand(ctx, o.values["script"], forwarded, inv.Executable, o, out, errOut)
+		}
+		if len(o.positional) >= 1 && isScriptPath(o.positional[0]) {
+			forwarded := append(slices.Clone(o.positional[1:]), o.forward...)
+			return runScriptCommand(ctx, o.positional[0], forwarded, inv.Executable, o, out, errOut)
+		}
+		if len(o.with) != 0 || o.values["edition"] != "" {
+			return withHint(
+				usageError("--with 和 --edition 仅用于单文件 C/C++ 脚本模式"),
+				"示例：`cpx run --with curated/fmt hello.cpp`",
+			)
+		}
+	}
+
 	n := len(o.positional)
 	valid := n == 0
 	switch name {
@@ -207,7 +255,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["path"] != "" && n > 1 {
 			return usageError("--path 一次只能添加一个本地包")
 		}
-	case "new", "tree", "build", "run", "test":
+	case "explain":
+		valid = n == 1 && strings.TrimSpace(o.positional[0]) != ""
+	case "init", "tree", "build", "sync", "run", "test", "export":
 		valid = n <= 1
 		if n == 1 && strings.TrimSpace(o.positional[0]) == "" {
 			if name == "tree" {
@@ -219,50 +269,58 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if !valid {
 		return usageError("用法  cpx %s", cmd.usage)
 	}
-	var mode string
+
 	switch name {
-	case "new":
-		template, err := newProjectTemplate(o)
-		if err != nil {
-			return err
-		}
-		path, create := ".", initProject
-		if n == 1 {
-			path, create = o.positional[0], createProject
-		}
-		dir, err := create(path, template)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, "已创建 %s\n", dir)
-		return err
+	case "init":
+		return initCommand(o, out, errOut)
 	case "clean":
-		return cleanCommand(ctx, o, out)
-	case "tree":
-		if registryMode(o) {
-			return registryCommand(ctx, o, out, errOut)
-		}
-	case "build":
-		mode, err = buildMode(o)
-		if err != nil {
+		return cleanProjectCommand(ctx, o, out)
+	}
+
+	// Command-specific option validation before opening workspace/cache.
+	if name == "build" && o.values["sbom"] != "" && o.values["bundle"] == "" {
+		return usageError("--sbom 需要同时指定 --bundle（导出库物料清单请使用 cpx export -o <目录> --sbom）")
+	}
+	if name == "lock" {
+		if err := validateLockOptions(o); err != nil {
 			return err
 		}
-		if mode == "pack-port" {
-			return packPortCommand(ctx, o, out)
+	}
+	var exportOfflinePath string
+	if name == "export" {
+		var err error
+		exportOfflinePath, err = validateExportOptions(o)
+		if err != nil {
+			return err
 		}
 	}
 	workspacePackage := o.values["workspace-package"]
 	workspaceWildcard := false
-	if n == 1 && (name == "build" || name == "run" || name == "test" || name == "tree") {
-		workspacePackage, workspaceWildcard, err = workspaceTargetScope(name, mode, o.positional[0], workspacePackage)
+	if n == 1 && (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "export") {
+		workspacePackage, workspaceWildcard, err = workspaceTargetScope(name, "", o.positional[0], workspacePackage)
 		if err != nil {
 			return err
 		}
 	}
-	root, err := projectRoot(o.values["project"])
+	if name == "explain" && strings.ContainsRune(o.positional[0], '*') {
+		return usageError("explain 需要具体包名或目标名，不接受 %q", o.positional[0])
+	}
+
+	root, activeMember, err := projectContext(o.values["project"])
 	if err != nil {
 		return err
 	}
+	// Auto-infer workspace member from cwd when not explicitly specified.
+	if activeMember != "" && o.values["project"] == "" {
+		if (name == "add" || name == "remove") && o.values["package"] == "" {
+			o.values["package"] = activeMember
+		}
+		if (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "export") &&
+			workspacePackage == "" && n == 0 {
+			workspacePackage = activeMember
+		}
+	}
+
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {
 		return err
@@ -272,27 +330,44 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
-	if mode == "explain" {
+
+	if name == "explain" {
 		target := o.values["target"]
 		if target != "" && !model.SupportedTarget(target) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
 		}
 		s, err := actioncache.ExplainFiltered(cache, root, o.positional[0], target, o.values["profile"])
 		if err == nil && o.values["json"] != "" {
-			report := newBuildResult(mode, target, o.values["profile"])
+			report := newCommandResult("explain", "explain", target, o.values["profile"])
 			report.Message = strings.TrimSuffix(s, "\n")
 			return writeJSON(out, report)
 		}
 		return writeResult(out, s, err)
 	}
+
+	locked := o.values["locked"] != "" || o.values["check"] != ""
+	frozen := o.values["frozen"] != ""
+	offline := o.values["offline"] != ""
+
+	var report resolve.ResolutionReport
 	opt := resolve.Options{
-		Context: ctx, Target: o.values["target"], RegistryDir: o.values["registry-dir"], CacheDir: cache,
-		Profile: o.values["profile"], Locked: o.values["frozen"] != "",
-		Fetch: o.values["fetch"] != "", Progress: o.downloadProgress(errOut),
+		Context:           ctx,
+		Target:            o.values["target"],
+		RegistryDir:       o.values["registry-dir"],
+		CacheDir:          cache,
+		Profile:           o.values["profile"],
+		Locked:            locked,
+		Frozen:            frozen,
+		Offline:           offline,
+		Fetch:             o.values["fetch"] != "",
+		Progress:          o.downloadProgress(errOut),
 		AllFeatures:       o.values["all-features"] != "",
-		NoDefaultFeatures: o.values["no-default-features"] != "", Conditions: o.conditions,
-		WorkspacePackage: workspacePackage, Upgrade: o.values["upgrade"] != "",
-		UpgradePackage: o.values["upgrade-pkg"],
+		NoDefaultFeatures: o.values["no-default-features"] != "",
+		Conditions:        o.conditions,
+		WorkspacePackage:  workspacePackage,
+		Upgrade:           o.values["upgrade"] != "",
+		UpgradePackages:   o.upgradePackages,
+		Report:            &report,
 	}
 	if name != "add" {
 		opt.Features = o.features
@@ -315,14 +390,18 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		err := resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
 			Optional: o.values["optional"] != "", Features: o.features,
-			Dev: o.values["dev"] != "", Update: o.values["update"] != "",
+			Dev: o.values["dev"] != "",
 		})
-		return writeDependencyResult(out, o, name, lock, err)
+		return writeDependencyResult(out, errOut, o, name, lock, report, err)
 	case "remove":
 		err := resolve.RemoveDependenciesWithOptions(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Dev: o.values["dev"] != "",
 		})
-		return writeDependencyResult(out, o, name, lock, err)
+		return writeDependencyResult(out, errOut, o, name, lock, report, err)
+	case "lock":
+		checkOnly := o.values["check"] != "" || o.values["locked"] != "" || o.values["frozen"] != ""
+		err := resolve.Refresh(root, opt)
+		return writeLockResult(out, errOut, o, lock, report, checkOnly, err)
 	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
@@ -332,22 +411,178 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if n != 0 && !workspaceWildcard {
 			query = o.positional[0]
 		}
+		topt := treeOptions{
+			maxDepth: o.depth,
+			hasDepth: o.hasDepth,
+			invert:   o.values["invert"] != "",
+		}
 		if o.values["json"] != "" {
-			return printTreeJSON(out, graphs, query)
+			return printTreeJSONWithOptions(out, graphs, query, topt)
 		}
-		if query == "" {
-			return printTree(out, graphs)
+		return printTreeWithOptions(out, graphs, query, topt)
+	case "export":
+		if exportOfflinePath != "" {
+			started := time.Now()
+			path, err := resolve.ExportOffline(root, exportOfflinePath, opt)
+			if err != nil {
+				return err
+			}
+			if o.values["json"] != "" {
+				res := newCommandResult("export", "offline-mirror", "", "")
+				res.Path = path
+				res.DurationMs = time.Since(started).Milliseconds()
+				return writeJSON(out, res)
+			}
+			if o.showProgress() {
+				ui := newTerminalUI(errOut, o.color)
+				fmt.Fprintf(errOut, "已导出离线镜像，耗时 %s\n", ui.dim(formatDuration(time.Since(started))))
+			}
+			_, err = fmt.Fprintln(out, path)
+			return err
 		}
-		return printWhy(out, graphs, query)
+		return buildCommand(ctx, "export", "export", root, inv.Executable, o, opt, &report, out, errOut)
+	case "sync":
+		mode := "deps-only"
+		if o.values["ide-only"] != "" {
+			mode = "ide-only"
+		}
+		return buildCommand(ctx, "sync", mode, root, inv.Executable, o, opt, &report, out, errOut)
+	case "build":
+		mode := ""
+		if o.values["bundle"] != "" {
+			mode = "bundle"
+		}
+		return buildCommand(ctx, "build", mode, root, inv.Executable, o, opt, &report, out, errOut)
+	default:
+		return buildCommand(ctx, name, "", root, inv.Executable, o, opt, &report, out, errOut)
 	}
-	switch mode {
-	case "lock-only":
-		return writeBuildPath(out, o, mode, lock, resolve.Refresh(root, opt))
-	case "export-offline":
-		path, err := resolve.ExportOffline(root, o.values["export-offline"], opt)
-		return writeBuildPath(out, o, mode, path, err)
+}
+
+func helpArgs(out io.Writer, colorMode string, long bool, args []string) error {
+	switch len(args) {
+	case 0:
+		indexHelp(out, colorMode, long)
+		return nil
+	case 1:
+		cmd, found := lookup(args[0])
+		if !found {
+			return withHint(usageError("未知命令 %q", args[0]), suggestCommand(args[0]))
+		}
+		commandHelp(out, cmd, colorMode, true)
+		return nil
+	case 2:
+		cmd, found := lookup(args[0])
+		if !found {
+			return withHint(usageError("未知命令 %q", args[0]), suggestCommand(args[0]))
+		}
+		if len(cmd.subcommands) == 0 {
+			return usageError("%s 没有子命令 %q", cmd.name, args[1])
+		}
+		sub, ok := lookupSubcommand(cmd, args[1])
+		if !ok {
+			return withHint(usageError("%s 未知子命令 %q", cmd.name, args[1]), suggestSubcommand(cmd.name, args[1], subcommandNames(cmd)))
+		}
+		commandHelp(out, sub, colorMode, true)
+		return nil
+	default:
+		return usageError("help 最多接受命令名和子命令名")
 	}
-	return buildCommand(ctx, name, mode, root, inv.Executable, o, opt, out, errOut)
+}
+
+func initCommand(o options, out, errOut io.Writer) error {
+	template, err := newProjectTemplate(o)
+	if err != nil {
+		return err
+	}
+	ui := newTerminalUI(errOut, o.color)
+	if template.script {
+		targetPath := ""
+		if len(o.positional) == 1 {
+			targetPath = o.positional[0]
+		}
+		file, err := createScriptFile(targetPath, template)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(out, "已初始化脚本 %s\n", file); err != nil {
+			return err
+		}
+		if o.showProgress() {
+			rel := targetPath
+			if rel == "" {
+				rel = filepath.Base(file)
+			}
+			fmt.Fprintf(errOut, "  %s 运行 `cpx run %s` 即可直接编译执行\n", ui.boldCyan("hint:"), rel)
+		}
+		return nil
+	}
+	path, create := ".", initProject
+	inNewDir := len(o.positional) == 1
+	if inNewDir {
+		path, create = o.positional[0], createProject
+	}
+	dir, pkgName, err := create(path, template)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "已初始化工程 %s（%s）\n", pkgName, dir); err != nil {
+		return err
+	}
+	if o.showProgress() {
+		next := "cpx run"
+		if template.kind != "bin" {
+			next = "cpx test"
+		}
+		if inNewDir {
+			next = fmt.Sprintf("cd %s && %s", o.positional[0], next)
+		}
+		fmt.Fprintf(errOut, "  %s 运行 `%s` 开始构建\n", ui.boldCyan("hint:"), next)
+	}
+	return nil
+}
+
+func validateLockOptions(o options) error {
+	check := o.values["check"] != ""
+	locked := o.values["locked"] != ""
+	frozen := o.values["frozen"] != ""
+	upgrade := o.values["upgrade"] != ""
+	hasUpgradePkgs := len(o.upgradePackages) != 0
+	if check && frozen {
+		return usageError("--check 和 --frozen 不能同时使用")
+	}
+	if (upgrade || hasUpgradePkgs) && (check || locked || frozen) {
+		return usageError("--upgrade / --upgrade-package 不能与 --check、--locked 或 --frozen 同时使用")
+	}
+	if upgrade && hasUpgradePkgs {
+		return usageError("--upgrade 和 --upgrade-package 不能同时使用")
+	}
+	return nil
+}
+
+func validateExportOptions(o options) (string, error) {
+	output := o.values["output"]
+	offlineMirror := o.values["offline-mirror"]
+	if output == "" && offlineMirror == "" {
+		return "", withHint(
+			usageError("export 需要指定 -o/--output <目录> 或 --offline-mirror <路径>"),
+			"导出库 SDK：`cpx export -o ../sdk`；导出离线注册表镜像：`cpx export --offline-mirror ./offline.zip`",
+		)
+	}
+	if output != "" && offlineMirror != "" {
+		return "", usageError("--output 和 --offline-mirror 不能同时使用")
+	}
+	if offlineMirror != "" {
+		if len(o.positional) != 0 {
+			return "", usageError("--offline-mirror 不接受位置目标")
+		}
+		allowed := []string{"offline-mirror", "project", "cache-dir", "registry-dir", "locked", "frozen", "offline", "fetch", "quiet", "json"}
+		for _, key := range slices.Sorted(maps.Keys(o.values)) {
+			if !slices.Contains(allowed, key) {
+				return "", usageError("--offline-mirror 不接受 --%s", key)
+			}
+		}
+	}
+	return offlineMirror, nil
 }
 
 func workspaceTargetScope(command, mode, selector, workspacePackage string) (string, bool, error) {
@@ -364,79 +599,10 @@ func workspaceTargetScope(command, mode, selector, workspacePackage string) (str
 	if !model.ValidName(member) {
 		return "", false, usageError("无效的工作区包名 %q", member)
 	}
-	if mode == "explain" {
-		return "", false, usageError("--explain 需要具体包名或目标名，不接受 %q", selector)
-	}
 	if workspacePackage != "" && workspacePackage != member {
 		return "", false, usageError("目标通配 %q 与 --workspace-package %q 的包名不同", selector, workspacePackage)
 	}
 	return member, true, nil
-}
-
-func buildMode(o options) (string, error) {
-	mode := ""
-	for _, key := range []string{"lock-only", "deps-only", "compile-commands", "export", "export-offline", "explain", "bundle", "pack-port"} {
-		if o.values[key] == "" {
-			continue
-		}
-		if mode != "" {
-			return "", usageError("--%s 和 --%s 只能选择一个", mode, key)
-		}
-		mode = key
-	}
-	if mode != "pack-port" {
-		for _, key := range []string{"source", "registry-name", "artifacts-dir", "sign-key"} {
-			if o.values[key] != "" {
-				return "", usageError("--%s 需要 --pack-port", key)
-			}
-		}
-	}
-	var allowed []string
-	if o.values["cmake"] != "" && mode != "export" {
-		return "", usageError("--cmake 需要同时指定 --export")
-	}
-	if o.values["sbom"] != "" && mode != "bundle" && mode != "export" {
-		return "", usageError("--sbom 需要同时指定 --bundle 或 --export")
-	}
-	if o.values["upgrade"] != "" || o.values["upgrade-pkg"] != "" {
-		if mode != "lock-only" {
-			return "", usageError("--upgrade 和 --upgrade-pkg 需要同时指定 --lock-only")
-		}
-		if o.values["frozen"] != "" || (o.values["upgrade"] != "" && o.values["upgrade-pkg"] != "") {
-			return "", usageError("--upgrade、--upgrade-pkg 和 --frozen 只能选择一个")
-		}
-	}
-	switch mode {
-	case "lock-only", "export-offline":
-		if len(o.positional) != 0 {
-			return "", usageError("--%s 不接受位置目标", mode)
-		}
-		allowed = []string{mode, "project", "cache-dir", "registry-dir", "frozen", "fetch", "quiet", "json"}
-		if mode == "lock-only" {
-			allowed = append(allowed, "upgrade", "upgrade-pkg")
-		}
-	case "pack-port":
-		if len(o.positional) != 0 {
-			return "", usageError("--pack-port 不接受位置目标")
-		}
-		allowed = []string{"pack-port", "source", "registry-dir", "registry-name", "artifacts-dir", "sign-key", "quiet", "json"}
-	case "explain":
-		if len(o.positional) != 1 {
-			return "", usageError("--explain 需要一个包或目标名")
-		}
-		allowed = []string{"explain", "project", "cache-dir", "release", "profile", "target", "json"}
-	default:
-		return mode, nil
-	}
-	if o.values["release"] != "" && !slices.Contains(allowed, "release") {
-		return "", usageError("--%s 不接受 --release", mode)
-	}
-	for _, key := range slices.Sorted(maps.Keys(o.values)) {
-		if !slices.Contains(allowed, key) {
-			return "", usageError("--%s 不接受 --%s", mode, key)
-		}
-	}
-	return mode, nil
 }
 
 func writeResult(out io.Writer, s string, err error) error {
@@ -453,40 +619,12 @@ func releaseAfter(result *error, release func() error) {
 	}
 }
 
-func cleanCommand(ctx context.Context, o options, out io.Writer) error {
-	collect := o.values["cache"] != ""
-	purge := o.values["purge-cache"] != ""
-	dist := o.values["dist"] != ""
-	if dist && (collect || purge) {
-		return usageError("--dist 不能与 --cache 或 --purge-cache 一起使用")
-	}
-	if collect && purge {
-		return usageError("--cache 和 --purge-cache 只能选择一个")
-	}
-	if collect || purge {
-		if purge && (o.values["max-age"] != "" || o.values["project"] != "") {
-			return usageError("--purge-cache 不接受 --max-age 或 --project")
-		}
-		age, err := maxAge(o.values["max-age"])
-		if err != nil {
-			return err
-		}
-		cache, err := cacheDirectory(o.values["cache-dir"])
-		if err != nil {
-			return err
-		}
-		return collectCache(ctx, cache, o, age, out)
-	}
-	for _, key := range []string{"dry-run", "max-age", "cache-dir"} {
-		if o.values[key] != "" {
-			return usageError("--%s 需要同时指定 --cache 或 --purge-cache", key)
-		}
-	}
+func cleanProjectCommand(ctx context.Context, o options, out io.Writer) error {
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
 		return err
 	}
-	if dist {
+	if o.values["dist"] != "" {
 		busy, err := bundle.CleanDist(ctx, root)
 		if err != nil {
 			return phase("CACHE_FAILED", err)
@@ -494,74 +632,17 @@ func cleanCommand(ctx context.Context, o options, out io.Writer) error {
 		if busy {
 			return fmt.Errorf("WORKSPACE_BUSY: %s 的分发目录正在使用中", root)
 		}
-		_, err = fmt.Fprintf(out, "已清理 %s 的应用分发目录。\n", root)
-		return err
+		if o.values["quiet"] == "" {
+			_, err = fmt.Fprintf(out, "已清理 %s 的应用分发目录。\n", root)
+			return err
+		}
+		return nil
 	}
 	if err := build.Clean(ctx, root); err != nil {
 		return phase("CACHE_FAILED", err)
 	}
-	_, err = fmt.Fprintf(out, "已清理 %s 的构建视图、工作目录和 IDE 输出。\n", root)
-	return err
-}
-
-func collectCache(ctx context.Context, cache string, o options, age time.Duration, out io.Writer) (resultErr error) {
-	dry := o.values["dry-run"] != ""
-	if o.values["purge-cache"] != "" {
-		count, busy, err := platform.PurgeCache(ctx, cache, dry, registry.RemoveCacheTree)
-		if err != nil {
-			return phase("CACHE_FAILED", err)
-		}
-		if busy {
-			return fmt.Errorf("WORKSPACE_BUSY: 缓存 %s 正在使用中，等待活动命令退出后可重新清空", cache)
-		}
-		action := "已清理"
-		if dry {
-			action = "预计清理"
-		}
-		_, err = fmt.Fprintf(out, "%s %s 中的 %d 个顶层缓存项。\n", action, cache, count)
-		return err
-	}
-	start := o.values["project"]
-	root, err := projectRoot(start)
-	if err != nil && (start != "" || !errors.Is(err, errNoProject)) {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return phase("CACHE_FAILED", err)
-	}
-	ctx, release, acquired, err := platform.TryCollectCacheContext(ctx, cache)
-	if err != nil {
-		return phase("CACHE_FAILED", err)
-	}
-	if !acquired {
-		_, err := fmt.Fprintln(out, "缓存正在使用中，本次回收已跳过。")
-		return err
-	}
-	defer releaseAfter(&resultErr, release)
-	cutoff := time.Now().Add(-age)
-	report, err := actioncache.GCContext(ctx, cache, root, dry, age)
-	if err := writeResult(out, report, phase("CACHE_FAILED", err)); err != nil {
-		return err
-	}
-	for _, prune := range []func(string, time.Time, bool) (string, error){registry.Prune, toolchain.Prune} {
-		if err := ctx.Err(); err != nil {
-			return phase("CACHE_FAILED", err)
-		}
-		report, err := prune(cache, cutoff, dry)
-		if err := writeResult(out, report, phase("CACHE_FAILED", err)); err != nil {
-			return err
-		}
-	}
-	if root != "" {
-		count, err := build.PruneViews(ctx, root, dry)
-		if err != nil {
-			return phase("CACHE_FAILED", err)
-		}
-		verb := "已回收"
-		if dry {
-			verb = "可回收"
-		}
-		_, err = fmt.Fprintf(out, "%s %d 个历史构建视图。\n", verb, count)
+	if o.values["quiet"] == "" {
+		_, err = fmt.Fprintf(out, "已清理 %s 的构建视图、工作目录和 IDE 输出。\n", root)
 		return err
 	}
 	return nil
@@ -582,7 +663,7 @@ func maxAge(value string) (time.Duration, error) {
 	return duration * multiplier, nil
 }
 
-func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, out, errOut io.Writer) (resultErr error) {
+func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, resReport *resolve.ResolutionReport, out, errOut io.Writer) (resultErr error) {
 	jsonOutput := o.values["json"] != ""
 	var completedTestFailure bool
 	if jsonOutput {
@@ -623,6 +704,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if err != nil {
 		return err
 	}
+	if resReport != nil && resReport.LockChanged && o.showProgress() && (name != "run" || o.values["verbose"] != "") {
+		writeResolutionSummary(errOut, o.color, *resReport, false)
+	}
 	graphs = selectGraphs(graphs, name, mode, selected)
 	if len(graphs) == 0 {
 		if name == "test" && (selected == "" || workspaceWildcard) {
@@ -662,7 +746,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
 	}
-	tools, err := toolchain.OpenContext(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "")
+	tools, err := toolchain.OpenContextWithProgress(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
 	if err != nil {
 		if errors.Is(err, toolchain.ErrUntrusted) {
 			return phase("ARTIFACT_UNTRUSTED", err)
@@ -670,14 +754,26 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		return phase("TOOLCHAIN_MISSING", err)
 	}
 	defer releaseAfter(&resultErr, tools.Close)
+	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
+		mode != "ide-only" && o.values["no-ide"] == ""
 	var activateView func() error
 	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, build.Options{
-		DeferView: func(activate func() error) { activateView = activate },
-		Root:      root, Target: target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
-		SyncOnly: mode == "compile-commands", DependenciesOnly: mode == "deps-only", Export: mode == "export", Jobs: o.jobs, Progress: o.progress(errOut),
+		DeferView:        func(activate func() error) { activateView = activate },
+		Root:             root,
+		Target:           target,
+		Profile:          opt.Profile,
+		CacheDir:         opt.CacheDir,
+		Tools:            tools,
+		SyncOnly:         mode == "ide-only",
+		DependenciesOnly: mode == "deps-only",
+		AutoIDE:          autoIDE,
+		Export:           mode == "export",
+		Jobs:             o.jobs,
+		Progress:         o.buildProgress(errOut, name == "run"),
 		AllowNativeTools: o.values["allow-native-tools"] != "",
 		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
-		SBOM:             o.values["sbom"] != "", CMakeBridge: o.values["cmake"] != "",
+		SBOM:             o.values["sbom"] != "",
+		CMakeBridge:      o.values["cmake"] != "",
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)
@@ -685,20 +781,26 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
 	}
-	defer func() {
-		if resultErr != nil {
-			return
-		}
+	commitBuild := func() error {
 		if commitLock != nil {
-			resultErr = commitLock(activateView)
-		} else if activateView != nil {
-			resultErr = phase("BUILD_FAILED", activateView())
+			return commitLock(activateView)
+		}
+		if activateView != nil {
+			return phase("BUILD_FAILED", activateView())
+		}
+		return nil
+	}
+	var published bool
+	defer func() {
+		if resultErr == nil && !published {
+			resultErr = commitBuild()
 		}
 	}()
-	report := newBuildResult(mode, target, opt.Profile)
+	report := newCommandResult(name, mode, target, opt.Profile)
+	report.DurationMs = time.Since(started).Milliseconds()
 	switch mode {
 	case "export":
-		prefix, err := filepath.Abs(o.values["export"])
+		prefix, err := filepath.Abs(o.values["output"])
 		if err != nil {
 			return err
 		}
@@ -708,23 +810,40 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 		if jsonOutput {
 			report.Path = installed
+			report.DurationMs = time.Since(started).Milliseconds()
 			return writeJSON(out, report)
+		}
+		if o.showProgress() {
+			ui := newTerminalUI(errOut, o.color)
+			fmt.Fprintf(errOut, "已导出 SDK 安装前缀，耗时 %s\n", ui.dim(formatDuration(time.Since(started))))
 		}
 		_, err = fmt.Fprintln(out, installed)
 		return err
 	case "deps-only":
+		idePath := filepath.Join(root, ".cpx", "ide", "compile_commands.json")
+		if autoIDE {
+			report.Path = idePath
+		}
 		if jsonOutput {
 			return writeJSON(out, report)
 		}
-		if o.values["quiet"] != "" {
-			return nil
+		if o.showProgress() {
+			ui := newTerminalUI(errOut, o.color)
+			if autoIDE {
+				fmt.Fprintf(errOut, "已同步依赖与编译数据库（%s · %s），耗时 %s\n", target, opt.Profile, ui.dim(formatDuration(time.Since(started))))
+			} else {
+				fmt.Fprintf(errOut, "已同步依赖（%s · %s），耗时 %s\n", target, opt.Profile, ui.dim(formatDuration(time.Since(started))))
+			}
 		}
-		_, err := fmt.Fprintf(out, "依赖已就绪  %s  %s\n", target, opt.Profile)
-		return err
-	case "compile-commands":
+		return nil
+	case "ide-only":
 		report.Path = filepath.Join(root, ".cpx", "ide", "compile_commands.json")
 		if jsonOutput {
 			return writeJSON(out, report)
+		}
+		if o.showProgress() {
+			ui := newTerminalUI(errOut, o.color)
+			fmt.Fprintf(errOut, "已更新编译数据库，耗时 %s\n", ui.dim(formatDuration(time.Since(started))))
 		}
 		_, err := fmt.Fprintln(out, report.Path)
 		return err
@@ -763,6 +882,15 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return phase(nativeFailureCode(name), err)
 		}
 		if name == "run" {
+			if o.releaseScript != nil {
+				if err := commitBuild(); err != nil {
+					return err
+				}
+				published = true
+				if err := o.releaseScript(); err != nil {
+					return err
+				}
+			}
 			_, _, err := runner.execute(ctx, name, p, "", os.Stdin, 0, out, errOut)
 			return err
 		}
@@ -784,29 +912,48 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 	}
 	if jsonOutput {
+		report.DurationMs = time.Since(started).Milliseconds()
 		return writeJSON(out, report)
 	}
 	return nil
 }
 
 func (o options) progress(w io.Writer) func(build.Event) {
+	return o.buildProgress(w, false)
+}
+
+func (o options) buildProgress(w io.Writer, silentOnWarm bool) func(build.Event) {
 	if !o.showProgress() {
 		return nil
 	}
+	started := time.Now()
+	ui := newTerminalUI(w, o.color)
 	hits := 0
+	executed := 0
+	verbose := o.values["verbose"] != ""
 	return func(e build.Event) {
 		if e.Hit {
 			hits++
+		} else {
+			executed++
 		}
-		if !e.Hit || o.values["verbose"] != "" {
+		if !e.Hit || verbose {
 			suffix := ""
 			if e.Hit {
-				suffix = "（缓存命中）"
+				suffix = ui.dim("（缓存命中）")
 			}
-			fmt.Fprintf(w, "[%d/%d] %s %s%s\n", e.Completed, e.Total, e.Kind, e.Name, suffix)
+			fmt.Fprintf(w, "%s %s %s%s\n", ui.dim(fmt.Sprintf("[%d/%d]", e.Completed, e.Total)), e.Kind, e.Name, suffix)
 		}
 		if e.Completed == e.Total {
-			fmt.Fprintf(w, "缓存命中 %d/%d，执行 %d 个动作。\n", hits, e.Total, e.Total-hits)
+			if silentOnWarm && executed == 0 && !verbose {
+				return
+			}
+			elapsed := ui.dim(formatDuration(time.Since(started)))
+			if executed == 0 {
+				fmt.Fprintf(w, "已是最新（缓存命中 %d/%d），耗时 %s\n", hits, e.Total, elapsed)
+			} else {
+				fmt.Fprintf(w, "构建完成（执行 %d 个动作，缓存命中 %d 个），耗时 %s\n", executed, hits, elapsed)
+			}
 		}
 	}
 }
@@ -819,13 +966,44 @@ func (o options) downloadProgress(w io.Writer) func(registry.FetchProgress) {
 	if !o.showProgress() {
 		return nil
 	}
+	ui := newTerminalUI(w, o.color)
 	return func(e registry.FetchProgress) {
 		if e.Done {
-			fmt.Fprintf(w, "已下载 %q（%d 字节）\n", e.Label, e.Downloaded)
-		} else if e.Total < 0 {
-			fmt.Fprintf(w, "下载 %q（%d 字节）\n", e.Label, e.Downloaded)
+			if ui.tty {
+				ui.clearStatusLine()
+			}
+			fmt.Fprintf(w, "已下载 %q（%s）\n", e.Label, ui.dim(formatBytes(e.Downloaded)))
+			return
+		}
+		var line string
+		if e.Total < 0 {
+			line = fmt.Sprintf("下载 %q（%s）", e.Label, formatBytes(e.Downloaded))
 		} else {
-			fmt.Fprintf(w, "下载 %q（%d/%d 字节）\n", e.Label, e.Downloaded, e.Total)
+			line = fmt.Sprintf("下载 %q（%s / %s）", e.Label, formatBytes(e.Downloaded), formatBytes(e.Total))
+		}
+		ui.statusLine(line)
+	}
+}
+
+func (o options) toolchainProgress(w io.Writer) func(toolchain.InstallEvent) {
+	if !o.showProgress() {
+		return nil
+	}
+	ui := newTerminalUI(w, o.color)
+	return func(e toolchain.InstallEvent) {
+		if e.Done {
+			if ui.tty {
+				ui.clearStatusLine()
+			}
+			fmt.Fprintf(w, "内置工具链已就绪（%s），耗时 %s\n", e.Target, ui.dim(formatDuration(e.Duration)))
+			return
+		}
+		if e.Files == 0 {
+			ui.statusLine(fmt.Sprintf("正在首次解包内置工具链（%s）...", e.Target))
+			return
+		}
+		if ui.tty {
+			ui.statusLine(fmt.Sprintf("正在首次解包内置工具链（%s） %d/%d...", e.Target, e.Files, e.Total))
 		}
 	}
 }
@@ -845,13 +1023,20 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 	if executable == "" {
 		executable = "cpx"
 	}
-	args := []string{executable, "build"}
+	args := []string{executable, "sync"}
 	if selected != "" {
 		args = append(args, selected)
 	}
-	args = append(args, "--compile-commands", "--project", root, "--target", target, "--profile", opt.Profile, "--cache-dir", opt.CacheDir)
+	args = append(args, "--ide-only", "--project", root, "--target", target, "--profile", opt.Profile, "--cache-dir", opt.CacheDir)
 	if opt.Locked {
+		args = append(args, "--locked")
+	} else if opt.Frozen {
 		args = append(args, "--frozen")
+	}
+	if opt.Offline {
+		args = append(args, "--offline")
+	} else if opt.Fetch {
+		args = append(args, "--fetch")
 	}
 	if opt.RegistryDir != "" {
 		args = append(args, "--registry-dir", opt.RegistryDir)
@@ -880,7 +1065,7 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
 	result := make([]model.Graph, 0, len(graphs))
 	member, workspaceWildcard := strings.CutSuffix(selected, "/*")
-	skipTests := command == "build" && mode != "deps-only" && mode != "compile-commands" && (selected == "" || workspaceWildcard)
+	skipTests := (command == "build" || command == "export") && (selected == "" || workspaceWildcard)
 	for _, graph := range graphs {
 		root := graph.Nodes[graph.Root]
 		if root == nil || root.Manifest == nil {

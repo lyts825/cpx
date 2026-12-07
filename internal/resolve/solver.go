@@ -85,7 +85,7 @@ type solver struct {
 	pinned          *lockFile
 	previous        *lockFile
 	preferred       map[packageKey]string
-	upgradePackage  string
+	upgradePackages map[string]bool
 	catalogs        map[packageKey]*candidateCatalog
 	staticRules     map[dependencyRule]bool
 	defaultRegistry string
@@ -195,7 +195,7 @@ func (s *solver) nextChoice(p *pubgrub, state *solutionState) (packageKey, *choi
 				best = candidate
 			}
 		}
-		if best != nil && key.name == s.upgradePackage {
+		if best != nil && s.upgradePackages[key.name] {
 			return key, best
 		}
 		if best != nil && (preferred == nil || count < least) {
