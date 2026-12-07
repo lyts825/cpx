@@ -28,7 +28,7 @@ python scripts/make_registry.py --fetch
 
 镜像中的源码对象可用 ZIP、`.tar.gz`、`.tar.xz` 或 `.tar.zst`。原始归档和物化后的源码树各有 SHA-256，格式根据内容识别。解码器内置于发行文件。XZ 输入上限为 128 MiB，其他源码归档最多 2 GiB。XZ 字典和 Zstandard 窗口至多 64 MiB。单个源文件限 1 GiB，整棵物化树限 8 GiB，含头部及填充的 tar 解码流最多 9 GiB。损坏、截断或末尾附加了非法数据的归档会在发布源码树前被拒绝。
 
-0.3.0 交付 ZIP 的外层 Deflate 使用 Python 3.14.4 随附的 zlib-ng 生成。在 Python 3.12.10 和 zlib 1.3.1 下重建，32 个成员各自的 SHA-256 和注册表快照摘要均相同，外层 ZIP 摘要不同。需要逐字节复制作好的 ZIP 时，使用相同的维护端压缩实现。[交付校验清单](../dist/0.3.0/SHA256SUMS)
+0.3.0 交付 ZIP 的外层 Deflate 使用 Python 3.14.4 随附的 zlib-ng 生成。在 Python 3.12.10 和 zlib 1.3.1 下重建，32 个成员各自的 SHA-256 和注册表快照摘要均相同，外层 ZIP 摘要不同。需要逐字节复制作好的 ZIP 时，使用相同的维护端压缩实现。
 
 ## 更新配方
 
