@@ -102,6 +102,13 @@ func validateProfiles(profiles map[string]Profile) error {
 }
 
 func validateProject(m *Manifest) error {
+	if m.Project != nil && m.Project.BuildSystem != nil {
+		switch *m.Project.BuildSystem {
+		case BuildSystemCPX, BuildSystemCMakeNative, BuildSystemCMakeExternal:
+		default:
+			return fmt.Errorf("project.build-system %q is invalid (expected cpx, cmake-native or cmake-external)", *m.Project.BuildSystem)
+		}
+	}
 	if m.Port != (Port{}) || m.Source.configured() || m.Build.Driver != "" || m.Artifacts != nil {
 		return fmt.Errorf("port, source, build and artifacts sections are reserved for port.toml")
 	}
@@ -135,6 +142,9 @@ func validateProject(m *Manifest) error {
 }
 
 func validatePort(m *Manifest) error {
+	if m.Project != nil {
+		return fmt.Errorf("project section is reserved for cpx.toml")
+	}
 	if m.Package != (Package{}) || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
 		m.Workspace.DefaultTarget != "" || m.Workspace.Dependencies != nil || m.DevDependencies != nil ||
 		m.Profiles != nil || m.Overrides != nil || m.Patches != nil || m.Registries != nil || m.Mirrors != nil {

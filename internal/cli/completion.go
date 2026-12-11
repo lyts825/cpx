@@ -195,7 +195,7 @@ func zshArguments(cmd command) string {
 	for key := range strings.FieldsSeq(cmd.flags) {
 		spec := optionSpecs[key]
 		value := ""
-		if spec.value != "" && !(key == "script" && cmd.name == "init") {
+		if optionTakesValue(cmd, key) {
 			value = ":value:"
 		}
 		fmt.Fprintf(&options, " '--%s%s'", key, value)
@@ -227,7 +227,7 @@ func writeFishCompletion(w io.Writer) error {
 					if spec.short != 0 {
 						short = fmt.Sprintf(" -s %c", spec.short)
 					}
-					if spec.value != "" {
+					if optionTakesValue(sub, key) {
 						short += " -r"
 					}
 					fmt.Fprintf(&b, "complete -c cpx -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s'%s -l %s -d %q\n",
@@ -242,7 +242,7 @@ func writeFishCompletion(w io.Writer) error {
 			if spec.short != 0 {
 				short = fmt.Sprintf(" -s %c", spec.short)
 			}
-			if spec.value != "" && !(key == "script" && cmd.name == "init") {
+			if optionTakesValue(cmd, key) {
 				short += " -r"
 			}
 			fmt.Fprintf(&b, "complete -c cpx -n '__fish_seen_subcommand_from %s'%s -l %s -d %q\n",

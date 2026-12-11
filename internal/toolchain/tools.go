@@ -28,6 +28,10 @@ const (
 
 // These hashes are linked into the release, independently of the embedded data.
 var bundleSHA256 string
+
+// BundleDigest identifies the toolchain carried by this executable.
+func BundleDigest() string { return bundleSHA256 }
+
 var indexSHA256 string
 var treeSHA256 string
 

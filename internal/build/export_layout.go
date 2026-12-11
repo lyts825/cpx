@@ -24,14 +24,16 @@ import (
 const exportViewFiles = ".export"
 
 type exportSnapshot struct {
-	opt          Options
-	protected    []string
-	headerTrees  []exportHeaderTree
-	licenses     map[string][]string
-	inputs       map[string]stagedProduct
-	installFiles map[string]installCopy
-	inventory    *sbom.Inventory
-	trace        exportTrace
+	opt              Options
+	protected        []string
+	headerTrees      []exportHeaderTree
+	licenses         map[string][]string
+	inputs           map[string]stagedProduct
+	installFiles     map[string]installCopy
+	inventory        *sbom.Inventory
+	trace            exportTrace
+	directComponents []string
+	cxxRuntime       string
 }
 
 type exportHeaderTree struct {
@@ -54,18 +56,18 @@ type exportManifest struct {
 }
 
 type exportedComponent struct {
-	Package               string            `json:"package"`
-	Version               string            `json:"version"`
-	ABI                   string            `json:"abi,omitempty"`
-	Revision              int               `json:"revision,omitempty"`
-	Features              []string          `json:"features,omitempty"`
-	Runtime               string            `json:"cxx_runtime,omitempty"`
-	RuntimeFiles          []string          `json:"runtime_files,omitempty"`
-	Licenses              []string          `json:"licenses,omitempty"`
-	CompilerOptions       exportedOptions   `json:"compiler_options"`
-	Interface             exportedInterface `json:"interface"`
-	DefaultExport         *bool             `json:"default_export,omitempty"`
-	ProfileSettingsSHA256 string            `json:"profile_settings_sha256,omitempty"`
+	Package               string                 `json:"package"`
+	Version               string                 `json:"version"`
+	ABI                   string                 `json:"abi,omitempty"`
+	Revision              int                    `json:"revision,omitempty"`
+	Features              []string               `json:"features,omitempty"`
+	Runtime               string                 `json:"cxx_runtime,omitempty"`
+	RuntimeFiles          []string               `json:"runtime_files,omitempty"`
+	Licenses              []string               `json:"licenses,omitempty"`
+	CompilerOptions       exportedOptions        `json:"compiler_options"`
+	Interface             exportedInterface      `json:"interface"`
+	DefaultExport         *bool                  `json:"default_export,omitempty"`
+	ProfileSettingsSHA256 string                 `json:"profile_settings_sha256,omitempty"`
 	Modules               []model.PrebuiltModule `json:"modules,omitempty"`
 }
 
@@ -110,7 +112,7 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 	packages := make(map[string]packageSource)
 	for _, p := range plans {
 		for _, u := range p.units {
-			if !library(u.kind) {
+			if !library(u.kind) || opt.ExportExcludeRoot && u == p.root {
 				continue
 			}
 			key := strings.ToLower(u.pkg)
@@ -166,7 +168,7 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 			}
 		}
 	}
-	if len(seenUnits) == 0 {
+	if len(seenUnits) == 0 && !opt.ExportAllowEmpty {
 		return nil, fmt.Errorf("no libraries to export from the selected targets")
 	}
 	return s, nil
@@ -274,11 +276,27 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	}
 	manifest := exportManifest{Format: 1, Target: s.opt.Target, Profile: s.opt.Profile, Toolchain: s.opt.Tools.ID,
 		CompilerTarget: s.opt.Tools.CompilerTarget}
+	if s.opt.ExportAllowEmpty {
+		manifest.Components = []exportedComponent{}
+	}
 	components := make(map[string]exportedComponent)
+	direct := make(map[string]bool)
+	s.cxxRuntime = "c-only"
 	usesBinary := false
 	for _, p := range plans {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		for _, dep := range p.root.dependencies {
+			if library(dep.unit.kind) {
+				direct[dep.unit.pkg+"/"+dep.unit.name] = true
+			}
+		}
+		if !s.opt.ExportExcludeRoot && library(p.root.kind) {
+			direct[p.root.pkg+"/"+p.root.name] = true
+		}
+		if p.runtime == "shared" || p.runtime == "static" && s.cxxRuntime == "c-only" {
+			s.cxxRuntime = p.runtime
 		}
 		var cxxRuntime []string
 		if p.runtimeFile != "" {
@@ -297,7 +315,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			cxxRuntime = append(cxxRuntime, files...)
 		}
 		for _, u := range p.units {
-			if !library(u.kind) {
+			if !library(u.kind) || s.opt.ExportExcludeRoot && u == p.root {
 				continue
 			}
 			name, implib := outputNames(s.opt.Target, u)
@@ -366,6 +384,9 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	slices.Sort(ids)
 	for _, id := range ids {
 		manifest.Components = append(manifest.Components, components[id])
+		if direct[id] {
+			s.directComponents = append(s.directComponents, id)
+		}
 	}
 	description, err := exportMetadata("share/cpx/install.json", manifest)
 	if err != nil {

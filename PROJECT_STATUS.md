@@ -1,8 +1,28 @@
 # cpx 开发状态
 
+## 2.0.0-rc.1
+
+本地候选已完成。Phase 1 的正式版放行待验收。候选统一原生构建和编译器配置的工程入口，明确两种注册表制包命令，并让冻结重放始终断网。制品使用 Go 1.27.4 打包。
+
+Windows x64 和 WSL Linux x86_64 各通过 42 次打包版 CLI 回归。两端还验证了双入口优先级、并发配置、CMake 原生 bundle 启动，以及显式离线配置外部 CMake 工具链。
+
+两端的 `venv` 均成功用外部 CMake 构建并运行使用 fmt 和 nlohmann/json 的工程。WSL 还通过实际 `find_package(Threads)` 外部配置，以及五个精选库的 Make 和 pkg-config 构建运行。
+
+带传递依赖的签名稀疏包从 1.0.0 升至 1.1.0 后，两端的新工程均选中新版。旧工程分别用当前稀疏目录和导出的 ZIP 从空缓存运行旧版。两次重放均保留原锁字节，测试监听器收到 0 次连接。Windows 还重放了 cpx 1.0.0 生成的格式 2 锁及对应的格式 1 测试样本。
+
+Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 通过搬移 SDK 前缀后的外部 CMake 消费测试。WSL 使用实际 Zig 工具链确认编译、链接、归档及配置探针均受 seccomp 网络限制。
+
+正式版放行仍需 macOS ARM64 原生执行、Seatbelt 下的工具子进程断网验证和独立 bundle 启动。当前仓库无已配置的远程地址。macOS ARM64 的交叉打包用于检查目标制品能否生成。
+
 ## 2.0.0-dev
 
 以 `v1.2.0-rc.2` 为基线。命令迁移、锁与联网策略、单文件脚本、终端反馈及自动维护 IDE 数据均已实现并验收。验收条件包括全仓静态检查、竞态测试，以及打包版的 Windows 和 WSL Linux CLI 流程。兼容性与实测结论见[版本记录](CHANGELOG.md#200-dev-开发版--2026-12-07)。macOS ARM64 目前完成交叉打包，仍需真机运行。
+
+虚拟环境以 `8a0ef40` 为基线，已通过 Windows x64 与 WSL Linux x86_64 的打包验收。改动保留在工作区，测试发行文件位于会话临时目录。macOS ARM64 完成交叉编译，真机待验证。[虚拟环境用法](README.md#虚拟环境)
+
+自动配置编译器覆盖原生工程、CMake 和独立环境。Windows x64 与 WSL Linux x86_64 验证了实际编译、链接和运行，也验证了 CMake 对锁定 `fmt` 依赖的使用。macOS ARM64 完成交叉编译，真机待验证。[自动配置用法](README.md#自动配置编译器)
+
+`CMakeLists.txt` 原生入口已接入 `build`、`run` 和编译器配置。Windows x64 和 WSL Linux x86_64 在 `PATH` 无 CMake、Ninja 时完成多目录 C/C++ 构建和运行，验证了 Release 配置、`-D`、缓存命中和行号诊断。WSL 用同一工程与 CMake 构建结果对照。macOS ARM64 完成交叉编译，真机待验证。[CMake 兼容范围](README.md#直接构建-cmake-工程)
 
 ## 1.2 开发记录
 

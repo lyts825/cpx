@@ -17,6 +17,8 @@ import (
 	"cpx/internal/actioncache"
 	"cpx/internal/build"
 	"cpx/internal/bundle"
+	"cpx/internal/env"
+	"cpx/internal/envshim"
 	"cpx/internal/model"
 	"cpx/internal/notices"
 	"cpx/internal/platform"
@@ -92,20 +94,22 @@ func diagnosticCode(err error) string {
 
 func statusFor(code string) int {
 	switch code {
-	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING":
+	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING",
+		"ENV_NOT_FOUND", "ENV_TOOLCHAIN_MISSING", "CMAKE_TOOL_MISSING":
 		return 3
-	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID":
+	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID", "ENV_CORRUPT":
 		return 4
 	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED",
 		"MODULE_SCAN_FAILED", "MODULE_DUPLICATE", "MODULE_MISSING", "MODULE_CYCLE", "PCH_FAILED",
-		"WASI_EXEC_FAILED", "WASI_FUEL_EXHAUSTED", "WASI_RESOURCE_LIMIT":
+		"WASI_EXEC_FAILED", "WASI_FUEL_EXHAUSTED", "WASI_RESOURCE_LIMIT", "ENV_BUSY", "COMPILER_CHECK_FAILED", "CMAKE_CONFIGURE_FAILED":
 		return 5
 	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
 		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
 		"TARGET_UNSUPPORTED", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED",
 		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
-		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING":
+		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING",
+		"ENV_MISMATCH", "ENV_HEADER_CONFLICT", "CMAKE_INVALID", "CMAKE_UNSUPPORTED":
 		return 2
 	default:
 		return 0
@@ -126,6 +130,12 @@ func DiagnosticSummary(code string) string {
 		return "缓存操作失败"
 	case "BUNDLE_FAILED":
 		return "应用打包失败"
+	case "COMPILER_CHECK_FAILED":
+		return "编译器自检失败"
+	case "CMAKE_CONFIGURE_FAILED":
+		return "CMake 配置失败"
+	case "CMAKE_UNSUPPORTED":
+		return "CMake 工程使用了尚未支持的特性"
 	}
 	switch statusFor(code) {
 	case 3:
@@ -185,6 +195,10 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return registryCommand(ctx, cmd, args[1:], inv, out, errOut)
 	case "cache":
 		return cacheCommand(ctx, cmd, args[1:], inv, out, errOut)
+	case "env":
+		return envCommand(ctx, cmd, args[1:], inv, out, errOut)
+	case "compiler":
+		return compilerCommand(ctx, cmd, args[1:], inv, out, errOut)
 	case "generate-shell-completion":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			commandHelp(out, cmd, inv.Color, args[1] == "--help")
@@ -215,6 +229,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
 		return err
 	}
+	switch name {
+	case "venv":
+		return venvCommand(ctx, o, inv.Executable, out, errOut)
+	case "exec", "shell":
+		return envExecute(ctx, name, o, inv.Executable, out, errOut)
+	}
 	// Handle script mode for add/remove/run before project validation.
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
 		if name == "add" && len(o.positional) == 0 && o.values["path"] == "" {
@@ -228,7 +248,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		return editScriptDependenciesCommand(name, o, out, errOut)
 	}
-	if name == "run" {
+	if name == "run" && o.values["cmake"] == "" {
 		if o.values["script"] != "" {
 			forwarded := append(slices.Clone(o.positional), o.forward...)
 			return runScriptCommand(ctx, o.values["script"], forwarded, inv.Executable, o, out, errOut)
@@ -306,9 +326,47 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return usageError("explain 需要具体包名或目标名，不接受 %q", o.positional[0])
 	}
 
-	root, activeMember, err := projectContext(o.values["project"])
+	dependencyEdit := name == "add" || name == "remove" || name == "lock"
+	if dependencyEdit && o.values["env"] != "" {
+		return standaloneEnvDependencyCommand(ctx, o.values["env"], name, o, inv.Executable, out, errOut)
+	}
+	cmakeEntry := name == "build" || name == "run"
+	var root, activeMember string
+	if cmakeEntry {
+		mode := "auto"
+		if o.values["cmake"] != "" {
+			mode = model.BuildSystemCMakeNative
+		}
+		entry, err := selectProjectEntry(o.values["project"], mode)
+		if err != nil {
+			return err
+		}
+		switch entry.mode {
+		case model.BuildSystemCMakeNative:
+			return buildCMakeProject(ctx, name, entry.source, inv.Executable, o, out, errOut)
+		case model.BuildSystemCMakeExternal:
+			return withHint(usageError("cpx %s 仅支持 cpx 和 cmake-native", name),
+				"用 `cpx compiler configure --mode cmake-external` 配置外部构建，或本次加 `--cmake` 由 cpx 原生构建")
+		}
+		root, activeMember = entry.root, entry.member
+	} else {
+		root, activeMember, err = projectContext(o.values["project"])
+	}
+
 	if err != nil {
+		if dependencyEdit && o.values["project"] == "" && errors.Is(err, errNoProject) && os.Getenv("CPX_ENV") != "" {
+			return standaloneEnvDependencyCommand(ctx, os.Getenv("CPX_ENV"), name, o, inv.Executable, out, errOut)
+		}
 		return err
+	}
+	if len(o.cmakeDefinitions) != 0 {
+		return usageError("-D 仅用于 CMake 原生构建；同时存在两种工程文件时请加 --cmake")
+	}
+	if active := os.Getenv("CPX_ENV"); dependencyEdit && active != "" && o.showProgress() {
+		m, err := envshim.LoadMetadata(active)
+		if err == nil && (m.Kind != "project" || !strings.EqualFold(filepath.Join(active, filepath.FromSlash(m.ProjectRoot)), root)) {
+			fmt.Fprintf(errOut, "warning[ENV_STALE]: 本次操作使用工程清单 %s\n", filepath.Join(root, "cpx.toml"))
+		}
 	}
 	// Auto-infer workspace member from cwd when not explicitly specified.
 	if activeMember != "" && o.values["project"] == "" {
@@ -392,15 +450,20 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			Optional: o.values["optional"] != "", Features: o.features,
 			Dev: o.values["dev"] != "",
 		})
+		err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		return writeDependencyResult(out, errOut, o, name, lock, report, err)
 	case "remove":
 		err := resolve.RemoveDependenciesWithOptions(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Dev: o.values["dev"] != "",
 		})
+		err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		return writeDependencyResult(out, errOut, o, name, lock, report, err)
 	case "lock":
 		checkOnly := o.values["check"] != "" || o.values["locked"] != "" || o.values["frozen"] != ""
 		err := resolve.Refresh(root, opt)
+		if !checkOnly {
+			err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
+		}
 		return writeLockResult(out, errOut, o, lock, report, checkOnly, err)
 	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
@@ -446,7 +509,11 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["ide-only"] != "" {
 			mode = "ide-only"
 		}
-		return buildCommand(ctx, "sync", mode, root, inv.Executable, o, opt, &report, out, errOut)
+		err := buildCommand(ctx, "sync", mode, root, inv.Executable, o, opt, &report, out, errOut)
+		if mode == "deps-only" {
+			err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
+		}
+		return err
 	case "build":
 		mode := ""
 		if o.values["bundle"] != "" {
@@ -624,6 +691,16 @@ func cleanProjectCommand(ctx context.Context, o options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if o.values["env"] != "" {
+		if err := env.Clean(ctx, defaultEnv(root)); err != nil {
+			return err
+		}
+		if o.values["quiet"] != "" {
+			return nil
+		}
+		_, err := fmt.Fprintf(out, "已清理 %s 的虚拟环境。\n", root)
+		return err
+	}
 	if o.values["dist"] != "" {
 		busy, err := bundle.CleanDist(ctx, root)
 		if err != nil {
@@ -700,9 +777,13 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	}()
 	var commitLock resolve.BuildCommit
 	opt.DeferLockWrite = func(commit resolve.BuildCommit) { commitLock = commit }
-	graphs, err := resolve.Project(root, opt)
-	if err != nil {
-		return err
+	graphs := o.cmakeGraphs
+	if graphs == nil {
+		var err error
+		graphs, err = resolve.Project(root, opt)
+		if err != nil {
+			return err
+		}
 	}
 	if resReport != nil && resReport.LockChanged && o.showProgress() && (name != "run" || o.values["verbose"] != "") {
 		writeResolutionSummary(errOut, o.color, *resReport, false)
@@ -773,7 +854,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		AllowNativeTools: o.values["allow-native-tools"] != "",
 		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
 		SBOM:             o.values["sbom"] != "",
-		CMakeBridge:      o.values["cmake"] != "",
+		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
 	})
 	if err != nil {
 		return phase("BUILD_FAILED", err)

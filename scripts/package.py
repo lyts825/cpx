@@ -26,6 +26,7 @@ ENCODER = ROOT / "scripts" / "packzstd"
 PAYLOAD_NAME = "toolchain.tar.zst"
 INDEX_NAME = "cpx-toolchain.json"
 TREE_NAME = "cpx-toolchain-tree.json.zst"
+SHIM_NAME = "cpx-shim.zst"
 READY_NAME = ".cpx-complete"
 LEASE_NAME = ".cpx-lease-v1"
 CRITICAL_CHUNK_SIZE = 4 * 1024 * 1024
@@ -470,17 +471,26 @@ def prepare_bundle(platform, cache, download_windows, encoder):
     return destination, digests
 
 
-def package(platform, bundle, digests, args):
+def package(platform, bundle, digests, encoder, args):
     go_os, go_arch = platform.split("-")
     with tempfile.TemporaryDirectory(prefix=f"package-{platform}-", dir=args.cache) as directory:
         work = Path(directory)
         virtual = ROOT / "internal" / "toolchain" / "bundles"
         overlay = work / "overlay.json"
-        overlay.write_text(json.dumps({"Replace": {
-            str(virtual / name): str(bundle / name) for name in digests
-        }}), encoding="utf-8")
         env = go_environment()
         env.update(GOOS=go_os, GOARCH=go_arch)
+        shim = work / ("cpx-shim.exe" if go_os == "windows" else "cpx-shim")
+        subprocess.run(
+            [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+             "-ldflags=-s -w", "-o", str(shim), "./cmd/cpx-shim"],
+            cwd=ROOT, env=env, check=True,
+        )
+        packed_shim = work / SHIM_NAME
+        with shim.open("rb") as source, packed_shim.open("wb") as output:
+            subprocess.run([str(encoder), "tree"], stdin=source, stdout=output, check=True)
+        replacements = {str(virtual / name): str(bundle / name) for name in digests}
+        replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
+        overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
             artifact = Path(out) / artifact_name(platform)
@@ -488,7 +498,8 @@ def package(platform, bundle, digests, args):
                 [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=cpx_bundle",
                  f"-overlay={overlay}", f"-ldflags=-s -w -X cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]} "
                  f"-X cpx/internal/toolchain.indexSHA256={digests[INDEX_NAME]} "
-                 f"-X cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
+                 f"-X cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]} "
+                 f"-X cpx/internal/env.shimSHA256={sha256(packed_shim)}",
                  "-o", str(artifact), "./cmd/cpx"],
                 cwd=ROOT, env=env, check=True,
             )
@@ -569,7 +580,7 @@ def main():
                 if args.prepare:
                     print(bundle / PAYLOAD_NAME, flush=True)
                 else:
-                    package(platform, bundle, digests, args)
+                    package(platform, bundle, digests, encoder, args)
                     write_checksums(args.dist)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError,
                     zipfile.BadZipFile) as error:

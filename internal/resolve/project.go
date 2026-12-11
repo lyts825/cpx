@@ -142,6 +142,9 @@ func run(root string, opt Options, action projectAction, mutation dependencyMuta
 	if opt.Locked && opt.Frozen {
 		return nil, fmt.Errorf("USAGE: --locked and --frozen cannot be combined")
 	}
+	if opt.Frozen && opt.Fetch {
+		return nil, fmt.Errorf("USAGE: --frozen and --fetch cannot be combined; use --locked --fetch to retrieve pinned objects")
+	}
 	if opt.Offline && opt.Fetch {
 		return nil, fmt.Errorf("USAGE: --offline and --fetch cannot be combined")
 	}
@@ -410,7 +413,7 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 	}
 	policy := registry.FetchPolicy{
 		Refresh: !opt.Offline && !opt.Locked && !opt.Frozen,
-		Fetch:   !opt.Offline && (!opt.Frozen || opt.Fetch),
+		Fetch:   !opt.Offline && !opt.Frozen,
 	}
 	// Pinned signature proofs are checked with the local trust configuration
 	// even when neither metadata refresh nor object fetching is allowed.

@@ -29,6 +29,10 @@ func (tools *Tools) ZigCacheDir(cacheDir string) string {
 // exclusive leases used by installation. Legacy directories remain intact
 // because older cpx processes do not hold a lease throughout the build.
 func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
+	return PruneWithProtected(cacheDir, cutoff, dryRun, nil)
+}
+
+func PruneWithProtected(cacheDir string, cutoff time.Time, dryRun bool, protected map[string]bool) (string, error) {
 	if cacheDir == "" {
 		return "", errors.New("toolchain cache path is empty")
 	}
@@ -62,6 +66,9 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 	var result pruneResult
 	var failures error
 	for _, identity := range slices.Sorted(maps.Keys(identities)) {
+		if protected[identity] {
+			continue
+		}
 		if identity == bundleSHA256 {
 			result.current++
 			continue

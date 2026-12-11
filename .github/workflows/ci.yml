@@ -39,6 +39,11 @@ jobs:
         run: go mod verify
       - name: Vet packages
         run: go vet ./...
+      - name: Run race checks on macOS ARM64
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./...
       - name: Build the CLI and replay an offline lock
         shell: pwsh
         run: |
@@ -68,6 +73,9 @@ jobs:
           $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
           $project = Join-Path $env:RUNNER_TEMP 'native-app'
           if ($IsMacOS) {
+            if ((/usr/bin/uname -m) -ne 'arm64') {
+              throw 'Native macOS acceptance requires an ARM64 runner'
+            }
             $emptyPath = Join-Path $env:RUNNER_TEMP 'empty-bin'
             New-Item -ItemType Directory -Path $emptyPath | Out-Null
             $env:PATH = $emptyPath
@@ -75,7 +83,8 @@ jobs:
           & $cpx init $project --c --edition c17
           & $cpx lock --project $project
           & $cpx sync --project $project --frozen --ide-only
-          & $cpx build --project $project --frozen --release --bundle --sbom
+          $bundle = & $cpx build --project $project --frozen --release --bundle --sbom --json | ConvertFrom-Json
+          & ($bundle.products[0].path)
           & $cpx test --project $project --frozen --timeout 30s --json
           & $cpx run --project $project --frozen
           if ($IsMacOS) {

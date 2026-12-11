@@ -31,6 +31,16 @@ func ExtractHint(err error, code string) string {
 		return hinted.Hint
 	}
 	switch code {
+	case "ENV_NOT_FOUND":
+		return "运行 `cpx venv` 创建环境，或用 --env <目录> 指定已有环境"
+	case "ENV_TOOLCHAIN_MISSING", "ENV_CORRUPT":
+		return "运行 `cpx env repair --verify` 复核工具链并重建环境"
+	case "ENV_BUSY":
+		return "关闭使用环境中编译器或 DLL 的进程后重试"
+	case "ENV_MISMATCH":
+		return "使用 --clear 切换绑定，或选择新的环境目录"
+	case "ENV_HEADER_CONFLICT":
+		return "用 `cpx venv --layout isolated` 保留各包独立的头文件目录"
 	case "LOCK_STALE":
 		return "运行 `cpx lock` 更新锁文件，或使用 `--frozen` 跳过锁刷新检查"
 	case "LOCK_SOLUTION_MISSING":
@@ -99,7 +109,7 @@ func retiredFlagHint(cmdName, flag string) string {
 	case cmdName == "tree" && flag == "verify":
 		return "v2 中请使用 `cpx registry verify --registry-dir <路径>` 校验镜像"
 	case cmdName == "tree" && flag == "publish":
-		return "v2 中请使用 `cpx registry publish <注册表> --recipe <目录> --source <路径>` 发布配方"
+		return "旧版离线镜像用 `cpx registry publish`，静态稀疏注册表用 `cpx registry pack`"
 	case cmdName == "clean" && flag == "cache":
 		return "v2 中请使用 `cpx cache prune` 回收过期缓存"
 	case cmdName == "clean" && flag == "purge-cache":

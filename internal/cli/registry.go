@@ -88,7 +88,8 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 			return usageError("用法  cpx %s", sub.usage)
 		}
 		if o.values["recipe"] == "" || o.values["source"] == "" {
-			return usageError("registry publish 需要 --recipe 和 --source")
+			return withHint(usageError("registry publish 写入旧版离线镜像，需要 --recipe 和 --source"),
+				"用 `cpx registry pack` 生成可签名的静态稀疏注册表")
 		}
 		if mirror == "" {
 			return usageError("registry publish 需要 --registry-dir 或 CPX_REGISTRY_DIR")

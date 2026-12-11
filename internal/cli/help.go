@@ -12,6 +12,19 @@ type optionSpec struct {
 }
 
 var optionSpecs = map[string]optionSpec{
+	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
+	"generator":           {value: "NAME", description: "为 cmake-external 模式选择生成器，默认优先 Ninja"},
+	"cmake-define":        {short: 'D', value: "KEY=VALUE", description: "为 cpx 原生读取 CMake 工程设置变量，可重复指定"},
+	"env":                 {value: "DIR", description: "选择虚拟环境目录"},
+	"no-dev":              {description: "排除测试目标及其开发依赖"},
+	"include-self":        {description: "构建并导出当前成员自己的库"},
+	"layout":              {value: "flat|isolated", description: "选择头文件布局，默认 flat"},
+	"isolation":           {value: "strict|inherit", description: "选择宿主变量隔离方式，默认 strict"},
+	"prompt":              {value: "TEXT", description: "指定激活后的提示符名称"},
+	"clear":               {description: "允许用不同的目标、配置或成员重建环境"},
+	"no-sync-env":         {description: "跳过已有环境的自动刷新"},
+	"verify":              {description: "完整校验工具链后重建环境"},
+	"upgrade-toolchain":   {description: "重新绑定当前发行文件中的工具链"},
 	"lib":                 {description: "生成静态库工程，省略时生成可执行程序工程"},
 	"c":                   {description: "生成使用 C 源文件的工程或脚本"},
 	"shared":              {description: "生成共享库工程"},
@@ -30,7 +43,7 @@ var optionSpecs = map[string]optionSpec{
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
 	"check":               {description: "校验现有 cpx.lock 是否与清单匹配而不修改文件"},
 	"locked":              {description: "要求现有 cpx.lock 完整匹配清单且不改写锁文件"},
-	"frozen":              {description: "直接使用现有 cpx.lock，跳过刷新检查且默认不联网"},
+	"frozen":              {description: "离线使用现有 cpx.lock，跳过刷新检查（与 --fetch 互斥）"},
 	"offline":             {description: "严格离线模式，禁止一切网络请求"},
 	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
 	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
@@ -76,6 +89,11 @@ func initAllowsBareScript(cmd command) bool {
 	return cmd.name == "init"
 }
 
+func optionTakesValue(cmd command, key string) bool {
+	return optionSpecs[key].value != "" && !(key == "script" && initAllowsBareScript(cmd)) &&
+		!(key == "env" && cmd.name == "clean")
+}
+
 const diagnosticOption = "--diagnostic-format json"
 const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
 const colorOption = "--color <auto|always|never>"
@@ -85,7 +103,7 @@ func indexHelp(w io.Writer, colorMode string, long bool) {
 	ui := newTerminalUI(w, colorMode)
 	fmt.Fprintf(w, "%s  %s\n\n", ui.bold("cpx"), ui.dim("极速、确定性的 C/C++ 包管理与构建工具"))
 	fmt.Fprintf(w, "%s  cpx <命令> [选项]\n      cpx [全局选项]\n", ui.bold("用法"))
-	groups := []string{"项目与依赖", "构建与运行", "注册表与缓存", "工具"}
+	groups := []string{"项目与依赖", "构建与运行", "注册表与缓存", "虚拟环境", "工具"}
 	for _, group := range groups {
 		fmt.Fprintf(w, "\n%s\n", ui.bold(group))
 		for _, cmd := range commands {
@@ -128,7 +146,7 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 				label = fmt.Sprintf("-%c, %s", spec.short, label)
 			}
 			val := spec.value
-			if key == "script" && cmd.name == "init" {
+			if !optionTakesValue(cmd, key) {
 				val = ""
 			}
 			if val != "" {
@@ -157,6 +175,12 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
+	case cmdName == "clean" && key == "env":
+		return "删除当前工程的 .cpx/env 虚拟环境"
+	case cmdName == "configure" && key == "offline":
+		return "禁止 cpx 依赖解析联网，外部 CMake 配置由工程控制"
+	case (cmdName == "build" || cmdName == "run") && key == "cmake":
+		return "选择 CMakeLists.txt 作为 cpx 原生构建输入"
 	case key == "script" && cmdName == "init":
 		return "创建带 // /// cpx 内联元数据的单文件 C/C++ 脚本"
 	case key == "features" && cmdName == "add":

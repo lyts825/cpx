@@ -20,14 +20,15 @@ import (
 )
 
 type Options struct {
-	Root, Target, Profile, CacheDir string
-	Tools                           *toolchain.Tools
-	SyncOnly, DependenciesOnly      bool
-	AutoIDE                         bool
-	Export, SBOM, CMakeBridge       bool
-	Jobs                            int
-	Progress                        func(Event)
-	AllowNativeTools                bool
+	Root, Target, Profile, CacheDir     string
+	Tools                               *toolchain.Tools
+	SyncOnly, DependenciesOnly          bool
+	AutoIDE                             bool
+	Export, SBOM, CMakeBridge           bool
+	ExportExcludeRoot, ExportAllowEmpty bool
+	Jobs                                int
+	Progress                            func(Event)
+	AllowNativeTools                    bool
 	// IDEReplay holds the complete CLI command that produced the IDE database.
 	IDEReplay []string
 	// DeferView lets the caller finish consuming products before switching the
@@ -82,7 +83,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, fmt.Errorf("missing native toolchain")
 	}
 	opt.Tools = opt.Tools.WithCompilerDefaults()
-	if opt.Export && (opt.SyncOnly || opt.DependenciesOnly || len(graphs) == 0) {
+	if opt.Export && (opt.SyncOnly || opt.DependenciesOnly && !opt.ExportExcludeRoot || len(graphs) == 0 && !opt.ExportAllowEmpty) {
 		return nil, nil, fmt.Errorf("export requires a build graph with a library")
 	}
 	if opt.SBOM && (opt.SyncOnly || opt.DependenciesOnly || len(graphs) == 0) {
@@ -117,7 +118,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if filepath.Base(opt.Profile) != opt.Profile || !packageRelative(opt.Profile) || opt.Profile == "." {
 		return nil, nil, fmt.Errorf("invalid profile %q", opt.Profile)
 	}
-	if len(graphs) == 0 && !opt.SyncOnly {
+	if len(graphs) == 0 && !opt.SyncOnly && !opt.ExportAllowEmpty {
 		return nil, nil, nil
 	}
 	if err := os.MkdirAll(opt.Root, 0o755); err != nil {
@@ -155,7 +156,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	defer func() { resultErr = errors.Join(resultErr, closeNativeTools()) }()
 	state := filepath.Join(opt.Root, ".cpx")
 	work := filepath.Join(state, "work")
-	if len(graphs) == 0 {
+	if len(graphs) == 0 && opt.SyncOnly {
 		return nil, closeBuild, syncIDE(ctx, opt, work, nil, nil)
 	}
 	var workspaceProfiles map[string]model.Profile
@@ -188,7 +189,15 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err != nil {
 			return nil, nil, err
 		}
-		p, err := planGraph(graph, opt.Target, profile, opt.DependenciesOnly && !opt.AutoIDE)
+		dependenciesOnly := opt.DependenciesOnly && !opt.AutoIDE
+		if opt.ExportAllowEmpty && !dependenciesOnly {
+			// Environments may export their own library targets. The external
+			// build still owns root executables and tests.
+			dependenciesOnly = !slices.ContainsFunc(root.Manifest.Targets, func(target model.Target) bool {
+				return target.Name == graph.TargetName && library(target.Kind)
+			})
+		}
+		p, err := planGraph(graph, opt.Target, profile, dependenciesOnly)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -355,6 +364,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	if installation != nil {
 		install = &exportView{root: view, snapshot: installation, verified: files}
+		if len(products) == 0 {
+			products = append(products, Product{})
+		}
 	}
 	for i := range products {
 		p := &products[i]

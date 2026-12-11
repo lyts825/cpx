@@ -1,5 +1,14 @@
 # 软件版本记录
 
+## 2.0.0-rc.1 候选版 · 2026-12-11
+
+- 统一 `build`、`run` 和 `compiler configure` 的工程入口。工作区根清单可用 `project.build-system` 固定构建方式。双入口默认使用 `cpx.toml`，`--cmake` 和 `--mode` 可临时覆盖。
+- 外部 CMake 配置可生成工具链环境。显式 `--mode cmake-external` 可调用本机 CMake，离线和冻结调用只生成环境。
+- `registry publish` 用于旧版离线镜像。`registry pack` 生成可签名的静态稀疏注册表。输出目录格式冲突时会提示对应命令。
+- `--frozen` 始终断网。已有锁的在线补件改用 `--locked --fetch`。继续读取格式 1 的清单和格式 1、2 的历史锁。
+
+Windows x64 和 WSL Linux x86_64 通过全仓静态检查、竞态测试及打包版 CLI 回归。macOS ARM64 已交叉打包。正式发布待 macOS ARM64 原生运行、Seatbelt 断网和 bundle 验收。[平台验收状态](PROJECT_STATUS.md#200-rc1)
+
 ## 2.0.0-dev 开发版 · 2026-12-07
 
 本地成品包含 Windows x64、Linux x86_64、macOS ARM64 的可执行文件和精选离线注册表。四个文件均可按校验清单核对 SHA-256。[成品校验清单](dist/2.0.0-dev/SHA256SUMS)
@@ -25,6 +34,18 @@
 | `cpx add <包名> --update` | `cpx add <包名>` |
 
 Windows x64 通过全仓 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 与 WSL Linux x86_64 的打包版各通过 42 次 CLI 调用。Linux 在独立网络命名空间中以普通用户运行。Windows 的专项测试覆盖 IDE 输出增量更新和视图发布失败回滚。macOS ARM64 已交叉打包，真机运行待验。
+
+### C/C++ 虚拟环境 · 2026-12-08
+
+新增 `venv`、`env`、`shell` 和 `exec`。环境复用已校验的 SDK 导出视图，提供独立编译器 shim、CMake 配置、pkg-config 和激活脚本。
+
+Windows x64 和 WSL Linux x86_64 的打包版通过 42 次旧版 CLI 回归和虚拟环境原生验收。Windows 验证了 MinGW Makefiles、DLL 占用时回滚和激活后构建的确定性。Linux 在独立网络命名空间中用 Make 和 pkg-config 构建并运行了五个精选库。macOS ARM64 的主程序及 shim 已交叉编译，真机运行待验。
+
+### 自动配置编译器 · 2026-12-11
+
+新增 `cpx compiler configure`。命令自动识别 CMake 和 cpx 工程，用内置工具链验证 C 和 C++ 的编译、链接，再生成 CMake 构建目录、原生 IDE 编译数据库或独立编译器环境。
+
+新增 `CMakeLists.txt` 原生入口。`cpx build` 和 `cpx run` 可直接读取支持的旧工程，由 cpx 完成构建。`compiler configure` 默认用原生入口生成 IDE 数据库，外部 CMake 集成改用 `--mode cmake-external`。
 
 ## 1.2.0-rc.2 候选版 · 2026-12-06
 

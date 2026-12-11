@@ -1,0 +1,419 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"cpx/internal/build"
+	"cpx/internal/env"
+	"cpx/internal/envshim"
+	"cpx/internal/model"
+	"cpx/internal/platform"
+	"cpx/internal/resolve"
+	"cpx/internal/toolchain"
+	"cpx/internal/version"
+)
+
+var openToolchainForEnv = toolchain.OpenContextWithProgress
+
+func defaultEnv(root string) string { return filepath.Join(root, ".cpx", "env") }
+
+func locateEnv(o options) (string, error) {
+	if name := o.values["env"]; name != "" {
+		return filepath.Abs(name)
+	}
+	root, _, err := projectContext(o.values["project"])
+	if err == nil {
+		return defaultEnv(root), nil
+	}
+	if o.values["project"] != "" || !errors.Is(err, errNoProject) {
+		return "", err
+	}
+	if active := os.Getenv("CPX_ENV"); active != "" {
+		return filepath.Abs(active)
+	}
+	return "", fmt.Errorf("ENV_NOT_FOUND: 当前目录未选择环境")
+}
+
+func environmentOptions(ctx context.Context, o options) (resolve.Options, error) {
+	cache, err := cacheDirectory(o.values["cache-dir"])
+	if err != nil {
+		return resolve.Options{}, err
+	}
+	registry := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
+	if registry != "" {
+		registry, err = filepath.Abs(registry)
+		if err != nil {
+			return resolve.Options{}, err
+		}
+	}
+	return resolve.Options{Context: ctx, CacheDir: cache, RegistryDir: registry,
+		Target: cmp.Or(o.values["target"], toolchain.HostTarget()), Profile: cmp.Or(o.values["profile"], "debug"),
+		Locked: o.values["locked"] != "" || o.values["check"] != "", Frozen: o.values["frozen"] != "",
+		Offline: o.values["offline"] != "", Fetch: o.values["fetch"] != "", Features: o.features,
+		AllFeatures: o.values["all-features"] != "", NoDefaultFeatures: o.values["no-default-features"] != "",
+		Conditions: o.conditions, WorkspacePackage: o.values["workspace-package"],
+		Upgrade: o.values["upgrade"] != "", UpgradePackages: o.upgradePackages}, nil
+}
+
+func venvCommand(ctx context.Context, o options, executable string, out, errOut io.Writer) error {
+	if len(o.positional) > 1 {
+		return usageError("venv 只接受一个环境目录")
+	}
+	opt, err := environmentOptions(ctx, o)
+	if err != nil {
+		return err
+	}
+	root, member, err := projectContext(o.values["project"])
+	kind, destination := "project", ""
+	switch {
+	case err == nil:
+		member, err = envMember(root, cmp.Or(opt.WorkspacePackage, member))
+		if err != nil {
+			return err
+		}
+		destination = defaultEnv(root)
+	case o.values["project"] != "" || !errors.Is(err, errNoProject):
+		return err
+	case len(o.positional) == 0:
+		return usageError("在工程外运行 venv 时需要指定目录")
+	default:
+		kind = "standalone"
+	}
+	if len(o.positional) != 0 {
+		destination, err = filepath.Abs(o.positional[0])
+		if err != nil {
+			return err
+		}
+	}
+	m, err := newEnvMetadata(kind, root, destination, member, opt, o)
+	if err != nil {
+		return err
+	}
+	if err := createEnvironment(ctx, destination, root, m, opt, o, executable, errOut, nil); err != nil {
+		return err
+	}
+	return writeEnvResult(destination, o, out, errOut)
+}
+
+func envMember(root, selected string) (string, error) {
+	manifest, err := model.LoadManifest(root)
+	if err != nil {
+		return "", phase("MANIFEST_INVALID", err)
+	}
+	if selected != "" || len(manifest.Workspace.Members) == 0 {
+		return selected, nil
+	}
+	if manifest.Package.Name != "" {
+		return manifest.Package.Name, nil
+	}
+	if len(manifest.Workspace.Members) == 1 {
+		m, err := model.LoadManifest(filepath.Join(root, filepath.FromSlash(manifest.Workspace.Members[0])))
+		if err != nil {
+			return "", phase("MANIFEST_INVALID", err)
+		}
+		return m.Package.Name, nil
+	}
+	return "", usageError("请进入工作区成员目录，或使用 --workspace-package 选择一个成员")
+}
+
+func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {
+	if !model.SupportedTarget(opt.Target) || opt.Target != toolchain.HostTarget() {
+		return envshim.Metadata{}, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
+	}
+	if !model.ValidName(opt.Profile) {
+		return envshim.Metadata{}, usageError("无效的环境配置 %q", opt.Profile)
+	}
+	name := filepath.Base(destination)
+	project := ""
+	if kind == "project" {
+		relative, err := filepath.Rel(destination, root)
+		if err != nil {
+			return envshim.Metadata{}, usageError("工程环境必须与工程根处于同一文件卷")
+		}
+		project, name = filepath.ToSlash(relative), cmp.Or(member, filepath.Base(root))
+	}
+	prompt := cmp.Or(o.values["prompt"], name+"/"+opt.Profile)
+	if strings.ContainsAny(prompt, "\r\n\x00\"") {
+		return envshim.Metadata{}, usageError("--prompt 含不适用于激活脚本的字符")
+	}
+	return envshim.Metadata{Format: 1, Kind: kind, Version: version.String(), ProjectRoot: project,
+		Member: member, Target: opt.Target, Profile: opt.Profile, Features: cloneFeatures(opt.Features),
+		AllFeatures: opt.AllFeatures, NoDefaultFeatures: opt.NoDefaultFeatures, Conditions: opt.Conditions,
+		Dev: o.values["no-dev"] == "", IncludeSelf: o.values["include-self"] != "",
+		Isolation: cmp.Or(o.values["isolation"], "strict"), Layout: cmp.Or(o.values["layout"], "flat"),
+		Prompt: prompt, RegistryDir: opt.RegistryDir}, nil
+}
+
+func cloneFeatures(features []string) []string { return append([]string{}, features...) }
+
+func validateEnvDestination(path, project, cache string, m envshim.Metadata) error {
+	if filepath.Dir(path) == path || m.Kind != "ephemeral" && inside(cache, path) ||
+		inside(path, cache) || project != "" && (inside(path, project) || inside(filepath.Join(project, ".git"), path)) {
+		return usageError("环境目录 %q 与工程根、Git 或共享缓存重叠", path)
+	}
+	if m.Kind == "project" && inside(filepath.Join(project, ".cpx"), path) && !inside(defaultEnv(project), path) &&
+		path != filepath.Join(compilerWorkDir(project, m.Target, m.Profile, m.Member), "env") {
+		return usageError("请使用工程的 .cpx/env 或在 .cpx 外指定环境目录")
+	}
+	return nil
+}
+
+func inside(base, path string) bool {
+	rel, err := filepath.Rel(base, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+type envEdit func(root string, opt resolve.Options) error
+
+func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadata, opt resolve.Options, o options,
+	executable string, errOut io.Writer, edit envEdit) (resultErr error) {
+	if err := validateEnvDestination(dest, root, opt.CacheDir, m); err != nil {
+		return err
+	}
+	ctx, release, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
+	if err != nil {
+		return err
+	}
+	defer releaseAfter(&resultErr, release)
+	opt.Context, opt.Progress = ctx, o.downloadProgress(errOut)
+	tx, err := env.Begin(dest)
+	if err != nil {
+		return err
+	}
+	defer releaseAfter(&resultErr, tx.Close)
+	if err := tx.Check(m, o.values["clear"] != ""); err != nil {
+		return err
+	}
+	if m.Kind != "project" {
+		pkg := "cpx-env"
+		if m.Kind == "ephemeral" {
+			pkg = "cpx-exec"
+		}
+		root, err = tx.PrepareState(m.Target, pkg)
+		if err != nil {
+			return err
+		}
+	}
+	if edit != nil {
+		if err := edit(root, opt); err != nil {
+			return err
+		}
+		if o.values["no-sync-env"] != "" || opt.Locked || opt.Frozen {
+			if opt.Locked || opt.Frozen {
+				return nil
+			}
+			return tx.SyncState(root)
+		}
+		opt.Report = nil
+	}
+	return materializeEnvFromWorkspace(ctx, tx, root, m, opt, o, executable, errOut)
+}
+
+func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root string, m envshim.Metadata,
+	opt resolve.Options, o options, executable string, errOut io.Writer) (resultErr error) {
+	opt.Target, opt.Profile, opt.WorkspacePackage = m.Target, m.Profile, m.Member
+	opt.Features, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions = m.Features, m.AllFeatures, m.NoDefaultFeatures, m.Conditions
+	var releaseSources []func() error
+	opt.HoldSource = func(release func() error) { releaseSources = append(releaseSources, release) }
+	defer func() {
+		for _, release := range slices.Backward(releaseSources) {
+			releaseAfter(&resultErr, release)
+		}
+	}()
+	var commit resolve.BuildCommit
+	opt.DeferLockWrite = func(fn resolve.BuildCommit) { commit = fn }
+	graphs, err := resolve.Project(root, opt)
+	if err != nil {
+		return err
+	}
+	if !m.Dev {
+		graphs = slices.DeleteFunc(graphs, func(g model.Graph) bool {
+			t := g.Nodes[g.Root].Manifest.Targets
+			return slices.ContainsFunc(t, func(t model.Target) bool { return t.Name == g.TargetName && t.Kind == "test" })
+		})
+	}
+	tools, err := openToolchainForEnv(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+	if err != nil {
+		return phase("ENV_TOOLCHAIN_MISSING", err)
+	}
+	defer releaseAfter(&resultErr, tools.Close)
+	m.Toolchain, m.RegistryDir = env.Toolchain(opt.CacheDir, tools), opt.RegistryDir
+	var activate func() error
+	handle, closeBuild, err := build.BuildExportLeasedContext(ctx, graphs, build.Options{
+		Root: root, Target: opt.Target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
+		ExportExcludeRoot: !m.IncludeSelf, Jobs: o.jobs, Progress: o.buildProgress(errOut, true),
+		AllowNativeTools: o.values["allow-native-tools"] != "", DeferView: func(fn func() error) { activate = fn },
+	})
+	if err != nil {
+		return phase("BUILD_FAILED", err)
+	}
+	defer releaseAfter(&resultErr, closeBuild)
+	if commit != nil {
+		if err := commit(activate); err != nil {
+			return err
+		}
+	} else if activate != nil {
+		if err := activate(); err != nil {
+			return err
+		}
+	}
+	lockData, err := os.ReadFile(filepath.Join(root, "cpx.lock"))
+	if err != nil {
+		return err
+	}
+	m.LockSHA256 = envshim.Digest(lockData)
+	m.DirectComponents, m.CXXRuntime = handle.Interface()
+	if m.Conditions == nil {
+		m.Conditions = map[string]string{}
+	}
+	m.DirectComponents = cloneFeatures(m.DirectComponents)
+	stage, err := tx.Stage()
+	if err != nil {
+		return err
+	}
+	defer tx.DiscardStage(stage)
+	if err := handle.Stage(ctx, stage); err != nil {
+		return err
+	}
+	var state map[string][]byte
+	if m.Kind != "project" {
+		state, err = env.StateFiles(root)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Project(ctx, stage, m, tools, executable, state)
+}
+
+func writeEnvResult(path string, o options, out, errOut io.Writer) error {
+	info, err := env.Inspect(path, toolchain.BundleDigest())
+	if err != nil {
+		return err
+	}
+	if o.values["json"] != "" {
+		return writeJSON(out, info)
+	}
+	if o.showProgress() {
+		fmt.Fprintf(errOut, "已同步 %d 个库组件（%s / %s），可运行 cpx shell 或 cpx exec -- <命令>\n",
+			info.Components, info.Target, info.Profile)
+	}
+	_, err = fmt.Fprintln(out, path)
+	return err
+}
+
+func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, opt resolve.Options,
+	o options, executable string, errOut io.Writer) error {
+	root := ""
+	if m.Kind == "project" {
+		root = filepath.Join(dest, filepath.FromSlash(m.ProjectRoot))
+		if _, err := os.Stat(filepath.Join(root, "cpx.toml")); err != nil {
+			return fmt.Errorf("ENV_NOT_FOUND: 原工程已移动或不存在 %s", root)
+		}
+	}
+	opt.RegistryDir = cmp.Or(opt.RegistryDir, m.RegistryDir)
+	opt.Locked, opt.Frozen, opt.Upgrade, opt.UpgradePackages = false, false, false, nil
+	opt.Report = nil
+	return createEnvironment(ctx, dest, root, m, opt, o, executable, errOut, nil)
+}
+
+func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Options, o options, executable string, errOut io.Writer, err error) error {
+	if err != nil || o.values["no-sync-env"] != "" {
+		return err
+	}
+	dest := defaultEnv(root)
+	m, err := envshim.LoadMetadata(dest)
+	if strings.HasPrefix(fmt.Sprint(err), "ENV_NOT_FOUND:") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m.Kind != "project" {
+		return fmt.Errorf("ENV_MISMATCH: %s 不是工程环境", dest)
+	}
+	return refreshEnvironment(ctx, dest, m, opt, o, executable, errOut)
+}
+
+func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o options, executable string, out, errOut io.Writer) error {
+	dest, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	m, err := envshim.LoadMetadata(dest)
+	if err != nil {
+		return err
+	}
+	if m.Kind != "standalone" {
+		return usageError("只有独立环境可以通过 --env 或 CPX_ENV 修改依赖")
+	}
+	opt, err := environmentOptions(ctx, o)
+	if err != nil {
+		return err
+	}
+	opt.Target, opt.Profile, opt.RegistryDir = m.Target, m.Profile, cmp.Or(opt.RegistryDir, m.RegistryDir)
+	var report resolve.ResolutionReport
+	opt.Report = &report
+	edit := func(root string, opt resolve.Options) error {
+		edit := resolve.DependencyOptions{Package: o.values["package"], Public: o.values["public"] != "",
+			Optional: o.values["optional"] != "", Features: o.features, Dev: o.values["dev"] != ""}
+		if supplied := o.values["path"]; supplied != "" {
+			path, err := filepath.Abs(supplied)
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return usageError("本地依赖与环境必须在同一文件卷")
+			}
+			edit.Path = filepath.ToSlash(relative)
+		}
+		switch name {
+		case "add":
+			return resolve.AddDependencies(root, o.positional, opt, edit)
+		case "remove":
+			return resolve.RemoveDependenciesWithOptions(root, o.positional, opt, edit)
+		default:
+			return resolve.Refresh(root, opt)
+		}
+	}
+	err = createEnvironment(ctx, dest, "", m, opt, o, executable, errOut, edit)
+	lock := filepath.Join(dest, "cpx-env.lock")
+	if name == "lock" {
+		return writeLockResult(out, errOut, o, lock, report, opt.Locked || opt.Frozen, err)
+	}
+	return writeDependencyResult(out, errOut, o, name, lock, report, err)
+}
+
+func ephemeralEnvironment(ctx context.Context, o options, executable string, errOut io.Writer) (string, error) {
+	opt, err := environmentOptions(ctx, o)
+	if err != nil {
+		return "", err
+	}
+	specs := slices.Clone(o.with)
+	slices.Sort(specs)
+	key, _ := json.Marshal(append([]string{opt.Target, opt.Profile, toolchain.BundleDigest(), opt.RegistryDir}, specs...))
+	dest := filepath.Join(opt.CacheDir, "envs", "ephemeral-"+envshim.Digest(key)[:16])
+	m, err := newEnvMetadata("ephemeral", "", dest, "", opt, o)
+	if err != nil {
+		return "", err
+	}
+	if old, err := env.Inspect(dest, toolchain.BundleDigest()); err == nil && !old.Stale && old.ToolchainStatus == "存在" &&
+		old.Layout == m.Layout && old.Isolation == m.Isolation {
+		now := time.Now()
+		return dest, os.Chtimes(filepath.Join(dest, envshim.MetadataFile), now, now)
+	}
+	edit := func(root string, opt resolve.Options) error {
+		return resolve.AddDependencies(root, specs, opt, resolve.DependencyOptions{})
+	}
+	return dest, createEnvironment(ctx, dest, "", m, opt, o, executable, errOut, edit)
+}

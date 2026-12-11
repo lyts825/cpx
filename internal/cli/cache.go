@@ -9,6 +9,7 @@ import (
 
 	"cpx/internal/actioncache"
 	"cpx/internal/build"
+	"cpx/internal/env"
 	"cpx/internal/platform"
 	"cpx/internal/registry"
 	"cpx/internal/toolchain"
@@ -116,7 +117,18 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 			return err
 		}
 	}
-	for _, prune := range []func(string, time.Time, bool) (string, error){registry.Prune, toolchain.Prune} {
+	environments, err := env.List(ctx, cache, dry)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	protected := make(map[string]bool, len(environments))
+	for _, entry := range environments {
+		protected[entry.Toolchain] = true
+	}
+	pruneTools := func(cache string, cutoff time.Time, dry bool) (string, error) {
+		return toolchain.PruneWithProtected(cache, cutoff, dry, protected)
+	}
+	for _, prune := range []func(string, time.Time, bool) (string, error){registry.Prune, pruneTools} {
 		if err := ctx.Err(); err != nil {
 			return phase("CACHE_FAILED", err)
 		}
@@ -128,6 +140,15 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 			if err := writeResult(out, report, nil); err != nil {
 				return err
 			}
+		}
+	}
+	temporary, err := env.PruneEphemeral(cache, cutoff, dry)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	if o.values["quiet"] == "" && (len(protected) != 0 || temporary != 0) {
+		if _, err := fmt.Fprintf(out, "虚拟环境引用 %d 个工具链，符合回收条件的临时环境 %d 个。\n", len(protected), temporary); err != nil {
+			return err
 		}
 	}
 	if root != "" {

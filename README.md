@@ -114,7 +114,7 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 | 未配置在线注册表 | 依赖查询和构建只读本地输入，网络请求为零 |
 | 已配置在线注册表（默认） | 按需刷新索引、更新 `cpx.lock` 并下载缺件 |
 | `--locked` | 严格校验 `cpx.lock` 与清单一致且不改写锁文件；在线模式下按锁定 SHA-256 补齐缺件，搭配 `--offline` 则严格零网络 |
-| `--frozen` | 直接复用现有 `cpx.lock`，跳过刷新检查且默认不联网；搭配 `--fetch` 只按锁定摘要补齐缺件 |
+| `--frozen` | 直接复用现有 `cpx.lock`，跳过刷新检查，禁止联网。按锁联网补件用 `--locked --fetch` |
 | `--offline` | 严格断网，禁止任何网络请求（与 `--fetch` 互斥）；缺少对象时报告 `OFFLINE_OBJECT_MISSING` |
 
 `add` 和 `remove` 会编辑锁文件，因此不接受 `--locked` 或 `--frozen`，但可配合 `--offline` 离线编辑。`cpx lock --locked` 可从已配置的在线注册表按现有锁补齐完整矩阵的缓存对象。`cpx registry list --offline`（或 `--frozen`）只查询本地目录或缓存。
@@ -183,9 +183,12 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 生成、校验或升级锁文件 | `cpx lock`、`cpx lock --check`、`cpx lock -P fmt -P zlib`、`cpx lock --upgrade`（`-U`） |
 | 同步依赖与 IDE 编译数据库 | `cpx sync` 构建依赖并更新 `.cpx/ide/compile_commands.json` 和 `debug-maps.json`。只刷新 IDE 数据时用 `cpx sync --ide-only` |
 | 选择目标和配置 | `cpx build 包名/目标名 --release`（默认 `debug`，构建成功后自动维护 `compile_commands.json`，可用 `--no-ide` 关闭） |
+| 直接构建旧 CMake 工程 | 在工程根运行 `cpx build`。同时有 `cpx.toml` 时用 `cpx build --cmake` |
 | 选择锁文件中的特性组合 | `cpx build --locked --features threading --condition mode=fast`；`--no-default-features` 关闭默认特性 |
 | 查看或反查依赖树 | `cpx tree`、`cpx tree --depth 2`、`cpx tree --invert`、`cpx tree fmt` |
-| 查询、校验、发布与打包注册表 | `cpx registry list [包名]`、`cpx registry verify`、`cpx registry publish`、`cpx registry pack ./recipe` |
+| 查询和校验注册表 | `cpx registry list [包名]`、`cpx registry verify` |
+| 写入旧版离线镜像 | `cpx registry publish` |
+| 生成可签名的静态稀疏注册表 | `cpx registry pack ./recipe` |
 | 为断网机器准备离线依赖镜像 | `cpx export --offline-mirror ../hello-offline.zip`；离线机器用 `cpx build --locked --offline --registry-dir ../hello-offline.zip` |
 | 限制并行编译与输出详细度 | `cpx build -j 4`；`-v` 显示缓存命中动作，`-q` 关闭状态摘要；`--color auto\|always\|never` 控制着色 |
 | 运行测试组 | `cpx test --jobs 4 --timeout 30s`；`--fail-fast` 在首次失败后停止，`--no-run` 只构建 |
@@ -193,10 +196,12 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 | 交付应用 | `cpx build app --release --bundle --sbom` |
 | 导出库及 CMake 桥接 | `cpx export -o ../sdk --cmake --sbom --locked` |
 | 检查重编译原因 | `cpx explain 包名 --release`，可加 `--target` 筛选三元组 |
-| 清理工程生成文件或分发目录 | `cpx clean`（清理 `.cpx/`）；`cpx clean --dist`（只清理分发目录） |
+| 清理构建视图和 IDE 输出，或清理分发目录 | `cpx clean` 或 `cpx clean --dist` |
 | 管理全局缓存 | `cpx cache dir`、`cpx cache prune --dry-run --max-age 30d`、`cpx cache clean --dry-run` |
 | 完整复核工具链 | `cpx sync --ide-only --verify-toolchain` |
+| 自动选择并检查编译器 | `cpx compiler configure` |
 | 查看版本、许可与 Shell 补全 | `cpx version`（`-V`/`--version`）、`cpx --licenses`、`cpx generate-shell-completion powershell\|bash\|zsh\|fish` |
+| 为 CMake、Make 和 IDE 准备虚拟环境 | `cpx venv`、`cpx env info`、`cpx exec -- <命令>` |
 | 在脚本和 CI 中读取结构化结果 | `cpx build/test/tree/lock/sync/export/explain --json`，配合 `--diagnostic-format=json` 输出带 `code`/`detail`/`hint` 的结构化错误 |
 
 `add` 和 `remove` 都可以一次处理多个直接依赖，且 `add` 默认幂等（重复添加直接更新约束、特性或来源）。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。在虚拟工作区子包目录运行 `add`、`remove`、`build`、`sync`、`run`、`test`、`tree` 或 SDK 版 `export` 时，省略项目和目标选择即可自动选中当前成员。
@@ -210,6 +215,79 @@ fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若�
 `cpx registry list --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`cpx registry verify` 校验当前索引、历史快照和引用的材料。
 
 `build`、`sync`、`test`、`run` 与 `export` 可用一个位置参数选择目标，并可用 `--release` 选择发布配置。`cpx build "app/*"`、`cpx test "app/*"`、`cpx tree "app/*"` 选择成员 `app` 的全部适用目标。
+
+## 虚拟环境
+
+已有 CMake 工程可以用 cpx 管理第三方库和工具链。在工程目录初始化清单，添加依赖，再创建环境。示例假设离线 ZIP 位于工程上级目录，且已安装 CMake 3.24 或更新版本及 Ninja。
+
+```sh
+cpx init
+cpx add curated/fmt --offline --registry-dir ../cpx-offline-registry.zip
+cpx venv --offline --registry-dir ../cpx-offline-registry.zip
+cpx exec -- cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+CMake 工程可以用 `find_package(fmt CONFIG REQUIRED)`，并链接 `fmt::fmt`。编译器在 CMake 缓存中指向 `.cpx/env/bin/`，因此后续的 `cmake --build` 可以直接运行。Windows 也可选择 MinGW Makefiles。
+
+- `cpx venv` 默认创建 `.cpx/env`，按一个目标平台、构建配置和工作区成员投影依赖。用 `--include-self` 一并导出成员的库，用 `--no-dev` 排除测试依赖。
+- `add`、`remove`、更新锁的 `lock` 和默认的 `sync` 会刷新已有工程环境。加 `--no-sync-env` 可跳过。用 `cpx env info` 查看状态，用 `cpx env repair --verify` 重建并完整校验工具链。
+- `cpx exec -- <命令>` 只为一次调用设置变量。要进入子 Shell，运行 `cpx shell`。要激活当前 Shell，在 Bash/Zsh 运行 `source .cpx/env/activate`，在 PowerShell 运行 `. .\.cpx\env\activate.ps1`，完成后运行 `deactivate`。
+- 在工程外运行 `cpx venv ./lab` 可创建独立环境。激活后在工程外使用 `add`、`remove` 和 `lock` 管理它。临时依赖可用 `cpx exec --with curated/fmt -- pkg-config --modversion fmt`，并按需指定 `--registry-dir`。
+- `cpx clean --env` 清理工程环境。默认的 `cpx clean` 保留环境。头文件同名且内容不同时，用 `--layout isolated` 保留各库独立的路径。
+
+默认的 `strict` 隔离清除宿主的头文件和库搜索变量。外部构建按环境的编译器、库和元数据工作。`cpx build`、`run` 和 `test` 继续使用 cpx 自己的工具调用和沙箱。
+
+## 直接构建 CMake 工程
+
+在包含 `CMakeLists.txt` 的工程根运行以下命令。cpx 读取原有文件，由自己的构建引擎编译、链接并复用动作缓存。构建只需 cpx 发行文件内置的工具链。
+
+```sh
+cpx build
+cpx build app --release -DBUILD_EXAMPLES=OFF
+cpx run app -- 参数
+```
+
+同时存在 `cpx.toml` 时，按清单中的[工程入口配置](#自动配置编译器)选择构建方式。加 `--cmake` 可临时选择原生读取。用 `--project` 指定工程目录或工程文件。`-D` 在本次调用中设置 CMake 变量。
+
+第一版支持常见的 C/C++ 可执行程序、静态库、动态库和接口库。可以用 `add_subdirectory()` 组织多目录工程，用 `include()` 读取工程内 `.cmake` 文件。支持 `set()`、`option()`、基本 `if()` 条件，以及目标的源码、头文件目录、宏定义、语言标准和链接依赖。
+
+构建配置可选 `debug` 和 `release`，对应 `CMAKE_BUILD_TYPE` 的 `Debug` 和 `Release`。cpx 使用自己的编译器默认参数和产物目录。`find_package()`、`FetchContent`、自定义命令及其他超出范围的语法会报 `CMAKE_UNSUPPORTED`，并标出文件和行号。依赖系统头文件或库时使用工具链提供的接口。
+
+## 自动配置编译器
+
+在工程目录运行 `cpx compiler configure`。cpx 选择发行文件内置的主机工具链，在沙箱中分别编译、链接 C 和 C++ 自检程序。命令输出目标、编译器路径和生成的配置。脚本可用 `--json` 读取结果。
+
+| 工程文件 | 自动操作 |
+| --- | --- |
+| `CMakeLists.txt` | 由 cpx 读取项目并刷新 `.cpx/ide/compile_commands.json` |
+| `cpx.toml` | 按所选配置刷新 `.cpx/ide/compile_commands.json`，供 IDE 使用 |
+| 其他目录，包括 Make 工程 | 创建独立环境，供 `cpx exec --env <环境目录> -- make` 调用 |
+
+`build`、`run` 和 `compiler configure` 都优先读取 `cpx.toml`。在工作区中，以根清单的配置为准。缺少清单时，三条命令都尝试读取 `CMakeLists.txt`。也可以在清单中固定工程入口。
+
+```toml
+[project]
+build-system = "cmake-native"
+```
+
+| `build-system` | `build` 和 `run` | `compiler configure` |
+| --- | --- | --- |
+| `cpx`（默认） | 使用 cpx 的构建目标 | 生成 cpx 工程的编译数据库 |
+| `cmake-native` | 读取根目录的 `CMakeLists.txt`，由 cpx 在沙箱中编译、链接 | 用同一入口生成编译数据库 |
+| `cmake-external` | 报告外部构建模式，可加 `--cmake` 临时使用原生读取 | 生成供外部 CMake 使用的工具链环境 |
+
+`build` 和 `run` 可加 `--cmake`。`compiler configure` 可用 `--mode cpx`、`--mode cmake-native` 或 `--mode env`。这些参数只影响本次调用。`--project <路径>` 用于指定工程的位置。构建配置默认为 `debug`，可用 `--release` 切换。
+
+```sh
+cpx compiler configure --release --json
+```
+
+### 调用外部 CMake
+
+在信任工程脚本的情况下，执行 `cpx compiler configure --mode cmake-external --json` 调用本机 CMake。该命令从 `PATH` 查找 CMake，优先使用 Ninja。Windows 可选择 MinGW Makefiles，Linux 和 macOS 可选择 Unix Makefiles。用 `--generator` 指定生成器。环境和构建目录位于 `.cpx/compiler/`。加 `--offline` 或 `--frozen` 时只生成工具链环境。
+
+外部配置生成的 JSON 包含 `build_dir`，可将该目录传给 `cmake --build`。用 `cpx exec --env <environment> -- <程序路径>` 启动依赖环境中动态库的程序。
 
 ## 从 1.x 迁移到 2.0
 
@@ -693,7 +771,7 @@ tiny-math = { url = "https://sources.example.com/tiny-math-1.2.3.zip", sha256 = 
 
 `sha256` 固定原始归档字节。`cpx.toml` 可位于归档根目录或唯一的顶层目录，声明的包名须与依赖名相同。上游没有清单时，可在同一依赖项加上 `port = "ports/tiny-math.toml"`。路径相对于声明依赖的清单，配方须声明同名包和相同的 `source.sha256`。也可指向包含 `port.toml` 的配方目录。测试专用的直连依赖可以写在 `[dev-dependencies]`。
 
-将依赖写入清单后运行 `cpx build`，再用 `cpx export --offline-mirror ../source-inputs.zip` 为离线机器准备所需对象。缓存缺件时，`--frozen --fetch` 只允许获取锁中已固定的归档。在线下载沿用注册表获取层的 HTTPS、镜像和凭据规则。未配置在线注册表时，可从本地镜像或缓存取得归档。
+将依赖写入清单后运行 `cpx build`，再用 `cpx export --offline-mirror ../source-inputs.zip` 为离线机器准备所需对象。在线补齐锁定的归档可用 `--locked --fetch`。下载沿用注册表的 HTTPS、镜像和凭据规则。离线时可从本地镜像或缓存取得归档。
 
 <a id="pack-port"></a>
 

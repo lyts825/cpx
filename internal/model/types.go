@@ -2,6 +2,7 @@ package model
 
 type Manifest struct {
 	Format             int                   `toml:"format"`
+	Project            *Project              `toml:"project,omitempty" json:"-"`
 	Package            Package               `toml:"package"`
 	Port               Port                  `toml:"port"`
 	Workspace          Workspace             `toml:"workspace"`
@@ -21,6 +22,16 @@ type Manifest struct {
 	PairedDependencies map[string]string     `toml:"paired-dependencies"`
 	Registries         map[string]Registry   `toml:"registries,omitempty" json:"-"`
 	Mirrors            map[string]string     `toml:"mirrors,omitempty" json:"-"`
+}
+
+const (
+	BuildSystemCPX           = "cpx"
+	BuildSystemCMakeNative   = "cmake-native"
+	BuildSystemCMakeExternal = "cmake-external"
+)
+
+type Project struct {
+	BuildSystem *string `toml:"build-system,omitempty"`
 }
 
 type Package struct {

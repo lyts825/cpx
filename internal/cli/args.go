@@ -36,7 +36,7 @@ var commands = []command{
 		name: "add", group: "项目与依赖",
 		usage:       "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]\n      cpx add --script <文件> <[注册表/]包名[@约束]>... [选项]",
 		description: "添加或更新直接依赖并刷新锁文件（默认幂等）",
-		flags:       projectFlags + " package public optional features path dev script offline fetch quiet json",
+		flags:       projectFlags + " package public optional features path dev script offline fetch quiet json env no-sync-env",
 		notes:       "默认幂等：重复添加已有依赖时直接更新其约束、特性或来源。在工作区子目录运行时自动识别当前成员包。\n支持 pkg@^1.2、pkg>=1.2、pkg==1.2.0 等约束写法。传入 --script 时直接编辑源码顶部的 // /// cpx 块。",
 		examples:    "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev curated/fmt\ncpx add --script demo.cpp curated/fmt@^12.2.0",
 	},
@@ -44,7 +44,7 @@ var commands = []command{
 		name: "remove", group: "项目与依赖",
 		usage:       "remove <包名>... [选项]\n      cpx remove --script <文件> <包名>... [选项]",
 		description: "移除直接依赖并更新工作区锁文件",
-		flags:       projectFlags + " package dev script offline fetch quiet json",
+		flags:       projectFlags + " package dev script offline fetch quiet json env no-sync-env",
 		notes:       "在工作区子目录运行时自动识别当前成员包。传入 --script 时移除源码顶部 // /// cpx 中的依赖。",
 		examples:    "cpx remove fmt zlib\ncpx remove fmt -p app --dev\ncpx remove --script demo.cpp fmt",
 	},
@@ -52,7 +52,7 @@ var commands = []command{
 		name: "lock", group: "项目与依赖",
 		usage:       "lock [选项]",
 		description: "生成、检查或升级工作区通用锁文件 cpx.lock",
-		flags:       "project cache-dir registry-dir check locked frozen offline fetch upgrade upgrade-package quiet json",
+		flags:       "project cache-dir registry-dir check locked frozen offline fetch upgrade upgrade-package quiet json env no-sync-env",
 		notes:       "--check（或 --locked）仅校验锁文件是否最新而不改写磁盘；--frozen 跳过刷新检查。\n-U/--upgrade 升级全部依赖，-P/--upgrade-package <包名> 可重复指定定向升级的包。",
 		examples:    "cpx lock\ncpx lock --check\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
 	},
@@ -60,7 +60,7 @@ var commands = []command{
 		name: "sync", group: "项目与依赖",
 		usage:       "sync [目标] [选项]",
 		description: "同步依赖构建产物并更新 IDE 编译数据库（compile_commands.json）",
-		flags:       buildFlags + " no-ide ide-only json",
+		flags:       buildFlags + " no-ide ide-only json no-sync-env",
 		notes:       "默认准备全部适用目标的依赖并同步 .cpx/ide/compile_commands.json 与 debug-maps.json。\n使用 --ide-only 仅刷新编译数据库，使用 --no-ide 仅构建依赖。",
 		examples:    "cpx sync\ncpx sync --locked\ncpx sync --ide-only\ncpx sync 'app/*' --release",
 	},
@@ -68,8 +68,8 @@ var commands = []command{
 		name: "run", group: "构建与运行",
 		usage:       "run [目标|脚本文件] [选项] [-- 参数...]",
 		description: "构建并运行可执行目标，或直接零配置运行单个 C/C++ 文件",
-		flags:       buildFlags + " with script edition no-ide",
-		notes:       "热缓存命中且无编译动作时静默启动程序，直接输出程序结果。\n传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，自动读取 // /// cpx 内联元数据，支持可重复的 -w/--with 临时依赖。",
+		flags:       buildFlags + " with script edition no-ide cmake cmake-define",
+		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
 		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with curated/fmt hello.cpp -- arg1",
 	},
 	{
@@ -84,8 +84,8 @@ var commands = []command{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
-		flags:       buildFlags + " bundle sbom no-ide json",
-		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。",
+		flags:       buildFlags + " bundle sbom no-ide json cmake cmake-define",
+		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
 		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
 	},
 	{
@@ -116,14 +116,14 @@ var commands = []command{
 		name: "clean", group: "构建与运行",
 		usage:       "clean [选项]",
 		description: "清理当前工程构建视图、工作目录、IDE 输出或分发目录",
-		flags:       "project dist quiet",
+		flags:       "project dist env quiet",
 		notes:       "默认清理 .cpx/ 下的构建视图、工作目录与 IDE 数据；--dist 仅清理 .cpx/dist/ 应用分发目录。\n全局共享缓存请使用 cpx cache prune 或 cpx cache clean 管理。",
 		examples:    "cpx clean\ncpx clean --dist",
 	},
 	{
 		name: "registry", group: "注册表与缓存",
 		usage:       "registry <list|verify|publish|pack> [选项]",
-		description: "查询、校验、发布与打包本地或在线稀疏注册表",
+		description: "查询与校验注册表，写入旧版离线镜像或生成静态稀疏注册表",
 		examples:    "cpx registry list fmt\ncpx registry verify --registry-dir ./mirror\ncpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
 		subcommands: []command{
 			{
@@ -142,9 +142,9 @@ var commands = []command{
 			},
 			{
 				name: "publish", usage: "registry publish <注册表> --recipe <目录> --source <路径> [选项]",
-				description: "将配方和源码发布到本地注册表目录",
+				description: "将配方和源码写入旧版离线镜像",
 				flags:       "registry-dir recipe source quiet json",
-				notes:       "原料和配方校验通过后才更新当前索引，保留历史快照。",
+				notes:       "旧版离线镜像兼容命令。原料和配方校验通过后才更新当前索引，保留历史快照。使用 registry pack 生成静态稀疏注册表。",
 				examples:    "cpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror",
 			},
 			{
@@ -185,6 +185,49 @@ var commands = []command{
 		},
 	},
 	{
+		name: "venv", group: "虚拟环境", usage: "venv [路径] [选项]",
+		description: "创建或刷新 C/C++ 虚拟环境，供 CMake 等外部构建工具使用",
+		flags:       buildFlags + " no-dev include-self layout isolation prompt clear json",
+		examples:    "cpx venv\ncpx venv --layout isolated\ncpx venv ./lab",
+	},
+	{
+		name: "env", group: "虚拟环境", usage: "env <info|list|repair|hook> [选项]",
+		description: "查看、修复或激活环境",
+		examples:    "cpx env info\ncpx env list\ncpx env repair --verify",
+		subcommands: []command{
+			{name: "info", usage: "env info [选项]", description: "显示环境、依赖和工具链状态", flags: "env project json"},
+			{name: "list", usage: "env list [选项]", description: "列出缓存中登记的环境", flags: "cache-dir json"},
+			{name: "repair", usage: "env repair [选项]", description: "从已登记的配置重建环境", flags: "env project cache-dir registry-dir offline verify upgrade-toolchain quiet json"},
+			{name: "hook", usage: "env hook <bash|zsh|fish|powershell|cmd> [选项]", description: "输出当前 Shell 的激活脚本", flags: "env project"},
+		},
+	},
+	{
+		name: "shell", group: "虚拟环境", usage: "shell [--env DIR]",
+		description: "用虚拟环境启动一个子 Shell", flags: "env project",
+		examples: "cpx shell\ncpx shell --env ./lab",
+	},
+	{
+		name: "exec", group: "虚拟环境", usage: "exec [--env DIR | --with PKG...] -- <命令> [参数 ...]",
+		description: "在已创建或临时依赖环境中执行命令",
+		flags:       buildFlags + " env with no-dev layout isolation",
+		examples:    "cpx exec -- cmake -S . -B build -G Ninja\ncpx exec --with curated/fmt -- pkg-config --libs fmt",
+	},
+	{
+		name: "compiler", group: "工具", usage: "compiler configure [选项]",
+		description: "自动检测工程，检查并配置内置 C/C++ 编译器",
+		examples:    "cpx compiler configure",
+		subcommands: []command{
+			{
+				name: "configure", usage: "compiler configure [选项]",
+				description: "验证 C/C++ 编译和链接，自动配置 cpx、CMake 或独立环境",
+				flags:       buildFlags + " mode generator cmake-define json",
+				notes: "优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，其他目录会获得独立环境。\n" +
+					"用 --mode 临时覆盖。显式 --mode cmake-external 可调用已安装的 CMake，离线或冻结调用只生成工具链环境。",
+				examples: "cpx compiler configure\ncpx compiler configure --release --json\ncpx compiler configure --mode cpx",
+			},
+		},
+	},
+	{
 		name: "version", group: "工具",
 		usage:       "version [选项]",
 		description: "显示 cpx 版本号和主机目标三元组",
@@ -206,22 +249,24 @@ var commands = []command{
 }
 
 type options struct {
-	values          map[string]string
-	features        []string
-	conditions      map[string]string
-	with            []string
-	upgradePackages []string
-	positional      []string
-	forward         []string
-	jobs            int
-	depth           int
-	hasDepth        bool
-	timeout         time.Duration
-	help            bool
-	helpLong        bool
-	structured      bool
-	color           string
-	releaseScript   func() error
+	values           map[string]string
+	features         []string
+	conditions       map[string]string
+	with             []string
+	upgradePackages  []string
+	positional       []string
+	forward          []string
+	jobs             int
+	depth            int
+	hasDepth         bool
+	timeout          time.Duration
+	help             bool
+	helpLong         bool
+	structured       bool
+	color            string
+	releaseScript    func() error
+	cmakeDefinitions map[string]string
+	cmakeGraphs      []model.Graph
 }
 
 // Invocation keeps global diagnostics and color settings separate from arguments
@@ -323,7 +368,7 @@ func usageError(format string, args ...any) error {
 }
 
 func repeatableOption(key string) bool {
-	return key == "condition" || key == "with" || key == "upgrade-package"
+	return key == "condition" || key == "with" || key == "upgrade-package" || key == "cmake-define"
 }
 
 func parse(cmd command, args []string) (options, error) {
@@ -332,7 +377,7 @@ func parse(cmd command, args []string) (options, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			if cmd.name != "run" && cmd.name != "test" {
+			if cmd.name != "run" && cmd.name != "test" && cmd.name != "exec" {
 				return o, usageError("%s 不接受程序参数", cmd.name)
 			}
 			o.forward = args[i+1:]
@@ -368,7 +413,7 @@ func parse(cmd command, args []string) (options, error) {
 		if _, exists := o.values[k]; exists && !repeatableOption(k) {
 			return o, usageError("选项 --%s 重复", k)
 		}
-		takesValue := optionSpecs[k].value != "" && !(k == "script" && initAllowsBareScript(cmd))
+		takesValue := optionTakesValue(cmd, k)
 		if !takesValue {
 			if assigned {
 				return o, usageError("--%s 是无值开关", k)
@@ -422,6 +467,14 @@ func parse(cmd command, args []string) (options, error) {
 				return o, usageError("--jobs 需要正整数，收到 %q", v)
 			}
 			o.jobs = n
+		case "layout":
+			if v != "flat" && v != "isolated" {
+				return o, usageError("--layout 仅接受 flat 或 isolated")
+			}
+		case "isolation":
+			if v != "strict" && v != "inherit" {
+				return o, usageError("--isolation 仅接受 strict 或 inherit")
+			}
 		case "features":
 			for _, item := range strings.Split(v, ",") {
 				f := strings.TrimSpace(item)
@@ -442,11 +495,23 @@ func parse(cmd command, args []string) (options, error) {
 				return o, usageError("条件 %q 重复", key)
 			}
 			o.conditions[key] = value
+		case "cmake-define":
+			key, value, ok := strings.Cut(v, "=")
+			if !ok || key == "" {
+				return o, usageError("-D 需要 CMake 变量赋值 KEY=VALUE")
+			}
+			if o.cmakeDefinitions == nil {
+				o.cmakeDefinitions = make(map[string]string)
+			}
+			o.cmakeDefinitions[key] = value
 		}
 		o.values[k] = v
 	}
 	if o.help {
 		return o, nil
+	}
+	if o.values["env"] != "" && (o.values["dist"] != "" || o.values["project"] != "" && cmd.name != "clean" || len(o.with) != 0) {
+		return o, usageError("--env 与此命令的其他环境或目录选择互斥")
 	}
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
@@ -471,6 +536,9 @@ func parse(cmd command, args []string) (options, error) {
 	}
 	if err := model.ValidateMatrixConditions(o.conditions); err != nil {
 		return o, usageError("矩阵条件无效，%v", err)
+	}
+	if o.values["frozen"] != "" && o.values["fetch"] != "" {
+		return o, usageError("--frozen 与 --fetch 不能同时使用，请用 --locked --fetch 按锁补件")
 	}
 	return o, nil
 }

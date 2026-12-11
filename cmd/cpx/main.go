@@ -10,10 +10,14 @@ import (
 	"syscall"
 
 	"cpx/internal/cli"
+	"cpx/internal/envshim"
 	"cpx/internal/model"
 )
 
 func main() {
+	if envshim.IsShimInvocation(os.Args[0]) {
+		os.Exit(envshim.Main(os.Args))
+	}
 	inv, err := cli.ParseInvocation(os.Args[1:])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	if err == nil {
