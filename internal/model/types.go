@@ -35,15 +35,23 @@ type Project struct {
 }
 
 type Package struct {
-	Name    string `toml:"name"`
-	Version string `toml:"version"`
-	Edition string `toml:"edition"`
-	ABI     string `toml:"abi"`
+	Name        string   `toml:"name"`
+	Version     string   `toml:"version"`
+	Edition     string   `toml:"edition"`
+	ABI         string   `toml:"abi"`
+	License     string   `toml:"license,omitempty" json:",omitempty"`
+	LicenseFile string   `toml:"license-file,omitempty" json:",omitempty"`
+	Description string   `toml:"description,omitempty" json:",omitempty"`
+	Repository  string   `toml:"repository,omitempty" json:",omitempty"`
+	Include     []string `toml:"include,omitempty" json:",omitempty"`
+	Exclude     []string `toml:"exclude,omitempty" json:",omitempty"`
 }
 
 type Port struct {
 	Description string `toml:"description,omitempty" json:",omitempty"`
 	License     string `toml:"license,omitempty" json:",omitempty"`
+	LicenseFile string `toml:"license-file,omitempty" json:",omitempty"`
+	Repository  string `toml:"repository,omitempty" json:",omitempty"`
 	Name        string `toml:"name"`
 	Version     string `toml:"version"`
 	ABI         string `toml:"abi"`
@@ -54,7 +62,7 @@ type Port struct {
 type Dependency struct {
 	Registry     string            `toml:"registry"`
 	Version      string            `toml:"version"`
-	Path         string            `toml:"path"`
+	Path         string            `toml:"path,omitempty"`
 	Prefix       string            `toml:"prefix,omitempty" json:",omitempty"`
 	URL          string            `toml:"url,omitempty" json:"-"`
 	SHA256       string            `toml:"sha256,omitempty" json:",omitempty"`
@@ -65,7 +73,7 @@ type Dependency struct {
 	Optional     bool              `toml:"optional"`
 	When         map[string]string `toml:"when"`
 	WholeArchive bool              `toml:"whole-archive" json:"-"`
-	Workspace    bool              `toml:"workspace" json:",omitempty"`
+	Workspace    bool              `toml:"workspace,omitempty" json:",omitempty"`
 }
 
 type Workspace struct {
@@ -83,6 +91,7 @@ type ResolveTarget struct {
 }
 
 type Target struct {
+	ConsumerTest          bool              `toml:"consumer-test,omitempty" json:",omitempty"`
 	Name                  string            `toml:"name"`
 	PCH                   string            `toml:"pch,omitempty" json:",omitempty"`
 	Kind                  string            `toml:"kind"`

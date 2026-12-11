@@ -132,14 +132,17 @@ func (p *sparsePack) loadSigningKey(mirror string, inputs []string) error {
 	return err
 }
 
-func verifyAuthorLicense(edit *sourceEdits) error {
-	for _, name := range edit.logical.names() {
+func verifyAuthorLicense(edit *sourceEdits, declared string) error {
+	names := []string{declared}
+	if declared == "" {
+		names = slices.DeleteFunc(edit.logical.names(), func(name string) bool {
+			base, _, _ := strings.Cut(strings.ToUpper(name), ".")
+			return strings.ContainsRune(name, '/') || !slices.Contains([]string{"LICENSE", "LICENCE", "COPYING"}, base)
+		})
+	}
+	for _, name := range names {
 		entry := edit.logical[name]
-		if strings.ContainsRune(name, '/') || entry.Kind != fileEntry {
-			continue
-		}
-		base, _, _ := strings.Cut(strings.ToUpper(name), ".")
-		if !slices.Contains([]string{"LICENSE", "LICENCE", "COPYING"}, base) {
+		if entry.Kind != fileEntry {
 			continue
 		}
 		data, edited := edit.changed[name]
@@ -156,6 +159,9 @@ func verifyAuthorLicense(edit *sourceEdits) error {
 		if len(bytes.TrimSpace(data)) != 0 {
 			return nil
 		}
+	}
+	if declared != "" {
+		return fmt.Errorf("MANIFEST_INVALID: source license %q must be a nonempty regular file in the resulting source tree", declared)
 	}
 	return fmt.Errorf("MANIFEST_INVALID: the resulting source tree requires a nonempty LICENSE, LICENCE or COPYING file at its root")
 }

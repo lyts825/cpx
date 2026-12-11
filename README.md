@@ -777,11 +777,41 @@ tiny-math = { url = "https://sources.example.com/tiny-math-1.2.3.zip", sha256 = 
 
 将依赖写入清单后运行 `cpx build`，再用 `cpx export --offline-mirror ../source-inputs.zip` 为离线机器准备所需对象。在线补齐锁定的归档可用 `--locked --fetch`。下载沿用注册表的 HTTPS、镜像和凭据规则。离线时可从本地镜像或缓存取得归档。
 
+## 从原生项目制包
+
+在库的 `cpx.toml` 中维护版本和公开编译接口。可在 `[package]` 增加许可证与文件筛选规则。
+
+```toml
+[package]
+name = "mathkit"
+version = "1.0.0"
+license = "MIT"
+license-file = "legal/terms.txt"
+description = "整数运算库"
+repository = "https://example.com/mathkit"
+include = ["src/**", "include/**", "tests/**", "legal/**"]
+exclude = ["src/experiments/**"]
+```
+
+制包跳过 `.cpx/`、版本控制目录、`build/`、`dist/`、工程清单和锁文件。工作区依赖会展平。依赖同时声明 `path` 和 `version` 时，本地构建读取路径，发布配方保留版本约束。可加 `registry` 指定发布后的来源。
+
+```sh
+cpx package -o ../review --registry-dir ../site
+cpx publish --dry-run --registry-dir ../site
+cpx publish --registry-dir ../site --sign-key ../publisher.pem
+```
+
+`--registry-dir` 可提供验证依赖所需的本地目录。`publish` 将该目录用作输出。签名私钥须位于工作区之外。工作区可用 `--package <包名>` 选择库包。
+
+命令先将源码和配方放进临时注册表，再用空缓存建立独立消费工程。校验包括公开头编译、链接和 CMake SDK 导出。测试目标设 `consumer-test = true` 时，还会在独立工程中编译并运行测试源码。测试只能使用发布后的库接口。任何检查失败都会中止输出。
+
 <a id="pack-port"></a>
 
 ## 制作并签名静态注册表
 
-将 `port.toml` 和补丁放入配方目录。源码可提供本地目录或上游归档。裸文件集合使用包含这些文件的目录。有效源码树的根目录须包含 `LICENSE`、`LICENCE` 或 `COPYING` 等命名的非空许可文件。以下命令把已有的 `recipe` 和 `source` 打包到 `site`。
+将 `port.toml` 和补丁放入配方目录。源码可提供本地目录或上游归档。裸文件集合使用包含这些文件的目录。制包默认检查有效源码树根目录中的 `LICENSE`、`LICENCE` 或 `COPYING` 等许可证文件。
+
+若许可证位于其他位置，在 `[port]` 设置 `license-file = "legal/terms.txt"`。制包会核对最终源码树中该文件的摘要，并要求它是非空普通文件。以下命令把已有的 `recipe` 和 `source` 打包到 `site`。
 
 ```sh
 cpx registry pack ./recipe --source ./source --registry-dir ./site --registry-name demo

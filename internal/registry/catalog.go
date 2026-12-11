@@ -178,6 +178,12 @@ func (s *Store) catalog(ctx context.Context, selector, query string, verify, ind
 	var names []string
 	if indexOnly && registryName != "" {
 		names = []string{registryName}
+	} else if !indexOnly && registryName == "" && s.local != "" {
+		local, err := s.localRegistryNames()
+		if err != nil {
+			return Catalog{}, err
+		}
+		names = slices.Sorted(maps.Keys(local))
 	} else if names, err = s.Names(); err != nil {
 		return Catalog{}, err
 	}

@@ -80,7 +80,7 @@ var optionSpecs = map[string]optionSpec{
 	"no-run":              {description: "仅构建所选测试目标而不执行"},
 	"timeout":             {value: "DURATION", description: "每个测试进程的最长运行时间，例如 30s 或 5m"},
 	"dist":                {description: "只清理当前工程的 .cpx/dist 分发目录"},
-	"dry-run":             {description: "预演缓存清理将回收的内容而不实际删除"},
+	"dry-run":             {description: "预演操作并报告结果"},
 	"max-age":             {value: "DURATION", description: "指定缓存回收时限，默认 30d"},
 }
 

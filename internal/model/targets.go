@@ -14,6 +14,9 @@ func validateTargets(m *Manifest, port bool) error {
 	names := make(map[string]string, len(m.Targets))
 	libraries := make(map[string]bool)
 	for i, t := range m.Targets {
+		if t.ConsumerTest && (port || t.Kind != "test") {
+			return fmt.Errorf("targets.%s.consumer-test is only supported on project test targets", t.Name)
+		}
 		if !ValidName(t.Name) {
 			return fmt.Errorf("targets[%d].name %q is invalid", i, t.Name)
 		}

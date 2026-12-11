@@ -121,6 +121,18 @@ var commands = []command{
 		examples:    "cpx clean\ncpx clean --dist",
 	},
 	{
+		name: "package", group: "注册表与缓存", usage: "package [-o 目录] [选项]",
+		description: "从原生清单制包并在独立消费工程中离线验证",
+		flags:       "project package output registry-dir registry-name sign-key quiet json",
+		examples:    "cpx package -o ../release --registry-dir ../dependencies",
+	},
+	{
+		name: "publish", group: "注册表与缓存", usage: "publish --registry-dir 目录 [--dry-run] [选项]",
+		description: "验证原生库后将它写入静态稀疏注册表",
+		flags:       "project package registry-dir registry-name sign-key dry-run quiet json",
+		examples:    "cpx publish --dry-run --registry-dir ../site\ncpx publish --registry-dir ../site --sign-key ../publisher.pem",
+	},
+	{
 		name: "search", group: "注册表与缓存", usage: "search [包名片段] [选项]",
 		description: "按包名查询稀疏索引摘要",
 		flags:       "project cache-dir registry-dir offline quiet json",

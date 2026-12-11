@@ -265,14 +265,7 @@ func (w *workspace) inherit(name string, dependency model.Dependency, dir string
 		return dependency, dir
 	}
 	shared := w.manifest.Workspace.Dependencies[name]
-	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
-	dependency.Prefix = shared.Prefix
-	dependency.URL, dependency.SHA256, dependency.Port = shared.URL, shared.SHA256, shared.Port
-	dependency.Features = unique(append(slices.Clone(shared.Features), dependency.Features...))
-	if len(dependency.Components) == 0 {
-		dependency.Components = shared.Components
-	}
-	return dependency, w.root
+	return model.InheritDependency(dependency, shared), w.root
 }
 
 func (w *workspace) override(name string, d model.Dependency, dir string) (model.Dependency, string, bool) {

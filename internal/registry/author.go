@@ -113,7 +113,11 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 		return preparedPort{}, fmt.Errorf("USAGE: --artifacts-dir requires a prebuilt recipe")
 	}
 	if pack == nil || draft.Build.Driver != "prebuilt" || draft.Source != nil || source != "" {
-		manifest, err = prepareAuthorSource(ctx, work, recipe, source, manifest, draft.Source, pack != nil, &prepared)
+		var verifyLicense func(*sourceEdits) error
+		if pack != nil {
+			verifyLicense = func(edit *sourceEdits) error { return verifyAuthorLicense(edit, draft.Port.LicenseFile) }
+		}
+		manifest, err = prepareAuthorSource(ctx, work, recipe, source, manifest, draft.Source, verifyLicense, &prepared)
 		if err != nil {
 			return preparedPort{}, err
 		}
@@ -143,7 +147,7 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 	return prepared, nil
 }
 
-func prepareAuthorSource(ctx context.Context, work, recipe, source string, manifest []byte, draft *model.Source, requireLicense bool, prepared *preparedPort) ([]byte, error) {
+func prepareAuthorSource(ctx context.Context, work, recipe, source string, manifest []byte, draft *model.Source, verifyLicense func(*sourceEdits) error, prepared *preparedPort) ([]byte, error) {
 	if source == "" {
 		return nil, fmt.Errorf("USAGE: packing this recipe requires --source")
 	}
@@ -170,11 +174,7 @@ func prepareAuthorSource(ctx context.Context, work, recipe, source string, manif
 	if err != nil {
 		return nil, err
 	}
-	var verifyEdit func(*sourceEdits) error
-	if requireLicense {
-		verifyEdit = verifyAuthorLicense
-	}
-	patchedTree, err := inspectPatchedTree(filepath.Join(work, "tree"), logical, recipe, overlay, patches, verifyEdit)
+	patchedTree, err := inspectPatchedTree(filepath.Join(work, "tree"), logical, recipe, overlay, patches, verifyLicense)
 	if err != nil {
 		return nil, err
 	}

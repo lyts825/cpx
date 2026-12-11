@@ -2,11 +2,27 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/Masterminds/semver/v3"
 )
+
+// InheritDependency applies a root declaration to a workspace dependency use.
+func InheritDependency(dependency, shared Dependency) Dependency {
+	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
+	dependency.Prefix = shared.Prefix
+	dependency.URL, dependency.SHA256, dependency.Port = shared.URL, shared.SHA256, shared.Port
+	features := append([]string{}, shared.Features...)
+	features = append(features, dependency.Features...)
+	slices.Sort(features)
+	dependency.Features = slices.Compact(features)
+	if len(dependency.Components) == 0 {
+		dependency.Components = shared.Components
+	}
+	return dependency
+}
 
 func validateDependencies(field string, deps map[string]Dependency, port bool) error {
 	names := make(map[string]string, len(deps))
@@ -35,6 +51,9 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 		if field == "overrides" {
 			if dep.URL != "" || dep.Prefix != "" {
 				return fmt.Errorf("overrides.%s: URL and SDK prefix sources belong on dependency declarations", name)
+			}
+			if dep.Path != "" && dep.Registry != "" {
+				return fmt.Errorf("overrides.%s: path and registry cannot both be set", name)
 			}
 			if dep.Registry == "" && dep.Version == "" && dep.Path == "" {
 				return fmt.Errorf("overrides.%s: expected registry, version or path", name)
@@ -92,8 +111,8 @@ func validateDependency(dep Dependency, port bool) error {
 		if port {
 			return fmt.Errorf("path dependencies are unsupported in port.toml")
 		}
-		if dep.Registry != "" {
-			return fmt.Errorf("path and registry cannot both be set")
+		if dep.Registry != "" && dep.Version == "" {
+			return fmt.Errorf("a dependency with path and registry requires a version")
 		}
 		if err := validatePath(dep.Path, false, true); err != nil {
 			return fmt.Errorf("path: %w", err)

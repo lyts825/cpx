@@ -115,7 +115,7 @@ func validateProject(m *Manifest) error {
 	if err := ValidateRegistryRoutes(m.Registries, m.Mirrors); err != nil {
 		return err
 	}
-	if m.Package == (Package{}) {
+	if !m.Package.declared() {
 		if len(m.Workspace.Members) == 0 || len(m.Targets) != 0 {
 			return fmt.Errorf("package is required for a project with targets or without workspace members")
 		}
@@ -134,6 +134,15 @@ func validateProject(m *Manifest) error {
 		default:
 			return fmt.Errorf("package.abi %q is unsupported (expected c or c++)", m.Package.ABI)
 		}
+		if err := validatePublicationMetadata("package", m.Package.License, m.Package.LicenseFile, m.Package.Description, m.Package.Repository); err != nil {
+			return err
+		}
+		if err := validatePaths("package.include", m.Package.Include, true); err != nil {
+			return err
+		}
+		if err := validatePaths("package.exclude", m.Package.Exclude, true); err != nil {
+			return err
+		}
 	}
 	if err := validateWorkspacePatches(m.Patches); err != nil {
 		return err
@@ -145,7 +154,7 @@ func validatePort(m *Manifest) error {
 	if m.Project != nil {
 		return fmt.Errorf("project section is reserved for cpx.toml")
 	}
-	if m.Package != (Package{}) || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
+	if m.Package.declared() || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
 		m.Workspace.DefaultTarget != "" || m.Workspace.Dependencies != nil || m.DevDependencies != nil ||
 		m.Profiles != nil || m.Overrides != nil || m.Patches != nil || m.Registries != nil || m.Mirrors != nil {
 		return fmt.Errorf("package, workspace, profiles, overrides, patches, registries and mirrors sections are reserved for cpx.toml")
@@ -153,8 +162,8 @@ func validatePort(m *Manifest) error {
 	if err := validatePackageID("port", m.Port.Name, m.Port.Version); err != nil {
 		return err
 	}
-	if strings.ContainsFunc(m.Port.Description, unicode.IsControl) || strings.ContainsFunc(m.Port.License, unicode.IsControl) {
-		return fmt.Errorf("port.description and port.license cannot contain control characters")
+	if err := validatePublicationMetadata("port", m.Port.License, m.Port.LicenseFile, m.Port.Description, m.Port.Repository); err != nil {
+		return err
 	}
 	if m.Port.Revision < 1 {
 		return fmt.Errorf("port.revision must be a positive integer")
@@ -189,6 +198,32 @@ func validatePort(m *Manifest) error {
 	}
 	if len(m.Targets) == 0 {
 		return fmt.Errorf("port must declare at least one target")
+	}
+	return nil
+}
+
+func (p Package) declared() bool {
+	return p.Name != "" || p.Version != "" || p.Edition != "" || p.ABI != "" ||
+		p.License != "" || p.LicenseFile != "" || p.Description != "" || p.Repository != "" ||
+		p.Include != nil || p.Exclude != nil
+}
+
+func validatePublicationMetadata(field, license, licenseFile, description, repository string) error {
+	if strings.ContainsFunc(license, unicode.IsControl) || strings.ContainsFunc(description, unicode.IsControl) {
+		return fmt.Errorf("%s.description and %s.license cannot contain control characters", field, field)
+	}
+	if licenseFile != "" {
+		if err := validatePath(licenseFile, false, false); err != nil {
+			return fmt.Errorf("%s.license-file: %w", field, err)
+		}
+		if licenseFile == "." || path.Clean(licenseFile) != licenseFile {
+			return fmt.Errorf("%s.license-file must name a package-relative file", field)
+		}
+	}
+	if repository != "" {
+		if err := ValidateSourceURL(repository); err != nil {
+			return fmt.Errorf("%s.repository: %w", field, err)
+		}
 	}
 	return nil
 }

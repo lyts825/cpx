@@ -219,6 +219,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if name == "search" || name == "info" {
 		return indexRegistryCommand(ctx, cmd, o, out, errOut)
 	}
+	if name == "package" || name == "publish" {
+		return projectPackageCommand(ctx, cmd, o, inv.Executable, out, errOut)
+	}
 	if name == "version" {
 		if len(o.positional) != 0 {
 			return usageError("用法  cpx %s", cmd.usage)
