@@ -1,0 +1,22 @@
+--- a/cJSON.c
++++ b/cJSON.c
+@@ -45,7 +45,9 @@
+ #include <ctype.h>
+ #include <float.h>
+ 
+-#ifdef ENABLE_LOCALES
++#include "cjson_config.h"
++
++#if CJSON_HAVE_LOCALE_H && CJSON_HAVE_LOCALECONV
+ #include <locale.h>
+ #endif
+ 
+@@ -278,7 +280,7 @@
+ /* get the decimal point character of the current locale */
+ static unsigned char get_decimal_point(void)
+ {
+-#ifdef ENABLE_LOCALES
++#if CJSON_HAVE_LOCALE_H && CJSON_HAVE_LOCALECONV
+     struct lconv *lconv = localeconv();
+     return (unsigned char) lconv->decimal_point[0];
+ #else

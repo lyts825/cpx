@@ -1,0 +1,247 @@
+package resolve
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"strings"
+
+	"cpx/internal/model"
+	"github.com/pelletier/go-toml/v2/unstable"
+)
+
+type manifestSpan struct {
+	start, end int
+	text       string
+}
+
+type inlineField struct {
+	start  int
+	remove bool
+}
+
+type dependencyExpression struct {
+	start, comment int
+	whole          bool
+	fields         []inlineField
+	comments       []string
+}
+
+func removeFromManifest(data []byte, name string) ([]byte, error) {
+	return removeManifestDependencies(data, []string{name})
+}
+
+func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
+	return removeManifestDependencyGroup(data, names, false)
+}
+
+func removeManifestDependencyGroup(data []byte, names []string, dev bool) ([]byte, error) {
+	for _, name := range names {
+		if !model.ValidName(name) {
+			return nil, fmt.Errorf("USAGE: invalid dependency name %q", name)
+		}
+	}
+	manifest, err := model.ParseManifest(data)
+	if err != nil {
+		return nil, err
+	}
+	declared := declaredDependencyNames(dependencyGroup(manifest, dev))
+	dependencies := make(map[string]bool, len(names))
+	for _, name := range names {
+		dependency := declared[strings.ToLower(name)]
+		if dependency == "" {
+			return nil, fmt.Errorf("MANIFEST_INVALID: dependency %q is not declared", name)
+		}
+		if dependencies[dependency] {
+			return nil, fmt.Errorf("USAGE: dependency %q is requested more than once", name)
+		}
+		dependencies[dependency] = true
+	}
+	return removeDependencyDeclarations(data, dependencyTable(dev), dependencies)
+}
+
+func removeDependencyDeclarations(data []byte, field string, dependencies map[string]bool) ([]byte, error) {
+	parser := unstable.Parser{KeepComments: true}
+	parser.Reset(data)
+	var table []string
+	var pending *dependencyExpression
+	var edits []manifestSpan
+	var err error
+	for parser.NextExpression() {
+		node := parser.Expression()
+		start := manifestLineStart(data, expressionOffset(node))
+		edits, err = appendRemoval(edits, data, pending, start)
+		if err != nil {
+			return nil, err
+		}
+		pending = nil
+		switch node.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			table = tomlKeys(node)
+			if dependencyKey(table, field, dependencies) {
+				pending = removeExpression(node, start)
+			}
+		case unstable.KeyValue:
+			key := tomlKeys(node)
+			if dependencyKey(append(slices.Clone(table), key...), field, dependencies) {
+				pending = removeExpression(node, start)
+			} else if len(table) == 0 && slices.Equal(key, []string{field}) && node.Value().Kind == unstable.InlineTable {
+				pending = removeInlineDependencies(node, start, dependencies)
+			}
+		}
+	}
+	if err := parser.Error(); err != nil {
+		return nil, err
+	}
+	edits, err = appendRemoval(edits, data, pending, len(data))
+	if err != nil {
+		return nil, err
+	}
+	if len(edits) == 0 {
+		return nil, fmt.Errorf("MANIFEST_INVALID: could not locate requested dependencies in TOML: %s", strings.Join(sortedKeys(dependencies), ", "))
+	}
+	var out bytes.Buffer
+	cursor := 0
+	for _, edit := range edits {
+		out.Write(data[cursor:edit.start])
+		out.WriteString(edit.text)
+		cursor = edit.end
+	}
+	out.Write(data[cursor:])
+	return out.Bytes(), nil
+}
+
+func tomlKeys(node *unstable.Node) []string {
+	var names []string
+	keys := node.Key()
+	for keys.Next() {
+		names = append(names, string(keys.Node().Data))
+	}
+	return names
+}
+
+func dependencyKey(keys []string, field string, names map[string]bool) bool {
+	return len(keys) >= 2 && keys[0] == field && names[keys[1]]
+}
+
+func expressionOffset(node *unstable.Node) int {
+	if node.Kind == unstable.Comment {
+		return int(node.Raw.Offset)
+	}
+	keys := node.Key()
+	keys.Next()
+	return int(keys.Node().Raw.Offset)
+}
+
+func manifestLineStart(data []byte, offset int) int {
+	return bytes.LastIndexByte(data[:offset], '\n') + 1
+}
+
+func removeExpression(node *unstable.Node, start int) *dependencyExpression {
+	edit := &dependencyExpression{start: start, whole: true}
+	edit.comments = expressionComments(node, nil)
+	if trailing := node.Next(); trailing != nil && trailing.Kind == unstable.Comment {
+		edit.comments = append(edit.comments, string(trailing.Data))
+	}
+	return edit
+}
+
+func removeInlineDependencies(node *unstable.Node, start int, names map[string]bool) *dependencyExpression {
+	edit := &dependencyExpression{start: start, comment: -1}
+	fields := node.Value().Children()
+	found := false
+	for fields.Next() {
+		field := fields.Node()
+		keys := field.Key()
+		keys.Next()
+		remove := names[string(keys.Node().Data)]
+		edit.fields = append(edit.fields, inlineField{start: int(keys.Node().Raw.Offset), remove: remove})
+		if remove {
+			found = true
+			edit.comments = expressionComments(field, edit.comments)
+		}
+	}
+	if !found {
+		return nil
+	}
+	if trailing := node.Next(); trailing != nil && trailing.Kind == unstable.Comment {
+		edit.comment = int(trailing.Raw.Offset)
+	}
+	return edit
+}
+
+func expressionComments(node *unstable.Node, comments []string) []string {
+	if node.Kind == unstable.Comment {
+		return append(comments, string(node.Data))
+	}
+	children := node.Children()
+	for children.Next() {
+		comments = expressionComments(children.Node(), comments)
+	}
+	return comments
+}
+
+func appendRemoval(edits []manifestSpan, data []byte, expr *dependencyExpression, next int) ([]manifestSpan, error) {
+	if expr == nil {
+		return edits, nil
+	}
+	last := next
+	for last > expr.start {
+		end := last
+		if data[end-1] == '\n' {
+			end--
+		}
+		start := manifestLineStart(data, end)
+		if len(bytes.TrimSpace(data[start:end])) != 0 {
+			break
+		}
+		last = start
+	}
+	nl := manifestNewline(data)
+	comments := ""
+	if len(expr.comments) != 0 {
+		comments = strings.Join(expr.comments, nl) + nl
+	}
+	if expr.whole {
+		return append(edits, manifestSpan{start: expr.start, end: last, text: comments}), nil
+	}
+	codeEnd := last
+	if expr.comment >= 0 {
+		codeEnd = expr.comment
+	}
+	code := bytes.TrimRight(data[expr.start:codeEnd], " \t\r\n")
+	if len(code) == 0 || code[len(code)-1] != '}' {
+		return nil, fmt.Errorf("MANIFEST_INVALID: could not locate the closing dependency table")
+	}
+	closing := expr.start + len(code) - 1
+	for i := 0; i < len(expr.fields); {
+		if !expr.fields[i].remove {
+			i++
+			continue
+		}
+		start, end := expr.fields[i].start, closing
+		j := i + 1
+		for j < len(expr.fields) && expr.fields[j].remove {
+			j++
+		}
+		if j < len(expr.fields) {
+			end = expr.fields[j].start
+		} else if i > 0 {
+			previous := expr.fields[i-1].start
+			comma := bytes.LastIndexByte(data[previous:start], ',')
+			if comma < 0 {
+				return nil, fmt.Errorf("MANIFEST_INVALID: could not locate the dependency separator")
+			}
+			start = previous + comma
+		}
+		edits = append(edits, manifestSpan{start: start, end: end})
+		i = j
+	}
+	if comments != "" {
+		if data[last-1] != '\n' {
+			comments = nl + comments
+		}
+		edits = append(edits, manifestSpan{start: last, end: last, text: comments})
+	}
+	return edits, nil
+}

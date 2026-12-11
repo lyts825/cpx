@@ -1,0 +1,200 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+type optionSpec struct {
+	short              byte
+	value, description string
+}
+
+var optionSpecs = map[string]optionSpec{
+	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
+	"generator":           {value: "NAME", description: "为 cmake-external 模式选择生成器，默认优先 Ninja"},
+	"cmake-define":        {short: 'D', value: "KEY=VALUE", description: "为 cpx 原生读取 CMake 工程设置变量，可重复指定"},
+	"env":                 {value: "DIR", description: "选择虚拟环境目录"},
+	"no-dev":              {description: "排除测试目标及其开发依赖"},
+	"include-self":        {description: "构建并导出当前成员自己的库"},
+	"layout":              {value: "flat|isolated", description: "选择头文件布局，默认 flat"},
+	"isolation":           {value: "strict|inherit", description: "选择宿主变量隔离方式，默认 strict"},
+	"prompt":              {value: "TEXT", description: "指定激活后的提示符名称"},
+	"clear":               {description: "允许用不同的目标、配置或成员重建环境"},
+	"no-sync-env":         {description: "跳过已有环境的自动刷新"},
+	"verify":              {description: "完整校验工具链后重建环境"},
+	"upgrade-toolchain":   {description: "重新绑定当前发行文件中的工具链"},
+	"lib":                 {description: "生成静态库工程，省略时生成可执行程序工程"},
+	"c":                   {description: "生成使用 C 源文件的工程或脚本"},
+	"shared":              {description: "生成共享库工程"},
+	"header-only":         {description: "生成纯头文件库工程"},
+	"workspace":           {description: "生成包含示例成员包的工作区"},
+	"script":              {value: "FILE", description: "单文件 C/C++ 脚本路径（读写 // /// cpx 内联元数据）"},
+	"edition":             {value: "STANDARD", description: "选择语言标准，例如 c++17、c++20；--c 可选 c11、c17 等"},
+	"project":             {value: "PATH", description: "指定工程目录或 cpx.toml 路径"},
+	"cache-dir":           {value: "DIR", description: "指定本地缓存目录（默认优先读取 CPX_CACHE_DIR）"},
+	"registry-dir":        {value: "PATH", description: "指定本地注册表目录或离线归档 ZIP"},
+	"target":              {short: 't', value: "TRIPLE", description: "选择目标平台三元组"},
+	"prebuilt":            {value: "POLICY", description: "预编译策略 auto（默认）、only 或 never"},
+	"profile":             {short: 'p', value: "PROFILE", description: "选择构建配置，例如 debug 或 release"},
+	"features":            {value: "NAME[,NAME...]", description: "启用逗号分隔的工作区根特性"},
+	"all-features":        {description: "启用所选工作区根包声明的全部特性"},
+	"no-default-features": {description: "关闭工作区根的默认特性"},
+	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
+	"check":               {description: "校验现有 cpx.lock 是否与清单匹配而不修改文件"},
+	"locked":              {description: "要求现有 cpx.lock 完整匹配清单且不改写锁文件"},
+	"frozen":              {description: "离线使用现有 cpx.lock，跳过刷新检查（与 --fetch 互斥）"},
+	"offline":             {description: "严格离线模式，禁止一切网络请求"},
+	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
+	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
+	"verify-toolchain":    {description: "按完整树清单复核内置工具链载荷"},
+	"allow-native-tools":  {description: "允许经过隔离校验的工作区原生生成器运行"},
+	"verbose":             {short: 'v', description: "显示详细构建动作和缓存命中"},
+	"quiet":               {short: 'q', description: "隐藏常规状态、进度和耗时摘要"},
+	"package":             {short: 'p', value: "PACKAGE", description: "选择工作区成员包名（在成员目录内运行时自动推导）"},
+	"workspace-package":   {value: "PACKAGE", description: "只选择指定工作区成员的目标"},
+	"dev":                 {description: "操作所选包的测试专用依赖 [dev-dependencies]"},
+	"public":              {description: "将依赖公开给该包的下游使用方"},
+	"optional":            {description: "将依赖标记为可选"},
+	"path":                {value: "DIR", description: "从所选成员的相对路径添加单个本地依赖"},
+	"with":                {short: 'w', value: "SPEC", description: "为单文件脚本临时附加依赖，可重复指定"},
+	"jobs":                {short: 'j', value: "N", description: "限制并行任务数，须为正整数"},
+	"upgrade":             {short: 'U', description: "根据当前注册表索引升级全部依赖版本与修订"},
+	"upgrade-package":     {short: 'P', value: "PACKAGE", description: "只升级指定依赖包，可重复指定"},
+	"no-ide":              {description: "跳过自动维护 .cpx/ide/compile_commands.json"},
+	"ide-only":            {description: "仅生成/刷新 IDE 编译数据库与调试路径映射"},
+	"output":              {short: 'o', value: "DIR", description: "指定导出库 SDK 安装前缀的目标目录"},
+	"cmake":               {description: "随 SDK 导出供外部 CMake 工程使用的 cpxConfig.cmake"},
+	"offline-mirror":      {value: "PATH", description: "按现有锁文件导出可离线重放的注册表目录或 ZIP"},
+	"registry-name":       {value: "NAME", description: "设定稀疏注册表名称。已有目录沿用原名，新目录默认为 local"},
+	"artifacts-dir":       {value: "DIR", description: "指定本地预编译归档目录，归档以 SHA-256 命名"},
+	"sign-key":            {value: "PEM", description: "用 PKCS#8 PEM 格式的 Ed25519 私钥签名注册表"},
+	"bundle":              {description: "生成包含非系统运行库和资源的独立应用分发目录"},
+	"sbom":                {description: "在 --bundle 或 SDK 导出物中生成 SPDX 2.3 JSON 物料清单"},
+	"json":                {description: "将结构化结果以 JSON 写入标准输出，关闭进度输出"},
+	"from-cmake":          {description: "在严格环境中采集作者侧 CMake 安装产物"},
+	"format-version":      {value: "N", description: "选择 metadata JSON 格式版本（当前支持 1）"},
+	"depth":               {short: 'd', value: "N", description: "限制依赖树最大展开深度（0 仅显示根）"},
+	"invert":              {description: "反转依赖树，展示每个包的反向依赖链路"},
+	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},
+	"source":              {value: "PATH", description: "指定本地源码目录或上游归档"},
+	"fail-fast":           {description: "首个测试失败后停止派发其余测试"},
+	"no-run":              {description: "仅构建所选测试目标而不执行"},
+	"timeout":             {value: "DURATION", description: "每个测试进程的最长运行时间，例如 30s 或 5m"},
+	"dist":                {description: "只清理当前工程的 .cpx/dist 分发目录"},
+	"dry-run":             {description: "预演操作并报告结果"},
+	"max-age":             {value: "DURATION", description: "指定缓存回收时限，默认 30d"},
+}
+
+// initScriptFlag handles --script without a value on `cpx init --script [file]`.
+func initAllowsBareScript(cmd command) bool {
+	return cmd.name == "init"
+}
+
+func optionTakesValue(cmd command, key string) bool {
+	return optionSpecs[key].value != "" && !(key == "script" && initAllowsBareScript(cmd)) &&
+		!(key == "env" && cmd.name == "clean")
+}
+
+const diagnosticOption = "--diagnostic-format json"
+const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
+const colorOption = "--color <auto|always|never>"
+const colorDescription = "控制终端颜色输出（默认 auto，遵循 NO_COLOR）"
+
+func indexHelp(w io.Writer, colorMode string, long bool) {
+	ui := newTerminalUI(w, colorMode)
+	fmt.Fprintf(w, "%s  %s\n\n", ui.bold("cpx"), ui.dim("极速、确定性的 C/C++ 包管理与构建工具"))
+	fmt.Fprintf(w, "%s  cpx <命令> [选项]\n      cpx [全局选项]\n", ui.bold("用法"))
+	groups := []string{"项目与依赖", "构建与运行", "注册表与缓存", "虚拟环境", "工具"}
+	for _, group := range groups {
+		fmt.Fprintf(w, "\n%s\n", ui.bold(group))
+		for _, cmd := range commands {
+			if cmd.group != group {
+				continue
+			}
+			fmt.Fprintf(w, "  %s %s\n", ui.cyan(fmt.Sprintf("%-26s", cmd.name)), cmd.description)
+		}
+	}
+	fmt.Fprintf(w, "\n%s\n", ui.bold("全局选项"))
+	fmt.Fprintf(w, "  %-31s %s\n", "-h, --help", "显示精简（-h）或详细（--help）帮助")
+	fmt.Fprintf(w, "  %-31s %s\n", "-V, --version", "显示软件版本和主机目标")
+	fmt.Fprintf(w, "  %-31s %s\n", "--licenses", "显示内置组件的第三方许可")
+	fmt.Fprintf(w, "  %-31s %s\n", colorOption, colorDescription)
+	fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
+	if long {
+		fmt.Fprintf(w, "\n%s\n", ui.bold("快速开始"))
+		fmt.Fprintln(w, "  cpx init hello && cd hello && cpx run")
+		fmt.Fprintln(w, "  cpx run hello.cpp")
+		fmt.Fprintln(w, "  cpx run --with curated/fmt hello.cpp")
+	}
+	fmt.Fprintf(w, "\n%s\n", ui.dim("使用 cpx <命令> -h 查看精简用法，cpx <命令> --help 或 cpx help <命令> 查看完整说明。"))
+}
+
+func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
+	ui := newTerminalUI(w, colorMode)
+	fmt.Fprintf(w, "%s  cpx %s\n\n%s\n", ui.bold("用法"), cmd.usage, cmd.description)
+	if len(cmd.subcommands) != 0 {
+		fmt.Fprintf(w, "\n%s\n", ui.bold("子命令"))
+		for _, sub := range cmd.subcommands {
+			fmt.Fprintf(w, "  %s %s\n", ui.cyan(fmt.Sprintf("%-14s", sub.name)), sub.description)
+		}
+	}
+	if cmd.flags != "" {
+		fmt.Fprintf(w, "\n%s\n", ui.bold("选项"))
+		for key := range strings.FieldsSeq(cmd.flags) {
+			spec := optionSpecs[key]
+			label := "--" + key
+			if spec.short != 0 {
+				label = fmt.Sprintf("-%c, %s", spec.short, label)
+			}
+			val := spec.value
+			if !optionTakesValue(cmd, key) {
+				val = ""
+			}
+			if val != "" {
+				label += " <" + val + ">"
+			}
+			desc := optionDescription(cmd.name, key, spec.description)
+			fmt.Fprintf(w, "  %-31s %s\n", label, desc)
+		}
+		fmt.Fprintf(w, "  %-31s %s\n", "-h, --help", "显示此命令的帮助")
+		fmt.Fprintf(w, "  %-31s %s\n", colorOption, colorDescription)
+		fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
+	}
+	if long && cmd.notes != "" {
+		fmt.Fprintf(w, "\n%s\n", ui.bold("说明"))
+		for line := range strings.SplitSeq(cmd.notes, "\n") {
+			fmt.Fprintln(w, "  "+line)
+		}
+	}
+	if cmd.examples != "" && (long || len(cmd.subcommands) != 0) {
+		fmt.Fprintf(w, "\n%s\n", ui.bold("示例"))
+		for line := range strings.SplitSeq(cmd.examples, "\n") {
+			fmt.Fprintln(w, "  "+line)
+		}
+	}
+}
+
+func optionDescription(cmdName, key, fallback string) string {
+	switch {
+	case cmdName == "clean" && key == "env":
+		return "删除当前工程的 .cpx/env 虚拟环境"
+	case cmdName == "configure" && key == "offline":
+		return "禁止 cpx 依赖解析联网，外部 CMake 配置由工程控制"
+	case (cmdName == "build" || cmdName == "run") && key == "cmake":
+		return "选择 CMakeLists.txt 作为 cpx 原生构建输入"
+	case key == "script" && cmdName == "init":
+		return "创建带 // /// cpx 内联元数据的单文件 C/C++ 脚本"
+	case key == "features" && cmdName == "add":
+		return "为本次添加的每个依赖启用逗号分隔的特性"
+	case key == "dev" && cmdName == "remove":
+		return "从所选包的测试依赖 [dev-dependencies] 中移除"
+	case key == "fetch" && (cmdName == "add" || cmdName == "remove"):
+		return "显式联网补齐缺失缓存对象（配置在线注册表后默认启用）"
+	case key == "cache-dir" && (cmdName == "dir" || cmdName == "prune" || cmdName == "clean"):
+		return "指定要操作的缓存目录（覆盖 CPX_CACHE_DIR）"
+	default:
+		return fallback
+	}
+}

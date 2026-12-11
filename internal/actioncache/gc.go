@@ -1,0 +1,291 @@
+package actioncache
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"cpx/internal/platform"
+)
+
+// GC collects aged, unreferenced action mappings and content objects. The
+// exclusive cache lease protects in-progress restores and publications.
+func GC(cacheDir, workspace string, dry bool, maxAge time.Duration) (string, error) {
+	return GCContext(context.Background(), cacheDir, workspace, dry, maxAge)
+}
+
+// GCContext waits for an exclusive cache lease or reuses one held by the caller.
+func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge time.Duration) (summary string, resultErr error) {
+	if maxAge < 0 {
+		return "", errors.New("action cache GC age cannot be negative")
+	}
+	cacheDir, err := filepath.Abs(cacheDir)
+	if err != nil {
+		return "", err
+	}
+	s := store{cacheDir}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	lease, err := s.lease(ctx, platform.ExclusiveLease)
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, lease()) }()
+
+	refs, err := s.gcReferences()
+	if err != nil {
+		return "", err
+	}
+
+	before := time.Now().Add(-maxAge)
+	objects := make(map[string]bool)
+	var mappingPaths []string
+	for _, group := range []struct {
+		name string
+		keys map[string]bool
+	}{
+		{name: "actions", keys: refs.actions},
+		{name: "discovery", keys: refs.discoveries},
+	} {
+		if refs.unreadable {
+			break
+		}
+		dir := filepath.Join(cacheDir, group.name, "sha256")
+		err := walkFiles(dir, func(path string, entry fs.DirEntry) error {
+			if filepath.Dir(path) != dir || !isMappingName(entry.Name()) {
+				return nil
+			}
+			key := digestPrefix + strings.TrimSuffix(entry.Name(), ".json")
+			var mapping actionMapping
+			if !readJSON(path, &mapping) || mapping.Key != key || !validDigest(mapping.Manifest) {
+				return fmt.Errorf("cannot read action cache mapping %s", path)
+			}
+			fi, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !group.keys[key] && fi.ModTime().Before(before) {
+				mappingPaths = append(mappingPaths, path)
+				return nil
+			}
+			objects[mapping.Manifest] = true
+			if group.name == "actions" {
+				manifest, ok := s.mapping(key)
+				if !ok {
+					return fmt.Errorf("cannot read live action cache manifest for %s", key)
+				}
+				for _, output := range manifest.Outputs {
+					objects[output.Digest] = true
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+
+	var objectPaths []string
+	var objectBytes int64
+	dir := filepath.Join(cacheDir, "action-cas", "sha256")
+	err = walkFiles(dir, func(path string, entry fs.DirEntry) error {
+		digest := digestPrefix + entry.Name()
+		if refs.unreadable || !validDigest(digest) || s.objectPath(digest) != path || objects[digest] {
+			return nil
+		}
+		fi, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if fi.ModTime().Before(before) {
+			objectPaths = append(objectPaths, path)
+			objectBytes += fi.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	// All actions take the shared store lease before using individual locks.
+	// With the exclusive lease held, no process can use an old lock path.
+	lockPaths, err := agedActionLocks(cacheDir, before)
+	if err != nil {
+		return "", err
+	}
+	verb := "预计回收"
+	quarantined := refs.corrupt
+	if !dry {
+		verb = "已回收"
+		var warnings []string
+		quarantined, warnings = s.quarantineDiagnostics(refs.corrupt)
+		refs.warnings = append(refs.warnings, warnings...)
+		for _, paths := range [][]string{refs.stale, mappingPaths, objectPaths, lockPaths} {
+			for _, path := range paths {
+				if err := platform.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return "", fmt.Errorf("collect action cache %s: %w", path, err)
+				}
+			}
+		}
+	}
+	var report strings.Builder
+	fmt.Fprintf(&report, "%s %d 条无引用的动作缓存映射及 %d 个内容对象（%d 字节）。\n", verb, len(mappingPaths), len(objectPaths), objectBytes)
+	fmt.Fprintf(&report, "%s %d 条失效工作区诊断记录及 %d 个空闲动作锁。\n", verb, len(refs.stale), len(lockPaths))
+	fmt.Fprint(&report, "保留仍存在的工作区引用")
+	if workspace != "" && filepath.Clean(workspace) != "." {
+		fmt.Fprintf(&report, "，含 %s", workspace)
+	}
+	fmt.Fprintln(&report, "。")
+	for _, warning := range refs.warnings {
+		fmt.Fprintln(&report, "警告", warning)
+	}
+	quarantine := "已隔离"
+	if dry {
+		quarantine = "预计隔离"
+	}
+	for _, path := range quarantined {
+		fmt.Fprintf(&report, "警告 %s损坏的动作诊断记录 %s\n", quarantine, path)
+	}
+	return report.String(), nil
+}
+
+type cacheReferences struct {
+	actions, discoveries map[string]bool
+	stale, corrupt       []string
+	warnings             []string
+	unreadable           bool
+}
+
+func (s store) gcReferences() (cacheReferences, error) {
+	refs := cacheReferences{actions: make(map[string]bool), discoveries: make(map[string]bool)}
+	checked := make(map[string]bool)
+	err := walkFiles(s.diagnostics(""), func(path string, entry fs.DirEntry) error {
+		if !isMappingName(entry.Name()) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			// If we could not read the file, it may still be a live pin.
+			refs.unreadable = true
+			refs.warnings = append(refs.warnings, fmt.Sprintf("无法读取动作诊断记录 %s（%v）。保留动作缓存映射及内容对象。", path, err))
+			return nil
+		}
+		var record diagnosticRecord
+		if json.Unmarshal(data, &record) != nil || !s.validDiagnostic(path, record) {
+			refs.corrupt = append(refs.corrupt, path)
+			return nil
+		}
+		id := pathID(record.Workspace)
+		missing, ok := checked[id]
+		if !ok {
+			info, statErr := os.Stat(record.Workspace)
+			missing = errors.Is(statErr, os.ErrNotExist) || statErr == nil && !info.IsDir()
+			if statErr != nil && !missing {
+				refs.warnings = append(refs.warnings, fmt.Sprintf("无法检查工作区 %s（%v）。保留其动作缓存引用。", record.Workspace, statErr))
+			}
+			checked[id] = missing
+		}
+		if missing {
+			refs.stale = append(refs.stale, path)
+			return nil
+		}
+		for _, action := range []diagnosticAction{record.Current, record.Previous} {
+			if action.Key != "" {
+				refs.actions[action.Key] = true
+			}
+			if action.Discovery != "" {
+				refs.discoveries[action.Discovery] = true
+			}
+		}
+		return nil
+	})
+	return refs, err
+}
+
+func (s store) validDiagnostic(path string, record diagnosticRecord) bool {
+	if !filepath.IsAbs(record.Workspace) || pathID(filepath.Dir(path)) != pathID(s.diagnostics(record.Workspace)) {
+		return false
+	}
+	if filepath.Base(path) != digestName(record.identity())+".json" {
+		return false
+	}
+	for _, action := range []diagnosticAction{record.Current, record.Previous} {
+		if action.Key != "" && !validDigest(action.Key) || action.Discovery != "" && !validDigest(action.Discovery) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s store) quarantineDiagnostics(paths []string) (moved, warnings []string) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	root := filepath.Join(s.dir, "diagnostics", "quarantine")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, []string{fmt.Sprintf("无法为 %d 条损坏的动作诊断记录创建隔离目录（%v）", len(paths), err)}
+	}
+	dir, err := os.MkdirTemp(root, "actions-")
+	if err != nil {
+		return nil, []string{fmt.Sprintf("无法为 %d 条损坏的动作诊断记录创建隔离目录（%v）", len(paths), err)}
+	}
+	for _, path := range paths {
+		name := filepath.Base(filepath.Dir(path)) + "-" + filepath.Base(path)
+		if err := platform.Rename(path, filepath.Join(dir, name)); err != nil {
+			warnings = append(warnings, fmt.Sprintf("无法隔离损坏的动作诊断记录 %s（%v）", path, err))
+			continue
+		}
+		moved = append(moved, path)
+	}
+	if len(moved) == 0 {
+		_ = platform.Remove(dir)
+	}
+	return moved, warnings
+}
+
+func agedActionLocks(cacheDir string, before time.Time) ([]string, error) {
+	dir := filepath.Join(cacheDir, "leases", "actions")
+	var paths []string
+	err := walkFiles(dir, func(path string, entry fs.DirEntry) error {
+		name, found := strings.CutSuffix(entry.Name(), ".lock")
+		if filepath.Dir(path) != dir || !found || !validDigest(digestPrefix+name) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.ModTime().Before(before) {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	return paths, err
+}
+
+func isMappingName(name string) bool {
+	return strings.HasSuffix(name, ".json") && validDigest(digestPrefix+strings.TrimSuffix(name, ".json"))
+}
+
+func walkFiles(dir string, visit func(string, fs.DirEntry) error) error {
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if path == dir && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() {
+			return visit(path, entry)
+		}
+		return nil
+	})
+}

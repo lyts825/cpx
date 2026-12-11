@@ -1,0 +1,47 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "cjson"
+version = "1.7.19"
+revision = 2
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "3d6ccaf2ed14c3cf4c81deb16d0c42a0c7ada369b4b6af2397b75632bb1019ab"
+tree-sha256 = "b999c7a9257d241b39f0258edf8210982860dcde8287dc654abc0fef97311684"
+patches = ["ec3b600c2bc2f8ca2e0e8a6c9672ce4826bf5947ed6069a8f525de0d6997831d"]
+patched-tree-sha256 = "8302b00961ffbf174e51fa33d0f8b6d9648c712f88598a95f505abe8f339fc7a"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "cjson"
+kind = "staticlib"
+sources = ["cJSON.c"]
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "cJSON"
+cmake-targets = ["cjson","cJSON::cJSON"]
+pkg-config = ["libcjson"]
+
+[targets.configure]
+header = "cjson_config.h"
+
+[[targets.configure.probes]]
+macro = "CJSON_HAVE_LOCALE_H"
+kind = "header"
+header = "locale.h"
+
+[[targets.configure.probes]]
+macro = "CJSON_HAVE_LOCALECONV"
+kind = "link"
+header = "locale.h"
+symbol = "localeconv"

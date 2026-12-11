@@ -1,0 +1,38 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "zstd"
+version = "1.5.7"
+revision = 2
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "2d9dcffc2fc1e44ba51bc15d78a4372766b9b509de06df08730954cf925c63e0"
+tree-sha256 = "7db95db98759bec9e1128b7a0e8e3d7d48860544916eb6764fc08a6fbdb5b422"
+patches = []
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "zstd"
+kind = "staticlib"
+sources = [
+  "lib/common/*.c",
+  "lib/compress/*.c",
+  "lib/decompress/*.c",
+  "lib/dictBuilder/*.c",
+]
+public-headers = ["include"]
+defines = ["ZSTD_DISABLE_ASM=1", "ZSTD_LEGACY_SUPPORT=0"]
+
+[targets.export]
+cmake-package = "zstd"
+cmake-targets = ["zstd::libzstd","zstd::libzstd_{linkage}"]
+pkg-config = ["libzstd"]

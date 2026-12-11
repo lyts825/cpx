@@ -1,0 +1,221 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cpx/internal/build"
+	"cpx/internal/bundle"
+	"cpx/internal/platform"
+	"cpx/internal/toolchain"
+)
+
+type productRunner struct {
+	root, target string
+	tools        *toolchain.Tools
+	args         []string
+}
+
+func (r productRunner) execute(ctx context.Context, name string, p build.Product, dir string, stdin io.Reader, timeout time.Duration, out, errOut io.Writer) (path string, elapsed time.Duration, resultErr error) {
+	path, release, err := bundle.CreateLeasedContext(ctx, r.root, r.target, p, r.tools)
+	if err != nil {
+		return p.Path, 0, phase("BUNDLE_FAILED", err)
+	}
+	defer releaseAfter(&resultErr, release)
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	started := time.Now()
+	child := exec.CommandContext(ctx, path, r.args...)
+	child.Dir, child.Stdin = dir, stdin
+	child.Stdout, child.Stderr = out, errOut
+	child.Env = bundle.RunEnvironment(child.Environ(), r.target)
+	releasePaths, err := platform.PrepareProcessPaths(child, "")
+	if err != nil {
+		return path, time.Since(started), phase(nativeFailureCode(name), err)
+	}
+	if releasePaths != nil {
+		defer releaseAfter(&resultErr, releasePaths)
+	}
+	if err := platform.RunCommand(ctx, child); err != nil {
+		if timeout > 0 && errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("测试超过 %s: %w", timeout, err)
+		}
+		return path, time.Since(started), phase(nativeFailureCode(name), fmt.Errorf("%s (%s): %w", p.Name, path, err))
+	}
+	return path, time.Since(started), nil
+}
+
+type testResult struct {
+	Package  string `json:"package"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Duration int64  `json:"duration_ms"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	TimedOut bool   `json:"timed_out,omitempty"`
+	Error    string `json:"error,omitempty"`
+	failure  error
+}
+
+type testReport struct {
+	Command  string       `json:"command"`
+	Target   string       `json:"target"`
+	Profile  string       `json:"profile"`
+	Passed   int          `json:"passed"`
+	Failed   int          `json:"failed"`
+	Skipped  int          `json:"skipped"`
+	Duration int64        `json:"duration_ms"`
+	Tests    []testResult `json:"tests"`
+}
+
+func runTests(ctx context.Context, runner productRunner, products []build.Product, profile string, started time.Time, o options, out, errOut io.Writer) (string, error) {
+	ordered := slices.Clone(products)
+	slices.SortFunc(ordered, func(a, b build.Product) int {
+		if n := strings.Compare(a.Package, b.Package); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	report := testReport{Command: "test", Target: runner.target, Profile: profile, Tests: make([]testResult, len(ordered))}
+	for i, product := range ordered {
+		report.Tests[i] = testResult{Package: product.Package, Name: product.Name, Path: product.Path, Status: "skipped"}
+	}
+	noRun := o.values["no-run"] != ""
+	if !noRun {
+		workers := min(len(ordered), max(1, o.jobs))
+		var stdin io.Reader
+		// Timed tests need their own process group on Unix. A controlling
+		// terminal's input would otherwise keep them in the caller's group.
+		if workers == 1 && o.timeout == 0 {
+			stdin = os.Stdin
+		}
+		var group sync.WaitGroup
+		var mu sync.Mutex
+		next, stopped := 0, false
+		for range workers {
+			group.Go(func() {
+				for {
+					mu.Lock()
+					if stopped || next == len(ordered) || ctx.Err() != nil {
+						mu.Unlock()
+						return
+					}
+					i := next
+					next++
+					mu.Unlock()
+					result := runTest(ctx, runner, ordered[i], stdin, o.timeout)
+					if result.failure != nil && o.values["fail-fast"] != "" {
+						mu.Lock()
+						stopped = true
+						mu.Unlock()
+					}
+					report.Tests[i] = result
+				}
+			})
+		}
+		group.Wait()
+	}
+	var firstFailure error
+	var subject string
+	for _, result := range report.Tests {
+		switch result.Status {
+		case "passed":
+			report.Passed++
+		case "failed":
+			report.Failed++
+			if firstFailure == nil {
+				firstFailure, subject = result.failure, result.Name
+			}
+		default:
+			report.Skipped++
+		}
+	}
+	if firstFailure == nil && ctx.Err() != nil {
+		firstFailure = phase("TEST_FAILED", ctx.Err())
+	}
+	duration := time.Since(started)
+	report.Duration = duration.Milliseconds()
+	if o.values["json"] != "" {
+		return subject, errors.Join(firstFailure, writeJSON(out, report))
+	}
+	return subject, errors.Join(firstFailure, writeTestText(out, errOut, report, noRun, o.values["quiet"] != "", o.color, duration))
+}
+
+func runTest(ctx context.Context, runner productRunner, product build.Product, stdin io.Reader, timeout time.Duration) testResult {
+	var stdout, stderr bytes.Buffer
+	path, elapsed, err := runner.execute(ctx, "test", product, product.Directory, stdin, timeout, &stdout, &stderr)
+	result := testResult{Package: product.Package, Name: product.Name, Path: path, Status: "passed", Duration: elapsed.Milliseconds(),
+		Stdout: stdout.String(), Stderr: stderr.String(), failure: err}
+	if err == nil {
+		code := 0
+		result.ExitCode = &code
+		return result
+	}
+	result.Status, result.Error = "failed", err.Error()
+	result.TimedOut = errors.Is(err, context.DeadlineExceeded)
+	var child *exec.ExitError
+	if errors.As(err, &child) {
+		code := child.ExitCode()
+		result.ExitCode = &code
+	}
+	return result
+}
+
+func writeTestText(out, errOut io.Writer, report testReport, noRun, quiet bool, colorMode string, duration time.Duration) error {
+	ui := newTerminalUI(out, colorMode)
+	for _, result := range report.Tests {
+		if _, err := io.WriteString(out, result.Stdout); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(errOut, result.Stderr); err != nil {
+			return err
+		}
+		if quiet {
+			continue
+		}
+		if result.Stdout != "" && !strings.HasSuffix(result.Stdout, "\n") {
+			if _, err := fmt.Fprintln(out); err != nil {
+				return err
+			}
+		}
+		if noRun {
+			if _, err := fmt.Fprintf(out, "test  %s  %s\n", result.Name, result.Path); err != nil {
+				return err
+			}
+			continue
+		}
+		status := ui.boldGreen("PASS")
+		switch result.Status {
+		case "failed":
+			if result.TimedOut {
+				status = ui.boldRed("TIMEOUT")
+			} else {
+				status = ui.boldRed("FAIL")
+			}
+		case "skipped":
+			status = ui.yellow("SKIP")
+		}
+		if _, err := fmt.Fprintf(out, "%s  %s  %s\n", status, result.Name, ui.dim(formatDuration(time.Duration(result.Duration)*time.Millisecond))); err != nil {
+			return err
+		}
+	}
+	if !quiet && !noRun {
+		_, err := fmt.Fprintf(out, "测试通过 %d，失败 %d，耗时 %s。\n", report.Passed, report.Failed, ui.dim(formatDuration(duration)))
+		return err
+	}
+	return nil
+}

@@ -1,0 +1,9 @@
+* text=auto eol=lf
+dist/cpx-* binary
+release/runtime/** binary
+release/licenses/** -text
+# Recipe patch digests cover the exact unified-diff bytes, including context prefixes.
+ports/**/patches/*.patch -text whitespace=-blank-at-eol
+# The pinned upstream LLVM license ends with an empty line included in its SHA-256.
+release/licenses/llvm-19.1.7/llvm/LICENSE.TXT whitespace=blank-at-eol,space-before-tab,-blank-at-eof
+internal/notices/THIRD_PARTY.txt -text

@@ -1,0 +1,32 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "fmt"
+version = "12.2.0"
+revision = 3
+abi = "cxx"
+edition = "c++11"
+
+[source]
+kind = "archive"
+sha256 = "8ced244bb10f4867296d3c3eae0de1bbc7502655cf3d5cc3510edb85e72e76b4"
+tree-sha256 = "acda0ea8ba19a35bd0100e77dfcd901fc23d6ef7d6b0173c47a61fa174ffc15e"
+patches = []
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "fmt"
+kind = "staticlib"
+sources = ["src/format.cc", "src/os.cc"]
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "fmt"
+cmake-targets = ["fmt::fmt"]

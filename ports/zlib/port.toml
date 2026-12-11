@@ -1,0 +1,33 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "zlib"
+version = "1.4.0"
+revision = 2
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "b473218df2b186e232d3306ed321a7c6c65e06761abe8a56c960c6adadde0eb2"
+tree-sha256 = "65bd330f449acd32969e602d512b817328edabb8c9ed1be6f375c4a9c223ec0b"
+patches = []
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "zlib"
+kind = "staticlib"
+sources = ["*.c"]
+public-headers = ["include"]
+defines = ["HAVE_UNISTD_H=1"]
+
+[targets.export]
+cmake-package = "ZLIB"
+cmake-targets = ["ZLIB::ZLIB"]
+cmake-legacy-vars = "ZLIB"

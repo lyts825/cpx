@@ -1,0 +1,195 @@
+{
+  "platform": "linux-amd64",
+  "target": "x86_64-unknown-linux-gnu",
+  "compiler_target": "x86_64-linux-gnu.2.17",
+  "cpu": "baseline",
+  "toolchain": "Zig",
+  "version": "0.14.1",
+  "archive": {
+    "filename": "zig-x86_64-linux-0.14.1.tar.xz",
+    "sha256": "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c",
+    "size": 49086504,
+    "url": "https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz"
+  },
+  "derived_runtime": {
+    "filename": "libcpx-cxx.so",
+    "sha256": "4c515280738e03a42248d2a319e45f3a138689527858a39f928edded5c83f06e",
+    "source": "runtime/linux-amd64/libcpx-cxx.so",
+    "path": "cpx-runtime/libcpx-cxx.so",
+    "provenance": "由已校验 Zig 0.14.1 归档中的 LLVM 19.1.7 libc++、libc++abi 和 libunwind 源码生成。ABI v1 与命名空间 __1，启用异常，目标为 x86_64-linux-gnu.2.17，CPU 为 baseline。"
+  },
+  "checksum_source": "https://ziglang.org/download/index.json",
+  "source": {
+    "url": "https://ziglang.org/download/0.14.1/zig-0.14.1.tar.xz",
+    "sha256": "237f8abcc8c3fd68c70c66cdbf63dce4fb5ad4a2e6225ac925e3d5b4c388f203"
+  },
+  "tools": {
+    "cc": ["zig", "cc"],
+    "cxx": ["zig", "c++"],
+    "ar": ["zig", "ar"]
+  },
+  "include": [
+    "LICENSE",
+    "README.md",
+    "zig",
+    "lib",
+    "lib/c.zig",
+    "lib/compiler_rt/",
+    "lib/compiler_rt.zig",
+    "lib/include/",
+    "lib/libc",
+    "lib/libc/include",
+    "lib/libc/glibc/",
+    "lib/libc/include/any-linux-any/",
+    "lib/libc/include/generic-glibc/",
+    "lib/libc/include/x86-linux-any/",
+    "lib/libc/include/x86_64-linux-gnu/",
+    "lib/libc/mingw/COPYING",
+    "lib/libc/musl/COPYRIGHT",
+    "lib/libc/wasi/LICENSE",
+    "lib/libc/wasi/LICENSE-APACHE",
+    "lib/libc/wasi/LICENSE-APACHE-LLVM",
+    "lib/libc/wasi/LICENSE-MIT",
+    "lib/libc/wasi/libc-bottom-half/cloudlibc/LICENSE",
+    "lib/libc/wasi/libc-top-half/musl/COPYRIGHT",
+    "lib/libcxx/",
+    "lib/libcxxabi/",
+    "lib/libunwind/",
+    "lib/std/",
+    "lib/ubsan_rt.zig",
+    "lib/zig.h"
+  ],
+  "exclude": [
+    "lib/libc/glibc/sysdeps/aarch64/",
+    "lib/libc/glibc/sysdeps/arc/",
+    "lib/libc/glibc/sysdeps/arm/",
+    "lib/libc/glibc/sysdeps/csky/",
+    "lib/libc/glibc/sysdeps/htl/",
+    "lib/libc/glibc/sysdeps/loongarch/",
+    "lib/libc/glibc/sysdeps/m68k/",
+    "lib/libc/glibc/sysdeps/mach/",
+    "lib/libc/glibc/sysdeps/mips/",
+    "lib/libc/glibc/sysdeps/powerpc/",
+    "lib/libc/glibc/sysdeps/riscv/",
+    "lib/libc/glibc/sysdeps/s390/",
+    "lib/libc/glibc/sysdeps/sparc/",
+    "lib/libc/glibc/sysdeps/unix/arm/",
+    "lib/libc/glibc/sysdeps/unix/mips/",
+    "lib/libc/glibc/sysdeps/unix/powerpc/",
+    "lib/libc/glibc/sysdeps/unix/sh/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/aarch64/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/arc/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/arm/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/csky/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/loongarch/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/m68k/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/mips/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/powerpc/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/riscv/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/s390/",
+    "lib/libc/glibc/sysdeps/unix/sysv/linux/sparc/"
+  ],
+  "licenses": [
+    "LICENSE",
+    "lib/libcxx/LICENSE.TXT",
+    "lib/libcxxabi/LICENSE.TXT",
+    "lib/libunwind/LICENSE.TXT",
+    "lib/libc/glibc/LICENSES",
+    "lib/libc/mingw/COPYING",
+    "lib/libc/musl/COPYRIGHT",
+    "lib/libc/wasi/LICENSE",
+    "lib/libc/wasi/LICENSE-APACHE",
+    "lib/libc/wasi/LICENSE-APACHE-LLVM",
+    "lib/libc/wasi/LICENSE-MIT",
+    "lib/libc/wasi/libc-bottom-half/cloudlibc/LICENSE",
+    "lib/libc/wasi/libc-top-half/musl/COPYRIGHT",
+    "licenses/glibc-2.41/COPYING",
+    "licenses/glibc-2.41/COPYING.LIB",
+    "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+    "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+    "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+    "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+    "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+    "licenses/zlib-1.3.1/LICENSE",
+    "licenses/zstd-1.5.2/LICENSE",
+    "licenses/apple-apsl-1.1/APPLE_LICENSE",
+    "licenses/apple-apsl-2.0/APPLE_LICENSE"
+  ],
+  "license_supplements": [
+    {
+      "source": "licenses/apple-apsl-1.1/APPLE_LICENSE",
+      "path": "licenses/apple-apsl-1.1/APPLE_LICENSE",
+      "sha256": "b7b332e2d6a493cb94f79fa49ac7daf38df43ea8e2fdcedf0567446b085d69b9",
+      "upstream": "https://github.com/apple-oss-distributions/Libcurses/blob/fc65992abf54a403bd2cd5aa1a0b24531b214f02/APPLE_LICENSE"
+    },
+    {
+      "source": "licenses/glibc-2.41/COPYING",
+      "path": "licenses/glibc-2.41/COPYING",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "source": "licenses/glibc-2.41/COPYING.LIB",
+      "path": "licenses/glibc-2.41/COPYING.LIB",
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+      "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+      "sha256": "f7891568956e34643eb6a0db1462db30820d40d7266e2a78063f2fe233ece5a0"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+      "path": "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+      "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e"
+    },
+    {
+      "source": "licenses/zlib-1.3.1/LICENSE",
+      "path": "licenses/zlib-1.3.1/LICENSE",
+      "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    },
+    {
+      "source": "licenses/zstd-1.5.2/LICENSE",
+      "path": "licenses/zstd-1.5.2/LICENSE",
+      "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b"
+    },
+    {
+      "source": "licenses/apple-apsl-2.0/APPLE_LICENSE",
+      "path": "licenses/apple-apsl-2.0/APPLE_LICENSE",
+      "sha256": "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b",
+      "upstream": "https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/APPLE_LICENSE"
+    }
+  ],
+  "components": {
+    "zig": "根 LICENSE 标注为 MIT。",
+    "llvm_runtimes": "LLVM 19.1.7 libc++、libc++abi 和 libunwind。各组件 LICENSE.TXT 记录 Apache-2.0 WITH LLVM-exception 及保留条款。",
+    "glibc": {
+      "paths": ["lib/libc/glibc", "lib/libc/include/generic-glibc", "lib/libc/include/x86_64-linux-gnu"],
+      "source": "https://github.com/ziglang/zig/tree/0.14.1/lib/libc/glibc",
+      "notice": "头文件与启动源码按文件保留原有许可证，glibc 文件包含 LGPL 条款。Zig 使用 ABI 清单生成链接桩，程序运行时加载目标系统的 glibc。"
+    },
+    "other_targets": "发行载荷面向 Linux x86-64 glibc 的原生 C/C++ 和汇编构建，保留编译器运行库及其 Zig 标准库依赖。已排除独立 Zig 子命令、模糊测试、ThreadSanitizer，以及其他体系结构和 Hurd 的 glibc 专属源码。保留清单声明的全部独立许可证及保留文件中的声明。"
+  },
+  "validation": {
+    "minimum_glibc_configured": "2.17",
+    "tested_host": "Ubuntu 26.04 LTS, WSL2 x86_64, kernel 6.18.33.2, glibc 2.43",
+    "toolchain_probe": "UID 65534、空缓存、独立网络命名空间。Zig ELF 静态链接，成功编译、归档、链接和运行包含容器、异常、POSIX socket 的 C++20 程序。样例 ELF 所需最高 GLIBC 符号版本为 2.16，依赖 libpthread.so.0、libc.so.6、libdl.so.2 和 ld-linux-x86-64.so.2。",
+    "shared_runtime_probe": "私有 C++ 运行库的 SONAME 为 libcpx-cxx.so，最高 GLIBC 符号版本为 2.17。两级共享库验证 std::string、跨库异常、RTTI 和分配方释放，复制分发目录并清除环境变量后再次通过。",
+    "minimum_host_tested": false,
+    "release_ready": false
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "platform": "darwin-arm64",
+  "target": "arm64-apple-macos",
+  "compiler_target": "aarch64-macos.11.0",
+  "cpu": "baseline",
+  "minimum_host_macos": "13.0",
+  "toolchain": "Zig",
+  "version": "0.14.1",
+  "archive": {
+    "filename": "zig-aarch64-macos-0.14.1.tar.xz",
+    "sha256": "39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa",
+    "size": 45903552,
+    "url": "https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz"
+  },
+  "checksum_source": "https://ziglang.org/download/index.json",
+  "source": {
+    "url": "https://ziglang.org/download/0.14.1/zig-0.14.1.tar.xz",
+    "sha256": "237f8abcc8c3fd68c70c66cdbf63dce4fb5ad4a2e6225ac925e3d5b4c388f203"
+  },
+  "tools": {
+    "cc": ["zig", "cc"],
+    "cxx": ["zig", "c++"],
+    "ar": ["zig", "ar"]
+  },
+  "include": [
+    "LICENSE",
+    "README.md",
+    "zig",
+    "lib",
+    "lib/c.zig",
+    "lib/compiler_rt/",
+    "lib/compiler_rt.zig",
+    "lib/include/",
+    "lib/libc",
+    "lib/libc/include",
+    "lib/libc/darwin/",
+    "lib/libc/glibc/LICENSES",
+    "lib/libc/include/any-macos-any/",
+    "lib/libc/mingw/COPYING",
+    "lib/libc/musl/COPYRIGHT",
+    "lib/libc/wasi/LICENSE",
+    "lib/libc/wasi/LICENSE-APACHE",
+    "lib/libc/wasi/LICENSE-APACHE-LLVM",
+    "lib/libc/wasi/LICENSE-MIT",
+    "lib/libc/wasi/libc-bottom-half/cloudlibc/LICENSE",
+    "lib/libc/wasi/libc-top-half/musl/COPYRIGHT",
+    "lib/libcxx/",
+    "lib/libcxxabi/",
+    "lib/libunwind/",
+    "lib/std/",
+    "lib/ubsan_rt.zig",
+    "lib/zig.h"
+  ],
+  "licenses": [
+    "LICENSE",
+    "lib/libcxx/LICENSE.TXT",
+    "lib/libcxxabi/LICENSE.TXT",
+    "lib/libunwind/LICENSE.TXT",
+    "lib/libc/glibc/LICENSES",
+    "lib/libc/mingw/COPYING",
+    "lib/libc/musl/COPYRIGHT",
+    "lib/libc/wasi/LICENSE",
+    "lib/libc/wasi/LICENSE-APACHE",
+    "lib/libc/wasi/LICENSE-APACHE-LLVM",
+    "lib/libc/wasi/LICENSE-MIT",
+    "lib/libc/wasi/libc-bottom-half/cloudlibc/LICENSE",
+    "lib/libc/wasi/libc-top-half/musl/COPYRIGHT",
+    "licenses/glibc-2.41/COPYING",
+    "licenses/glibc-2.41/COPYING.LIB",
+    "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+    "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+    "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+    "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+    "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+    "licenses/zlib-1.3.1/LICENSE",
+    "licenses/zstd-1.5.2/LICENSE",
+    "licenses/apple-apsl-1.1/APPLE_LICENSE",
+    "licenses/apple-apsl-2.0/APPLE_LICENSE"
+  ],
+  "license_supplements": [
+    {
+      "source": "licenses/apple-apsl-1.1/APPLE_LICENSE",
+      "path": "licenses/apple-apsl-1.1/APPLE_LICENSE",
+      "sha256": "b7b332e2d6a493cb94f79fa49ac7daf38df43ea8e2fdcedf0567446b085d69b9",
+      "upstream": "https://github.com/apple-oss-distributions/Libcurses/blob/fc65992abf54a403bd2cd5aa1a0b24531b214f02/APPLE_LICENSE"
+    },
+    {
+      "source": "licenses/glibc-2.41/COPYING",
+      "path": "licenses/glibc-2.41/COPYING",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "source": "licenses/glibc-2.41/COPYING.LIB",
+      "path": "licenses/glibc-2.41/COPYING.LIB",
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/llvm/LICENSE.TXT",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/clang/LICENSE.TXT",
+      "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/lld/LICENSE.TXT",
+      "sha256": "f7891568956e34643eb6a0db1462db30820d40d7266e2a78063f2fe233ece5a0"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+      "path": "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    },
+    {
+      "source": "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+      "path": "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
+      "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e"
+    },
+    {
+      "source": "licenses/zlib-1.3.1/LICENSE",
+      "path": "licenses/zlib-1.3.1/LICENSE",
+      "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    },
+    {
+      "source": "licenses/zstd-1.5.2/LICENSE",
+      "path": "licenses/zstd-1.5.2/LICENSE",
+      "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b"
+    },
+    {
+      "source": "licenses/apple-apsl-2.0/APPLE_LICENSE",
+      "path": "licenses/apple-apsl-2.0/APPLE_LICENSE",
+      "sha256": "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b",
+      "upstream": "https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/APPLE_LICENSE"
+    }
+  ],
+  "components": {
+    "zig": "根 LICENSE 标注为 MIT。",
+    "llvm_runtimes": "LLVM 19.1.7 libc++、libc++abi 和 libunwind。各组件 LICENSE.TXT 记录 Apache-2.0 WITH LLVM-exception 及保留条款。",
+    "darwin_headers": {
+      "paths": ["lib/libc/include/any-macos-any"],
+      "source": "https://github.com/ziglang/zig/tree/0.14.1/lib/libc/include/any-macos-any",
+      "notice": "基础系统头来自 Zig 官方归档。保留逐文件的 Apple Public Source License 1.1、2.0、BSD 等原始声明。",
+      "license_references": ["https://spdx.org/licenses/APSL-1.1.html", "https://spdx.org/licenses/APSL-2.0.html"]
+    },
+    "darwin_stub": {
+      "path": "lib/libc/darwin/libSystem.tbd",
+      "source": "https://raw.githubusercontent.com/ziglang/zig/0.14.1/lib/libc/darwin/libSystem.tbd",
+      "notice": "Zig 上游发布的 Apple 系统库文本接口。文件无独立许可声明，公开再分发前须完成溯源与许可复核。",
+      "upstream_reference": "https://ziglang.org/download/0.14.0/release-notes.html#Darwin-libSystem-151"
+    },
+    "system_libcxx": {
+      "abi_reference": "https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/libcxx/lib/abi/arm64-apple-darwin.libcxxabi.v1.stable.exceptions.nonew.abilist",
+      "notice": "LLVM 的 ARM64 ABI 清单描述默认构建配置，缺少按 macOS 版本的导出信息和 __cxa_throw 等 ABI 符号。公开可再分发且覆盖系统部署基线的 libc++ 链接桩待确认。"
+    },
+    "sdk_scope": "载荷取自 Zig 官方归档，面向 macOS ARM64 的原生 C/C++ 和汇编构建。保留编译器运行库及其 Zig 标准库依赖。Zig 独立子命令的源码、模糊测试运行库及 ThreadSanitizer 源码不进入载荷。完整 Apple SDK 的许可范围见 Apple Xcode 协议第 2.7 节。",
+    "sdk_agreement": "https://www.apple.com/legal/sla/docs/xcode.pdf#page=5"
+  },
+  "validation": {
+    "minimum_deployment_configured": "11.0",
+    "compiler_binary": "官方编译器的 LC_BUILD_VERSION 声明最低 macOS 13.0、SDK 15.1，动态依赖 /usr/lib/libSystem.B.dylib。",
+    "toolchain_probe": "由同一 Zig 版本的 Linux 二进制交叉编译和链接出含 C++20 容器、异常和 POSIX socket 的 ARM64 Mach-O。产物声明 macOS 11.0 为最低部署版本、静态链接 Zig 自带的 C++ 运行库，唯一动态依赖为 /usr/lib/libSystem.B.dylib。",
+    "system_libcxx_linkage_supported": false,
+    "native_runtime_tested": false,
+    "notarization_tested": false,
+    "release_ready": false,
+    "notarization_reference": "https://developer.apple.com/documentation/security/customizing-the-notarization-workflow"
+  }
+}

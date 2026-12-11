@@ -1,0 +1,9 @@
+# Local build tools, immutable upstream archives and verification fixtures.
+/.bootstrap/
+/.qa/
+/.cpx/
+/dist/
+/scripts/__pycache__/
+
+# Local Go test sources.
+/internal/**/*_test.go

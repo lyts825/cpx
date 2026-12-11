@@ -1,0 +1,17 @@
+release = "https://github.com/meta/zstd/releases/tag/v1.5.7"
+url = "https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7"
+filename = "zstd-1.5.7-source.tar.gz"
+sha256 = "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3"
+root = "zstd-1.5.7"
+licenses = ["LICENSE", "COPYING"]
+include = [
+  "lib/common/*.c", "lib/common/*.h",
+  "lib/compress/*.c", "lib/compress/*.h",
+  "lib/decompress/*.c", "lib/decompress/*.h",
+  "lib/dictBuilder/*.c", "lib/dictBuilder/*.h",
+]
+
+[copies]
+"lib/zdict.h" = "include/zdict.h"
+"lib/zstd.h" = "include/zstd.h"
+"lib/zstd_errors.h" = "include/zstd_errors.h"

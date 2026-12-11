@@ -1,0 +1,10 @@
+release = "https://github.com/gabime/spdlog/releases/tag/v1.17.0"
+url = "https://codeload.github.com/gabime/spdlog/tar.gz/refs/tags/v1.17.0"
+filename = "spdlog-1.17.0-source.tar.gz"
+sha256 = "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744"
+root = "spdlog-1.17.0"
+licenses = ["LICENSE"]
+include = [
+  "CMakeLists.txt", "cmake/*", "src/*.cpp",
+  "include/spdlog/*.h", "include/spdlog/*/*.h", "include/spdlog/*/*/*.h",
+]

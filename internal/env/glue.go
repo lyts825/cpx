@@ -1,0 +1,58 @@
+package env
+
+import (
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"cpx/internal/envshim"
+	"cpx/internal/platform"
+	"cpx/internal/sdkglue"
+)
+
+func writeGlue(root string, m envshim.Metadata, install envshim.Installation) error {
+	write := func(name, text string) error {
+		return platform.WriteFile(filepath.Join(root, "lib", filepath.FromSlash(name)), []byte(text), 0o644)
+	}
+	if err := write("cmake/cpx-toolchain.cmake", cmakeToolchain(m)); err != nil {
+		return err
+	}
+	return sdkglue.Generate(install.Components, write)
+}
+
+func cmakeToolchain(m envshim.Metadata) string {
+	var b strings.Builder
+	b.WriteString("get_filename_component(_cpx_env \"${CMAKE_CURRENT_LIST_DIR}/../..\" ABSOLUTE)\n")
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+		b.WriteString("if(CMAKE_GENERATOR MATCHES \"Visual Studio\")\n  message(FATAL_ERROR \"cpx 环境请使用 Ninja 或 MinGW Makefiles\")\nendif()\n")
+	}
+	for _, item := range []struct{ variable, program string }{
+		{"CMAKE_C_COMPILER", "cc"}, {"CMAKE_CXX_COMPILER", "c++"}, {"CMAKE_AR", "ar"},
+		{"CMAKE_RANLIB", "ranlib"}, {"PKG_CONFIG_EXECUTABLE", "pkg-config"},
+	} {
+		fmt.Fprintf(&b, "set(%s \"${_cpx_env}/bin/%s%s\" CACHE FILEPATH \"cpx environment\")\n", item.variable, item.program, suffix)
+	}
+	b.WriteString("list(PREPEND CMAKE_PREFIX_PATH \"${_cpx_env}\")\nset(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)\n")
+	if m.Isolation == "strict" {
+		b.WriteString("set(ENV{PKG_CONFIG_LIBDIR} \"${_cpx_env}/lib/pkgconfig\")\nunset(ENV{PKG_CONFIG_PATH})\n")
+	}
+	if runtime.GOOS != "windows" {
+		b.WriteString("list(APPEND CMAKE_BUILD_RPATH \"${_cpx_env}/lib\")\n")
+	}
+	if m.Toolchain.Flavor == "zig" {
+		// Zig 0.14's linker driver rejects the dependency-file argument
+		// emitted by recent CMake when it identifies the driver as Clang.
+		b.WriteString("set(CMAKE_LINK_DEPENDS_USE_LINKER FALSE)\n")
+	}
+	if runtime.GOOS == "linux" && m.CXXRuntime == "shared" {
+		b.WriteString("if(EXISTS \"${_cpx_env}/lib/libcpx-cxx.so\")\n  foreach(_type EXE SHARED)\n    string(APPEND CMAKE_${_type}_LINKER_FLAGS_INIT \" -nostdlib++ \\\"${_cpx_env}/lib/libcpx-cxx.so\\\"\")\n  endforeach()\nendif()\n")
+	}
+	if runtime.GOOS == "windows" && m.CXXRuntime == "static" {
+		b.WriteString("string(APPEND CMAKE_CXX_FLAGS_INIT \" -static -Wno-unused-command-line-argument\")\nstring(APPEND CMAKE_EXE_LINKER_FLAGS_INIT \" -static\")\n")
+	}
+	fmt.Fprintf(&b, "string(TOLOWER \"${CMAKE_BUILD_TYPE}\" _cpx_type)\nif(_cpx_type AND NOT _cpx_type STREQUAL %q)\n  message(WARNING \"CMAKE_BUILD_TYPE 与 cpx 环境配置不同\")\nendif()\n", strings.ToLower(m.Profile))
+	return b.String()
+}

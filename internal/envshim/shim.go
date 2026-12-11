@@ -1,0 +1,166 @@
+package envshim
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+var Roles = []string{"cc", "c++", "clang", "clang++", "ar", "ranlib", "ld.lld", "pkg-config", "cpx-cc", "cpx-c++"}
+
+var HostVariables = []string{"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "CCC_OVERRIDE_OPTIONS", "INCLUDE", "LIB"}
+
+func roleOf(arg string) string {
+	return strings.TrimSuffix(strings.ToLower(filepath.Base(arg)), ".exe")
+}
+
+func IsShimInvocation(arg string) bool {
+	role := roleOf(arg)
+	return role == "cpx-shim" || slices.Contains(Roles, role)
+}
+
+func Main(argv []string) int {
+	role := roleOf(argv[0])
+	if override := os.Getenv("CPX_SHIM_TOOL"); override != "" {
+		role = roleOf(override)
+	}
+	root := os.Getenv("CPX_SHIM_ENV")
+	if root == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return failure(os.Stderr, "ENV_NOT_FOUND", err)
+		}
+		root = filepath.Dir(filepath.Dir(exe))
+	}
+	m, err := LoadMetadata(root)
+	if err != nil {
+		code, _, _ := strings.Cut(err.Error(), ": ")
+		return failure(os.Stderr, code, err)
+	}
+	if role == "pkg-config" {
+		return PkgConfig(root, m.Isolation, argv[1:], os.Stdout, os.Stderr)
+	}
+	tool := m.Toolchain.CC
+	switch role {
+	case "cc", "clang", "cpx-cc":
+	case "c++", "clang++", "cpx-c++":
+		tool = m.Toolchain.CXX
+	case "ar", "ranlib":
+		tool = m.Toolchain.AR
+	case "ld.lld":
+		tool = m.Toolchain.Linker
+	default:
+		fmt.Fprintf(os.Stderr, "error[USAGE]: 未知工具 %q\n", role)
+		return 2
+	}
+	toolRoot := m.ToolRoot()
+	file := filepath.Join(toolRoot, filepath.FromSlash(tool.Path))
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return failure(os.Stderr, "ENV_TOOLCHAIN_MISSING", fmt.Errorf("%s", file))
+	}
+	args := make([]string, 0, len(tool.Args)+len(argv))
+	for _, arg := range tool.Args {
+		args = append(args, strings.ReplaceAll(arg, "${TOOLCHAIN_ROOT}", toolRoot))
+	}
+	if role == "ranlib" {
+		if len(argv) == 1 {
+			return 0
+		}
+		if m.Toolchain.Flavor == "zig" {
+			args = []string{"ranlib"}
+		} else if argv[1] != "--version" {
+			args = append(args, "s")
+		}
+	}
+	if role == "cpx-cc" || role == "cpx-c++" {
+		installation, err := LoadInstallation(root, m)
+		if err != nil {
+			return failure(os.Stderr, "ENV_CORRUPT", err)
+		}
+		compile, link, err := DependencyFlags(root, m, installation, role == "cpx-c++", argv[1:])
+		if err != nil {
+			return failure(os.Stderr, "ENV_CORRUPT", err)
+		}
+		args = append(args, compile...)
+		args = append(args, argv[1:]...)
+		args = append(args, link...)
+	} else {
+		args = append(args, argv[1:]...)
+	}
+	var remove []string
+	if m.Isolation == "strict" {
+		remove = HostVariables
+	}
+	env := os.Environ()
+	values := map[string]string{"PATH": Prepend(filepath.Dir(file), Value(env, "PATH"))}
+	if m.Toolchain.Flavor == "zig" {
+		zig := filepath.Join(m.CacheDir(), "zig", m.Toolchain.Digest)
+		values["ZIG_GLOBAL_CACHE_DIR"], values["ZIG_LOCAL_CACHE_DIR"] = filepath.Join(zig, "global"), filepath.Join(zig, "local")
+	}
+	return invoke(file, args, UpdateEnvironment(env, values, remove))
+}
+
+func failure(w io.Writer, code string, err error) int {
+	detail := strings.TrimPrefix(err.Error(), code+": ")
+	fmt.Fprintf(w, "error[%s]: %s\n", code, detail)
+	fmt.Fprintln(w, "  hint: 运行 `cpx env repair --verify` 修复环境")
+	if code == "ENV_CORRUPT" {
+		return 4
+	}
+	return 3
+}
+
+func sameKey(a, b string) bool { return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) }
+
+func Value(env []string, name string) string {
+	for _, item := range env {
+		key, value, _ := strings.Cut(item, "=")
+		if sameKey(key, name) {
+			return value
+		}
+	}
+	return ""
+}
+
+func Prepend(first, rest string) string {
+	if rest == "" {
+		return first
+	}
+	return first + string(os.PathListSeparator) + rest
+}
+
+func UpdateEnvironment(env []string, values map[string]string, remove []string) []string {
+	next := make([]string, 0, len(env)+len(values))
+	for _, item := range env {
+		key, _, _ := strings.Cut(item, "=")
+		drop := slices.ContainsFunc(remove, func(name string) bool { return sameKey(key, name) })
+		for name := range values {
+			drop = drop || sameKey(key, name)
+		}
+		if !drop {
+			next = append(next, item)
+		}
+	}
+	for key, value := range values {
+		next = append(next, key+"="+value)
+	}
+	return next
+}
+
+func child(file string, args, env []string) int {
+	cmd := exec.Command(file, args...)
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() >= 0 {
+			return exit.ExitCode()
+		}
+		fmt.Fprintln(os.Stderr, err)
+		return 5
+	}
+	return 0
+}
