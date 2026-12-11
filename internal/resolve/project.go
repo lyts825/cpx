@@ -62,6 +62,7 @@ type projectAction int
 const (
 	buildProject projectAction = iota
 	inspectProject
+	metadataProject
 	refreshProject
 	addDependency
 	removeDependency
@@ -76,6 +77,11 @@ func Project(root string, opt Options) ([]model.Graph, error) {
 // lock file. It prepares sources in online mode or when explicitly fetching.
 func Inspect(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, inspectProject, dependencyMutation{})
+}
+
+// Metadata inspects the active graphs with the configured prebuilt selection policy.
+func Metadata(root string, opt Options) ([]model.Graph, error) {
+	return run(root, opt, metadataProject, dependencyMutation{})
 }
 
 // Refresh updates all declared solutions and prepares missing online objects.
@@ -176,8 +182,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	pinned := opt.Locked || opt.Frozen
-	consume := action == buildProject || action == inspectProject
-	readOnly := pinned || action == inspectProject
+	inspect := action == inspectProject || action == metadataProject
+	consume := action == buildProject || inspect
+	readOnly := pinned || inspect
 	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
@@ -242,7 +249,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, lockErr
 	}
 	toResolve := w.jobs
-	if useLock || action == inspectProject || temporary {
+	if useLock || inspect || temporary {
 		toResolve = jobs
 	}
 	if edit != nil && len(edit.automatic) != 0 {
@@ -289,8 +296,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if consume {
 		activeResults = activeResolutions(results, jobs)
 	}
-	if prepareSources || pinned {
-		if err := preparePrebuilt(activeResults, holdPatchSource, fresh, useLock && oldLock != nil, patches, opt, action == buildProject || action == inspectProject); err != nil {
+	if prepareSources || pinned || action == metadataProject {
+		selectNative := action == buildProject || action == metadataProject
+		if err := w.preparePrebuilt(activeResults, holdPatchSource, fresh, useLock && oldLock != nil, patches, opt, selectNative); err != nil {
 			return nil, err
 		}
 	}

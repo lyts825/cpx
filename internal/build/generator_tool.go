@@ -200,15 +200,11 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 		defer func() { resultErr = errors.Join(resultErr, tools.Close()) }()
 		opt.Tools = tools.WithCompilerDefaults()
 	}
-	profiles := graph.Nodes[graph.Root].Manifest.Profiles
 	workspace, err := model.LoadManifest(opt.Root)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, ok := workspace.Profiles[opt.Profile]; ok {
-		profiles = workspace.Profiles
-	}
-	profile, err := model.EffectiveProfile(opt.Profile, profiles)
+	profile, err := model.EffectiveWorkspaceProfile(opt.Profile, workspace.Profiles, graph.Nodes[graph.Root].Manifest.Profiles)
 	if err != nil {
 		return nil, nil, err
 	}

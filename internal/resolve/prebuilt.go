@@ -16,7 +16,7 @@ type prebuiltSelectionKey struct {
 	variant, target string
 }
 
-func preparePrebuilt(results []resolved, holdSource func(func() error), closure *lockFile, existing bool, patches map[string]appliedPatch, opt Options, consume bool) (resultErr error) {
+func (w *workspace) preparePrebuilt(results []resolved, holdSource func(func() error), closure *lockFile, existing bool, patches map[string]appliedPatch, opt Options, selectNative bool) (resultErr error) {
 	policy := cmp.Or(opt.Prebuilt, "auto")
 	prepared := make(map[prebuiltSelectionKey]*model.PrebuiltPackage)
 	var releases []func() error
@@ -37,13 +37,13 @@ func preparePrebuilt(results []resolved, holdSource func(func() error), closure 
 		for _, key := range orderedPackages(result.nodes) {
 			c, variant := result.nodes[key], result.state.artifacts[key]
 			lockedSource := existing && sourceArchivePinned(closure, c.id)
-			if consume {
+			if selectNative {
 				if policy == "never" && (variant != nil || c.prefix != nil) {
 					return &model.PrebuiltMismatch{Component: c.id, Field: "prebuilt policy", Expected: "source", Actual: "prebuilt-only"}
 				}
 				if variant == nil {
 					var err error
-					variant, err = selectNativePrebuilt(result, key, c, patches, policy, lockedSource, opt)
+					variant, err = w.selectNativePrebuilt(result, key, c, patches, policy, lockedSource, opt)
 					if err != nil {
 						return err
 					}
@@ -80,7 +80,7 @@ func preparePrebuilt(results []resolved, holdSource func(func() error), closure 
 	return nil
 }
 
-func selectNativePrebuilt(result resolved, key packageKey, c *choice, patches map[string]appliedPatch, policy string, lockedSource bool, opt Options) (*model.PrebuiltArtifact, error) {
+func (w *workspace) selectNativePrebuilt(result resolved, key packageKey, c *choice, patches map[string]appliedPatch, policy string, lockedSource bool, opt Options) (*model.PrebuiltArtifact, error) {
 	if c.manifest.Build.Driver != "native" || c.snapshot == nil || key.context == "host" {
 		return nil, nil
 	}
@@ -95,7 +95,7 @@ func selectNativePrebuilt(result resolved, key packageKey, c *choice, patches ma
 	}) {
 		return nil, nil
 	}
-	profile, err := model.EffectiveProfile(opt.Profile, result.job.root.manifest.Profiles)
+	profile, err := model.EffectiveWorkspaceProfile(opt.Profile, w.manifest.Profiles, result.job.root.manifest.Profiles)
 	if err != nil {
 		return nil, err
 	}

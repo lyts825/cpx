@@ -75,14 +75,13 @@ type plan struct {
 }
 
 type planner struct {
-	graph              model.Graph
-	target             string
-	profile            model.Profile
-	platformConditions map[string]string
-	dependenciesOnly   bool
-	units              map[string]*unit
-	active             map[string]bool
-	order              []*unit
+	graph            model.Graph
+	target           string
+	profile          model.Profile
+	dependenciesOnly bool
+	units            map[string]*unit
+	active           map[string]bool
+	order            []*unit
 }
 
 func planGraph(graph model.Graph, target string, profile model.Profile, dependenciesOnly bool) (*plan, error) {
@@ -91,11 +90,6 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		return nil, fmt.Errorf("missing build root %q", graph.Root)
 	}
 	planner := planner{graph: graph, target: target, profile: profile, dependenciesOnly: dependenciesOnly, units: map[string]*unit{}, active: map[string]bool{}}
-	planner.platformConditions = make(map[string]string, len(graph.Conditions)+1)
-	maps.Copy(planner.platformConditions, graph.Conditions)
-	if _, declared := graph.Conditions["profile"]; !declared {
-		planner.platformConditions["profile"] = cmp.Or(profile.Name, "debug")
-	}
 	rootTarget := planner.findTarget(root, graph.TargetName)
 	if rootTarget == nil {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s/%s has no matching target for %s", packageName(root), graph.TargetName, target)
@@ -230,19 +224,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	localWhole := make(map[string]bool, len(selected.LocalWholeArchive))
 	maps.Copy(localWhole, selected.LocalWholeArchive)
 	buildOnlyDeps := make(map[string]string)
-	conditions := b.platformConditions
-	_, legacyLinkage := conditions["linkage"]
-	if !legacyLinkage && slices.ContainsFunc(selected.Platform, func(row model.Platform) bool { return row.When["linkage"] != "" }) {
-		conditions = maps.Clone(conditions)
-		linkage := cmp.Or(b.profile.Linkage, "static")
-		switch u.kind {
-		case "staticlib":
-			linkage = "static"
-		case "sharedlib":
-			linkage = "shared"
-		}
-		conditions["linkage"] = linkage
-	}
+	conditions := model.TargetPlatformConditions(b.graph.Conditions, *selected, b.profile)
+	_, legacyLinkage := b.graph.Conditions["linkage"]
 	for _, platform := range selected.Platform {
 		if model.MatchesFeatureConditions(platform.When, b.graph.Host, b.target, conditions, node.Features) {
 			selectedSources = append(selectedSources, platform.Sources...)

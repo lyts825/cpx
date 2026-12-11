@@ -182,11 +182,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if graph.Host == "" {
 			graph.Host = toolchain.HostTarget()
 		}
-		profiles := root.Manifest.Profiles
-		if _, ok := workspaceProfiles[opt.Profile]; ok {
-			profiles = workspaceProfiles
-		}
-		profile, err := model.EffectiveProfile(opt.Profile, profiles)
+		profile, err := model.EffectiveWorkspaceProfile(opt.Profile, workspaceProfiles, root.Manifest.Profiles)
 		if err != nil {
 			return nil, nil, err
 		}

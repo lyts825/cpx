@@ -484,13 +484,16 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		}
 		return writeLockResult(out, errOut, o, lock, report, checkOnly, err)
-	case "metadata", "tree":
-		graphs, err := resolve.Inspect(root, opt)
+	case "metadata":
+		graphs, err := resolve.Metadata(root, opt)
 		if err != nil {
 			return err
 		}
-		if name == "metadata" {
-			return printMetadata(out, root, opt.Profile, graphs)
+		return printMetadata(out, root, opt.Profile, graphs)
+	case "tree":
+		graphs, err := resolve.Inspect(root, opt)
+		if err != nil {
+			return err
 		}
 		query := ""
 		if n != 0 && !workspaceWildcard {
@@ -914,7 +917,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			opt.SourceFallbacks = make(map[string]bool)
 		}
 		opt.SourceFallbacks[id] = true
-		opt.Locked = true
+		if !opt.Frozen {
+			opt.Locked = true
+		}
 		graphs, err = resolve.Project(root, opt)
 		if err != nil {
 			return err

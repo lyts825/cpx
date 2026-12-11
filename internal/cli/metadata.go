@@ -69,11 +69,7 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 	}
 	report.Workspace.Members = append(report.Workspace.Members, manifest.Workspace.Members...)
 	for _, graph := range orderedTrees(graphs) {
-		profiles := graph.Nodes[graph.Root].Manifest.Profiles
-		if _, ok := manifest.Profiles[profileName]; ok {
-			profiles = manifest.Profiles
-		}
-		profile, err := model.EffectiveProfile(profileName, profiles)
+		profile, err := model.EffectiveWorkspaceProfile(profileName, manifest.Profiles, graph.Nodes[graph.Root].Manifest.Profiles)
 		if err != nil {
 			return err
 		}
@@ -117,13 +113,7 @@ func metadataTargetFor(root string, graph model.Graph, node *model.Node, name st
 	if t.Kind == "lib" {
 		t.Kind = profile.Linkage + "lib"
 	}
-	conditions := maps.Clone(graph.Conditions)
-	if conditions == nil {
-		conditions = make(map[string]string)
-	}
-	if conditions["linkage"] == "" && model.LibraryTarget(t.Kind) {
-		conditions["linkage"] = strings.TrimSuffix(t.Kind, "lib")
-	}
+	conditions := model.TargetPlatformConditions(graph.Conditions, target, profile)
 	for _, row := range target.Platform {
 		if model.MatchesFeatureConditions(row.When, graph.Host, graph.Target, conditions, node.Features) {
 			t.PrivateIncludes = append(t.PrivateIncludes, row.IncludeDirs...)

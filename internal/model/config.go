@@ -1,7 +1,9 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 
@@ -229,4 +231,38 @@ func EffectiveProfile(name string, profiles map[string]Profile) (Profile, error)
 	}
 	p.Name = name
 	return p, nil
+}
+
+// EffectiveWorkspaceProfile gives a workspace profile precedence over a member profile.
+func EffectiveWorkspaceProfile(name string, workspace, member map[string]Profile) (Profile, error) {
+	name = cmp.Or(name, "debug")
+	if _, ok := workspace[name]; ok {
+		return EffectiveProfile(name, workspace)
+	}
+	return EffectiveProfile(name, member)
+}
+
+// TargetPlatformConditions supplies build defaults for conditional target settings.
+func TargetPlatformConditions(selected map[string]string, target Target, profile Profile) map[string]string {
+	_, hasProfile := selected["profile"]
+	_, hasLinkage := selected["linkage"]
+	if len(target.Platform) == 0 || hasProfile && hasLinkage {
+		return selected
+	}
+	conditions := make(map[string]string, len(selected)+2)
+	maps.Copy(conditions, selected)
+	if !hasProfile {
+		conditions["profile"] = cmp.Or(profile.Name, "debug")
+	}
+	if !hasLinkage {
+		linkage := cmp.Or(profile.Linkage, "static")
+		switch target.Kind {
+		case "staticlib":
+			linkage = "static"
+		case "sharedlib":
+			linkage = "shared"
+		}
+		conditions["linkage"] = linkage
+	}
+	return conditions
 }

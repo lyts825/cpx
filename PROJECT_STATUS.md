@@ -1,5 +1,13 @@
 # cpx 开发状态
 
+## 2.3.0-dev.1 缺陷修复
+
+本轮以 `fbdaed5` 为基线，状态为已完成。修复冻结源码回退、工作区 profile 的预编译选择，以及离线元数据和依赖查询。源码对应本地标签 `v2.3.0-dev.1`。[版本记录](CHANGELOG.md#230-dev1-本地修复版--2026-12-11)
+
+Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 打包版通过模板工程的离线运行和冻结重放。Linux 打包版在隔离网络和空缓存下从 ZIP 完成签名 SDK 的 ABI 回退，锁文件逐字节一致。Linux 还验证了离线 `metadata` 的预编译选择，以及 `tree` 查询时跳过可选 SDK。
+
+macOS ARM64 通过交叉打包，原生运行待验证。
+
 ## 2.3.0-dev 本地候选
 
 开发基线为 `cc8fc38`。本轮合入 Phase 3 和 Phase 4 的本地实现。候选包含 Windows x64、Linux x86_64 和 macOS ARM64 可执行文件、六包离线镜像及 SHA-256 校验清单。macOS 制品来自交叉打包，正式版仍待原生门禁。
