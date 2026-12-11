@@ -2,7 +2,7 @@
 
 ## 包与构建范围
 
-注册表名为 `curated`。各包的 `port.toml` 记录版本和配方修订。fmt 和 nlohmann-json 使用修订 2，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 1。新版套件保留首个快照、0.2.2 快照的原索引及其配方，已有锁文件可以离线重放。
+注册表名为 `curated`。各包的 `port.toml` 记录版本和配方修订。fmt 和 nlohmann-json 使用修订 3，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 2。五个修订加入声明式 CMake 和 pkg-config 导出名。套件保留旧索引和配方快照，已有锁文件仍可离线重放。
 
 | 包 | 原生构建范围 | 许可证文件 |
 | --- | --- | --- |
@@ -12,7 +12,9 @@
 | `zlib` 1.4.0 | 静态库，包含 DEFLATE 压缩、解压和 gzip 文件接口。公开 `zlib.h` 和 `zconf.h`。上游标签为 `v1.4`。 | `LICENSE` |
 | `cjson` 1.7.19 | 由 `cJSON.c` 编译成静态库，公开 `cjson/cJSON.h`。配方补丁接入头文件和链接探针，检测 `locale.h` 和 `localeconv()`。 | `LICENSE` |
 
-五份配方声明 Windows x64、Linux x86_64 和 macOS ARM64 原生目标，三元组列在 `port.toml`。原生驱动编译归档中的源码。cJSON 的探针生成私有 `cjson_config.h`。两个探针都通过时，小数点由 `localeconv()` 取得，否则使用 `.`。
+spdlog 1.17.0 使用配方修订 1。配方保留上游 CMake 文件，使用外部 fmt 12.2.0，公开 `SPDLOG_FMT_EXTERNAL` 与 `SPDLOG_COMPILED_LIB`。Windows 的 DLL 变体公开 `SPDLOG_SHARED_LIB`。[spdlog 上游版本](https://github.com/gabime/spdlog/releases/tag/v1.17.0)
+
+六份配方声明 Windows x64、Linux x86_64 和 macOS ARM64 原生目标，三元组列在 `port.toml`。原生驱动编译归档中的源码。cJSON 的探针生成私有 `cjson_config.h`。两个探针都通过时，小数点由 `localeconv()` 取得，否则使用 `.`。
 
 ## 重建离线套件
 

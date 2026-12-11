@@ -93,7 +93,7 @@ func (b *prebuiltUnit) verifyIncludes(ctx context.Context) error {
 }
 
 func prebuiltIncompatible(name, field string, expected, actual any) error {
-	return fmt.Errorf("PREBUILT_INCOMPATIBLE: %s %s: expected %v, got %v", name, field, expected, actual)
+	return &model.PrebuiltMismatch{Component: name, Field: field, Expected: expected, Actual: actual}
 }
 
 func prebuiltProfileDigest(profile model.Profile) string {
@@ -107,7 +107,10 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 	if !ok || sdk.Package != "" && sdk.Package != u.pkg {
 		return fmt.Errorf("PREBUILT_INCOMPATIBLE: SDK %s has no component %s for this package", sdk.SHA256, key)
 	}
-	if component.Package != u.pkg || component.Name != u.name || component.Kind != u.kind ||
+	if component.Kind != u.kind {
+		return prebuiltIncompatible(key, "linkage", u.kind, component.Kind)
+	}
+	if component.Package != u.pkg || component.Name != u.name ||
 		component.Version != u.packageVersion || component.ABI != u.packageABI ||
 		(component.Revision != u.packageRevision && (sdk.Artifact == nil || component.Revision != 0)) {
 		return fmt.Errorf("PREBUILT_INCOMPATIBLE: SDK component %s differs from its resolved package identity or kind", key)
@@ -140,6 +143,7 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 	u.dir = sdk.Root
 	u.sourceTreeSHA256 = ""
 	u.prebuilt = &prebuiltUnit{sdk: sdk, component: component, contract: selected.CABI}
+	u.export = cmp.Or(selected.Export, component.Export)
 	u.configure, u.assets = nil, nil
 	u.cxx = component.CXX
 	u.standard = selected.CXXStandard
@@ -291,7 +295,7 @@ func placePrebuiltUnit(p *plan, u *unit, domain, main, importLib, target string,
 	return files, output, implib, nil
 }
 
-func checkPrebuiltPlatform(sdk *model.PrebuiltPackage, tools *toolchain.Tools, profile model.Profile) error {
+func checkPrebuiltPlatform(sdk *model.PrebuiltPackage, tools *toolchain.Tools, profile model.Profile, hasABI bool) error {
 	if sdk == nil || tools == nil || !filepath.IsAbs(sdk.Root) || !exportDigestName(sdk.SHA256) {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: incomplete verified SDK input")
 	}
@@ -301,11 +305,13 @@ func checkPrebuiltPlatform(sdk *model.PrebuiltPackage, tools *toolchain.Tools, p
 		{"target", tools.Target, sdk.Target},
 		{"toolchain", tools.ID, sdk.Toolchain},
 		{"compiler target", tools.CompilerTarget, cmp.Or(sdk.CompilerTarget, tools.CompilerTarget)},
-		{"profile", profile.Name, sdk.Profile},
 	} {
 		if field.expected != field.actual {
 			return prebuiltIncompatible(sdk.Package, field.name, field.expected, field.actual)
 		}
+	}
+	if !hasABI && profile.Name != sdk.Profile {
+		return prebuiltIncompatible(sdk.Package, "profile", profile.Name, sdk.Profile)
 	}
 	return nil
 }

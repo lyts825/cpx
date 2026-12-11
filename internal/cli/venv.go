@@ -61,7 +61,7 @@ func environmentOptions(ctx context.Context, o options) (resolve.Options, error)
 		Locked: o.values["locked"] != "" || o.values["check"] != "", Frozen: o.values["frozen"] != "",
 		Offline: o.values["offline"] != "", Fetch: o.values["fetch"] != "", Features: o.features,
 		AllFeatures: o.values["all-features"] != "", NoDefaultFeatures: o.values["no-default-features"] != "",
-		Conditions: o.conditions, WorkspacePackage: o.values["workspace-package"],
+		Conditions: o.conditions, WorkspacePackage: o.values["workspace-package"], Prebuilt: o.values["prebuilt"],
 		Upgrade: o.values["upgrade"] != "", UpgradePackages: o.upgradePackages}, nil
 }
 

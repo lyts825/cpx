@@ -3,6 +3,7 @@ package platform
 import "runtime"
 
 const (
+	MSVCTarget    = "x86_64-pc-windows-msvc"
 	WindowsTarget = "x86_64-w64-windows-gnu"
 	LinuxTarget   = "x86_64-unknown-linux-gnu"
 	MacOSTarget   = "arm64-apple-macos"

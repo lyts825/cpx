@@ -66,6 +66,12 @@ func validateTargets(m *Manifest, port bool) error {
 }
 
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
+	if err := ValidateTargetExport(t.Export); err != nil {
+		return err
+	}
+	if t.Export != nil && (t.Kind == "bin" || t.Kind == "test") {
+		return fmt.Errorf("export metadata requires a library target")
+	}
 	if t.PCH != "" {
 		if t.Kind == "header-only" || prebuilt {
 			return fmt.Errorf("pch requires a native target that compiles sources")

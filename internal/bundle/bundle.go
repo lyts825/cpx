@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -113,6 +114,12 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 		products: make(map[string][]inputFile), runtimes: make(map[string][]inputFile),
 		files: make(map[string]*bundledFile), binaries: make(map[string]*bundledFile),
 		byName: make(map[string]*bundledFile),
+	}
+	if target == platformfs.MSVCTarget && product.CRT == "MDd" {
+		state.manifest.Status = "local-debug"
+		local := *tools
+		local.RuntimeDirs = append(slices.Clone(tools.RuntimeDirs), tools.DebugRuntimeDirs...)
+		tools = &local
 	}
 	base, releaseDist, err := distributionPath(ctx, root, target, profile)
 	if err != nil {

@@ -44,6 +44,7 @@ type Event struct {
 }
 
 type Product struct {
+	CRT                         string
 	Name, Kind, Path            string
 	Package, Directory, Profile string
 	RuntimeFiles, LicenseFiles  []string
@@ -304,7 +305,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	for i, p := range plans {
 		if !opt.DependenciesOnly {
-			product := Product{Name: p.root.name, Kind: p.root.kind, Path: p.root.output, LicenseFiles: p.licenseFiles,
+			product := Product{CRT: p.profile.CRT, Name: p.root.name, Kind: p.root.kind, Path: p.root.output, LicenseFiles: p.licenseFiles,
 				Package: p.root.pkg, Directory: p.root.dir, Profile: opt.Profile}
 			if opt.SBOM && !opt.Export {
 				product.SBOM = inventoryForBuild(opt, graphs[i:i+1], plans[i:i+1])

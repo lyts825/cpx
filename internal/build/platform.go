@@ -40,12 +40,15 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 	}
 	flags := slices.Clone(prefix)
 	flags = append(flags, "-x", driverLanguage)
+	if opt.Target == model.MSVCTarget {
+		flags = append(flags, "-fms-runtime-lib="+msvcCompileRuntime(p.profile))
+	}
 	switch language {
 	case "c++", "objective-c++":
 		flags = append(flags, "-std="+u.standard)
 		flags = featureFlag(flags, "exceptions", u.exceptions)
 		flags = featureFlag(flags, "rtti", u.rtti)
-		if model.OSForTarget(opt.Target) == "windows" && p.runtime == "static" {
+		if opt.Target == model.WindowsTarget && p.runtime == "static" {
 			flags = append(flags, "-static", "-Wno-unused-command-line-argument")
 		}
 	case "c", "objective-c":
@@ -195,10 +198,16 @@ func outputNames(target string, u *unit) (main, importLib string) {
 	system := model.OSForTarget(target)
 	switch u.kind {
 	case "staticlib":
+		if target == model.MSVCTarget {
+			return filepath.Join("lib", u.name+".lib"), ""
+		}
 		return filepath.Join("lib", "lib"+u.name+".a"), ""
 	case "sharedlib":
 		switch system {
 		case "windows":
+			if target == model.MSVCTarget {
+				return filepath.Join("bin", u.name+".dll"), filepath.Join("lib", u.name+".lib")
+			}
 			return filepath.Join("bin", u.name+".dll"), filepath.Join("lib", "lib"+u.name+".dll.a")
 		case "macos":
 			return filepath.Join("lib", "lib"+u.name+".dylib"), ""
@@ -216,6 +225,12 @@ func outputNames(target string, u *unit) (main, importLib string) {
 }
 
 func selectRuntime(tools *toolchain.Tools, p *plan) error {
+	if tools.Target == model.MSVCTarget {
+		return selectMSVCRuntime(p)
+	}
+	if p.profile.CRT != "" {
+		return fmt.Errorf("TARGET_UNSUPPORTED: crt requires %s", model.MSVCTarget)
+	}
 	system := model.OSForTarget(tools.Target)
 	if zigToolchain(tools) && slices.Contains(p.profile.Sanitize, "address") {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded Zig toolchain %s has no address sanitizer runtime for %s", tools.ID, tools.Target)
@@ -396,6 +411,14 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 		}
 		if zigToolchain(tools) && !zigSystemLibrary(tools.Target, name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is unavailable in the %s system library baseline", name, tools.Target)
+		}
+		if tools.Target == model.MSVCTarget {
+			file, err := msvcSystemLibrary(tools.Root, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			flags, files = append(flags, file), append(files, file)
+			continue
 		}
 		if model.OSForTarget(tools.Target) == "windows" && tools.Root != "" && platform.WindowsSystemDLL(name+".dll") {
 			stub := filepath.Join("x86_64-w64-mingw32", "lib", "lib"+strings.ToLower(name)+".a")

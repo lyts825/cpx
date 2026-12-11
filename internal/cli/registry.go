@@ -136,10 +136,22 @@ func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errO
 	if err != nil {
 		return err
 	}
-	if o.values["json"] != "" {
-		return writeJSON(out, report)
+	var compatibility []compatibilityRecord
+	if cmd.name == "info" {
+		if root, err := projectRoot(o.values["project"]); err == nil {
+			compatibility = readCompatibility(root, o.positional[0], "", "")
+		}
 	}
-	return printRegistryCatalog(out, report, false)
+	if o.values["json"] != "" {
+		return writeJSON(out, struct {
+			registry.Catalog
+			Compatibility []compatibilityRecord `json:"compatibility,omitempty"`
+		}{report, compatibility})
+	}
+	if err := printRegistryCatalog(out, report, false); err != nil {
+		return err
+	}
+	return printCompatibility(out, compatibility)
 }
 
 func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {

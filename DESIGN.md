@@ -44,6 +44,8 @@ M0 至 M2 面向跨平台命令行程序和库。原生注册表从精选配方�
 
 macOS 的运行时框架与构建所需的 SDK 材料分别处理。发行清单逐项记录所选 Darwin 头文件、链接桩、来源和分发许可。M0 先编译标准库、fmt 和 POSIX socket 样例。使用 Security.framework 的 TLS 样例单测框架边界。只有取得可分发的构建材料并通过链接和运行验证，才宣告支持该框架。同样处理 CoreFoundation、SystemConfiguration 和 AppKit。完整 Apple SDK 的再分发受单独许可约束。[Zig 的 macOS 工具链实践](https://ziglang.org/download/0.8.0/release-notes.html#macOS-Support) · [Apple SDK 协议第 2.7 节](https://www.apple.com/legal/sla/docs/xcode.pdf#page=5)
 
+Windows 可另选 `x86_64-pc-windows-msvc`。MSVC ABI 目标使用本机 Visual Studio 的 LLVM 工具集和 Windows SDK，按文件摘要形成独立工具链快照。GNU ABI 的主机工具与 MSVC ABI 的目标库可以出现在同一个锁定解中。
+
 ### 2.2 单文件结构与启动
 
 发行文件由原生启动程序、资源索引和压缩资源组成。资源索引记录格式版本、主机基线、可用目标、工具路径、目标 sysroot、文件树摘要、组件版本和许可证。工具链版本可独立于管理器版本变化。资源内容确定其身份。

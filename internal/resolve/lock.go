@@ -211,7 +211,7 @@ func parseLock(data []byte) (*lockFile, error) {
 		}
 	}
 	for _, p := range lock.Packages {
-		if len(p.Artifacts) != len(usedArtifacts[p.ID]) {
+		if p.SourceKind == registry.PrebuiltSourceKind && len(p.Artifacts) != len(usedArtifacts[p.ID]) {
 			return nil, fmt.Errorf("LOCK_INVALID: package %q has prebuilt artifact pins outside the locked matrix", p.ID)
 		}
 	}

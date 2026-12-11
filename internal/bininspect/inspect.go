@@ -17,7 +17,7 @@ type Image struct {
 
 func Inspect(target, filename string, executable bool) (Image, error) {
 	switch target {
-	case platform.WindowsTarget:
+	case platform.WindowsTarget, platform.MSVCTarget:
 		return inspectPE(filename, executable)
 	case platform.LinuxTarget:
 		return inspectELF(filename, executable)
@@ -30,7 +30,7 @@ func Inspect(target, filename string, executable bool) (Image, error) {
 
 func SystemImport(target, name string) bool {
 	switch target {
-	case platform.WindowsTarget:
+	case platform.WindowsTarget, platform.MSVCTarget:
 		return platform.WindowsSystemDLL(name)
 	case platform.LinuxTarget:
 		switch name {

@@ -8,7 +8,7 @@ supports = [
 [port]
 name = "fmt"
 version = "12.2.0"
-revision = 2
+revision = 3
 abi = "cxx"
 edition = "c++11"
 
@@ -26,3 +26,7 @@ name = "fmt"
 kind = "staticlib"
 sources = ["src/format.cc", "src/os.cc"]
 public-headers = ["include"]
+
+[targets.export]
+cmake-package = "fmt"
+cmake-targets = ["fmt::fmt"]

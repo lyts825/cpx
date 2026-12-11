@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"cpx/internal/actioncache"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 )
 
@@ -284,6 +285,9 @@ func plannedLinkInputs(p *plan, u *unit, objects []actioncache.Input) ([]linkInp
 }
 
 func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script string, inputs []linkInput, libraries []string, canonical bool) (string, []string) {
+	if opt.Target == model.MSVCTarget {
+		return msvcLinkArguments(opt, p, u, output, implib, inputs, libraries, canonical)
+	}
 	tool, flags := linkFlags(opt, p, u, output, implib)
 	if linker != "" {
 		flags = append(flags, "--ld-path="+linker)

@@ -16,9 +16,11 @@ import (
 	"strconv"
 	"strings"
 
+	"cpx/internal/envshim"
 	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/sbom"
+	"cpx/internal/sdkglue"
 )
 
 const exportViewFiles = ".export"
@@ -56,6 +58,8 @@ type exportManifest struct {
 }
 
 type exportedComponent struct {
+	BinaryABI             *model.BinaryABI       `json:"binary_abi,omitempty"`
+	Export                *model.TargetExport    `json:"export,omitempty"`
 	Package               string                 `json:"package"`
 	Version               string                 `json:"version"`
 	ABI                   string                 `json:"abi,omitempty"`
@@ -399,6 +403,16 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	metadata := []stagedProduct{description, receipt}
 	if s.opt.CMakeBridge {
 		metadata = append(metadata, exportData("lib/cmake/cpx/cpxConfig.cmake", cmakeConfig))
+		var installation envshim.Installation
+		if err := json.Unmarshal(description.data, &installation); err != nil {
+			return nil, err
+		}
+		if err := sdkglue.Generate(installation.Components, func(name, content string) error {
+			metadata = append(metadata, exportData("lib/"+name, []byte(content)))
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 	for _, file := range metadata {
 		destination := strings.TrimPrefix(file.path, exportViewFiles+"/")
@@ -536,10 +550,12 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 	if u.kind == "header-only" {
 		options = exportedOptions{}
 	}
+	abi := componentABI(u, p, s.opt.Tools)
 	if u.prebuilt != nil {
 		prior := u.prebuilt.component
 		runtimeMode, notices = prior.Runtime, slices.Clone(prior.Licenses)
 		profileSettingsSHA256 = prior.ProfileSettingsSHA256
+		abi = prior.BinaryABI
 		if u.kind != "header-only" {
 			options.CStandard, options.CXXStandard = prior.Options.CStandard, prior.Options.CXXStandard
 			options.CPU, options.LTO = prior.Options.CPU, prior.Options.LTO
@@ -551,7 +567,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 	if err != nil {
 		return exportedComponent{}, err
 	}
-	return exportedComponent{Package: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,
+	return exportedComponent{BinaryABI: abi, Export: u.export, Package: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,
 		Features: exportReceiptValues(slices.Clone(u.features)), Runtime: runtimeMode, RuntimeFiles: runtimeFiles, Licenses: notices, CompilerOptions: options,
 		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256, Modules: modules}, nil
 }

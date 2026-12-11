@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -304,6 +305,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 
 	// Command-specific option validation before opening workspace/cache.
+	if name == "metadata" && o.values["format-version"] != "1" {
+		return usageError("metadata 需要 --format-version 1")
+	}
 	if name == "build" && o.values["sbom"] != "" && o.values["bundle"] == "" {
 		return usageError("--sbom 需要同时指定 --bundle（导出库物料清单请使用 cpx export -o <目录> --sbom）")
 	}
@@ -318,6 +322,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		exportOfflinePath, err = validateExportOptions(o)
 		if err != nil {
 			return err
+		}
+		if o.values["from-cmake"] != "" {
+			return exportFromCMake(ctx, o, inv.Executable, out, errOut)
 		}
 	}
 	workspacePackage := o.values["workspace-package"]
@@ -379,7 +386,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if (name == "add" || name == "remove") && o.values["package"] == "" {
 			o.values["package"] = activeMember
 		}
-		if (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "export") &&
+		if (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "metadata" || name == "export") &&
 			workspacePackage == "" && n == 0 {
 			workspacePackage = activeMember
 		}
@@ -401,12 +408,17 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
 		}
 		s, err := actioncache.ExplainFiltered(cache, root, o.positional[0], target, o.values["profile"])
+		records := readCompatibility(root, o.positional[0], target, o.values["profile"])
 		if err == nil && o.values["json"] != "" {
 			report := newCommandResult("explain", "explain", target, o.values["profile"])
 			report.Message = strings.TrimSuffix(s, "\n")
+			report.Compatibility = records
 			return writeJSON(out, report)
 		}
-		return writeResult(out, s, err)
+		if err := writeResult(out, s, err); err != nil {
+			return err
+		}
+		return printCompatibility(out, records)
 	}
 
 	locked := o.values["locked"] != "" || o.values["check"] != ""
@@ -420,6 +432,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		RegistryDir:       o.values["registry-dir"],
 		CacheDir:          cache,
 		Profile:           o.values["profile"],
+		Prebuilt:          o.values["prebuilt"],
 		Locked:            locked,
 		Frozen:            frozen,
 		Offline:           offline,
@@ -471,10 +484,13 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		}
 		return writeLockResult(out, errOut, o, lock, report, checkOnly, err)
-	case "tree":
+	case "metadata", "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {
 			return err
+		}
+		if name == "metadata" {
+			return printMetadata(out, root, opt.Profile, graphs)
 		}
 		query := ""
 		if n != 0 && !workspaceWildcard {
@@ -746,6 +762,27 @@ func maxAge(value string) (time.Duration, error) {
 	return duration * multiplier, nil
 }
 
+func sourceFallbackNode(graphs []model.Graph, component string) string {
+	id := ""
+	for _, graph := range graphs {
+		for _, node := range graph.Nodes {
+			if node.Prebuilt == nil || !node.NativeSourcePinned {
+				continue
+			}
+			_, matches := node.Prebuilt.Components[component]
+			if !matches && node.Prebuilt.Package != component && !strings.HasPrefix(component, node.ID+"/") {
+				continue
+			}
+			key := strings.TrimPrefix(node.ID, "host:")
+			if id != "" && id != key {
+				return ""
+			}
+			id = key
+		}
+	}
+	return id
+}
+
 func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, resReport *resolve.ResolutionReport, out, errOut io.Writer) (resultErr error) {
 	jsonOutput := o.values["json"] != ""
 	var completedTestFailure bool
@@ -788,6 +825,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		var err error
 		graphs, err = resolve.Project(root, opt)
 		if err != nil {
+			recordCompatibility(root, cmp.Or(opt.Target, toolchain.HostTarget()), opt.Profile, "rejected", err)
 			return err
 		}
 	}
@@ -827,7 +865,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			resultErr = &TargetError{Triple: target, Subject: selected, cause: resultErr}
 		}
 	}()
-	if target != toolchain.HostTarget() {
+	if target != toolchain.HostTarget() && !(target == model.MSVCTarget && toolchain.HostTarget() == model.WindowsTarget) {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
 	}
 	if err := ctx.Err(); err != nil {
@@ -844,7 +882,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
 		mode != "ide-only" && o.values["no-ide"] == ""
 	var activateView func() error
-	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, build.Options{
+	buildOpt := build.Options{
 		DeferView:        func(activate func() error) { activateView = activate },
 		Root:             root,
 		Target:           target,
@@ -861,8 +899,35 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
 		SBOM:             o.values["sbom"] != "",
 		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
-	})
+	}
+	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, buildOpt)
+	for err != nil && o.cmakeGraphs == nil && (opt.Prebuilt == "" || opt.Prebuilt == "auto") {
+		var mismatch *model.PrebuiltMismatch
+		if !errors.As(err, &mismatch) {
+			break
+		}
+		id := sourceFallbackNode(graphs, mismatch.Component)
+		if id == "" || opt.SourceFallbacks[id] {
+			break
+		}
+		if opt.SourceFallbacks == nil {
+			opt.SourceFallbacks = make(map[string]bool)
+		}
+		opt.SourceFallbacks[id] = true
+		opt.Locked = true
+		graphs, err = resolve.Project(root, opt)
+		if err != nil {
+			return err
+		}
+		graphs = selectGraphs(graphs, name, mode, selected)
+		recordCompatibility(root, target, opt.Profile, "source-fallback", mismatch)
+		if o.values["verbose"] != "" && o.showProgress() {
+			fmt.Fprintf(errOut, "%s；使用锁定源码构建 %s\n", mismatch, id)
+		}
+		products, releaseView, err = build.BuildLeasedContext(ctx, graphs, buildOpt)
+	}
 	if err != nil {
+		recordCompatibility(root, target, opt.Profile, "rejected", err)
 		return phase("BUILD_FAILED", err)
 	}
 	if releaseView != nil {

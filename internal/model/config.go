@@ -10,6 +10,7 @@ import (
 
 const (
 	WindowsTarget = platform.WindowsTarget
+	MSVCTarget    = platform.MSVCTarget
 	LinuxTarget   = platform.LinuxTarget
 	MacOSTarget   = platform.MacOSTarget
 )
@@ -24,7 +25,7 @@ func SupportedTarget(triple string) bool {
 
 func OSForTarget(triple string) string {
 	switch triple {
-	case WindowsTarget:
+	case WindowsTarget, MSVCTarget:
 		return "windows"
 	case LinuxTarget:
 		return "linux"
@@ -37,7 +38,7 @@ func OSForTarget(triple string) string {
 
 func ArchForTarget(triple string) string {
 	switch triple {
-	case WindowsTarget, LinuxTarget:
+	case WindowsTarget, MSVCTarget, LinuxTarget:
 		return "x86_64"
 	case MacOSTarget:
 		return "arm64"
@@ -113,6 +114,9 @@ func CXXLevel(edition string) int {
 var cpuName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 func validateProfile(p Profile) error {
+	if p.CRT != "" && p.CRT != "MT" && p.CRT != "MD" && p.CRT != "MDd" {
+		return fmt.Errorf("crt must be MT, MD or MDd")
+	}
 	if err := validateCompileOptions(p.CStandard, p.DebugInfo); err != nil {
 		return err
 	}

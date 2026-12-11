@@ -41,12 +41,13 @@ var ErrUntrusted = errors.New("ARTIFACT_UNTRUSTED")
 // Tools exposes paths and arguments for a private toolchain. Close releases the
 // shared lease when the caller has finished using the tools and runtime files.
 type Tools struct {
-	CC, CXX, AR              string
+	CC, CXX, AR, Linker      string
 	CCArgs, CXXArgs, ARArgs  []string
 	Target, ID, Root, Flavor string
 	CompilerTarget           string
 	ClangResourceDir         string
 	RuntimeDirs              []string
+	DebugRuntimeDirs         []string
 	LicenseFiles             []string
 	verifiedFiles            map[string]criticalFile
 	release                  func() error
@@ -182,6 +183,9 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 	}
 	if target == "" {
 		target = host
+	}
+	if target == platform.MSVCTarget {
+		return openMSVC(ctx, cacheDir)
 	}
 	if target != host {
 		return nil, fmt.Errorf("toolchain target %q is unavailable on %s", target, host)

@@ -119,7 +119,7 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 		return true, fmt.Errorf("stage native command arguments: %w", err)
 	}
 	mappedTool := call.drivePath(call.shadow(tool))
-	if !strings.EqualFold(tool, b.opt.Tools.AR) {
+	if !strings.EqualFold(tool, b.opt.Tools.AR) && !strings.EqualFold(tool, b.opt.Tools.Linker) {
 		overlay, err := call.overlay()
 		if err != nil {
 			return true, err
@@ -308,6 +308,11 @@ func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, e
 			if arg != "-Xlinker" {
 				args[i], err = s.outputPath(arg, args[i-1] == "-MF")
 			}
+		case strings.HasPrefix(arg, "/out:") || strings.HasPrefix(arg, "/implib:"):
+			flag, name, _ := strings.Cut(arg, ":")
+			var mapped string
+			mapped, err = s.outputPath(name, false)
+			args[i] = flag + ":" + mapped
 		case filepath.IsAbs(arg) || i > 0 && (args[i-1] == "-I" || args[i-1] == "-iquote" || args[i-1] == "-isystem" || args[i-1] == "-include" || args[i-1] == "-isysroot" || args[i-1] == "-T"):
 			args[i], err = s.readPath(arg)
 			if s.stablePCHPaths && filepath.IsAbs(arg) && !sandboxWithin(s.toolchain, arg) && i > 0 &&
@@ -377,7 +382,7 @@ func (s *sandboxInvocation) rebaseFlag(arg string) (string, error) {
 			return "-fmodule-file=" + name + "=" + mapped, err
 		}
 	}
-	for _, flag := range []string{"--ld-path=", "--sysroot=", "-resource-dir=", "-B", "-L"} {
+	for _, flag := range []string{"--ld-path=", "--sysroot=", "-resource-dir=", "-B", "-L", "/libpath:", "/wholearchive:"} {
 		if path, ok := strings.CutPrefix(arg, flag); ok && filepath.IsAbs(path) {
 			mapped, err := s.readPath(path)
 			return flag + mapped, err

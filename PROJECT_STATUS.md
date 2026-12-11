@@ -1,5 +1,26 @@
 # cpx 开发状态
 
+## 2.3.0-dev 本地候选
+
+开发基线为 `cc8fc38`。本轮合入 Phase 3 和 Phase 4 的本地实现。候选包含 Windows x64、Linux x86_64 和 macOS ARM64 可执行文件、六包离线镜像及 SHA-256 校验清单。macOS 制品来自交叉打包，正式版仍待原生门禁。
+
+### Phase 3 CMake 与预编译
+
+- `venv` 和 `export --cmake` 共用格式 1 安装清单生成适配文件。五个原配方保留旧快照，新增 spdlog 1.17.0 配方。
+- Linux 使用未修改的上游 CMake 文件和 `-DSPDLOG_FMT_EXTERNAL=ON` 采集 SDK。搬移安装前缀后，独立工程仍能通过公开头文件、宏和 fmt 依赖编译并启动。Windows 和 Linux 都运行了原生配方的静态与动态 bundle。Linux 采集时尝试访问本地 HTTP 监听器，监听器收到 0 次请求。严格 venv 的 pkg-config 向消费端传递 spdlog 公开宏和 fmt 链接项。
+- 签名原生 SDK 在更改警告、裁剪和调试信息后继续复用。更改 RTTI 后，`only` 返回 `{"field":"RTTI","expected":false,"actual":true}`。`auto` 从锁定源码构建。冷缓存回放保留原锁字节。`info` 和 `explain` 可读取最近的差异及处理决策。
+- Windows 通过历史格式 1 和格式 2 锁的逐字节重放。Linux 从更新后的离线镜像冷启动两次，使用旧锁指定的 fmt 12.2.0#2。Windows 的外部 CMake 采集需要专用的 AppContainer 暂存，当前采集命令在 Windows 会拒绝启动。
+
+### Phase 4 元数据与工具链
+
+- `cpx metadata --format-version 1` 输出带 `schema_version` 的工作区、目标、依赖、宏和头目录，以及已选择的预编译与可用产物路径。
+- Windows 和 Linux 实际编译 protobuf 3.21.12 的宿主 `protoc` 与目标运行库，并运行使用生成代码的程序。同一 Windows 构建也使用 GNU ABI 的宿主 `protoc` 生成源码，为 MSVC ABI 目标构建运行库并启动 bundle。将宿主换成 3.21.11 时，解析在构建前报告 `VERSION_CONFLICT`。
+- `x86_64-pc-windows-msvc` 探测本机 Visual Studio LLVM、MSVC 头文件和库以及 Windows SDK。`MT`、`MD` 和 `MDd` 各通过冷构建和 bundle 启动。在第二个工作目录和独立冷缓存中重建，三种 CRT 的可执行文件分别逐字节相同。`MDd` 的分发清单标记为 `local-debug`。
+
+Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 另通过搬移 SDK 后的外部 CMake 消费测试。
+
+macOS ARM64 缺少原生执行环境。protobuf 生成、Seatbelt 断网和 bundle 启动仍待在 Apple Silicon 上验收。
+
 ## 2.1.0 开发中
 
 基线为 `v2.0.0-rc.1`。已接入用户级 `default-registry`、`offline`、显式单源镜像优先，以及编译期公共源和 Ed25519 公钥。新增只读索引的 `search` 和 `info`。新索引保存包摘要，历史索引仍可读。
@@ -10,7 +31,7 @@ Windows x64 和 WSL Linux x86_64 通过 `go vet ./...` 和 `go test -race -count
 
 Windows x64 和 WSL Linux x86_64 实测了签名发布、静态库和带 C ABI 契约的动态库、私有头泄漏拒绝、升级后旧锁的空缓存重放，以及通过回环 HTTPS 源按包名添加并运行真实 fmt。用例保留原始锁字节和发布失败前的注册表状态。制包验证当前从指定的本地目录取得发布依赖。
 
-2.1.0 正式放行待正式公共源验签和跨平台门禁。2.2.0 的 CMake SDK 采集、ABI 元组与回退，以及 2.3+ 的稳定元数据、protobuf 和 MSVC 工作仍待实施。
+2.1.0 正式放行待正式公共源验签和跨平台门禁。
 
 ## 2.0.0-rc.1
 

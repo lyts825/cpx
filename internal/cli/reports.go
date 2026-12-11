@@ -13,14 +13,15 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
-	Command    string               `json:"command"`
-	Mode       string               `json:"mode"`
-	Target     string               `json:"target,omitempty"`
-	Profile    string               `json:"profile,omitempty"`
-	Path       string               `json:"path,omitempty"`
-	Message    string               `json:"message,omitempty"`
-	DurationMs int64                `json:"duration_ms,omitempty"`
-	Products   []buildProductResult `json:"products"`
+	Compatibility []compatibilityRecord `json:"compatibility,omitempty"`
+	Command       string                `json:"command"`
+	Mode          string                `json:"mode"`
+	Target        string                `json:"target,omitempty"`
+	Profile       string                `json:"profile,omitempty"`
+	Path          string                `json:"path,omitempty"`
+	Message       string                `json:"message,omitempty"`
+	DurationMs    int64                 `json:"duration_ms,omitempty"`
+	Products      []buildProductResult  `json:"products"`
 }
 
 type buildProductResult struct {

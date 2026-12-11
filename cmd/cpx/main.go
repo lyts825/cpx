@@ -27,7 +27,7 @@ func main() {
 	stop()
 	if err != nil {
 		code, status := cli.Classify(err)
-		if inv.JSON {
+		if inv.JSON || inv.ResultJSON && code == "PREBUILT_INCOMPATIBLE" {
 			failure := diagnostic{
 				Code:   code,
 				Host:   model.HostTarget(),
@@ -41,6 +41,10 @@ func main() {
 			if errors.As(err, &target) {
 				failure.Target = target.Triple
 				failure.Subject = target.Subject
+			}
+			var mismatch *model.PrebuiltMismatch
+			if errors.As(err, &mismatch) {
+				failure.Compatibility = mismatch
 			}
 			var child *exec.ExitError
 			if errors.As(err, &child) {
@@ -59,13 +63,14 @@ func main() {
 }
 
 type diagnostic struct {
-	Code        string `json:"code"`
-	Command     string `json:"command,omitempty"`
-	Host        string `json:"host,omitempty"`
-	Target      string `json:"target,omitempty"`
-	Subject     string `json:"subject,omitempty"`
-	Detail      string `json:"detail"`
-	Hint        string `json:"hint,omitempty"`
-	ChildExit   *int   `json:"child_exit,omitempty"`
-	ChildStatus string `json:"child_status,omitempty"`
+	Compatibility *model.PrebuiltMismatch `json:"compatibility,omitempty"`
+	Code          string                  `json:"code"`
+	Command       string                  `json:"command,omitempty"`
+	Host          string                  `json:"host,omitempty"`
+	Target        string                  `json:"target,omitempty"`
+	Subject       string                  `json:"subject,omitempty"`
+	Detail        string                  `json:"detail"`
+	Hint          string                  `json:"hint,omitempty"`
+	ChildExit     *int                    `json:"child_exit,omitempty"`
+	ChildStatus   string                  `json:"child_status,omitempty"`
 }

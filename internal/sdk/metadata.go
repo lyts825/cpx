@@ -42,6 +42,8 @@ type installRecord struct {
 }
 
 type installComponent struct {
+	BinaryABI             *model.BinaryABI       `json:"binary_abi,omitempty"`
+	Export                *model.TargetExport    `json:"export,omitempty"`
 	Package               string                 `json:"package"`
 	Version               string                 `json:"version"`
 	ABI                   string                 `json:"abi,omitempty"`
@@ -176,8 +178,22 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 		if err := validateInterface(pkg, dirs, item); err != nil {
 			return fmt.Errorf("SDK component %s: %w", id, err)
 		}
+		if err := model.ValidateTargetExport(item.Export); err != nil {
+			return fmt.Errorf("SDK component %q: %w", id, err)
+		}
+		if abi := item.BinaryABI; abi != nil {
+			if install.Target == model.MSVCTarget && !slices.Contains([]string{"MT", "MD", "MDd"}, abi.CRT) || install.Target != model.MSVCTarget && abi.CRT != "" {
+				return fmt.Errorf("invalid CRT on SDK component %q", id)
+			}
+			if iface.Kind == "header-only" || abi.Target != install.Target || abi.Toolchain != install.Toolchain ||
+				abi.Runtime != item.Runtime || abi.CABI != iface.CABI || abi.Linkage+"lib" != iface.Kind {
+				return fmt.Errorf("inconsistent binary ABI on SDK component %q", id)
+			}
+		}
 		pkg.Components[id] = model.PrebuiltComponent{
-			Package: item.Package, Name: iface.Name, Version: item.Version, ABI: item.ABI, Kind: iface.Kind,
+			BinaryABI: item.BinaryABI,
+			Export:    item.Export,
+			Package:   item.Package, Name: iface.Name, Version: item.Version, ABI: item.ABI, Kind: iface.Kind,
 			Revision: item.Revision, CXXStandard: iface.CXXStandard, CXX: iface.CXX, CABI: iface.CABI,
 			Library: iface.Library, ImportLibrary: iface.ImportLibrary, Runtime: item.Runtime,
 			Includes: iface.IncludeDirs, Defines: iface.Defines, SystemLibraries: iface.SystemLibraries, Frameworks: iface.Frameworks,

@@ -8,7 +8,7 @@ supports = [
 [port]
 name = "zlib"
 version = "1.4.0"
-revision = 1
+revision = 2
 abi = "c"
 
 [source]
@@ -26,3 +26,8 @@ kind = "staticlib"
 sources = ["*.c"]
 public-headers = ["include"]
 defines = ["HAVE_UNISTD_H=1"]
+
+[targets.export]
+cmake-package = "ZLIB"
+cmake-targets = ["ZLIB::ZLIB"]
+cmake-legacy-vars = "ZLIB"

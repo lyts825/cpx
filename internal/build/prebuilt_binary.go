@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"debug/elf"
 	"debug/macho"
@@ -9,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -28,7 +30,10 @@ type prebuiltImage struct {
 func validatePrebuiltPlan(ctx context.Context, tools *toolchain.Tools, plan *plan) error {
 	for _, unit := range plan.units {
 		if sdk := unit.prebuilt; sdk != nil {
-			if err := checkPrebuiltPlatform(sdk.sdk, tools, plan.profile); err != nil {
+			if err := checkPrebuiltPlatform(sdk.sdk, tools, plan.profile, sdk.component.BinaryABI != nil); err != nil {
+				return err
+			}
+			if err := checkComponentABI(unit, plan, tools); err != nil {
 				return err
 			}
 			if err := checkPrebuiltConfiguration(unit, plan); err != nil {
@@ -92,9 +97,102 @@ func verifyPrebuiltRuntimeClosure(tools *toolchain.Tools, plan *plan, dependenci
 	return nil
 }
 
+func componentABI(u *unit, p *plan, tools *toolchain.Tools) *model.BinaryABI {
+	if u.kind == "header-only" {
+		return nil
+	}
+	abi := &model.BinaryABI{Target: tools.Target, Toolchain: tools.ID,
+		Linkage: strings.TrimSuffix(u.kind, "lib"), CABI: u.cABIBoundary(), CRT: p.profile.CRT,
+		Sanitize: slices.Clone(p.profile.Sanitize)}
+	slices.Sort(abi.Sanitize)
+	abi.Sanitize = slices.Compact(abi.Sanitize)
+	if u.kind == "sharedlib" {
+		abi.Runtime = p.runtime
+	}
+	if u.cABIBoundary() {
+		abi.Runtime = "c-only"
+	}
+	if u.cxx && !u.cABIBoundary() {
+		abi.Runtime = p.runtime
+		abi.Exceptions, abi.RTTI = prebuiltBool(u.exceptions, true), prebuiltBool(u.rtti, true)
+		abi.CXXStandard = cmp.Or(u.standard, p.profile.CXXStandard)
+		_, defines := u.compileInterface()
+		for _, define := range defines {
+			name, value, ok := strings.Cut(define, "=")
+			switch name {
+			case "_GLIBCXX_USE_CXX11_ABI", "_GLIBCXX_DEBUG", "_GLIBCXX_DEBUG_PEDANTIC",
+				"_LIBCPP_ABI_VERSION", "_LIBCPP_ABI_UNSTABLE", "_LIBCPP_ABI_NAMESPACE",
+				"_LIBCPP_HARDENING_MODE", "_ITERATOR_DEBUG_LEVEL", "_HAS_ITERATOR_DEBUGGING", "_SECURE_SCL":
+				if abi.STLMacros == nil {
+					abi.STLMacros = make(map[string]string)
+				}
+				if !ok {
+					value = "1"
+				}
+				abi.STLMacros[name] = value
+			}
+		}
+	}
+	return abi
+}
+
+func checkComponentABI(u *unit, p *plan, tools *toolchain.Tools) error {
+	got := u.prebuilt.component.BinaryABI
+	if got == nil {
+		return nil
+	}
+	wanted := componentABI(u, p, tools)
+	if wanted == nil {
+		return prebuiltIncompatible(u.key, "binary ABI", nil, got.Linkage)
+	}
+	for _, f := range []struct{ name, want, have string }{
+		{"target", wanted.Target, got.Target},
+		{"toolchain ABI", wanted.Toolchain, got.Toolchain},
+		{"linkage", wanted.Linkage, got.Linkage},
+		{"C++ runtime", wanted.Runtime, got.Runtime},
+		{"C++ standard", wanted.CXXStandard, got.CXXStandard},
+		{"CRT", wanted.CRT, got.CRT},
+	} {
+		if f.want != f.have {
+			return prebuiltIncompatible(u.key, f.name, f.want, f.have)
+		}
+	}
+	for _, f := range []struct {
+		name       string
+		want, have bool
+	}{
+		{"C ABI boundary", wanted.CABI, got.CABI},
+		{"exceptions", wanted.Exceptions, got.Exceptions},
+		{"RTTI", wanted.RTTI, got.RTTI},
+	} {
+		if f.want != f.have {
+			return prebuiltIncompatible(u.key, f.name, f.want, f.have)
+		}
+	}
+	if !slices.Equal(wanted.Sanitize, got.Sanitize) {
+		return prebuiltIncompatible(u.key, "sanitizers", wanted.Sanitize, got.Sanitize)
+	}
+	for _, macros := range []map[string]string{wanted.STLMacros, got.STLMacros} {
+		for _, name := range slices.Sorted(maps.Keys(macros)) {
+			a, aOK := wanted.STLMacros[name]
+			b, bOK := got.STLMacros[name]
+			if aOK != bOK || a != b {
+				if !aOK {
+					a = "(unset)"
+				}
+				if !bOK {
+					b = "(unset)"
+				}
+				return prebuiltIncompatible(u.key, name, a, b)
+			}
+		}
+	}
+	return nil
+}
+
 func checkPrebuiltConfiguration(u *unit, p *plan) error {
 	component := u.prebuilt.component
-	if settings := component.ProfileSettingsSHA256; settings != "" {
+	if settings := component.ProfileSettingsSHA256; settings != "" && component.BinaryABI == nil {
 		if expected := prebuiltProfileDigest(p.profile); expected != settings {
 			return prebuiltIncompatible(u.key, "effective profile SHA-256", expected, settings)
 		}
@@ -130,7 +228,7 @@ func checkPrebuiltConfiguration(u *unit, p *plan) error {
 	if prebuiltBool(p.profile.Assertions, false) != prebuiltBool(options.Assertions, false) {
 		return prebuiltIncompatible(u.key, "assertions", prebuiltBool(p.profile.Assertions, false), prebuiltBool(options.Assertions, false))
 	}
-	if !slices.Equal(p.profile.Sanitize, options.Sanitize) {
+	if component.BinaryABI == nil && !slices.Equal(p.profile.Sanitize, options.Sanitize) {
 		return prebuiltIncompatible(u.key, "sanitizers", p.profile.Sanitize, options.Sanitize)
 	}
 	for _, setting := range settings {
@@ -288,7 +386,7 @@ func (sdk *prebuiltUnit) verifiedFile(name string) (string, error) {
 }
 
 func prebuiltRuntimeKey(target, name string) string {
-	if target == platform.WindowsTarget {
+	if target == platform.WindowsTarget || target == platform.MSVCTarget {
 		return strings.ToLower(name)
 	}
 	return name
@@ -319,7 +417,7 @@ func validateNativeArchive(target, file, lto, dll string) error {
 			if err != nil || f.Type != macho.TypeObj || f.Cpu != macho.CpuArm64 || f.Magic != macho.Magic64 {
 				return fmt.Errorf("expected an ARM64 Mach-O object")
 			}
-		case platform.WindowsTarget:
+		case platform.WindowsTarget, platform.MSVCTarget:
 			count, err := inspectCOFFMember(member, magic, dll)
 			if err != nil {
 				return err

@@ -20,7 +20,7 @@ const (
 
 func platformFor(target string) (platform, error) {
 	switch target {
-	case "x86_64-w64-windows-gnu":
+	case osplatform.WindowsTarget, osplatform.MSVCTarget:
 		return windows, nil
 	case "x86_64-unknown-linux-gnu":
 		return linux, nil

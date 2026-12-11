@@ -1,0 +1,51 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "arm64-apple-macos" },
+]
+
+[port]
+name = "spdlog"
+version = "1.17.0"
+revision = 1
+abi = "cxx"
+edition = "c++11"
+license = "MIT"
+license-file = "LICENSE"
+repository = "https://github.com/gabime/spdlog"
+
+[source]
+kind = "archive"
+sha256 = "69bb3481fd9fb179910104df70907df165cd5967fb1d32a3dd34f12839dcff60"
+tree-sha256 = "198255d63adfde8dc29c05c8847004dce2dbd913a351a47ea2eb19a6d008aea6"
+
+[build]
+driver = "native"
+
+[dependencies]
+fmt = { registry = "curated", version = "=12.2.0", public = true }
+
+[[targets]]
+name = "spdlog"
+kind = "lib"
+sources = [
+  "src/async.cpp", "src/cfg.cpp", "src/color_sinks.cpp",
+  "src/file_sinks.cpp", "src/spdlog.cpp", "src/stdout_sinks.cpp",
+]
+public-headers = ["include"]
+public-defines = ["SPDLOG_COMPILED_LIB", "SPDLOG_FMT_EXTERNAL"]
+dependencies = ["fmt"]
+
+[targets.export]
+cmake-package = "spdlog"
+cmake-targets = ["spdlog::spdlog"]
+
+[[targets.platform]]
+when = { os = "windows", linkage = "shared" }
+defines = ["spdlog_EXPORTS"]
+public-defines = ["SPDLOG_SHARED_LIB"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]

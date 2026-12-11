@@ -28,6 +28,8 @@ type Options struct {
 	RegistryDir       string
 	CacheDir          string
 	Profile           string
+	Prebuilt          string
+	SourceFallbacks   map[string]bool
 	Locked            bool
 	Frozen            bool
 	Offline           bool
@@ -288,7 +290,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		activeResults = activeResolutions(results, jobs)
 	}
 	if prepareSources || pinned {
-		if err := preparePrebuilt(activeResults, holdPatchSource); err != nil {
+		if err := preparePrebuilt(activeResults, holdPatchSource, fresh, useLock && oldLock != nil, patches, opt, action == buildProject || action == inspectProject); err != nil {
 			return nil, err
 		}
 	}
@@ -297,7 +299,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	if consume {
-		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil)
+		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil, fresh, useLock)
 	}
 	lockChanged := false
 	if useLock {
@@ -502,6 +504,13 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			}
 			record := fromChoice(c, workspacePatches)
 			record.Artifacts = packages[c.id].Artifacts
+			if c.manifest.Build.Driver == "native" && len(c.manifest.Artifacts) != 0 {
+				record.Artifacts = make([]registry.ArtifactReference, 0, len(c.manifest.Artifacts))
+				for i := range c.manifest.Artifacts {
+					record.Artifacts = append(record.Artifacts, registry.ArtifactPin(&c.manifest.Artifacts[i]))
+				}
+				slices.SortFunc(record.Artifacts, func(a, b registry.ArtifactReference) int { return strings.Compare(a.Variant, b.Variant) })
+			}
 			if variant := state.artifacts[key]; variant != nil {
 				pin := registry.ArtifactPin(variant)
 				if !slices.Contains(record.Artifacts, pin) {
@@ -515,6 +524,9 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 				prior := old.pkg(c.id)
 				if prior == nil || !prior.matches(c.versionRecord) {
 					return nil, nil, fmt.Errorf("LOCK_INVALID: %s has no package record matching the verified registry snapshot", c.id)
+				}
+				if c.manifest.Build.Driver == "native" && !slices.Equal(prior.Artifacts, record.Artifacts) {
+					return nil, nil, fmt.Errorf("LOCK_INVALID: %s native artifact pins differ from the verified recipe", c.id)
 				}
 				if !slices.Equal(prior.SourceFiles, record.SourceFiles) {
 					return nil, nil, fmt.Errorf("LOCK_INVALID: %s source-files differ from verified recipe %s", c.id, record.PortTreeSHA256)
@@ -575,7 +587,7 @@ func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatc
 	for _, result := range resolvedJobs {
 		for _, key := range orderedPackages(result.nodes) {
 			c := result.nodes[key]
-			if c.snapshot == nil && c.direct == nil || patches[c.id].info != nil || c.manifest.Build.Driver == "prebuilt" {
+			if c.snapshot == nil && c.direct == nil || patches[c.id].info != nil || c.manifest.Build.Driver == "prebuilt" || result.state.prebuilt[key] != nil {
 				continue
 			}
 			digest := c.sourceObjectKey()
@@ -593,7 +605,7 @@ func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatc
 	return byDigest, nil
 }
 
-func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, sources map[string]*graphSource, materialized, held bool) []model.Graph {
+func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, sources map[string]*graphSource, materialized, held bool, closure *lockFile, existing bool) []model.Graph {
 	var graphs []model.Graph
 	for _, result := range resolvedJobs {
 		j := result.job
@@ -638,6 +650,7 @@ func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, source
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
 				WorkspaceMember:     c.local != nil && strings.HasPrefix(c.local.id, "workspace:"),
 				Prebuilt:            prebuilt,
+				NativeSourcePinned:  existing && c.snapshot != nil && c.manifest.Build.Driver == "native" && sourceArchivePinned(closure, c.id),
 				SourceTreeImmutable: materialized && sourceTreeSHA256 != "" && (runtime.GOOS != "windows" || held)}
 			for _, edge := range result.state.edges[key] {
 				node.Deps = append(node.Deps, model.Edge{

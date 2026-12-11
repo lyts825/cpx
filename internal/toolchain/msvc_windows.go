@@ -1,0 +1,325 @@
+//go:build windows
+
+package toolchain
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"cpx/internal/platform"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+type msvcInput struct {
+	source, destination string
+	digest              string
+}
+
+func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
+	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX86, 0)
+	if err != nil {
+		return nil, err
+	}
+	vswhere := filepath.Join(programFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+	cmd := exec.CommandContext(ctx, vswhere, "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-utf8", "-property", "installationPath")
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Visual Studio C++ tools discovery: %w", err)
+	}
+	var vc, llvm, studio string
+	for _, path := range strings.Split(string(data), "\n") {
+		path = strings.TrimSpace(path)
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		compiler := filepath.Join(path, "VC", "Tools", "Llvm", "x64")
+		tools := newestMSVCVersion(filepath.Join(path, "VC", "Tools", "MSVC"), "include", "vector")
+		if tools != "" && msvcFile(filepath.Join(compiler, "bin", "clang.exe")) &&
+			msvcFile(filepath.Join(compiler, "bin", "lld-link.exe")) && msvcFile(filepath.Join(compiler, "bin", "llvm-ar.exe")) {
+			studio, llvm = path, compiler
+			vc = filepath.Join(path, "VC", "Tools", "MSVC", tools)
+			break
+		}
+	}
+	if vc == "" {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Visual Studio C++ x64 tools and LLVM toolset are required")
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows Kits\Installed Roots`, registry.QUERY_VALUE|registry.WOW64_32KEY)
+	if err != nil {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Windows SDK: %w", err)
+	}
+	kits, _, err := key.GetStringValue("KitsRoot10")
+	key.Close()
+	if err != nil || !filepath.IsAbs(kits) {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Windows SDK KitsRoot10")
+	}
+	sdk := newestMSVCVersion(filepath.Join(kits, "Lib"), "um", "x64", "kernel32.lib")
+	if sdk == "" || !msvcFile(filepath.Join(kits, "Lib", sdk, "ucrt", "x64", "libucrt.lib")) ||
+		!msvcFile(filepath.Join(kits, "Include", sdk, "ucrt", "stdio.h")) ||
+		!msvcFile(filepath.Join(kits, "Include", sdk, "um", "Windows.h")) {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: complete x64 Windows SDK required")
+	}
+	resource := newestMSVCVersion(filepath.Join(llvm, "lib", "clang"), "include", "stddef.h")
+	if resource == "" {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Clang resource headers are missing")
+	}
+	var inputs []msvcInput
+	add := func(source, destination string) error {
+		return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("unsupported MSVC toolchain entry %q", path)
+			}
+			rel, err := filepath.Rel(source, path)
+			if err != nil {
+				return err
+			}
+			destination := filepath.Join(destination, rel)
+			inputs = append(inputs, msvcInput{source: path, destination: filepath.ToSlash(destination)})
+			return nil
+		})
+	}
+	llvmBin := filepath.Join(llvm, "bin")
+	for _, name := range []string{"clang.exe", "lld-link.exe", "llvm-ar.exe"} {
+		if err := add(filepath.Join(llvmBin, name), filepath.Join("bin", name)); err != nil {
+			return nil, err
+		}
+	}
+	entries, err := os.ReadDir(llvmBin)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasSuffix(strings.ToLower(entry.Name()), ".dll") {
+			if err := add(filepath.Join(llvmBin, entry.Name()), filepath.Join("bin", entry.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	trees := [][2]string{
+		{filepath.Join(llvm, "lib", "clang", resource, "include"), "clang/include"},
+		{filepath.Join(vc, "include"), "vc/include"},
+		{filepath.Join(vc, "lib", "x64"), "vc/lib"},
+	}
+	for _, name := range []string{"ucrt", "shared", "um"} {
+		trees = append(trees, [2]string{filepath.Join(kits, "Include", sdk, name), "sdk/include/" + name})
+	}
+	for _, name := range []string{"ucrt", "um"} {
+		trees = append(trees, [2]string{filepath.Join(kits, "Lib", sdk, name, "x64"), "sdk/lib/" + name})
+	}
+	redist := filepath.Join(studio, "VC", "Redist", "MSVC")
+	redistVersion := newestMSVCVersion(redist, "x64")
+	if redistVersion != "" {
+		redistRoot := filepath.Join(redist, redistVersion)
+		redist = filepath.Join(redistRoot, "x64")
+		debug := filepath.Join(redistRoot, "debug_nonredist", "x64")
+		if dirs, err := os.ReadDir(debug); err == nil {
+			for _, dir := range dirs {
+				if dir.IsDir() && strings.HasSuffix(dir.Name(), ".DebugCRT") {
+					files, err := os.ReadDir(filepath.Join(debug, dir.Name()))
+					if err != nil {
+						return nil, err
+					}
+					for _, file := range files {
+						if file.Type().IsRegular() && strings.HasSuffix(strings.ToLower(file.Name()), ".dll") {
+							if err := add(filepath.Join(debug, dir.Name(), file.Name()), "debug-runtime/"+file.Name()); err != nil {
+								return nil, err
+							}
+						}
+					}
+				}
+			}
+		}
+		crtDirs, _ := os.ReadDir(redist)
+		for _, dir := range crtDirs {
+			if !dir.IsDir() || !strings.HasSuffix(dir.Name(), ".CRT") {
+				continue
+			}
+			dlls, err := os.ReadDir(filepath.Join(redist, dir.Name()))
+			if err != nil {
+				return nil, err
+			}
+			for _, dll := range dlls {
+				if dll.Type().IsRegular() && strings.HasSuffix(strings.ToLower(dll.Name()), ".dll") {
+					if err := add(filepath.Join(redist, dir.Name(), dll.Name()), "redist/"+dll.Name()); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	if file := filepath.Join(kits, "bin", sdk, "x64", "ucrt", "ucrtbased.dll"); msvcFile(file) {
+		if err := add(file, "debug-runtime/ucrtbased.dll"); err != nil {
+			return nil, err
+		}
+	}
+	var licenses []string
+	for _, name := range []string{"sdk_license.rtf", "sdk_third_party_notices.rtf"} {
+		if file := filepath.Join(kits, "Licenses", sdk, name); msvcFile(file) {
+			dest := "licenses/" + name
+			if err := add(file, dest); err != nil {
+				return nil, err
+			}
+			licenses = append(licenses, dest)
+		}
+	}
+	for _, tree := range trees {
+		if err := add(tree[0], tree[1]); err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(inputs, func(a, b msvcInput) int { return strings.Compare(a.destination, b.destination) })
+	identity := sha256.New()
+	fmt.Fprintf(identity, "msvc-v1\x00%s\x00%s\x00", filepath.Base(vc), sdk)
+	previous := ""
+	for i := range inputs {
+		input := &inputs[i]
+		key := strings.ToLower(input.destination)
+		if key == previous {
+			return nil, fmt.Errorf("duplicate Windows toolchain path %q", input.destination)
+		}
+		previous = key
+		input.digest, err = msvcHash(input.source)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(identity, "%s\x00%s\x00", input.destination, input.digest)
+	}
+	id := fmt.Sprintf("%x", identity.Sum(nil))
+	cacheRoot, err := filepath.Abs(filepath.Join(cache, "msvc-toolchains"))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		return nil, err
+	}
+	root := filepath.Join(cacheRoot, id)
+	release, err := platform.LeaseFile(ctx, root+".lock", platform.ExclusiveLease)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, release()) }()
+	installed, err := platform.DirectoryExists(root)
+	if err != nil {
+		return nil, err
+	}
+	if installed {
+		for _, input := range inputs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			sum, err := msvcHash(filepath.Join(root, filepath.FromSlash(input.destination)))
+			if err != nil || sum != input.digest {
+				return nil, fmt.Errorf("%w: installed MSVC toolchain file %s", ErrUntrusted, input.destination)
+			}
+		}
+	} else {
+		stage, err := os.MkdirTemp(cacheRoot, "stage-")
+		if err != nil {
+			return nil, err
+		}
+		defer platform.RemoveAll(stage)
+		for _, input := range inputs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			dest := filepath.Join(stage, filepath.FromSlash(input.destination))
+			err := platform.AtomicWrite(dest, 0o644, func(out io.Writer) error {
+				in, err := os.Open(input.source)
+				if err != nil {
+					return err
+				}
+				defer in.Close()
+				hash := sha256.New()
+				if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
+					return err
+				}
+				if fmt.Sprintf("%x", hash.Sum(nil)) != input.digest {
+					return fmt.Errorf("%w: MSVC toolchain source changed %s", ErrUntrusted, input.source)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := platform.PublishNewDirectory(stage, root); err != nil {
+			return nil, err
+		}
+	}
+	config := &Tools{ID: id, Root: root, Target: platform.MSVCTarget, Flavor: "msvc",
+		CompilerTarget: platform.MSVCTarget, RuntimeDirs: []string{filepath.Join(root, "redist")},
+		CC: filepath.Join(root, "bin", "clang.exe"), CXX: filepath.Join(root, "bin", "clang.exe"),
+		AR: filepath.Join(root, "bin", "llvm-ar.exe"), Linker: filepath.Join(root, "bin", "lld-link.exe")}
+	config.CCArgs = []string{"--target=" + platform.MSVCTarget, "-nostdinc", "-fms-compatibility-version=19." + strings.Split(filepath.Base(vc), ".")[1],
+		"-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"}
+	for _, include := range []string{"clang/include", "vc/include", "sdk/include/ucrt", "sdk/include/shared", "sdk/include/um"} {
+		config.CCArgs = append(config.CCArgs, "-isystem", filepath.Join(root, filepath.FromSlash(include)))
+	}
+	config.CXXArgs = slices.Clone(config.CCArgs)
+	for _, file := range licenses {
+		config.LicenseFiles = append(config.LicenseFiles, filepath.Join(root, filepath.FromSlash(file)))
+	}
+	if dir := filepath.Join(root, "debug-runtime"); msvcFile(filepath.Join(dir, "ucrtbased.dll")) {
+		config.DebugRuntimeDirs = []string{dir}
+	}
+	if _, err := os.Stat(filepath.Join(root, "redist")); errors.Is(err, os.ErrNotExist) {
+		config.RuntimeDirs = nil
+	}
+	return config, nil
+}
+
+func msvcFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() != 0
+}
+
+func msvcHash(path string) (string, error) {
+	if !msvcFile(path) {
+		return "", fmt.Errorf("missing regular MSVC toolchain file %q", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	return fmt.Sprintf("%x", hash.Sum(nil)), err
+}
+
+func newestMSVCVersion(root string, required ...string) string {
+	entries, _ := os.ReadDir(root)
+	var newest string
+	var version [4]int
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		var v [4]int
+		count, _ := fmt.Sscanf(entry.Name(), "%d.%d.%d.%d", &v[0], &v[1], &v[2], &v[3])
+		if count == 0 || slices.Compare(v[:], version[:]) <= 0 {
+			continue
+		}
+		parts := append([]string{root, entry.Name()}, required...)
+		if _, err := os.Stat(filepath.Join(parts...)); err == nil {
+			newest, version = entry.Name(), v
+		}
+	}
+	return newest
+}

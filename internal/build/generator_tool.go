@@ -127,8 +127,8 @@ func nativeGeneratorGraph(graph model.Graph, declaringNodeID, selector string, o
 		}
 		picked, edgeID = graph.Nodes[edge.ID], edge.ID
 	}
-	if !strings.HasPrefix(edgeID, "host:") || !workspaceGeneratorNode(picked, opt.Root) {
-		return model.Graph{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: native generator %q must use a host build dependency in this workspace", selector)
+	if !strings.HasPrefix(edgeID, "host:") || !workspaceGeneratorNode(picked, opt.Root) && !verifiedGeneratorPort(picked) {
+		return model.Graph{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: native generator %q must use a workspace or verified source host build dependency", selector)
 	}
 	for _, target := range picked.Manifest.Targets {
 		if target.Name == name && target.Kind == "bin" && model.MatchesFeatureConditions(target.When, graph.Host, graph.Host, graph.Conditions, picked.Features) {
@@ -137,6 +137,11 @@ func nativeGeneratorGraph(graph model.Graph, declaringNodeID, selector string, o
 		}
 	}
 	return model.Graph{}, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: native generator %q has no matching native bin target for %s", selector, graph.Host)
+}
+
+func verifiedGeneratorPort(node *model.Node) bool {
+	return node != nil && node.Manifest != nil && node.Manifest.Port.Name != "" && node.Manifest.Build.Driver == "native" &&
+		node.Dir != "" && node.SourceTreeImmutable && node.Prebuilt == nil
 }
 
 func workspaceGeneratorNode(node *model.Node, root string) bool {
@@ -185,6 +190,7 @@ func nativeGeneratorIdentity(graph model.Graph, profile string) string {
 }
 
 func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Options, work string) (_ *nativeGeneratorTool, release func() error, resultErr error) {
+	consumerTarget := opt.Target
 	opt.Target, opt.Export, opt.DependenciesOnly, opt.SyncOnly = graph.Host, false, false, false
 	if opt.Tools == nil || opt.Tools.Target != graph.Host {
 		tools, err := toolchain.OpenContext(ctx, opt.CacheDir, graph.Host, false)
@@ -205,6 +211,9 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 	profile, err := model.EffectiveProfile(opt.Profile, profiles)
 	if err != nil {
 		return nil, nil, err
+	}
+	if consumerTarget == model.MSVCTarget && graph.Host != model.MSVCTarget {
+		profile.CRT = ""
 	}
 	plan, err := planGraph(graph, graph.Host, profile, false)
 	if err != nil {

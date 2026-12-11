@@ -1,0 +1,44 @@
+{
+  "fmt": {
+    "cmake-package": "fmt",
+    "cmake-targets": [
+      "fmt::fmt"
+    ]
+  },
+  "nlohmann-json": {
+    "cmake-package": "nlohmann_json",
+    "cmake-targets": [
+      "nlohmann_json::nlohmann_json"
+    ],
+    "pkg-config": [
+      "nlohmann_json"
+    ]
+  },
+  "zlib": {
+    "cmake-package": "ZLIB",
+    "cmake-targets": [
+      "ZLIB::ZLIB"
+    ],
+    "cmake-legacy-vars": "ZLIB"
+  },
+  "zstd": {
+    "cmake-package": "zstd",
+    "cmake-targets": [
+      "zstd::libzstd",
+      "zstd::libzstd_{linkage}"
+    ],
+    "pkg-config": [
+      "libzstd"
+    ]
+  },
+  "cjson": {
+    "cmake-package": "cJSON",
+    "cmake-targets": [
+      "cjson",
+      "cJSON::cJSON"
+    ],
+    "pkg-config": [
+      "libcjson"
+    ]
+  }
+}

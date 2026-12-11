@@ -21,6 +21,8 @@ type PrebuiltFile struct {
 }
 
 type PrebuiltComponent struct {
+	BinaryABI                         *BinaryABI
+	Export                            *TargetExport
 	Package, Name, Version, ABI, Kind string
 	Revision, CXXStandard             int
 	CXX, CABI                         bool

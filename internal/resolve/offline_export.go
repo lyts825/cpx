@@ -93,6 +93,16 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		for _, selected := range result.nodes {
 			if selected.recipe != nil {
 				byID[selected.id] = selected.recipe
+				if selected.manifest.Build.Driver == "native" {
+					for i := range selected.manifest.Artifacts {
+						variant := &selected.manifest.Artifacts[i]
+						identity := prebuiltSelectionKey{selected.recipe, variant.VariantID(), ""}
+						if !artifactByVariant[identity] {
+							artifacts = append(artifacts, registry.OfflineArtifact{Recipe: selected.recipe, Variant: variant})
+							artifactByVariant[identity] = true
+						}
+					}
+				}
 			}
 			if selected.direct != nil {
 				directByID[selected.id] = selected.direct

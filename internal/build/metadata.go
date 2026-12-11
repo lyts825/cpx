@@ -1,0 +1,48 @@
+package build
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"cpx/internal/model"
+)
+
+// ActiveArtifactPaths identifies products in the last published native view.
+func ActiveArtifactPaths(root string, graph model.Graph, nodeID, name, kind, profile string) (output, importLibrary string) {
+	if !model.SupportedTarget(graph.Target) || !model.ValidName(profile) || !model.ValidName(name) {
+		return "", ""
+	}
+	mode := filepath.Join(root, ".cpx", "view", graph.Target, profile)
+	generation, err := readCurrentView(mode)
+	if err != nil || generation == "" {
+		return "", ""
+	}
+	dir := filepath.Join(mode, generation)
+	if strings.ContainsRune(generation, '-') {
+		dir = filepath.Join(dir, "products")
+	}
+	view, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", ""
+	}
+	defer view.Close()
+	u := &unit{key: nodeID + "/" + name, name: name, kind: kind}
+	main, implib := outputNames(graph.Target, u)
+	rootUnit := &unit{key: graph.Root + "/" + graph.TargetName}
+	if main != "" && kind == "staticlib" && u.key != rootUnit.key {
+		main = filepath.Join("archive", storageStem(u), filepath.Base(main))
+	}
+	file := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		path = filepath.Join(storageStem(rootUnit), path)
+		info, err := view.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return ""
+		}
+		return filepath.Join(dir, path)
+	}
+	return file(main), file(implib)
+}

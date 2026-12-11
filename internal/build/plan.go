@@ -20,6 +20,7 @@ type dependency struct {
 }
 
 type unit struct {
+	export                              *model.TargetExport
 	key, pkg, name, kind, dir, standard string
 	nodeID                              string
 	packageVersion, packageABI          string
@@ -200,6 +201,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		subsystem:        selected.Subsystem,
 		configure:        selected.Configure,
 		defaultExport:    selected.DefaultExport,
+		export:           selected.Export,
 	}
 	if node.SourceTreeImmutable {
 		u.sourceTreeSHA256 = node.SourceTreeSHA256
@@ -300,6 +302,23 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	if node.Prebuilt != nil {
 		if err := u.bindPrebuilt(node.Prebuilt, selected, node.Features); err != nil {
 			return nil, err
+		}
+		if u.cxx && node.Prebuilt.Components[u.pkg+"/"+u.name].BinaryABI != nil {
+			configured := cmp.Or(selected.CXXStandard, b.profile.CXXStandard)
+			minimum := u.publicStandard
+			if configured == "" && node.Prebuilt.LocalPrefix {
+				configured = u.prebuilt.component.BinaryABI.CXXStandard
+			}
+			for _, dep := range u.dependencies {
+				minimum = newerStandard(minimum, dep.unit.publicStandard)
+			}
+			if configured == "" && node.Manifest.Build.Driver == "native" {
+				minimum = newerStandard(minimum, "c++20")
+			}
+			u.standard, err = standardFor(minimum, configured)
+			if err != nil {
+				return nil, err
+			}
 		}
 		b.units[key] = u
 		b.order = append(b.order, u)

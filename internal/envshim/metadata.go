@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"cpx/internal/model"
 )
 
 const MetadataFile = "cpx-env.json"
@@ -76,9 +78,10 @@ type Interface struct {
 }
 
 type Component struct {
-	Package   string    `json:"package"`
-	Version   string    `json:"version"`
-	Interface Interface `json:"interface"`
+	Export    *model.TargetExport `json:"export,omitempty"`
+	Package   string              `json:"package"`
+	Version   string              `json:"version"`
+	Interface Interface           `json:"interface"`
 }
 
 func (c Component) ID() string { return c.Package + "/" + c.Interface.Name }

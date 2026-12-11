@@ -177,9 +177,15 @@ func validatePort(m *Manifest) error {
 		return fmt.Errorf("port.abi %q is unsupported (expected c or c++)", m.Port.ABI)
 	}
 	switch m.Build.Driver {
-	case "native", "header-only":
+	case "native":
 		if m.Artifacts != nil {
-			return fmt.Errorf("artifacts require build.driver = prebuilt")
+			if err := validatePrebuiltArtifacts(m); err != nil {
+				return err
+			}
+		}
+	case "header-only":
+		if m.Artifacts != nil {
+			return fmt.Errorf("artifacts require a native or prebuilt build driver")
 		}
 	case "prebuilt":
 		if err := validatePrebuiltArtifacts(m); err != nil {

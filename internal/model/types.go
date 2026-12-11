@@ -91,6 +91,7 @@ type ResolveTarget struct {
 }
 
 type Target struct {
+	Export                *TargetExport     `toml:"export,omitempty" json:",omitempty"`
 	ConsumerTest          bool              `toml:"consumer-test,omitempty" json:",omitempty"`
 	Name                  string            `toml:"name"`
 	PCH                   string            `toml:"pch,omitempty" json:",omitempty"`
@@ -165,6 +166,7 @@ type Profile struct {
 	Optimization     string   `toml:"optimization"`
 	Linkage          string   `toml:"linkage"`
 	CXXRuntime       string   `toml:"cxx-runtime"`
+	CRT              string   `toml:"crt,omitempty" json:",omitempty"`
 	CPU              string   `toml:"cpu"`
 	Exceptions       *bool    `toml:"exceptions"`
 	RTTI             *bool    `toml:"rtti"`
@@ -220,7 +222,8 @@ type Node struct {
 	SourcePatches   *SourcePatches
 	WorkspaceMember bool `json:"-"`
 	// Prebuilt identifies the validated SDK package selected for this graph node.
-	Prebuilt *PrebuiltPackage
+	Prebuilt           *PrebuiltPackage
+	NativeSourcePinned bool
 
 	// Set only for a materialized registry tree verified at Dir during this resolution.
 	SourceTreeSHA256 string

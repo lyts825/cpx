@@ -20,7 +20,7 @@ const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
 const lockNetFlags = " locked frozen offline fetch"
 const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package"
-const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools"
+const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools prebuilt"
 
 // Each command declares its options in help order.
 var commands = []command{
@@ -97,12 +97,19 @@ var commands = []command{
 		examples:    "cpx tree\ncpx tree --depth 2\ncpx tree --invert\ncpx tree fmt --locked",
 	},
 	{
+		name: "metadata", group: "构建与运行",
+		usage:       "metadata --format-version 1 [选项]",
+		description: "以版本化 JSON 输出工作区、目标、依赖和 SDK 元数据",
+		flags:       graphFlags + " format-version prebuilt profile release",
+		examples:    "cpx metadata --format-version 1 --locked --offline",
+	},
+	{
 		name: "export", group: "构建与运行",
 		usage:       "export [目标] -o <目录> [选项]\n      cpx export --offline-mirror <目录或ZIP> [选项]",
 		description: "导出库 SDK 安装前缀（含可选 CMake 桥接与 SBOM）或离线注册表镜像",
-		flags:       buildFlags + " output cmake sbom offline-mirror json",
+		flags:       buildFlags + " output cmake sbom offline-mirror from-cmake cmake-define generator json",
 		notes:       "导出 SDK 使用 -o/--output <目录>；导出当前锁文件的离线镜像使用 --offline-mirror <目录或ZIP>（两者互斥）。",
-		examples:    "cpx export -o ../sdk\ncpx export lib -o ../sdk --cmake --sbom --locked\ncpx export --offline-mirror ../hello-offline.zip",
+		examples:    "cpx export -o ../sdk\ncpx export lib -o ../sdk --cmake --sbom --locked\ncpx export lib -o ../sdk --from-cmake -DBUILD_TESTING=OFF\ncpx export --offline-mirror ../hello-offline.zip",
 	},
 	{
 		name: "explain", group: "构建与运行",
@@ -298,6 +305,7 @@ type options struct {
 type Invocation struct {
 	Args       []string
 	JSON       bool
+	ResultJSON bool
 	Color      string
 	Executable string
 }
@@ -355,6 +363,7 @@ func ParseInvocation(args []string) (Invocation, error) {
 			inv.Args = append(inv.Args, a)
 		}
 	}
+	inv.ResultJSON = jsonResult
 	if inv.JSON || jsonResult {
 		inv.Color = "never"
 	}
@@ -528,6 +537,9 @@ func parse(cmd command, args []string) (options, error) {
 				o.cmakeDefinitions = make(map[string]string)
 			}
 			o.cmakeDefinitions[key] = value
+		}
+		if k == "prebuilt" && v != "auto" && v != "only" && v != "never" {
+			return o, usageError("--prebuilt 需要 auto、only 或 never")
 		}
 		o.values[k] = v
 	}

@@ -101,16 +101,19 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 		return preparedPort{}, fmt.Errorf("MANIFEST_INVALID: port.toml: %w", err)
 	}
 	var prepared preparedPort
-	if pack == nil && draft.Build.Driver == "prebuilt" {
+	if pack == nil && (draft.Build.Driver == "prebuilt" || len(draft.Artifacts) != 0) {
 		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with cpx registry pack")
 	}
-	if pack != nil && draft.Build.Driver == "prebuilt" {
+	if pack != nil && (draft.Build.Driver == "prebuilt" || len(draft.Artifacts) != 0) {
+		if draft.Build.Driver == "native" && pack.key == nil {
+			return preparedPort{}, fmt.Errorf("USAGE: native artifact variants require a signed sparse registry")
+		}
 		manifest, prepared.artifacts, prepared.objects, err = pack.prepareArtifacts(ctx, work, manifest, draft)
 		if err != nil {
 			return preparedPort{}, err
 		}
 	} else if pack != nil && pack.options.ArtifactsDir != "" {
-		return preparedPort{}, fmt.Errorf("USAGE: --artifacts-dir requires a prebuilt recipe")
+		return preparedPort{}, fmt.Errorf("USAGE: --artifacts-dir requires [[artifacts]] in the recipe")
 	}
 	if pack == nil || draft.Build.Driver != "prebuilt" || draft.Source != nil || source != "" {
 		var verifyLicense func(*sourceEdits) error

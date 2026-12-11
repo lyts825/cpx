@@ -8,7 +8,7 @@ supports = [
 [port]
 name = "cjson"
 version = "1.7.19"
-revision = 1
+revision = 2
 abi = "c"
 
 [source]
@@ -26,6 +26,11 @@ name = "cjson"
 kind = "staticlib"
 sources = ["cJSON.c"]
 public-headers = ["include"]
+
+[targets.export]
+cmake-package = "cJSON"
+cmake-targets = ["cjson","cJSON::cJSON"]
+pkg-config = ["libcjson"]
 
 [targets.configure]
 header = "cjson_config.h"

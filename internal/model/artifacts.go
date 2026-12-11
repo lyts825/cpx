@@ -43,8 +43,13 @@ func validatePrebuiltArtifact(a *PrebuiltArtifact, draft bool) error {
 	if err := validateConditions(a.When, false); err != nil {
 		return fmt.Errorf("when: %w", err)
 	}
-	if a.When["profile"] != "" || a.When["linkage"] != "" {
-		return fmt.Errorf("when cannot use build-time profile or linkage conditions")
+	if v := a.When["profile"]; v != "" && !ValidName(v) {
+		return fmt.Errorf("invalid artifact profile %q", v)
+	}
+	for _, key := range []string{"linkage", "cxx-runtime"} {
+		if v := a.When[key]; v != "" && v != "static" && v != "shared" {
+			return fmt.Errorf("artifact %s must be static or shared", key)
+		}
 	}
 	if err := validateSourceURLs("urls", a.URLs); err != nil {
 		return err
@@ -85,6 +90,9 @@ func validatePrebuiltArtifacts(m *Manifest) error {
 	seen := make(map[string]int, len(m.Artifacts))
 	for i := range m.Artifacts {
 		artifact := &m.Artifacts[i]
+		if m.Build.Driver == "prebuilt" && (artifact.When["profile"] != "" || artifact.When["linkage"] != "" || artifact.When["cxx-runtime"] != "") {
+			return fmt.Errorf("artifacts[%d]: build-time selectors require a native recipe", i)
+		}
 		if err := validatePrebuiltArtifact(artifact, false); err != nil {
 			return fmt.Errorf("artifacts[%d]: %w", i, err)
 		}

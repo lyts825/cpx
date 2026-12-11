@@ -8,7 +8,7 @@ supports = [
 [port]
 name = "zstd"
 version = "1.5.7"
-revision = 1
+revision = 2
 abi = "c"
 
 [source]
@@ -31,3 +31,8 @@ sources = [
 ]
 public-headers = ["include"]
 defines = ["ZSTD_DISABLE_ASM=1", "ZSTD_LEGACY_SUPPORT=0"]
+
+[targets.export]
+cmake-package = "zstd"
+cmake-targets = ["zstd::libzstd","zstd::libzstd_{linkage}"]
+pkg-config = ["libzstd"]

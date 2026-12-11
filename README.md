@@ -2,9 +2,9 @@
 
 cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
-当前开发版本为 **2.0.0-dev**（采用 `uv` 风格的扁平命令体系、单文件 C/C++ 脚本模式与终端体验优化）。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT；Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前开发版本为 **2.3.0-dev**。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT；Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
-本页命令使用 2.0。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
+本页命令使用当前开发版。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
 
 ## 构建第一个工程
 
@@ -697,6 +697,34 @@ target_link_libraries(my_app PRIVATE cpx::plainmath::plainmath)
 
 <a id="binary-dependencies"></a>
 
+## 工作区元数据
+
+```sh
+cpx metadata --format-version 1 --locked --offline --profile release
+```
+
+输出 JSON，顶层的 `schema_version` 固定为 `1`。`workspace` 列出根目录及声明的成员。`graphs` 分开记录各根目标的主机、目标、配置、依赖和已启用特性。`packages` 含公开与私有头目录、宏、配对声明，以及预编译状态。存在已发布的构建视图或已选择的 SDK 时，目标会列出相应产物路径。
+
+## Windows MSVC ABI 目标
+
+Windows x64 可选择 `x86_64-pc-windows-msvc`。cpx 从已安装的 Visual Studio 探测 LLVM 工具集、MSVC 库和 Windows SDK，并校验本地工具链快照。编译与链接继续在 AppContainer 中运行。
+
+```toml
+[workspace]
+resolve-targets = [
+  { host = "x86_64-w64-windows-gnu", target = "x86_64-pc-windows-msvc" },
+]
+
+[profiles.msvc-release]
+crt = "MD"
+```
+
+```powershell
+cpx build --target x86_64-pc-windows-msvc --profile msvc-release --bundle --offline
+```
+
+`crt` 支持 `MT`、`MD` 与 `MDd`，分别对应 `/MT`、`/MD` 与 `/MDd`。默认使用 `MT`。使用 `MDd` 的 bundle 在清单内标记为 `local-debug`，用于本地调试和测试。[Microsoft 的调试运行库说明](https://learn.microsoft.com/en-us/cpp/windows/preparing-a-test-machine-to-run-a-debug-executable?view=msvc-170)
+
 ## 使用预编译库、私有 SDK 和直连源码
 
 | 库或来源 | 工程用法 |
@@ -705,6 +733,41 @@ target_link_libraries(my_app PRIVATE cpx::plainmath::plainmath)
 | 预编译共享库 | 配方发布共享库及所需的运行文件。Windows 需要 DLL 和导入库。应用可用 `cpx build --bundle` 随程序分发 |
 | 直连源码归档 | 在 `[dependencies]` 或 `[dev-dependencies]` 中写固定 URL 和归档 SHA-256 |
 | 私有 SDK | 将另一个 cpx 工程导出的安装前缀作为本地依赖，可按组件选择库 |
+
+### 声明 SDK 导出名
+
+`cpx venv` 和 `cpx export --cmake` 从同一份安装清单生成 CMake 和 pkg-config 文件。可在项目或 port 的库目标上声明上游惯用名。
+
+```toml
+[targets.export]
+cmake-package = "ZLIB"
+cmake-targets = ["ZLIB::ZLIB"]
+cmake-legacy-vars = "ZLIB"
+pkg-config = ["zlib"]
+```
+
+`cmake-legacy-vars` 是旧式 `*_FOUND`、`*_LIBRARIES` 和 `*_INCLUDE_DIRS` 的前缀。`cmake-targets` 可用 `{linkage}` 插入 `static` 或 `shared`。没有声明时，通用 CMake 名为 `包名::目标名`。
+
+### 从上游 CMake 安装采集 SDK
+
+作者在上游工程根目录准备 `cpx.toml`，声明包名、版本、依赖和一个库目标。目标的 `cmake-package` 与首个 `cmake-targets` 必须对应上游实际安装的 CMake 包与目标。
+
+```sh
+cpx export spdlog --from-cmake -o ../sdk --offline \
+  -DSPDLOG_FMT_EXTERNAL=ON -DSPDLOG_INSTALL=ON
+```
+
+命令需要本机 CMake 和 Ninja 或 Make。它在严格虚拟环境中配置、构建并安装到临时目录，检查 CMake 安装接口、pkg-config 和二进制文件，再发布带构建收据的 SDK。开发版已在 Linux 验证此流程。采集范围为单个已安装的库目标、其公开头文件和可由环境提供的依赖。库与导入库要符合 cpx 的 SDK 命名和装载约定。
+
+### 选择签名预编译产物
+
+原生配方可同时声明锁定源码和 `[[artifacts]]`。制包用 `cpx registry pack --source … --artifacts-dir … --sign-key …`。产物可按 `target`、`profile`、`linkage` 和 `cxx-runtime` 选择。使用端须独立配置签名公钥。
+
+- `--prebuilt=auto` 优先验证匹配的产物。回退需要现有锁中的源码归档和源码树摘要。
+- `--prebuilt=only` 要求依赖提供兼容的预编译库。
+- `--prebuilt=never` 选择源码，纯预编译库会报错。
+
+ABI 比较包含 C++ 标准、异常、RTTI、STL ABI 宏、运行库和 CRT。警告、调试信息及裁剪等设置可单独修改。可用 `--diagnostic-format=json` 读取不匹配的字段。工作区内的 `cpx info 包名 --offline --json` 和 `cpx explain 包名 --json` 可查看记录的差异与回退决策。
 
 ### 发布预编译静态库和共享库
 

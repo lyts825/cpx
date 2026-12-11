@@ -31,6 +31,8 @@ func ExtractHint(err error, code string) string {
 		return hinted.Hint
 	}
 	switch code {
+	case "PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING":
+		return "选择与 SDK 匹配的目标和配置，或为已有源码钉扎的配方使用 --prebuilt=never"
 	case "ENV_NOT_FOUND":
 		return "运行 `cpx venv` 创建环境，或用 --env <目录> 指定已有环境"
 	case "ENV_TOOLCHAIN_MISSING", "ENV_CORRUPT":

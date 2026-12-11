@@ -1,5 +1,13 @@
 # 软件版本记录
 
+## 2.3.0-dev 本地开发版 · 2026-12-11
+
+- 新增声明式 CMake 和 pkg-config 导出、作者侧 CMake SDK 采集，以及原生配方的签名预编译产物。`--prebuilt` 提供 `auto`、`only` 和 `never`。ABI 诊断列出具体差异。
+- 新增 `cpx metadata --format-version 1`。Windows x64 增加独立 MSVC ABI 目标与 `MT`、`MD`、`MDd` 配置。
+- 离线镜像新增 spdlog，保留五个原包的历史配方。格式 1 安装清单和格式 1、2 的旧锁仍可读取。预编译源码回退以既有锁内的源码摘要为准。
+
+本地构建及验收状态见[开发状态](PROJECT_STATUS.md#230-dev-本地候选)。
+
 ## 2.0.0-rc.1 候选版 · 2026-12-11
 
 - 统一 `build`、`run` 和 `compiler configure` 的工程入口。工作区根清单可用 `project.build-system` 固定构建方式。双入口默认使用 `cpx.toml`，`--cmake` 和 `--mode` 可临时覆盖。

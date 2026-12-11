@@ -72,6 +72,15 @@ func ExportContext(ctx context.Context, products []Product, base string) (prefix
 	if err != nil {
 		return "", err
 	}
+	return publishInstallContext(ctx, base, func(stage string) error {
+		if err := verifyProductTree(ctx, view.root, view.verified); err != nil {
+			return fmt.Errorf("verified export view changed before installation: %w", err)
+		}
+		return stageInstallation(ctx, stage, view)
+	})
+}
+
+func publishInstallContext(ctx context.Context, base string, stageInstall func(string) error) (_ string, resultErr error) {
 	parent := filepath.Dir(base)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
@@ -85,9 +94,6 @@ func ExportContext(ctx context.Context, products []Product, base string) (prefix
 	if _, err := checkExportBase(base); err != nil {
 		return "", err
 	}
-	if err := verifyProductTree(ctx, view.root, view.verified); err != nil {
-		return "", fmt.Errorf("verified export view changed before installation: %w", err)
-	}
 	stage, err := os.MkdirTemp(parent, key+"-stage-")
 	if err != nil {
 		return "", err
@@ -96,14 +102,14 @@ func ExportContext(ctx context.Context, products []Product, base string) (prefix
 	if err := os.Chmod(stage, 0o755); err != nil {
 		return "", err
 	}
-	if err := stageInstallation(ctx, stage, view); err != nil {
+	if err := stageInstall(stage); err != nil {
 		return "", err
 	}
 	name, err := verifyInstallGeneration(ctx, stage)
 	if err != nil {
 		return "", err
 	}
-	prefix = filepath.Join(base, name)
+	prefix := filepath.Join(base, name)
 	owned, err := checkExportBase(base)
 	if err != nil {
 		return "", err
@@ -273,6 +279,10 @@ func stageInstallation(ctx context.Context, stage string, view *exportView) erro
 		}
 		owner.Files = append(owner.Files, installFile{Path: output.Path, SHA256: sum, Mode: output.Mode})
 	}
+	return writeInstallOwner(stage, owner)
+}
+
+func writeInstallOwner(stage string, owner installOwnerFile) error {
 	// Preserve the ownership record's directory walk order across exports.
 	slices.SortFunc(owner.Files, func(a, b installFile) int {
 		return slices.Compare(strings.Split(a.Path, "/"), strings.Split(b.Path, "/"))
