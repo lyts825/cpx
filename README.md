@@ -121,6 +121,10 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 `--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
 
+使用 `cpx add <包名>` 时，显式单源镜像优先。其次使用用户配置根级的 `default-registry`，再使用发行文件内置的公共源。也可用 `cpx add 注册表/包名` 指定来源。用户配置根级的 `offline = true` 禁用注册表联网，包括联网补件。
+
+`cpx search <包名片段>` 查询匹配的包。用 `cpx info <[注册表/]包名> --json` 读取版本及摘要。两条命令只读取索引元数据。制包时可在配方的 `[port]` 中填写 `description` 和 `license`。新索引还记录特性、支持条件、预编译 ABI 和收据摘要。旧索引可查询版本和修订。
+
 用户配置文件也可声明注册表、镜像和下载策略。以下示例假设 `demo` 使用私有 HTTPS 服务。若服务公开，省略 `token-env`。令牌值由调用环境提供。
 
 ```toml
@@ -827,5 +831,7 @@ python3 scripts/package.py
 上游工具归档位于 `.bootstrap/`。上述命令读取 `internal/version/VERSION`，将三个单文件、离线 ZIP 和 `SHA256SUMS` 放在对应的 `dist/<软件版本>/`。可用 `--platform windows-amd64`、`--platform linux-amd64` 或 `--platform darwin-arm64` 单独打包。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，在 Linux x86_64 上执行 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 可从同一份 Zig 源材料重建。
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
+
+制作带公共源的发行文件时，同时向 `scripts/package.py` 传入 `--official-registry-url` 和 `--official-registry-key`。前者是 `cpx` 注册表的 HTTPS 根地址，后者是原始 32 字节 Ed25519 公钥的标准 Base64。内置源默认要求验签。
 
 常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`，随后创建工程、离线求解并重放锁文件。发行 CI 在 Linux 的隔离环境验证批量添加依赖、原生构建和库导出，在 Windows 和 macOS 的对应主机上用单文件创建 C17 工程、冻结构建、生成 IDE 文件和 SPDX、运行程序与测试。本地 Go 测试使用 `go test -race -count=1 ./...`，竞态检测需要支持 cgo 的编译器。

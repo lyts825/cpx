@@ -2,6 +2,8 @@
 """Build cpx release executables from the pinned toolchain archives in .bootstrap."""
 
 import argparse
+import base64
+import binascii
 import hashlib
 import io
 import json
@@ -19,6 +21,7 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_GO_VERSION = "go1.27.4"
@@ -492,14 +495,23 @@ def package(platform, bundle, digests, encoder, args):
         replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
         overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
+        link_flags = [
+            "-s", "-w",
+            "-X", f"cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]}",
+            "-X", f"cpx/internal/toolchain.indexSHA256={digests[INDEX_NAME]}",
+            "-X", f"cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
+            "-X", f"cpx/internal/env.shimSHA256={sha256(packed_shim)}",
+        ]
+        if args.official_registry_url:
+            link_flags.extend([
+                "-X", f"cpx/internal/registry.officialRegistryURL={args.official_registry_url}",
+                "-X", f"cpx/internal/registry.officialRegistryKey={args.official_registry_key}",
+            ])
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
             artifact = Path(out) / artifact_name(platform)
             subprocess.run(
                 [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=cpx_bundle",
-                 f"-overlay={overlay}", f"-ldflags=-s -w -X cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]} "
-                 f"-X cpx/internal/toolchain.indexSHA256={digests[INDEX_NAME]} "
-                 f"-X cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]} "
-                 f"-X cpx/internal/env.shimSHA256={sha256(packed_shim)}",
+                 f"-overlay={overlay}", "-ldflags=" + " ".join(link_flags),
                  "-o", str(artifact), "./cmd/cpx"],
                 cwd=ROOT, env=env, check=True,
             )
@@ -546,9 +558,27 @@ def main():
     parser.add_argument("--prepare", action="store_true", help="prepare the internal toolchain archives without linking")
     parser.add_argument("--fetch-windows", action="store_true", help="download the pinned Windows archive if missing")
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
+    parser.add_argument("--official-registry-url", help="official HTTPS base URL for the cpx registry")
+    parser.add_argument("--official-registry-key", help="official raw Ed25519 public key encoded as standard base64")
     version = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
     parser.add_argument("--dist", type=Path, default=ROOT / "dist" / version, help="artifact output directory")
     args = parser.parse_args()
+    if args.official_registry_url is not None or args.official_registry_key is not None:
+        endpoint, key = args.official_registry_url, args.official_registry_key
+        if not endpoint or not key:
+            parser.error("the official registry URL and public key must be supplied together")
+        try:
+            url = urlsplit(endpoint)
+            valid_endpoint = (
+                url.scheme == "https" and url.hostname and url.username is None
+                and url.fragment == "" and url.query == "" and url.port != 0
+                and not any(ord(ch) < 33 or ord(ch) > 126 or ch in "\\\"'?#" for ch in endpoint)
+            )
+            public_key = base64.b64decode(key, validate=True)
+        except (ValueError, binascii.Error):
+            parser.error("invalid official registry URL or public key")
+        if not valid_endpoint or len(public_key) != 32 or base64.b64encode(public_key).decode("ascii") != key:
+            parser.error("expected an HTTPS base URL and a raw 32-byte Ed25519 public key in standard base64")
     args.cache = args.cache.resolve()
     args.dist = args.dist.resolve()
     local = args.cache / "go" / "bin" / ("go.exe" if os.name == "nt" else "go")

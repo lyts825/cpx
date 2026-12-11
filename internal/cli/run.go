@@ -216,6 +216,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
 	}
+	if name == "search" || name == "info" {
+		return indexRegistryCommand(ctx, cmd, o, out, errOut)
+	}
 	if name == "version" {
 		if len(o.positional) != 0 {
 			return usageError("用法  cpx %s", cmd.usage)

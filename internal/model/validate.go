@@ -153,6 +153,9 @@ func validatePort(m *Manifest) error {
 	if err := validatePackageID("port", m.Port.Name, m.Port.Version); err != nil {
 		return err
 	}
+	if strings.ContainsFunc(m.Port.Description, unicode.IsControl) || strings.ContainsFunc(m.Port.License, unicode.IsControl) {
+		return fmt.Errorf("port.description and port.license cannot contain control characters")
+	}
 	if m.Port.Revision < 1 {
 		return fmt.Errorf("port.revision must be a positive integer")
 	}

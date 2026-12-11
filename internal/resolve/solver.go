@@ -392,6 +392,9 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 }
 
 func defaultSource(store *registry.Store) (string, error) {
+	if name, err := store.PreferredRegistry(); name != "" || err != nil {
+		return name, err
+	}
 	names, err := store.Names()
 	if err != nil {
 		return "", err

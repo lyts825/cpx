@@ -42,11 +42,13 @@ type Package struct {
 }
 
 type Port struct {
-	Name     string `toml:"name"`
-	Version  string `toml:"version"`
-	ABI      string `toml:"abi"`
-	Revision int    `toml:"revision"`
-	Edition  string `toml:"edition"`
+	Description string `toml:"description,omitempty" json:",omitempty"`
+	License     string `toml:"license,omitempty" json:",omitempty"`
+	Name        string `toml:"name"`
+	Version     string `toml:"version"`
+	ABI         string `toml:"abi"`
+	Revision    int    `toml:"revision"`
+	Edition     string `toml:"edition"`
 }
 
 type Dependency struct {

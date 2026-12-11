@@ -193,7 +193,7 @@ func (p *sparsePack) publishInto(ctx context.Context, root *os.Root, destination
 		port.PortProofSHA256 = digestBytes(proof)
 	}
 	indexPath := sparseIndexPath(port.Name)
-	previous, index, err := p.updateIndex(destination, indexPath, port.Version)
+	previous, index, err := p.updateIndex(destination, indexPath, port.Version, port.summary)
 	if err != nil {
 		return PackPublication{}, err
 	}
@@ -297,7 +297,7 @@ func (p *sparsePack) encodeMetadata(kind, identity string, doc any, maxBytes int
 	return body, nil
 }
 
-func (p *sparsePack) updateIndex(destination, path string, version Version) ([]byte, []byte, error) {
+func (p *sparsePack) updateIndex(destination, path string, version Version, summary CatalogSummary) ([]byte, []byte, error) {
 	index := sparseIndexDocument{Format: 1, Name: version.Name}
 	previous, err := readMetadataFile(destination, path, signedSize(maxSparseIndex))
 	if err == nil {
@@ -326,7 +326,14 @@ func (p *sparsePack) updateIndex(destination, path string, version Version) ([]b
 		return previous, previous, nil
 	}
 	index.Versions = append(index.Versions, version)
+	if index.Summaries == nil {
+		index.Summaries = make(map[string]CatalogSummary)
+	}
+	index.Summaries[summaryVersionKey(version)] = summary
 	if _, err := parseIndexVersions(p.name, version.Name, index.Versions, true); err != nil {
+		return nil, nil, err
+	}
+	if err := validateCatalogSummaries(index.Versions, index.Summaries); err != nil {
 		return nil, nil, err
 	}
 	slices.SortFunc(index.Versions, compareVersions)

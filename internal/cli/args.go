@@ -121,6 +121,18 @@ var commands = []command{
 		examples:    "cpx clean\ncpx clean --dist",
 	},
 	{
+		name: "search", group: "注册表与缓存", usage: "search [包名片段] [选项]",
+		description: "按包名查询稀疏索引摘要",
+		flags:       "project cache-dir registry-dir offline quiet json",
+		examples:    "cpx search fmt\ncpx search --offline --registry-dir ./mirror",
+	},
+	{
+		name: "info", group: "注册表与缓存", usage: "info <[注册表/]包名> [选项]",
+		description: "查询包的版本、特性、支持条件和已发布 ABI 产物",
+		flags:       "project cache-dir registry-dir offline quiet json",
+		examples:    "cpx info fmt\ncpx info curated/fmt --json --offline",
+	},
+	{
 		name: "registry", group: "注册表与缓存",
 		usage:       "registry <list|verify|publish|pack> [选项]",
 		description: "查询与校验注册表，写入旧版离线镜像或生成静态稀疏注册表",

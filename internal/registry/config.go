@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,7 +23,10 @@ import (
 // Config holds registry acquisition settings from the root manifest and the
 // user's configuration. Environment credentials are read only on request.
 type Config struct {
-	Registries map[string]model.Registry
+	defaultRegistry string
+	builtInRegistry string
+	offline         bool
+	Registries      map[string]model.Registry
 
 	localDir    string
 	mirrors     []mirrorRule
@@ -53,15 +58,23 @@ type userTransport struct {
 }
 
 type userRegistryFile struct {
-	Registries map[string]userRegistry `toml:"registries"`
-	Mirrors    map[string]string       `toml:"mirrors"`
-	Transport  userTransport           `toml:"transport"`
+	DefaultRegistry *string                 `toml:"default-registry"`
+	Offline         *bool                   `toml:"offline"`
+	Registries      map[string]userRegistry `toml:"registries"`
+	Mirrors         map[string]string       `toml:"mirrors"`
+	Transport       userTransport           `toml:"transport"`
 }
 
 type credentialBinding struct {
 	origin string
 	env    string
 }
+
+const officialRegistryName = "cpx"
+
+// Release builds may supply the official HTTPS endpoint and raw base64
+// Ed25519 public key together at link time.
+var officialRegistryURL, officialRegistryKey string
 
 // LoadConfig merges the default user file, root manifest and environment
 // overrides in this order. It performs only local filesystem reads.
@@ -83,6 +96,9 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 	mirrors := make(map[string]mirrorRule)
 	bindings := make(map[string]credentialBinding)
 	trust := make(map[string]userRegistry)
+	if err := config.setBuiltInRegistry(officialRegistryURL, officialRegistryKey, trust); err != nil {
+		return Config{}, err
+	}
 	if err := config.loadUserFile(userPath, true, mirrors, bindings, trust); err != nil {
 		return Config{}, err
 	}
@@ -142,6 +158,28 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 		return strings.Compare(a.from.String(), b.from.String())
 	})
 	return config, nil
+}
+
+func (c *Config) setBuiltInRegistry(endpoint, encoded string, trust map[string]userRegistry) error {
+	if endpoint == "" && encoded == "" {
+		return nil
+	}
+	route, err := model.RegistryURL(endpoint)
+	if err != nil || route.Scheme != "https" {
+		return fmt.Errorf("built-in registry requires an HTTPS base URL")
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(key) != ed25519.PublicKeySize || encoded != base64.StdEncoding.EncodeToString(key) {
+		return fmt.Errorf("built-in registry requires a base64 Ed25519 public key")
+	}
+	c.builtInRegistry = officialRegistryName
+	c.Registries[officialRegistryName] = model.Registry{Kind: SparseKind, URL: route.String()}
+	required := true
+	trust[officialRegistryName] = userRegistry{
+		RequireSignature: &required,
+		TrustedKeys:      map[string]string{VerificationKeyID(key): encoded},
+	}
+	return nil
 }
 
 func (c Config) RegistryDir(override string) string {
@@ -265,6 +303,15 @@ func (c *Config) readUserFile(file *os.File, mirrors map[string]mirrorRule, bind
 	}
 	if err := doc.Transport.apply(&c.transport, filepath.Dir(file.Name())); err != nil {
 		return err
+	}
+	if doc.DefaultRegistry != nil {
+		if *doc.DefaultRegistry != "" && !isRegistryName(*doc.DefaultRegistry) {
+			return fmt.Errorf("default-registry: expected a registry name")
+		}
+		c.defaultRegistry = *doc.DefaultRegistry
+	}
+	if doc.Offline != nil {
+		c.offline = *doc.Offline
 	}
 	registries := make(map[string]model.Registry, len(doc.Registries))
 	names := make(map[string]bool, len(doc.Registries))

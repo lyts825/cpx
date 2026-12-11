@@ -40,6 +40,9 @@ func OpenWithConfig(ctx context.Context, cacheDir, registryDir string, config Co
 	if err != nil {
 		return nil, err
 	}
+	if config.offline {
+		policy = FetchPolicy{}
+	}
 	store.ctx, store.config, store.policy = ctx, config, policy
 	if len(config.Registries) > 0 && (policy.Fetch || policy.Refresh) {
 		options := config.TransportOptions()
@@ -71,9 +74,10 @@ type sparseConfigDocument struct {
 }
 
 type sparseIndexDocument struct {
-	Format   int       `json:"format"`
-	Name     string    `json:"name"`
-	Versions []Version `json:"versions"`
+	Format    int                       `json:"format"`
+	Name      string                    `json:"name"`
+	Versions  []Version                 `json:"versions"`
+	Summaries map[string]CatalogSummary `json:"summaries,omitempty"`
 }
 
 type sparseMetadataCache struct {
@@ -263,9 +267,10 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 		return slices.Clone(versions), nil
 	}
 	var versions []Version
+	var summaries map[string]CatalogSummary
 	parse := func(body []byte) ([]Version, error) {
 		var err error
-		versions, err = s.authenticatedIndex(name, body)
+		versions, err = s.authenticatedIndex(name, body, &summaries)
 		return versions, err
 	}
 	indexPath := sparseIndexPath(name)
@@ -294,10 +299,16 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 		}
 	}
 	s.versions[name] = versions
+	if err == nil && len(summaries) != 0 {
+		if s.summaries == nil {
+			s.summaries = make(map[string]map[string]CatalogSummary)
+		}
+		s.summaries[name] = summaries
+	}
 	return slices.Clone(versions), nil
 }
 
-func (s *Snapshot) authenticatedIndex(name string, body []byte) ([]Version, error) {
+func (s *Snapshot) authenticatedIndex(name string, body []byte, summaries *map[string]CatalogSummary) ([]Version, error) {
 	subject := SignatureSubject{Kind: "index", Registry: s.Name, Identity: name}
 	payload, signed, err := VerifyEnvelope(subject, body, s.signatures, maxSparseIndex)
 	if err != nil {
@@ -318,6 +329,12 @@ func (s *Snapshot) authenticatedIndex(name string, body []byte) ([]Version, erro
 		return nil, err
 	}
 	versions := parsed[name]
+	if err := validateCatalogSummaries(versions, index.Summaries); err != nil {
+		return nil, err
+	}
+	if summaries != nil {
+		*summaries = index.Summaries
+	}
 	for i := range versions {
 		if signed {
 			if !validDigest(versions[i].PortProofSHA256) {
@@ -337,7 +354,7 @@ func (s *Snapshot) verifyLockedIndex(name string, versions []Version) error {
 		return fmt.Errorf("LOCK_INVALID: missing index signature proof for %s/%s", s.Name, name)
 	}
 	_, err := s.store.signatureProof(s.Name, digest, signedSize(maxSparseIndex), func(body []byte) error {
-		authenticated, err := s.authenticatedIndex(name, body)
+		authenticated, err := s.authenticatedIndex(name, body, nil)
 		if err != nil {
 			return err
 		}

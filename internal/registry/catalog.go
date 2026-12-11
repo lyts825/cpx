@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
+	"cpx/internal/model"
 	"github.com/Masterminds/semver/v3"
 )
 
@@ -29,8 +31,95 @@ type CatalogRegistry struct {
 
 type CatalogVersion struct {
 	Version
-	Features []string            `json:"features"`
-	Supports []map[string]string `json:"supports"`
+	CatalogSummary
+}
+
+type CatalogSummary struct {
+	Description string              `json:"description,omitempty"`
+	License     string              `json:"license,omitempty"`
+	Features    []string            `json:"features"`
+	Supports    []map[string]string `json:"supports"`
+	Artifacts   []CatalogArtifact   `json:"artifacts,omitempty"`
+}
+
+type CatalogArtifact struct {
+	When          map[string]string `json:"when"`
+	ABI           string            `json:"abi"`
+	CXXRuntime    string            `json:"cxx-runtime,omitempty"`
+	ReceiptSHA256 string            `json:"receipt-sha256"`
+}
+
+func summarizePort(port *model.Manifest) CatalogSummary {
+	summary := CatalogSummary{
+		Description: port.Port.Description,
+		License:     port.Port.License,
+		Features:    append([]string{}, slices.Sorted(maps.Keys(port.Features))...),
+		Supports:    append([]map[string]string{}, port.Supports...),
+	}
+	for _, artifact := range port.Artifacts {
+		summary.Artifacts = append(summary.Artifacts, CatalogArtifact{
+			When: artifact.When, ABI: artifact.ABIContract.ABI, CXXRuntime: artifact.ABIContract.CXXRuntime,
+			ReceiptSHA256: artifact.ReceiptSHA256,
+		})
+	}
+	return summary
+}
+
+func summaryVersionKey(version Version) string {
+	return fmt.Sprintf("%s#%d", version.Version, version.Revision)
+}
+
+func validateCatalogSummaries(versions []Version, summaries map[string]CatalogSummary) error {
+	if len(summaries) == 0 {
+		return nil
+	}
+	known := make(map[string]bool, len(versions))
+	for _, version := range versions {
+		known[summaryVersionKey(version)] = true
+	}
+	for key, summary := range summaries {
+		if !known[key] || strings.ContainsFunc(summary.Description, unicode.IsControl) ||
+			strings.ContainsFunc(summary.License, unicode.IsControl) {
+			return fmt.Errorf("invalid sparse catalog summary")
+		}
+		for _, feature := range summary.Features {
+			if !model.ValidName(feature) {
+				return fmt.Errorf("invalid feature in sparse catalog summary")
+			}
+		}
+		for _, support := range summary.Supports {
+			for name, value := range support {
+				if !model.ValidName(name) || value == "" || strings.ContainsFunc(value, unicode.IsControl) {
+					return fmt.Errorf("invalid support condition in sparse catalog summary")
+				}
+			}
+		}
+		for _, artifact := range summary.Artifacts {
+			if err := model.ValidatePrebuiltArtifactDraft(&model.PrebuiltArtifact{
+				When: artifact.When, ReceiptSHA256: artifact.ReceiptSHA256,
+				ABIContract: model.PrebuiltABI{ABI: artifact.ABI, CXXRuntime: artifact.CXXRuntime},
+			}); err != nil || !validDigest(artifact.ReceiptSHA256) {
+				return fmt.Errorf("invalid artifact in sparse catalog summary")
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Snapshot) catalogSummary(version Version) CatalogSummary {
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
+	summary := s.summaries[version.Name][summaryVersionKey(version)]
+	summary.Features = slices.Clone(summary.Features)
+	summary.Supports = slices.Clone(summary.Supports)
+	for i, cond := range summary.Supports {
+		summary.Supports[i] = maps.Clone(cond)
+	}
+	summary.Artifacts = slices.Clone(summary.Artifacts)
+	for i := range summary.Artifacts {
+		summary.Artifacts[i].When = maps.Clone(summary.Artifacts[i].When)
+	}
+	return summary
 }
 
 // VerifyMirror verifies the objects from the supplied mirror and uses an empty
@@ -52,7 +141,7 @@ func VerifyMirrorWithConfig(ctx context.Context, mirror string, config Config) (
 	if err != nil {
 		return Catalog{}, err
 	}
-	result, err := store.catalog(ctx, "", true)
+	result, err := store.catalog(ctx, "", "", true, false)
 	if err == nil && len(result.Registries) == 0 {
 		err = fmt.Errorf("OFFLINE_OBJECT_MISSING: no registry indexes in %s", mirror)
 	}
@@ -61,10 +150,15 @@ func VerifyMirrorWithConfig(ctx context.Context, mirror string, config Config) (
 
 // Catalog reads the current indexes and their authenticated recipe metadata.
 func (s *Store) Catalog(ctx context.Context, selector string) (Catalog, error) {
-	return s.catalog(ctx, selector, false)
+	return s.catalog(ctx, selector, "", false, false)
 }
 
-func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Catalog, error) {
+// IndexCatalog queries version and summary metadata without retrieving recipes.
+func (s *Store) IndexCatalog(ctx context.Context, selector, query string) (Catalog, error) {
+	return s.catalog(ctx, selector, strings.ToLower(query), false, true)
+}
+
+func (s *Store) catalog(ctx context.Context, selector, query string, verify, indexOnly bool) (Catalog, error) {
 	registryName, packageName := "", selector
 	if named, pkg, qualified := strings.Cut(selector, "/"); qualified {
 		registryName, packageName = named, pkg
@@ -74,8 +168,17 @@ func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Cata
 	} else if selector != "" && !isRegistryName(selector) {
 		return Catalog{}, fmt.Errorf("USAGE: invalid registry package %q", selector)
 	}
-	names, err := s.Names()
-	if err != nil {
+	var err error
+	if indexOnly && registryName == "" {
+		registryName, err = s.PreferredRegistry()
+		if err != nil {
+			return Catalog{}, err
+		}
+	}
+	var names []string
+	if indexOnly && registryName != "" {
+		names = []string{registryName}
+	} else if names, err = s.Names(); err != nil {
 		return Catalog{}, err
 	}
 	report := Catalog{Registries: []CatalogRegistry{}}
@@ -90,7 +193,7 @@ func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Cata
 		if err != nil {
 			return Catalog{}, err
 		}
-		versions, err := snapshot.catalogVersions(ctx, packageName)
+		versions, err := snapshot.catalogVersions(ctx, packageName, query)
 		if err != nil {
 			return Catalog{}, err
 		}
@@ -99,27 +202,31 @@ func (s *Store) catalog(ctx context.Context, selector string, verify bool) (Cata
 			if err := ctx.Err(); err != nil {
 				return Catalog{}, err
 			}
-			recipe, err := snapshot.Recipe(version)
-			if err != nil {
-				return Catalog{}, err
+			var summary CatalogSummary
+			if indexOnly {
+				summary = snapshot.catalogSummary(version)
+			} else {
+				recipe, err := snapshot.Recipe(version)
+				if err != nil {
+					return Catalog{}, err
+				}
+				summary = summarizePort(recipe.Port)
 			}
-			result.Versions = append(result.Versions, CatalogVersion{Version: version,
-				Features: append([]string{}, slices.Sorted(maps.Keys(recipe.Port.Features))...),
-				Supports: append([]map[string]string{}, recipe.Port.Supports...)})
+			result.Versions = append(result.Versions, CatalogVersion{Version: version, CatalogSummary: summary})
 		}
 		if verify {
 			if result.Snapshots, err = s.verifyCatalogSnapshots(ctx, snapshot); err != nil {
 				return Catalog{}, err
 			}
 		}
-		if selector == "" || len(result.Versions) > 0 {
+		if selector == "" && query == "" || len(result.Versions) > 0 {
 			report.Registries = append(report.Registries, result)
 		}
 	}
 	return report, nil
 }
 
-func (s *Snapshot) catalogVersions(ctx context.Context, name string) ([]Version, error) {
+func (s *Snapshot) catalogVersions(ctx context.Context, name, query string) ([]Version, error) {
 	if name != "" {
 		versions, err := s.PackageVersions(name)
 		slices.SortFunc(versions, compareVersions)
@@ -131,6 +238,9 @@ func (s *Snapshot) catalogVersions(ctx context.Context, name string) ([]Version,
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			if !strings.Contains(strings.ToLower(pkg), query) {
+				continue
+			}
 			loaded, err := s.PackageVersions(pkg)
 			if err != nil {
 				return nil, err
@@ -140,7 +250,10 @@ func (s *Snapshot) catalogVersions(ctx context.Context, name string) ([]Version,
 		slices.SortFunc(versions, compareVersions)
 		return versions, nil
 	}
-	return s.allVersions(), nil
+	versions := s.allVersions()
+	return slices.DeleteFunc(versions, func(version Version) bool {
+		return !strings.Contains(strings.ToLower(version.Name), query)
+	}), nil
 }
 
 func (s *Snapshot) allVersions() []Version {

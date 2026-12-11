@@ -56,7 +56,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		if (o.values["frozen"] != "" || o.values["locked"] != "") && o.values["fetch"] != "" {
 			return usageError("注册表目录查询没有固定的锁记录，不能同时使用 --frozen/--locked 和 --fetch")
 		}
-		report, err := queryRegistry(ctx, o, errOut)
+		report, err := queryRegistry(ctx, sub.name, o, errOut)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,22 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 	}
 }
 
-func queryRegistry(ctx context.Context, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {
+func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errOut io.Writer) error {
+	count := len(o.positional)
+	if count > 1 || cmd.name == "info" && count != 1 || count == 1 && strings.TrimSpace(o.positional[0]) == "" {
+		return usageError("用法  cpx %s", cmd.usage)
+	}
+	report, err := queryRegistry(ctx, cmd.name, o, errOut)
+	if err != nil {
+		return err
+	}
+	if o.values["json"] != "" {
+		return writeJSON(out, report)
+	}
+	return printRegistryCatalog(out, report, false)
+}
+
+func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {
 	project, err := registryQueryManifest(o.values["project"])
 	if err != nil {
 		return registry.Catalog{}, err
@@ -154,6 +169,12 @@ func queryRegistry(ctx context.Context, o options, errOut io.Writer) (_ registry
 	selector := ""
 	if len(o.positional) != 0 {
 		selector = o.positional[0]
+	}
+	switch name {
+	case "search":
+		return store.IndexCatalog(ctx, "", selector)
+	case "info":
+		return store.IndexCatalog(ctx, selector, "")
 	}
 	return store.Catalog(ctx, selector)
 }
@@ -190,21 +211,32 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 				status = "  已撤回"
 			}
 			fmt.Fprintf(&result, "  %s@%s#%d%s\n", port.Name, port.Version.Version, port.Revision, status)
+			if port.Description != "" {
+				fmt.Fprintf(&result, "    %s\n", port.Description)
+			}
+			if port.License != "" {
+				fmt.Fprintf(&result, "    许可证 %s\n", port.License)
+			}
 			if len(port.Features) > 0 {
 				fmt.Fprintf(&result, "    特性 %s\n", strings.Join(port.Features, ", "))
 			}
-			supports := make([]string, 0, len(port.Supports))
-			for _, rule := range port.Supports {
-				parts := make([]string, 0, len(rule))
-				for _, key := range slices.Sorted(maps.Keys(rule)) {
-					parts = append(parts, key+"="+rule[key])
+			if port.Supports != nil {
+				supports := []string{"未限定"}
+				if len(port.Supports) != 0 {
+					supports = make([]string, len(port.Supports))
+					for i, rule := range port.Supports {
+						supports[i] = catalogConditions(rule)
+					}
 				}
-				supports = append(supports, strings.Join(parts, " "))
+				fmt.Fprintf(&result, "    支持目标 %s\n", strings.Join(supports, ", "))
 			}
-			if len(supports) == 0 {
-				supports = []string{"未限定"}
+			for _, artifact := range port.Artifacts {
+				fmt.Fprintf(&result, "    预编译 %s  ABI %s", catalogConditions(artifact.When), artifact.ABI)
+				if artifact.CXXRuntime != "" {
+					fmt.Fprintf(&result, "  C++ 运行库 %s", artifact.CXXRuntime)
+				}
+				fmt.Fprintf(&result, "  收据 %s\n", artifact.ReceiptSHA256)
 			}
-			fmt.Fprintf(&result, "    支持目标 %s\n", strings.Join(supports, ", "))
 		}
 		if verified {
 			fmt.Fprintf(&result, "  已校验当前快照及 %d 个历史快照\n", len(available.Snapshots))
@@ -212,4 +244,12 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 	}
 	_, err := io.WriteString(out, result.String())
 	return err
+}
+
+func catalogConditions(rule map[string]string) string {
+	parts := make([]string, 0, len(rule))
+	for _, key := range slices.Sorted(maps.Keys(rule)) {
+		parts = append(parts, key+"="+rule[key])
+	}
+	return strings.Join(parts, " ")
 }

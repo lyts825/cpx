@@ -3,6 +3,7 @@ package registry
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ type Snapshot struct {
 
 	store       *Store
 	versions    map[string][]Version
+	summaries   map[string]map[string]CatalogSummary
 	versionsMu  sync.Mutex
 	sparse      *sparseConfigDocument
 	sparseLocal bool
@@ -144,33 +146,12 @@ func (s *Store) Names() ([]string, error) {
 			names[name] = true
 		}
 	}
-	if s.local != "" {
-		config, _, err := s.readLocalSparseConfig()
-		if err != nil {
-			return nil, err
-		}
-		if config != nil {
-			names[config.Name] = true
-		}
-		registries := filepath.Join(s.local, "registries")
-		entries, err := os.ReadDir(registries)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || !isRegistryName(entry.Name()) {
-				continue
-			}
-			index, err := openRegular(s.local, filepath.Join("registries", entry.Name(), "index.json"))
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			index.Close()
-			names[entry.Name()] = true
-		}
+	local, err := s.localRegistryNames()
+	if err != nil {
+		return nil, err
+	}
+	for name := range local {
+		names[name] = true
 	}
 	result := make([]string, 0, len(names))
 	for name := range names {
@@ -178,6 +159,54 @@ func (s *Store) Names() ([]string, error) {
 	}
 	sort.Strings(result)
 	return result, nil
+}
+
+// PreferredRegistry selects a source for an unqualified package name.
+// A single explicitly supplied mirror takes precedence over user and built-in defaults.
+func (s *Store) PreferredRegistry() (string, error) {
+	local, err := s.localRegistryNames()
+	if err != nil {
+		return "", err
+	}
+	if len(local) == 1 {
+		for name := range local {
+			return name, nil
+		}
+	}
+	return cmp.Or(s.config.defaultRegistry, s.config.builtInRegistry), nil
+}
+
+func (s *Store) localRegistryNames() (map[string]bool, error) {
+	if s.local == "" {
+		return nil, nil
+	}
+	names := make(map[string]bool)
+	config, _, err := s.readLocalSparseConfig()
+	if err != nil {
+		return nil, err
+	}
+	if config != nil {
+		names[config.Name] = true
+	}
+	entries, err := os.ReadDir(filepath.Join(s.local, "registries"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !isRegistryName(entry.Name()) {
+			continue
+		}
+		index, err := openRegular(s.local, filepath.Join("registries", entry.Name(), "index.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		index.Close()
+		names[entry.Name()] = true
+	}
+	return names, nil
 }
 
 // Snapshot loads a current registry snapshot or the exact historical offline

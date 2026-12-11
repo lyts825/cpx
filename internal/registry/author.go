@@ -27,6 +27,7 @@ type Publication struct {
 
 type preparedPort struct {
 	Version
+	summary     CatalogSummary
 	recipe      string
 	objects     []preparedSourceObject
 	patchedTree string
@@ -134,6 +135,9 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 		return preparedPort{}, err
 	}
 	prepared.Name, prepared.Version.Version, prepared.Revision = port.Port.Name, port.Port.Version, port.Port.Revision
+	if pack != nil {
+		prepared.summary = summarizePort(port)
+	}
 	prepared.PortTreeSHA256 = treeDigest(entries)
 	prepared.recipe = recipe
 	return prepared, nil
