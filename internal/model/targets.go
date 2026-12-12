@@ -229,7 +229,7 @@ func validateIncludesAndFlags(includes, defines, publicDefines, libraries []stri
 		return err
 	}
 	for i, library := range libraries {
-		if _, _, ok := platform.ParseSystemLibrary(library); !ok {
+		if _, ok := platform.ParseSystemLibrary(library); !ok {
 			return fmt.Errorf("system-libraries[%d]: invalid library name %q", i, library)
 		}
 	}

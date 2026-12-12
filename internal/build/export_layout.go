@@ -77,12 +77,12 @@ type exportedComponent struct {
 
 // Keep the format 1 manifest's field names and serialization order.
 type exportedInterface struct {
-	Name, Kind, Library, ImportLibrary                string
-	IncludeDirs, Defines, SystemLibraries, Frameworks []string
-	Public, Private                                   []exportedDependency
-	CXX                                               bool
-	CXXStandard                                       int
-	CABI                                              bool `json:",omitempty"`
+	Name, Kind, Library, ImportLibrary    string
+	IncludeDirs, Defines, SystemLibraries []string
+	Public, Private                       []exportedDependency
+	CXX                                   bool
+	CXXStandard                           int
+	CABI                                  bool `json:",omitempty"`
 }
 
 type exportedDependency struct {
@@ -262,7 +262,7 @@ func (s *exportSnapshot) hasHeaders(dir string) bool {
 	return false
 }
 
-func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct, prepareStage func() error) ([]stagedProduct, error) {
+func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct) ([]stagedProduct, error) {
 	if err := s.checkSources(ctx); err != nil {
 		return nil, err
 	}
@@ -346,22 +346,6 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			component, err := s.component(p, u, filepath.ToSlash(name), filepath.ToSlash(implib), runtimeFiles)
 			if err != nil {
 				return nil, err
-			}
-			if u.objc && name != "" && !slices.Contains(component.Interface.SystemLibraries, "objc") {
-				if err := prepareStage(); err != nil {
-					return nil, err
-				}
-				relative, err := filepath.Rel(stage, u.output)
-				if err != nil {
-					return nil, err
-				}
-				required, err := exportObjCRuntime(ctx, native[filepath.ToSlash(relative)], u.kind)
-				if err != nil {
-					return nil, fmt.Errorf("inspect Objective-C runtime requirements for %s: %w", u.key, err)
-				}
-				if required {
-					component.Interface.SystemLibraries = append(component.Interface.SystemLibraries, "objc")
-				}
 			}
 			id := u.pkg + "/" + u.name
 			if previous, ok := components[id]; ok && !reflect.DeepEqual(previous, component) {
@@ -498,15 +482,11 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	for _, value := range unique(u.systemLibraries) {
-		name, framework, valid := platform.ParseSystemLibrary(value)
+		name, valid := platform.ParseSystemLibrary(value)
 		if !valid {
 			return exportedComponent{}, fmt.Errorf("invalid system library %q", value)
 		}
-		if framework {
-			target.Frameworks = append(target.Frameworks, name)
-		} else {
-			target.SystemLibraries = append(target.SystemLibraries, name)
-		}
+		target.SystemLibraries = append(target.SystemLibraries, name)
 	}
 	for _, dep := range u.dependencies {
 		dependency := exportedDependency{Package: dep.unit.pkg, Target: dep.unit.name, WholeArchive: dep.wholeArchive}

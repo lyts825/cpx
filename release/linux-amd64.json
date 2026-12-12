@@ -111,17 +111,9 @@
     "licenses/llvm-19.1.7/compiler-rt/LICENSE.TXT",
     "licenses/llvm-19.1.7/llvm/BLAKE3-LICENSE",
     "licenses/zlib-1.3.1/LICENSE",
-    "licenses/zstd-1.5.2/LICENSE",
-    "licenses/apple-apsl-1.1/APPLE_LICENSE",
-    "licenses/apple-apsl-2.0/APPLE_LICENSE"
+    "licenses/zstd-1.5.2/LICENSE"
   ],
   "license_supplements": [
-    {
-      "source": "licenses/apple-apsl-1.1/APPLE_LICENSE",
-      "path": "licenses/apple-apsl-1.1/APPLE_LICENSE",
-      "sha256": "b7b332e2d6a493cb94f79fa49ac7daf38df43ea8e2fdcedf0567446b085d69b9",
-      "upstream": "https://github.com/apple-oss-distributions/Libcurses/blob/fc65992abf54a403bd2cd5aa1a0b24531b214f02/APPLE_LICENSE"
-    },
     {
       "source": "licenses/glibc-2.41/COPYING",
       "path": "licenses/glibc-2.41/COPYING",
@@ -166,12 +158,6 @@
       "source": "licenses/zstd-1.5.2/LICENSE",
       "path": "licenses/zstd-1.5.2/LICENSE",
       "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b"
-    },
-    {
-      "source": "licenses/apple-apsl-2.0/APPLE_LICENSE",
-      "path": "licenses/apple-apsl-2.0/APPLE_LICENSE",
-      "sha256": "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b",
-      "upstream": "https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/APPLE_LICENSE"
     }
   ],
   "components": {

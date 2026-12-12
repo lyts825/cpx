@@ -1,5 +1,15 @@
 # cpx 开发状态
 
+## 3.0.0-dev 平台范围调整
+
+本轮以 `87d82cc` 为基线，状态为已完成。源码对应本地标签 `v3.0.0-dev`。后续只维护 Windows x64 和 Linux x86_64。默认工程、编译与链接、SDK 导出、应用分发、精选配方、CI 和发行脚本均按这两个平台维护。Windows 继续支持显式选择 MSVC ABI。
+
+Windows x64 和 WSL Linux x86_64 通过静态检查和竞态测试。两端成品从空缓存完成 C17 工程的冻结构建、测试、分发和 SDK 导出，校验六个配方后使用其中五个库构建 C++ 工程，重放前后锁文件字节一致。Linux 验收使用隔离网络。两个平台均通过 spdlog 的静态和共享构建，Windows 还通过 MSVC 的 MT、MD 和 MDd 分发验证。
+
+Windows 从 2.3.0-dev 迁移了无依赖工程和 fmt 工程。Windows 生成的 fmt 工程锁文件在隔离网络的 Linux 环境中从空缓存构建并运行，锁文件 SHA-256 保持一致。旧 Windows SDK 验证通过。旧 Linux SDK 因工具链摘要不同按预期报告 `PREBUILT_INCOMPATIBLE`，重新导出后可正常使用。
+
+本地发行包包含两份程序和一份离线 ZIP，均通过 SHA-256 校验。已在本地检查 CI 配置，未触发托管 CI 或对外发布。[迁移说明](README.md#从-2x-迁移到-30)
+
 ## 2.3.0-dev.2 缺陷修复
 
 本轮以 `790d61c` 为基线，状态为已完成。修复冻结同步、虚拟环境重放、预编译选择、脚本依赖编辑和跨平台元数据。源码对应本地标签 `v2.3.0-dev.2`。[版本记录](CHANGELOG.md#230-dev2-本地修复版--2026-12-12)
@@ -8,7 +18,7 @@ Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 与 `go test -race -co
 
 Windows 打包版通过模板构建、测试、脚本编辑与环境修复。Linux 打包版在断网环境下验证了冻结同步、临时特性组合、测试依赖筛选和 `exec --with` 缓存重放。从空缓存和签名 SDK 离线 ZIP 创建环境时，ABI 不兼容的 `auto` 模式成功回退到锁定源码。`only` 模式在 ABI 不兼容时按预期失败。
 
-三平台打包文件均通过 SHA-256 校验。macOS ARM64 仅完成交叉打包，尚未在原生系统运行。
+Windows 和 Linux 的打包文件均通过 SHA-256 校验。
 
 ## 2.3.0-dev.1 缺陷修复
 
@@ -16,11 +26,9 @@ Windows 打包版通过模板构建、测试、脚本编辑与环境修复。Lin
 
 Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 打包版通过模板工程的离线运行和冻结重放。Linux 打包版在隔离网络和空缓存下从 ZIP 完成签名 SDK 的 ABI 回退，锁文件逐字节一致。Linux 还验证了离线 `metadata` 的预编译选择，以及 `tree` 查询时跳过可选 SDK。
 
-macOS ARM64 通过交叉打包，原生运行待验证。
-
 ## 2.3.0-dev 本地候选
 
-开发基线为 `cc8fc38`。本轮合入 Phase 3 和 Phase 4 的本地实现。候选包含 Windows x64、Linux x86_64 和 macOS ARM64 可执行文件、六包离线镜像及 SHA-256 校验清单。macOS 制品来自交叉打包，正式版仍待原生门禁。
+开发基线为 `cc8fc38`。本轮合入 Phase 3 和 Phase 4 的本地实现。候选包含 Windows x64 和 Linux x86_64 可执行文件、六包离线镜像及 SHA-256 校验清单。
 
 ### Phase 3 CMake 与预编译
 
@@ -37,13 +45,11 @@ macOS ARM64 通过交叉打包，原生运行待验证。
 
 Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 另通过搬移 SDK 后的外部 CMake 消费测试。
 
-macOS ARM64 缺少原生执行环境。protobuf 生成、Seatbelt 断网和 bundle 启动仍待在 Apple Silicon 上验收。
-
 ## 2.1.0 开发中
 
 基线为 `v2.0.0-rc.1`。已接入用户级 `default-registry`、`offline`、显式单源镜像优先，以及编译期公共源和 Ed25519 公钥。新增只读索引的 `search` 和 `info`。新索引保存包摘要，历史索引仍可读。
 
-Windows x64 和 WSL Linux x86_64 通过 `go vet ./...` 和 `go test -race -count=1 ./...`。两端用临时签名的回环 HTTPS 源验证了选源、按包名添加后构建运行，以及索引查询。无依赖工程和全局离线调用均未访问测试源，索引查询未请求归档。正式公共源和根公钥尚未确定。Phase 1 仍缺 macOS ARM64 原生验收。
+Windows x64 和 WSL Linux x86_64 通过 `go vet ./...` 和 `go test -race -count=1 ./...`。两端用临时签名的回环 HTTPS 源验证了选源、按包名添加后构建运行，以及索引查询。无依赖工程和全局离线调用均未访问测试源，索引查询未请求归档。正式公共源和根公钥尚未确定。
 
 已实现 `cpx package`、`cpx publish` 和 `publish --dry-run` 的本地目录工作流。工作区依赖展平为发布约束，源码按清单筛选。独立消费验证检查公开头、链接、SDK 元数据和 CMake 桥接。标记为 `consumer-test` 的目标还会在独立消费工程中运行。
 
@@ -63,17 +69,17 @@ Windows x64 和 WSL Linux x86_64 各通过 42 次打包版 CLI 回归。两端�
 
 Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。Windows 通过搬移 SDK 前缀后的外部 CMake 消费测试。WSL 使用实际 Zig 工具链确认编译、链接、归档及配置探针均受 seccomp 网络限制。
 
-正式版放行仍需 macOS ARM64 原生执行、Seatbelt 下的工具子进程断网验证和独立 bundle 启动。当前仓库无已配置的远程地址。macOS ARM64 的交叉打包用于检查目标制品能否生成。
+当时的仓库没有配置远程地址。
 
 ## 2.0.0-dev
 
-以 `v1.2.0-rc.2` 为基线。命令迁移、锁与联网策略、单文件脚本、终端反馈及自动维护 IDE 数据均已实现并验收。验收条件包括全仓静态检查、竞态测试，以及打包版的 Windows 和 WSL Linux CLI 流程。兼容性与实测结论见[版本记录](CHANGELOG.md#200-dev-开发版--2026-12-07)。macOS ARM64 目前完成交叉打包，仍需真机运行。
+以 `v1.2.0-rc.2` 为基线。命令迁移、锁与联网策略、单文件脚本、终端反馈及自动维护 IDE 数据均已实现并验收。验收条件包括全仓静态检查、竞态测试，以及打包版的 Windows 和 WSL Linux CLI 流程。兼容性与实测结论见[版本记录](CHANGELOG.md#200-dev-开发版--2026-12-07)。
 
-虚拟环境以 `8a0ef40` 为基线，已通过 Windows x64 与 WSL Linux x86_64 的打包验收。改动保留在工作区，测试发行文件位于会话临时目录。macOS ARM64 完成交叉编译，真机待验证。[虚拟环境用法](README.md#虚拟环境)
+虚拟环境以 `8a0ef40` 为基线，已通过 Windows x64 与 WSL Linux x86_64 的打包验收。改动保留在工作区，测试发行文件位于会话临时目录。[虚拟环境用法](README.md#虚拟环境)
 
-自动配置编译器覆盖原生工程、CMake 和独立环境。Windows x64 与 WSL Linux x86_64 验证了实际编译、链接和运行，也验证了 CMake 对锁定 `fmt` 依赖的使用。macOS ARM64 完成交叉编译，真机待验证。[自动配置用法](README.md#自动配置编译器)
+自动配置编译器覆盖原生工程、CMake 和独立环境。Windows x64 与 WSL Linux x86_64 验证了实际编译、链接和运行，也验证了 CMake 对锁定 `fmt` 依赖的使用。[自动配置用法](README.md#自动配置编译器)
 
-`CMakeLists.txt` 原生入口已接入 `build`、`run` 和编译器配置。Windows x64 和 WSL Linux x86_64 在 `PATH` 无 CMake、Ninja 时完成多目录 C/C++ 构建和运行，验证了 Release 配置、`-D`、缓存命中和行号诊断。WSL 用同一工程与 CMake 构建结果对照。macOS ARM64 完成交叉编译，真机待验证。[CMake 兼容范围](README.md#直接构建-cmake-工程)
+`CMakeLists.txt` 原生入口已接入 `build`、`run` 和编译器配置。Windows x64 和 WSL Linux x86_64 在 `PATH` 无 CMake、Ninja 时完成多目录 C/C++ 构建和运行，验证了 Release 配置、`-D`、缓存命中和行号诊断。WSL 用同一工程与 CMake 构建结果对照。[CMake 兼容范围](README.md#直接构建-cmake-工程)
 
 ## 1.2 开发记录
 
@@ -87,11 +93,11 @@ Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -co
 | M4 预编译与签名 | 已完成 | Windows 和 Linux 均通过预编译 SDK、直连依赖、签名与自助制包回放，见 `bbd7f11`、`9cd72a9` |
 | M5 生成器与模块 | 已完成 | 生成器、汇编、PCH、模块、SDK 及 IDE 由 Windows/Linux 打包版验收，最终源码为 `9e14777` |
 
-后续阶段依赖前一阶段通过门禁。Linux、Windows 和 macOS 的原生执行与交叉构建分别记录。最近一次发行候选的验收记录见[版本记录](CHANGELOG.md)。
+后续阶段依赖前一阶段通过门禁。Linux 和 Windows 的原生执行与交叉构建分别记录。最近一次发行候选的验收记录见[版本记录](CHANGELOG.md)。
 
 ## 1.2.0-rc.2 缺陷修补
 
-本轮 Windows/Linux 候选验收已完成。修复源码为 `6d07085`。两端通过全仓静态检查、竞态测试和打包版离线回归。macOS ARM64 已交叉构建，正式发布仍待真机验收。[修复与验证记录](CHANGELOG.md#120-rc2-候选版--2026-12-06)
+本轮 Windows/Linux 候选验收已完成。修复源码为 `6d07085`。两端通过全仓静态检查、竞态测试和打包版离线回归。[修复与验证记录](CHANGELOG.md#120-rc2-候选版--2026-12-06)
 
 ## M1 验收记录
 
@@ -99,26 +105,25 @@ Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -co
 - Linux x86_64 普通用户已使用带 seccomp 的开发版执行真实 Zig 编译、链接、归档和配置探针。工具进程及后代访问测试 HTTPS 服务的请求数为零。原 1.0.0 程序生成的格式 2 锁和旧格式 1 锁均已通过冻结回放。
 - Windows 正式构建入口已通过 AppContainer 调用 LLVM-MinGW 编译与链接。两个不同工作目录使用独立冷缓存生成了 SHA-256 相同的 PE 可执行文件，程序内的头文件路径均为 `/cpx-src/include/config.h`。全仓 `go vet ./...` 和 `go test -race -count=1 ./...` 已通过。打包版通过 37 次 CLI 调用、历史冻结锁、配置矩阵、原地重复导出 SDK 及专门的超时进程树回归。
 - Linux x86_64 已通过 `go vet ./...` 和启用真实 Zig 的 `go test -race -count=1 ./...`。并发测试进程通过文件握手互相确认，输出按目标排序，超时后未留下继续执行的后代。平台隔离入口已提交为 `f036293`。
-- Windows 和 Linux 通过门禁后进入下一阶段。macOS ARM64 已通过交叉构建，正式 CI 包含从脚手架构建、测试和导出 SDK 的步骤。原生编译和工具进程断网验证留作正式发布门禁。
+- Windows 和 Linux 通过门禁后进入下一阶段。
 
 ## M2 验收记录
 
 - Windows LLVM-MinGW 和 Linux Zig 均通过 10 类离线用例，包括原始 cJSON 和 nlohmann/json 归档、裸 stb_image.h、zlib overlay、合成实现的菱形链接、组件选择、链接形态、测试依赖和配置头模板。两端均通过全仓 `go vet ./...` 和 `go test -race -count=1 ./...`。
 - 原 1.0.0 离线锁仍可冻结重放。裸文件按路径及内容摘要锁定，更改锁中一个摘要会导致校验失败。来自 GitHub 的历史 PAX 归档直接按原始字节校验和解包。
-- Linux 上的 Zig 已交叉生成 ARM64 Mach-O 对象及归档。调用 Objective-C 运行库的可执行文件仍需要相应的 Darwin 链接桩，macOS ARM64 原生运行留待正式发布验收。
 
 ## M3 验收记录
 
 - 最终打包版在 Windows x64 和 WSL Linux x86_64 各通过 37 次 CLI 调用、22 个 HTTP/TCP 场景。Linux 以普通用户运行，网络命名空间仅有回环接口。双端 `go vet ./...` 和 `go test -race -count=1 ./...` 通过。
 - 普通冻结、指定旧版 ZIP，以及导出目录和 ZIP 的空缓存冻结重放均记录到零连接。冻结补件在运行和测试时共请求 6 个锁定对象，完整矩阵导出包含 8 个对象。重放前后锁文件逐字节相同。1.0.0 的格式 1/2 历史锁在两端原生运行通过。
-- 已验证默认拒绝未知 CA、已见版本和修订不能换料、损坏的下载不会发布、失败的添加或导出保留原文件，以及跨进程中断后按强 ETag 续传。macOS 原生验收仍在正式发布门禁内。
+- 已验证默认拒绝未知 CA、已见版本和修订不能换料、损坏的下载不会发布、失败的添加或导出保留原文件，以及跨进程中断后按强 ETag 续传。
 
 ## M4 验收记录
 
 - `bbd7f11` 接入直连归档、安装前缀、预编译变体、Ed25519 证据链和自助制包。`9cd72a9` 补齐历史无收据本地前缀的读取。用户侧信任根独立于注册表和离线镜像。
 - Windows LLVM-MinGW 和 WSL Linux Zig 均已运行消费方程序及其独立 bundle。错目标、ABI 冲突和文件篡改均在发布前被拒绝。签名的预编译归档及其证明可通过空缓存 ZIP 冻结重放。Windows 下的外部 CMake 工程已分别链接搬移后的静态库和 DLL，并成功执行。
 - 最终候选在 Windows 通过 47 次 CLI 调用（33 个场景），在 Linux 通过 46 次（32 个场景）。三类 ZIP 的空缓存冻结回放均为零连接。Windows 成功链接 1.1 的历史前缀，Linux 在匹配配置后成功链接 1.0 的历史前缀。两端冻结测试均保留原锁字节。
-- 在完整代码上，两端 `go vet ./...`、`go test -race -count=1 ./...` 均通过。macOS ARM64 的 Go 程序已交叉构建，真机验收保留为正式发布门禁。
+- 在完整代码上，两端 `go vet ./...`、`go test -race -count=1 ./...` 均通过。
 
 ## M5 验收记录
 
@@ -127,4 +132,3 @@ Windows x64 和 WSL Linux x86_64 均通过 `go vet ./...` 和 `go test -race -co
 - `9e14777` 构建出的 Windows 和 Linux 候选各通过六组原生场景、69 次 CLI 调用。每端的 8 个失败场景均保留原锁和活动视图。Linux 在仅有回环接口的网络命名空间中以普通用户执行。两端全仓 `go vet ./...` 和 `go test -race -count=1 ./...` 通过。
 - 两端各另用 10 次 CLI 调用验证发行 ZIP、空缓存添加 `curated/fmt`、构建和冻结重放。1.0.0 的格式 1/2 锁均以原字节完成冻结构建。README 模块示例在移动 SDK 并移走供应方源码后仍能构建并运行。
 - 编译数据库中的生成器条目可重放原工作区选择。Windows 实际重放 PCH 与 C/C++ 编译命令，两份源文件通过 clangd 检查。Linux 已验证编译数据库中的 BMI 路径。
-- Linux 主机使用经过摘要校验的 Darwin SDK，已交叉链接使用生成头、PCH、汇编和命名模块的 ARM64 Mach-O 可执行文件。第二次构建的九个动作全部命中。该证据覆盖交叉编译和链接，macOS 上的实际执行仍属于正式发布门禁。

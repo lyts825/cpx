@@ -33,7 +33,7 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 	}
 	if t.script && len(o.positional) == 1 {
 		if t.useC && !scriptUsesC(o.positional[0]) {
-			return t, usageError("--c 脚本需要 .c 或 .m 扩展名")
+			return t, usageError("--c 脚本需要 .c 扩展名")
 		}
 		t.useC = scriptUsesC(o.positional[0])
 	}
@@ -68,7 +68,6 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 const templateResolveTargets = `resolve-targets = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
-  { target = "arm64-apple-macos" },
 ]
 `
 

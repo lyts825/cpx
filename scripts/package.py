@@ -9,7 +9,6 @@ import io
 import json
 import os
 import posixpath
-import re
 import shutil
 import stat
 import subprocess
@@ -39,7 +38,6 @@ DERIVED_RUNTIME_SOURCE = "runtime/linux-amd64/libcpx-cxx.so"
 PLATFORMS = {
     "windows-amd64": ("x86_64-w64-windows-gnu", ""),
     "linux-amd64": ("x86_64-unknown-linux-gnu", "x86_64-linux-gnu.2.17"),
-    "darwin-arm64": ("arm64-apple-macos", "aarch64-macos.11.0"),
 }
 
 
@@ -232,20 +230,6 @@ def regular_target(name, entries, prefix):
     raise ValueError(f"archive link has no regular file target {name!r}")
 
 
-def licensed_framework_stubs(platform, provenance, licenses):
-    declared = provenance.get("framework_stubs", [])
-    if not isinstance(declared, list) or (declared and platform != "darwin-arm64"):
-        raise ValueError("framework stubs require a macOS release manifest")
-    paths = set()
-    pattern = re.compile(r"lib/libc/darwin/System/Library/Frameworks/([A-Za-z][A-Za-z0-9_]*)\.framework/\1\.tbd")
-    for entry in declared:
-        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not pattern.fullmatch(entry["path"]) \
-            or entry.get("license") not in licenses or entry["path"] in paths:
-            raise ValueError("framework stubs require unique private SDK paths and declared release licenses")
-        paths.add(entry["path"])
-    return paths
-
-
 def payload_directories(entries, additional):
     directories = {name: entry.mode for name, entry in entries.items() if entry.kind == stat.S_IFDIR}
     for name in (*entries, *additional):
@@ -290,7 +274,6 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
         if not isinstance(licenses, list) or not licenses or any(not safe_path(name) for name in licenses):
             raise ValueError("release manifest licenses must contain relative file paths")
         tools = {index[role]["path"] for role in ("cc", "cxx", "ar")}
-        tools.update(licensed_framework_stubs(platform, provenance, licenses))
         if windows:
             tools.add(provenance["tools"]["linker"][0])
             tools.update(name for name in entries if name.lower().endswith((".exe", ".dll", ".cfg")))
@@ -522,7 +505,7 @@ def package(platform, bundle, digests, encoder, args):
 
 
 def go_environment():
-    env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1", GOARM64="v8.0",
+    env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1",
                GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off")
     env.pop("GOOS", None)
     env.pop("GOARCH", None)

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"debug/elf"
-	"debug/macho"
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
@@ -84,12 +83,8 @@ func verifyPrebuiltRuntimeClosure(tools *toolchain.Tools, plan *plan, dependenci
 			if bininspect.SystemImport(tools.Target, name) {
 				continue
 			}
-			leaf := name
-			if tools.Target == platform.MacOSTarget {
-				leaf = strings.TrimPrefix(leaf, "@rpath/")
-			}
-			if leaf != path.Base(leaf) || strings.ContainsAny(leaf, `\:`) ||
-				!providers[prebuiltRuntimeKey(tools.Target, leaf)] {
+			if name != path.Base(name) || strings.ContainsAny(name, `\:`) ||
+				!providers[prebuiltRuntimeKey(tools.Target, name)] {
 				return fmt.Errorf("ARTIFACT_UNTRUSTED: SDK image %s imports undeclared runtime %q", runtime.name, name)
 			}
 		}
@@ -359,15 +354,6 @@ func checkPrebuiltLoader(target, name string, image bininspect.Image) error {
 				return fmt.Errorf("ARTIFACT_UNTRUSTED: SDK library %q uses ELF runpath %q", name, entry)
 			}
 		}
-	case platform.MacOSTarget:
-		if image.Identity != "@rpath/"+base {
-			return fmt.Errorf("ARTIFACT_UNTRUSTED: SDK library %q has Mach-O install name %q", name, image.Identity)
-		}
-		for _, entry := range image.Search {
-			if entry != "@loader_path" {
-				return fmt.Errorf("ARTIFACT_UNTRUSTED: SDK library %q uses Mach-O runpath %q", name, entry)
-			}
-		}
 	}
 	return nil
 }
@@ -411,11 +397,6 @@ func validateNativeArchive(target, file, lto, dll string) error {
 			f, err := elf.NewFile(member)
 			if err != nil || f.Type != elf.ET_REL || f.Machine != elf.EM_X86_64 || f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB {
 				return fmt.Errorf("expected an ELF x86-64 object")
-			}
-		case platform.MacOSTarget:
-			f, err := macho.NewFile(member)
-			if err != nil || f.Type != macho.TypeObj || f.Cpu != macho.CpuArm64 || f.Magic != macho.Magic64 {
-				return fmt.Errorf("expected an ARM64 Mach-O object")
 			}
 		case platform.WindowsTarget, platform.MSVCTarget:
 			count, err := inspectCOFFMember(member, magic, dll)

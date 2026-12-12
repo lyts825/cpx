@@ -2,13 +2,12 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
-  { target = "arm64-apple-macos" },
 ]
 
 [port]
 name = "nlohmann-json"
 version = "3.12.0"
-revision = 3
+revision = 4
 abi = "cxx"
 edition = "c++11"
 

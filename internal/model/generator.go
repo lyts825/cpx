@@ -44,7 +44,7 @@ func GeneratedHeader(name string) bool {
 
 func GeneratedSource(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
-	case ".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".m", ".mm", ".s", ".cppm", ".ixx", ".mpp":
+	case ".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".s", ".cppm", ".ixx", ".mpp":
 		return true
 	}
 	return false

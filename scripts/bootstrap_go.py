@@ -19,7 +19,6 @@ GO_VERSION = RELEASE_GO_VERSION
 HOSTS = {
     ("Windows", "amd64"): ("windows-amd64.zip", "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e"),
     ("Linux", "amd64"): ("linux-amd64.tar.gz", "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"),
-    ("Darwin", "arm64"): ("darwin-arm64.tar.gz", "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"),
 }
 
 
@@ -67,7 +66,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="developer toolchain directory")
     cache = parser.parse_args().cache.resolve()
     machine = platform.machine().lower()
-    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    machine = {"x86_64": "amd64"}.get(machine, machine)
     host = (platform.system(), machine)
     if host not in HOSTS:
         parser.error(f"host {host[0]}/{host[1]} is unavailable; pass --go to scripts/package.py")

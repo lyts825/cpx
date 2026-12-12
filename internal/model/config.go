@@ -15,7 +15,6 @@ const (
 	WindowsTarget = platform.WindowsTarget
 	MSVCTarget    = platform.MSVCTarget
 	LinuxTarget   = platform.LinuxTarget
-	MacOSTarget   = platform.MacOSTarget
 )
 
 func HostTarget() string {
@@ -32,8 +31,6 @@ func OSForTarget(triple string) string {
 		return "windows"
 	case LinuxTarget:
 		return "linux"
-	case MacOSTarget:
-		return "macos"
 	default:
 		return ""
 	}
@@ -43,8 +40,6 @@ func ArchForTarget(triple string) string {
 	switch triple {
 	case WindowsTarget, MSVCTarget, LinuxTarget:
 		return "x86_64"
-	case MacOSTarget:
-		return "arm64"
 	default:
 		return ""
 	}

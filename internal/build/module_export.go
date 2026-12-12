@@ -135,7 +135,7 @@ func sdkModuleFlags(flags []string) []string {
 	for i := 0; i < len(flags); i++ {
 		flag := flags[i]
 		switch flag {
-		case "-D", "-I", "-isystem", "-include", "-iquote", "-imacros", "-F", "-iframework":
+		case "-D", "-I", "-isystem", "-include", "-iquote", "-imacros":
 			i++
 		default:
 			if !strings.HasPrefix(flag, "-D") {

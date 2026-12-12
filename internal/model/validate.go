@@ -317,7 +317,7 @@ func validateConditions(conditions map[string]string, matrix bool) error {
 		}
 		switch key {
 		case "arch":
-			if value != "x86_64" && value != "arm64" {
+			if value != "x86_64" {
 				return fmt.Errorf("unsupported architecture condition %q", value)
 			}
 		case "host", "target":
@@ -325,7 +325,7 @@ func validateConditions(conditions map[string]string, matrix bool) error {
 				return fmt.Errorf("TARGET_UNSUPPORTED: %s condition %q", key, value)
 			}
 		case "os":
-			if value != "windows" && value != "linux" && value != "macos" {
+			if value != "windows" && value != "linux" {
 				return fmt.Errorf("unsupported OS condition %q", value)
 			}
 		}

@@ -171,9 +171,6 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 		}
 	}
 	u.systemLibraries = slices.Clone(component.SystemLibraries)
-	for _, framework := range component.Frameworks {
-		u.systemLibraries = append(u.systemLibraries, "framework:"+framework)
-	}
 	return nil
 }
 

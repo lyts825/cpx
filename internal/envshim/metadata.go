@@ -72,10 +72,10 @@ type Edge struct {
 func (e Edge) ID() string { return e.Package + "/" + e.Target }
 
 type Interface struct {
-	Name, Kind, Library, ImportLibrary                string
-	IncludeDirs, Defines, SystemLibraries, Frameworks []string
-	Public, Private                                   []Edge
-	CXXStandard                                       int
+	Name, Kind, Library, ImportLibrary    string
+	IncludeDirs, Defines, SystemLibraries []string
+	Public, Private                       []Edge
+	CXXStandard                           int
 }
 
 type Component struct {

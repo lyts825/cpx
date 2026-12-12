@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acquire and verify the pinned POSIX Zig archives using Python 3.12 or newer."""
+"""Acquire and verify the pinned Linux Zig archive using Python 3.12 or newer."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +15,7 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PLATFORMS = ("linux-amd64", "darwin-arm64")
+PLATFORMS = ("linux-amd64",)
 CHUNK_SIZE = 2 * 1024 * 1024
 
 

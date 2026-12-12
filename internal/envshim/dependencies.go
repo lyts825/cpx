@@ -49,27 +49,20 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 		return nil, nil, err
 	}
 	linux := strings.Contains(m.Target, "linux")
-	darwin := strings.Contains(m.Target, "macos")
 	shared := m.CXXRuntime == "shared"
 	for _, id := range order {
 		i := index[id].Interface
 		shared = shared || i.Kind == "sharedlib"
 		if file := cmp.Or(i.ImportLibrary, i.Library); file != "" {
 			name := filepath.Join(root, filepath.FromSlash(file))
-			switch {
-			case !whole[id]:
+			if !whole[id] {
 				link = append(link, name)
-			case darwin:
-				link = append(link, "-Xlinker", "-force_load", "-Xlinker", name)
-			default:
+			} else {
 				link = append(link, "-Wl,--whole-archive", name, "-Wl,--no-whole-archive")
 			}
 		}
 		for _, lib := range i.SystemLibraries {
 			link = append(link, "-l"+lib)
-		}
-		for _, framework := range i.Frameworks {
-			link = append(link, "-framework", framework)
 		}
 	}
 	if linux && shared {

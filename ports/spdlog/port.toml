@@ -2,13 +2,12 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
-  { target = "arm64-apple-macos" },
 ]
 
 [port]
 name = "spdlog"
 version = "1.17.0"
-revision = 1
+revision = 2
 abi = "cxx"
 edition = "c++11"
 license = "MIT"

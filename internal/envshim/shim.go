@@ -13,7 +13,7 @@ import (
 
 var Roles = []string{"cc", "c++", "clang", "clang++", "ar", "ranlib", "ld.lld", "pkg-config", "cpx-cc", "cpx-c++"}
 
-var HostVariables = []string{"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "CCC_OVERRIDE_OPTIONS", "INCLUDE", "LIB"}
+var HostVariables = []string{"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "INCLUDE", "LIB"}
 
 func roleOf(arg string) string {
 	return strings.TrimSuffix(strings.ToLower(filepath.Base(arg)), ".exe")

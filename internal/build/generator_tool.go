@@ -221,9 +221,6 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 	if err := validatePrebuiltPlan(ctx, opt.Tools, plan); err != nil {
 		return nil, nil, err
 	}
-	if err := configureFrameworks(opt.Tools, plan); err != nil {
-		return nil, nil, err
-	}
 	return stageNativeGeneratorTool(ctx, opt, work, plan)
 }
 

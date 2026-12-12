@@ -26,7 +26,7 @@ import (
 
 func isScriptPath(arg string) bool {
 	switch strings.ToLower(filepath.Ext(arg)) {
-	case ".cpp", ".cc", ".cxx", ".c++", ".c", ".m", ".mm":
+	case ".cpp", ".cc", ".cxx", ".c++", ".c":
 		return true
 	default:
 		return false
@@ -34,12 +34,7 @@ func isScriptPath(arg string) bool {
 }
 
 func scriptUsesC(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".c", ".m":
-		return true
-	default:
-		return false
-	}
+	return strings.EqualFold(filepath.Ext(path), ".c")
 }
 
 type scriptMetadata struct {
@@ -431,6 +426,9 @@ func updateScriptMetadata(data []byte, span scriptBlockSpan, meta scriptMetadata
 }
 
 func runScriptCommand(ctx context.Context, scriptArg string, forwarded []string, executable string, o options, out, errOut io.Writer) (resultErr error) {
+	if !isScriptPath(scriptArg) {
+		return usageError("--script 需要 C/C++ 源文件，收到 %q", scriptArg)
+	}
 	absScript, err := filepath.Abs(scriptArg)
 	if err != nil {
 		return err

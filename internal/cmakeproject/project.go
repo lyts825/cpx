@@ -57,8 +57,6 @@ func Load(ctx context.Context, root, targetTriple, profile string, definitions m
 		scope["WIN32"], scope["CMAKE_SYSTEM_NAME"] = "1", "Windows"
 	case "linux":
 		scope["UNIX"], scope["CMAKE_SYSTEM_NAME"] = "1", "Linux"
-	case "macos":
-		scope["UNIX"], scope["APPLE"], scope["CMAKE_SYSTEM_NAME"] = "1", "1", "Darwin"
 	}
 	entry := command{file: filepath.Join(root, "CMakeLists.txt"), line: 1, name: "project"}
 	file, err := p.path(entry, root, "CMakeLists.txt", false)

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -293,13 +292,7 @@ func verifyConsumerTest(ctx context.Context, executable string, env []string, st
 
 func publicationTargetOnHost(target model.Target) bool {
 	host := toolchain.HostTarget()
-	goOS, arch := runtime.GOOS, runtime.GOARCH
-	if goOS == "darwin" {
-		goOS = "macos"
-	}
-	if arch == "amd64" {
-		arch = "x86_64"
-	}
+	goOS, arch := model.OSForTarget(host), model.ArchForTarget(host)
 	for key, want := range target.When {
 		switch key {
 		case "host", "target":

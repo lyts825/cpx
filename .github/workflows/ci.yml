@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, windows-2025]
     env:
       CGO_ENABLED: '0'
       GOTOOLCHAIN: local
@@ -39,8 +39,8 @@ jobs:
         run: go mod verify
       - name: Vet packages
         run: go vet ./...
-      - name: Run race checks on macOS ARM64
-        if: runner.os == 'macOS'
+      - name: Run race checks on Linux
+        if: runner.os == 'Linux'
         env:
           CGO_ENABLED: '1'
         run: go test -race -count=1 ./...
@@ -56,30 +56,16 @@ jobs:
           & $cpx lock --project $project --cache-dir $cache
           & $cpx lock --check --offline --project $project --cache-dir $cache
           & $cpx tree --frozen --project $project --cache-dir $cache
-      - name: Test packaged Windows or macOS CLI on the target host
-        if: runner.os == 'macOS' || (runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)))
+      - name: Test the packaged Windows CLI and SDK export
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package))
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $output = Join-Path $env:RUNNER_TEMP 'native-release'
-          if ($IsWindows) {
-            python scripts/package.py --fetch-windows --platform windows-amd64 --dist $output
-            $cpx = Join-Path $output 'cpx-windows-amd64.exe'
-          } else {
-            python3 scripts/fetch_posix.py darwin-arm64
-            python3 scripts/package.py --platform darwin-arm64 --dist $output
-            $cpx = Join-Path $output 'cpx-darwin-arm64'
-          }
+          python scripts/package.py --fetch-windows --platform windows-amd64 --dist $output
+          $cpx = Join-Path $output 'cpx-windows-amd64.exe'
           $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
           $project = Join-Path $env:RUNNER_TEMP 'native-app'
-          if ($IsMacOS) {
-            if ((/usr/bin/uname -m) -ne 'arm64') {
-              throw 'Native macOS acceptance requires an ARM64 runner'
-            }
-            $emptyPath = Join-Path $env:RUNNER_TEMP 'empty-bin'
-            New-Item -ItemType Directory -Path $emptyPath | Out-Null
-            $env:PATH = $emptyPath
-          }
           & $cpx init $project --c --edition c17
           & $cpx lock --project $project
           & $cpx sync --project $project --frozen --ide-only
@@ -87,15 +73,13 @@ jobs:
           & ($bundle.products[0].path)
           & $cpx test --project $project --frozen --timeout 30s --json
           & $cpx run --project $project --frozen
-          if ($IsMacOS) {
-            $library = Join-Path $env:RUNNER_TEMP 'native-library'
-            $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
-            & $cpx init $library --c --lib --edition c17
-            & $cpx lock --project $library
-            $prefix = & $cpx export --project $library --frozen -o $sdk
-            if (-not (Test-Path -LiteralPath (Join-Path $prefix 'share/cpx/install.json') -PathType Leaf)) {
-              throw 'The packaged cpx SDK export did not create an installation manifest'
-            }
+          $library = Join-Path $env:RUNNER_TEMP 'native-library'
+          $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
+          & $cpx init $library --c --lib --edition c17
+          & $cpx lock --project $library
+          $prefix = & $cpx export --project $library --frozen -o $sdk
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'share/cpx/install.json') -PathType Leaf)) {
+            throw 'The packaged cpx SDK export did not create an installation manifest'
           }
 
   package:
@@ -119,11 +103,11 @@ jobs:
         run: |
           go mod download
           go mod verify
-      - name: Build the registry and three packaged binaries
+      - name: Build the registry and both packaged binaries
         run: |
           output="$RUNNER_TEMP/cpx-release"
           mkdir -p "$output"
-          python3 scripts/fetch_posix.py all
+          python3 scripts/fetch_posix.py linux-amd64
           python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
           python3 scripts/package.py --fetch-windows --dist "$output"
           cd "$output"
@@ -203,7 +187,7 @@ jobs:
       - name: Archive binaries with executable permissions
         run: |
           tar -C "$RUNNER_TEMP/cpx-release" -cf "$RUNNER_TEMP/cpx-release.tar" \
-            cpx-linux-amd64 cpx-windows-amd64.exe cpx-darwin-arm64 cpx-offline-registry.zip SHA256SUMS
+            cpx-linux-amd64 cpx-windows-amd64.exe cpx-offline-registry.zip SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cpx-release

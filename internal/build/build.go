@@ -204,9 +204,6 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err := validatePrebuiltPlan(ctx, opt.Tools, p); err != nil {
 			return nil, nil, err
 		}
-		if err := configureFrameworks(opt.Tools, p); err != nil {
-			return nil, nil, err
-		}
 		plans = append(plans, p)
 	}
 	var installation *exportSnapshot
@@ -291,7 +288,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, err
 	}
 	if installation != nil {
-		outputs, err = installation.finish(ctx, stagedProducts, plans, outputs, scratch.prepare)
+		outputs, err = installation.finish(ctx, stagedProducts, plans, outputs)
 		if err != nil {
 			return nil, nil, err
 		}

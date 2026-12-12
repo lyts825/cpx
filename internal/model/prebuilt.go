@@ -28,7 +28,7 @@ type PrebuiltComponent struct {
 	CXX, CABI                         bool
 	Library, ImportLibrary, Runtime   string
 	Includes, Defines                 []string
-	SystemLibraries, Frameworks       []string
+	SystemLibraries                   []string
 	RuntimeFiles, Licenses, Features  []string
 	Public, Private                   []PrebuiltDependency
 	Options                           PrebuiltOptions

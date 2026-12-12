@@ -58,7 +58,7 @@ func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
 		return nil, fmt.Errorf("expected a toolchain tree index object: %v", err)
 	}
 	tree := &treeIndex{paths: make(map[string]int), links: make(map[string]uint32)}
-	foldNames := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	foldNames := runtime.GOOS == "windows"
 	folded := make(map[string]struct{})
 	haveFormat, haveEntries := false, false
 	for jsonReader.More() {

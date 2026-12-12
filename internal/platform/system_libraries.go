@@ -5,48 +5,12 @@ import (
 	"strings"
 )
 
-var (
-	systemLibraryName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
-	frameworkName     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-)
+var systemLibraryName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
 
-const (
-	DarwinSDKDirectory       = "lib/libc/darwin"
-	DarwinFrameworkDirectory = DarwinSDKDirectory + "/System/Library/Frameworks"
-)
-
-// ParseSystemLibrary preserves the sys: prefix and recognizes system
-// framework declarations separately from ordinary linker library names.
-func ParseSystemLibrary(value string) (name string, framework, valid bool) {
+// ParseSystemLibrary accepts an optional sys: prefix and validates a library name.
+func ParseSystemLibrary(value string) (string, bool) {
 	value = strings.TrimPrefix(value, "sys:")
-	if name, found := strings.CutPrefix(value, "framework:"); found {
-		return name, true, frameworkName.MatchString(name)
-	}
-	return value, false, systemLibraryName.MatchString(value) && !strings.HasSuffix(value, ".")
-}
-
-var darwinFrameworkVersion = map[string]string{
-	"AppKit": "C", "CoreFoundation": "A", "CoreGraphics": "A", "CoreServices": "A",
-	"Foundation": "C", "IOKit": "A", "Metal": "A", "Security": "A", "SystemConfiguration": "A",
-}
-
-func DarwinFrameworkStub(name string) (string, bool) {
-	if _, ok := darwinFrameworkVersion[name]; !ok {
-		return "", false
-	}
-	return DarwinFrameworkDirectory + "/" + name + ".framework/" + name + ".tbd", true
-}
-
-func DarwinSystemFramework(installName string) bool {
-	const prefix = "/System/Library/Frameworks/"
-	path, ok := strings.CutPrefix(installName, prefix)
-	if !ok {
-		return false
-	}
-	framework, tail, ok := strings.Cut(path, "/")
-	name, extension := strings.CutSuffix(framework, ".framework")
-	version, baseline := darwinFrameworkVersion[name]
-	return ok && extension && baseline && (tail == name || tail == "Versions/"+version+"/"+name)
+	return value, systemLibraryName.MatchString(value) && !strings.HasSuffix(value, ".")
 }
 
 func WindowsSystemDLL(name string) bool {

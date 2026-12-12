@@ -324,9 +324,6 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				if err != nil {
 					return nil, fmt.Errorf("link %s: %w", u.key, err)
 				}
-				if stub, _ := objcLinkRuntime(opt.Tools, u, systems); stub != "" {
-					libraries = append(libraries, stub)
-				}
 				tool, args = linkArguments(opt, p, u, u.output, u.importLibrary, linker, linkScript, linkInputs, libraries, false)
 			}
 			// An artifact command belongs to its input object. A source-file

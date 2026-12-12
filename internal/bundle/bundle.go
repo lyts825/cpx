@@ -25,7 +25,6 @@ type binaryInfo struct {
 	imports   []string
 	search    []string
 	identity  string
-	minimumOS string
 	glibc     string
 	signature bool
 }
@@ -36,7 +35,6 @@ type bundledFile struct {
 	Kind          string   `json:"kind,omitempty"`
 	Imports       []string `json:"imports,omitempty"`
 	SystemImports []string `json:"system_imports,omitempty"`
-	MinimumOS     string   `json:"minimum_os,omitempty"`
 	RequiredGLIBC string   `json:"required_glibc,omitempty"`
 	CodeSignature bool     `json:"code_signature_present,omitempty"`
 	source        string
@@ -165,10 +163,6 @@ func RunEnvironment(env []string, target string) []string {
 			case "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
 				continue
 			}
-		case darwin:
-			if strings.HasPrefix(key, "DYLD_") {
-				continue
-			}
 		}
 		result = append(result, entry)
 	}
@@ -206,13 +200,12 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 	if err := c.indexRuntimes(tools); err != nil {
 		return err
 	}
-	app := c.files[c.target.key(c.manifest.Entry)]
 	for i := 0; i < len(c.pending); i++ {
 		file := c.pending[i]
 		if err := c.target.validateBaseline(file, tools.CompilerTarget); err != nil {
 			return err
 		}
-		if err := c.target.validateSearch(file, app); err != nil {
+		if err := c.target.validateSearch(file); err != nil {
 			return err
 		}
 		for _, dependency := range file.info.imports {
@@ -220,7 +213,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 				file.SystemImports = append(file.SystemImports, dependency)
 				continue
 			}
-			if err := c.resolve(dependency, file, app); err != nil {
+			if err := c.resolve(dependency, file); err != nil {
 				return fmt.Errorf("%s imports %q: %w", file.source, dependency, err)
 			}
 			file.Imports = append(file.Imports, dependency)
@@ -280,8 +273,8 @@ func (c *closure) indexRuntimes(tools *toolchain.Tools) error {
 	return nil
 }
 
-func (c *closure) resolve(dependency string, from, app *bundledFile) error {
-	name, layout, err := c.target.location(dependency, from, app)
+func (c *closure) resolve(dependency string, from *bundledFile) error {
+	name, layout, err := c.target.location(dependency, from)
 	if err != nil {
 		return err
 	}
@@ -335,7 +328,7 @@ func (c *closure) addBinary(name string, input inputFile, isApp bool) (*bundledF
 			return nil, fmt.Errorf("inspect %s: %w", filename, err)
 		}
 	}
-	file.MinimumOS, file.RequiredGLIBC, file.CodeSignature = file.info.minimumOS, file.info.glibc, file.info.signature
+	file.RequiredGLIBC, file.CodeSignature = file.info.glibc, file.info.signature
 	if isApp && c.target != windows {
 		file.mode = 0o755
 	}

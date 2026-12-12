@@ -138,8 +138,7 @@ type index struct {
 	TreeSHA256    string                  `json:"tree_sha256"`
 	CriticalFiles map[string]criticalFile `json:"critical_files"`
 	Source        struct {
-		CompilerTarget   string `json:"compiler_target"`
-		MinimumHostMacOS string `json:"minimum_host_macos"`
+		CompilerTarget string `json:"compiler_target"`
 	} `json:"source"`
 }
 

@@ -2,7 +2,7 @@
 
 cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
-当前开发版本为 **2.3.0-dev.2**。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT，Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前开发版本为 **3.0.0-dev**。项目只维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。详见[版本记录](CHANGELOG.md)。
 
 本页命令使用当前开发版。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
 
@@ -19,7 +19,7 @@ Set-Location hello
 
 最后一条命令输出 `Hello from hello!`。热缓存再次运行 `cpx run` 时默认静默直接启动程序，不输出多余构建进度。可继续执行 `& $cpx test` 运行模板中的测试。如要试用静态库模板，从上级目录执行 `& $cpx init greeter --lib`，进入 `greeter` 后运行 `& $cpx test`。生成的工程模板默认使用 `src/**/*.cpp` 和 `tests/**/*.cpp` 递归 glob，在 `src/` 下新增源文件无需手动修改 `cpx.toml`。
 
-Linux 在存放发行文件的目录执行以下命令。macOS ARM64 候选文件名为 `cpx-darwin-arm64`，真机运行待验。[版本记录](CHANGELOG.md)
+Linux 在存放发行文件的目录执行以下命令。
 
 ```sh
 chmod +x ./cpx-linux-amd64
@@ -29,7 +29,7 @@ cd hello
 "$cpx" run
 ```
 
-首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。模板在三个原生平台各有一个程序目标和一个测试目标，锁文件共记录六个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用当地的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
+首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。默认模板为 Windows 和 Linux 各生成一个程序目标和一个测试目标，锁文件共记录四个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用本机的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
 
 cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx lock`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
 
@@ -171,7 +171,7 @@ cpx tree fmt --frozen
 
 `fmt` 提供 `<fmt/format.h>`，`zstd` 提供 `<zstd.h>`，`nlohmann-json` 提供 `<nlohmann/json.hpp>`。`zlib` 提供 `<zlib.h>`，`cjson` 提供 `<cjson/cJSON.h>`。第一次在新机器构建已有锁定工程时，同时提供包含对应快照、配方和源码的 `--registry-dir`。导入缓存后可直接离线复用。保存旧锁时，也应保存对应版本的离线输入。[配方、许可证与重建方法](ports/README.md)
 
-fmt 和 nlohmann-json 的第 2 次配方修订声明最低标准为 C++11。若工程使用 C++17，可在 `[package]` 声明 `edition = "c++17"`，并在所用配置（如 `[profiles.debug]`）指定 `cxx-standard = "c++17"`。新版精选 ZIP 也含 0.1.0 锁文件需要的原快照和配方。
+fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 `[package]` 声明 `edition = "c++17"`，并在所用配置（如 `[profiles.debug]`）指定 `cxx-standard = "c++17"`。新版精选 ZIP 仅含当前修订。需要重放旧版工程时，请保留原版本的 cpx、清单、锁文件和离线套件。
 
 ## 常用操作
 
@@ -291,9 +291,16 @@ cpx compiler configure --release --json
 
 ### 调用外部 CMake
 
-在信任工程脚本的情况下，执行 `cpx compiler configure --mode cmake-external --json` 调用本机 CMake。该命令从 `PATH` 查找 CMake，优先使用 Ninja。Windows 可选择 MinGW Makefiles，Linux 和 macOS 可选择 Unix Makefiles。用 `--generator` 指定生成器。环境和构建目录位于 `.cpx/compiler/`。加 `--offline` 或 `--frozen` 时只生成工具链环境。
+在信任工程脚本的情况下，执行 `cpx compiler configure --mode cmake-external --json` 调用本机 CMake。该命令从 `PATH` 查找 CMake，优先使用 Ninja。Windows 可选择 MinGW Makefiles，Linux 可选择 Unix Makefiles。用 `--generator` 指定生成器。环境和构建目录位于 `.cpx/compiler/`。加 `--offline` 或 `--frozen` 时只生成工具链环境。
 
 外部配置生成的 JSON 包含 `build_dir`，可将该目录传给 `cmake --build`。用 `cpx exec --env <environment> -- <程序路径>` 启动依赖环境中动态库的程序。
+
+## 从 2.x 迁移到 3.0
+
+1. 备份原清单和锁文件。检查 `workspace.resolve-targets`、默认目标和各处的 `when` 条件，移除不再支持的目标及其专用配置。新模板默认使用 `x86_64-w64-windows-gnu` 和 `x86_64-unknown-linux-gnu`。Windows 的 `x86_64-pc-windows-msvc` 仍可显式选择。
+2. 使用本地 SDK 时，先核对工具链和 ABI。Linux 发行工具链摘要已变更，请在库工程运行 `cpx export <库目标> -o ../sdk`，将消费工程的 `prefix` 更新为新路径。使用预编译包时，需要维护者为新工具链重新构建。
+3. 无外部依赖的工程运行 `cpx lock --offline`。使用精选库时，请准备 3.0 的离线套件，运行 `cpx lock --offline --upgrade --registry-dir ../cpx-offline-registry.zip`。该命令会在版本约束内重新选择依赖，请检查锁文件差异。
+4. 运行 `cpx lock --check --offline` 和 `cpx build --frozen`。如需在空缓存中构建，请同时传入 `--registry-dir`。
 
 ## 从 1.x 迁移到 2.0
 
@@ -366,7 +373,7 @@ defines = ["APP_THREADS=1"]
 
 在目标或其平台分支中声明 `assets = ["data/default.json", { from = "icons/*.png", to = "share/icons/" }]`。源路径相对于声明包，目标路径相对于分发目录。资源与运行文件一起接受校验。读取随程序分发的资源时，以可执行文件所在位置及分发布局为准。
 
-Windows 的 LLVM-MinGW 载荷支持 ASan、UBSan 及二者组合。选择 ASan 时，应用分发目录会包含对应的运行时 DLL。Linux 与 macOS 的 Zig 载荷支持显式 UBSan。Linux 上，违规的程序可能直接触发 trap。两者均缺少 ASan 运行库。Linux 支持 ThinLTO 和完整 LTO，macOS 的内置链接器无法链接 LTO 产物。C ABI 核验需要原生对象，因此启用 C ABI 契约的目标与 LTO 的组合会在规划时报告原因。
+Windows 的 LLVM-MinGW 载荷支持 ASan、UBSan 及二者组合。选择 ASan 时，应用分发目录会包含对应的运行时 DLL。Linux 的 Zig 载荷支持显式 UBSan、ThinLTO 和完整 LTO，未包含 ASan 运行库。启用 UBSan 时，违规程序可能直接触发 trap。C ABI 核验需要原生对象，因此启用 C ABI 契约的目标与 LTO 的组合会在规划时报告原因。
 
 同包库用 `dependencies = ["core"]` 作为私有链接，或在数组内写 `{name = "core", public = true}` 继续传递该库的公开头目录和宏。
 
@@ -388,10 +395,6 @@ codec = { registry = "local", version = "^1.0", components = ["core", "png"] }
 when = { os = "windows", linkage = "shared" }
 defines = ["CODEC_BUILD_DLL"]
 ```
-
-### 在 macOS 使用 Objective-C
-
-在 macOS 目标的 `sources` 中加入 `.m` 或 `.mm` 文件。cpx 分别按 Objective-C 和 Objective-C++ 编译，`.mm` 沿用目标的 C++ 标准设置。跨平台库可把这两种源码放在 `when = { os = "macos" }` 的平台分支。最终链接若需要解析 Objective-C 运行库符号，工具链载荷必须提供对应入口。缺件时构建返回 `TARGET_RESOURCE_MISSING`。
 
 ### 建立本地注册表
 
@@ -917,16 +920,16 @@ require-signature = true
 python3 scripts/bootstrap_go.py
 ./.bootstrap/go/bin/go mod download
 ./.bootstrap/go/bin/go mod verify
-python3 scripts/fetch_posix.py all
+python3 scripts/fetch_posix.py linux-amd64
 python3 scripts/package.py --platform windows-amd64 --fetch-windows --prepare
 python3 scripts/make_registry.py --fetch
 python3 scripts/package.py
 ```
 
-上游工具归档位于 `.bootstrap/`。上述命令读取 `internal/version/VERSION`，将三个单文件、离线 ZIP 和 `SHA256SUMS` 放在对应的 `dist/<软件版本>/`。可用 `--platform windows-amd64`、`--platform linux-amd64` 或 `--platform darwin-arm64` 单独打包。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，在 Linux x86_64 上执行 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 可从同一份 Zig 源材料重建。
+上游工具归档位于 `.bootstrap/`。上述命令读取 `internal/version/VERSION`，将两个单文件、离线 ZIP 和 `SHA256SUMS` 放在对应的 `dist/<软件版本>/`。可用 `--platform windows-amd64` 或 `--platform linux-amd64` 单独打包。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，在 Linux x86_64 上执行 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 可从同一份 Zig 源材料重建。
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
 
 制作带公共源的发行文件时，同时向 `scripts/package.py` 传入 `--official-registry-url` 和 `--official-registry-key`。前者是 `cpx` 注册表的 HTTPS 根地址，后者是原始 32 字节 Ed25519 公钥的标准 Base64。内置源默认要求验签。
 
-常规 CI 在三个平台运行 `go mod verify`、`go vet ./...` 和 `go build ./cmd/cpx`，随后创建工程、离线求解并重放锁文件。发行 CI 在 Linux 的隔离环境验证批量添加依赖、原生构建和库导出，在 Windows 和 macOS 的对应主机上用单文件创建 C17 工程、冻结构建、生成 IDE 文件和 SPDX、运行程序与测试。本地 Go 测试使用 `go test -race -count=1 ./...`，竞态检测需要支持 cgo 的编译器。
+常规 CI 在 Windows 和 Linux 上验证 Go 模块、运行 `go vet ./...`、构建 CLI，再创建工程并离线重放锁文件。发行 CI 在 Linux 隔离网络中验证批量添加依赖、原生构建和库导出，在 Windows 上用单文件创建 C17 工程、冻结构建、生成 IDE 文件和 SPDX、测试、运行并导出 SDK。本地 Go 测试使用 `go test -race -count=1 ./...`，竞态检测需要支持 cgo 的编译器。

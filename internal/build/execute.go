@@ -302,7 +302,7 @@ func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script
 			file = input.LogicalPath
 		}
 		if input.wholeArchive {
-			args = appendWholeArchive(args, opt.Target, file)
+			args = appendWholeArchive(args, file)
 		} else {
 			args = append(args, file)
 		}
@@ -325,11 +325,6 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	libraries, libraryFiles, err := systemLibraries(b.opt.Tools, system)
 	if err != nil {
 		return false, fmt.Errorf("link %s: %w", u.key, err)
-	}
-	objcStub, objcError := objcLinkRuntime(b.opt.Tools, u, system)
-	if objcStub != "" {
-		libraries = append(libraries, objcStub)
-		libraryFiles = append(libraryFiles, objcStub)
 	}
 	main := b.logical(p, u, filepath.Base(u.output))
 	var importLib string
@@ -377,9 +372,6 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 		}
 		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linker, scriptPath, inputs, libraries, false)
 		if err := b.command(ctx, u.dir, tool, args); err != nil {
-			if objcError != nil && ctx.Err() == nil && objcUnresolved(err) {
-				return fmt.Errorf("%w: %w", objcError, err)
-			}
 			return err
 		}
 		if u.cABI != nil {

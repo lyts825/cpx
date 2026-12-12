@@ -1,4 +1,4 @@
-//go:build !windows && !darwin && !linux && !dragonfly && !freebsd && !netbsd && !openbsd
+//go:build !windows && !linux && !dragonfly && !freebsd && !netbsd && !openbsd
 
 package platform
 

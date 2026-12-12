@@ -47,7 +47,7 @@ func resolvePCH(directory, name string) (string, error) {
 
 func pchLanguage(source string) string {
 	switch language := sourceLanguage(source); language {
-	case "c", "c++", "objective-c", "objective-c++":
+	case "c", "c++":
 		return language
 	}
 	return ""

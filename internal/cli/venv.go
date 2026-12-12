@@ -121,7 +121,10 @@ func envMember(root, selected string) (string, error) {
 }
 
 func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {
-	if !model.SupportedTarget(opt.Target) || opt.Target != toolchain.HostTarget() {
+	if !model.SupportedTarget(opt.Target) {
+		return envshim.Metadata{}, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
+	}
+	if opt.Target != toolchain.HostTarget() {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	if !model.ValidName(opt.Profile) {

@@ -60,11 +60,14 @@ type installComponent struct {
 }
 
 type installInterface struct {
-	Name, Kind, Library, ImportLibrary                string
-	IncludeDirs, Defines, SystemLibraries, Frameworks []string
-	Public, Private                                   []model.PrebuiltDependency
-	CXX, CABI                                         bool
-	CXXStandard                                       int
+	Name, Kind, Library, ImportLibrary    string
+	IncludeDirs, Defines, SystemLibraries []string
+	Public, Private                       []model.PrebuiltDependency
+	CXX, CABI                             bool
+	CXXStandard                           int
+	// Older Windows and Linux format 1 exporters always wrote this key as null.
+	// Keep the reader strict without emitting the obsolete member in new SDKs.
+	LegacyPlaceholder *struct{} `json:"Frameworks,omitempty"`
 }
 
 type installOptions struct {
@@ -196,7 +199,7 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 			Package:   item.Package, Name: iface.Name, Version: item.Version, ABI: item.ABI, Kind: iface.Kind,
 			Revision: item.Revision, CXXStandard: iface.CXXStandard, CXX: iface.CXX, CABI: iface.CABI,
 			Library: iface.Library, ImportLibrary: iface.ImportLibrary, Runtime: item.Runtime,
-			Includes: iface.IncludeDirs, Defines: iface.Defines, SystemLibraries: iface.SystemLibraries, Frameworks: iface.Frameworks,
+			Includes: iface.IncludeDirs, Defines: iface.Defines, SystemLibraries: iface.SystemLibraries,
 			RuntimeFiles: item.RuntimeFiles, Licenses: item.Licenses, Features: item.Features, Public: iface.Public, Private: iface.Private,
 			DefaultExport:         item.DefaultExport,
 			Modules:               item.Modules,
@@ -265,6 +268,9 @@ var moduleName = regexp.MustCompile(`^[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{N
 
 func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item installComponent) error {
 	iface := item.Interface
+	if iface.LegacyPlaceholder != nil {
+		return fmt.Errorf("unexpected non-null reserved SDK interface field")
+	}
 	switch iface.Kind {
 	case "header-only":
 		if iface.Library != "" || iface.ImportLibrary != "" {
@@ -307,12 +313,10 @@ func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item in
 			return fmt.Errorf("invalid SDK compile definition %q", define)
 		}
 	}
-	for _, list := range [][]string{iface.SystemLibraries, iface.Frameworks} {
-		for _, name := range list {
-			value, framework, ok := platform.ParseSystemLibrary(name)
-			if !ok || framework || value != name {
-				return fmt.Errorf("invalid SDK system interface name %q", name)
-			}
+	for _, name := range iface.SystemLibraries {
+		value, ok := platform.ParseSystemLibrary(name)
+		if !ok || value != name {
+			return fmt.Errorf("invalid SDK system interface name %q", name)
 		}
 	}
 	modules := make(map[string]bool)

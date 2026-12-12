@@ -59,7 +59,7 @@ func (p *project) addTarget(c command, dir string, args []string, scope map[stri
 			}
 		}
 	}
-	if len(rest) != 0 && slices.Contains([]string{"WIN32", "MACOSX_BUNDLE", "EXCLUDE_FROM_ALL", "IMPORTED", "OBJECT", "MODULE", "UNKNOWN"}, rest[0]) {
+	if len(rest) != 0 && slices.Contains([]string{"WIN32", "EXCLUDE_FROM_ALL", "IMPORTED", "OBJECT", "MODULE", "UNKNOWN"}, rest[0]) {
 		return c.unsupported("目标类型或选项 %q", rest[0])
 	}
 	t := &target{decl: c, model: model.Target{Name: name, Kind: kind}}

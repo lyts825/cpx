@@ -36,7 +36,6 @@ type unit struct {
 	assets                              []model.Asset
 	publicIncludes, publicDefines       []string
 	systemLibraries                     []string
-	frameworkFlags                      []string
 	features, compileFeatures           []string
 	linkFeatures                        []string
 	dependencies                        []dependency
@@ -53,7 +52,6 @@ type unit struct {
 	mappedHeaders                       actioncache.ImmutableRoot
 	syntheticSources                    map[string]syntheticSource
 	cxx                                 bool
-	objc                                bool
 	output, importLibrary               string
 	prebuilt                            *prebuiltUnit
 	runtimeFiles                        []string
@@ -107,7 +105,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		if built.kind == "sharedlib" {
 			shared = shared || !built.cABIBoundary()
 			name := built.name
-			if model.OSForTarget(target) == "windows" || model.OSForTarget(target) == "macos" {
+			if model.OSForTarget(target) == "windows" {
 				name = strings.ToLower(name)
 			}
 			if previous, exists := sharedOutputs[name]; exists {
@@ -330,10 +328,6 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			}
 			generatedSources = true
 			language := sourceLanguage(output)
-			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
-				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s generated source %q requires Darwin Objective-C support", key, output)
-			}
-			u.objc = u.objc || objcLanguage(language)
 			u.cxx = u.cxx || cxxLanguage(language)
 			requiresModules = requiresModules || moduleExtension(output)
 		}
@@ -345,10 +339,6 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		}
 		for _, source := range u.sources {
 			language := sourceLanguage(source)
-			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
-				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s source %q requires Darwin Objective-C support (%s)", key, progressSource(u.dir, source), language)
-			}
-			u.objc = u.objc || objcLanguage(language)
 			u.cxx = u.cxx || cxxLanguage(language)
 			requiresModules = requiresModules || moduleExtension(source)
 		}
