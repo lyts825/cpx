@@ -3,6 +3,7 @@ package resolve
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,11 +41,14 @@ type Options struct {
 	NoDefaultFeatures bool
 	Conditions        map[string]string
 	WorkspacePackage  string
-	Upgrade           bool
-	UpgradePackage    string
-	UpgradePackages   []string
-	Report            *ResolutionReport
-	HoldSource        func(release func() error)
+	// SelectTarget limits the build graphs and their materialized inputs.
+	// Creating a lock still resolves the complete workspace matrix.
+	SelectTarget    func(pkg, name, kind string) bool
+	Upgrade         bool
+	UpgradePackage  string
+	UpgradePackages []string
+	Report          *ResolutionReport
+	HoldSource      func(release func() error)
 	// DeferLockWrite lets native commands publish a newly solved lock after their
 	// work succeeds. The commit rechecks the workspace under its write lease.
 	DeferLockWrite    func(commit BuildCommit)
@@ -235,6 +239,11 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		if err != nil {
 			return nil, err
 		}
+		if action == buildProject && opt.SelectTarget != nil {
+			jobs = slices.DeleteFunc(jobs, func(j job) bool {
+				return !opt.SelectTarget(j.root.manifest.Package.Name, j.target.Name, j.target.Kind)
+			})
+		}
 	} else if opt.hasRowSelection() {
 		if _, _, err := w.active(opt, false); err != nil {
 			return nil, err
@@ -310,6 +319,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil, fresh, useLock)
 	}
 	lockChanged := false
+	lockSnapshot := beforeLock
 	if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
 			return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
@@ -321,6 +331,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				return nil, err
 			}
 			lockChanged = !bytes.Equal(beforeLock, body)
+			lockSnapshot = body
 			register := func() error {
 				if err := confirmDirectPorts(results); err != nil {
 					return err
@@ -368,6 +379,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			reportLock = oldLock
 		}
 		*opt.Report = buildResolutionReport(oldLock, reportLock, lockChanged, useLock, time.Since(started))
+		if lockSnapshot != nil {
+			opt.Report.LockSHA256 = fmt.Sprintf("%x", sha256.Sum256(lockSnapshot))
+		}
 	}
 	if readOnly || temporary || replay && len(w.manifest.Patches) != 0 {
 		if err := unchanged(root, beforeManifest, beforeLock); err != nil {

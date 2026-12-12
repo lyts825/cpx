@@ -90,8 +90,8 @@ func (w *workspace) selectNativePrebuilt(result resolved, key packageKey, c *cho
 	if policy == "never" || opt.SourceFallbacks[c.id] {
 		return nil, nil
 	}
-	if len(c.manifest.Artifacts) == 0 && !slices.ContainsFunc(c.manifest.Targets, func(t model.Target) bool {
-		return model.LibraryTarget(t.Kind) && t.Kind != "header-only"
+	if !slices.ContainsFunc(c.manifest.Targets, func(t model.Target) bool {
+		return result.state.targets[key][t.Name] && model.LibraryTarget(t.Kind) && t.Kind != "header-only"
 	}) {
 		return nil, nil
 	}
@@ -139,20 +139,14 @@ func prebuiltRuntime(result resolved, target string, profile model.Profile) stri
 		}
 		return "static"
 	}
-	shared := func(t model.Target) bool {
-		return t.Kind == "sharedlib" || t.Kind == "lib" && profile.Linkage == "shared"
-	}
-	if shared(result.job.target) {
-		return "shared"
-	}
 	for key, selected := range result.nodes {
 		if key.context == "host" {
 			continue
 		}
-		roots := dependencyRoots(selected.manifest, result.state.requirements[key], key.context, func(t model.Target) bool {
-			return model.MatchesFeatureConditions(t.When, result.job.row.Host, target, result.job.row.Conditions, result.state.features[key])
-		})
-		if slices.ContainsFunc(roots, shared) {
+		if slices.ContainsFunc(selected.manifest.Targets, func(t model.Target) bool {
+			return result.state.targets[key][t.Name] && t.CABI == nil &&
+				(t.Kind == "sharedlib" || t.Kind == "lib" && profile.Linkage == "shared")
+		}) {
 			return "shared"
 		}
 	}

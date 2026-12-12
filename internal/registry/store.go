@@ -176,6 +176,28 @@ func (s *Store) PreferredRegistry() (string, error) {
 	return cmp.Or(s.config.defaultRegistry, s.config.builtInRegistry), nil
 }
 
+// DefaultSource resolves an unqualified dependency, including the legacy
+// single-registry and "default" fallbacks when there is no preference.
+func (s *Store) DefaultSource() (string, error) {
+	if name, err := s.PreferredRegistry(); name != "" || err != nil {
+		return name, err
+	}
+	names, err := s.Names()
+	if err != nil {
+		return "", err
+	}
+	if len(names) == 1 {
+		return names[0], nil
+	}
+	if slices.Contains(names, "default") {
+		return "default", nil
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("OFFLINE_OBJECT_MISSING: no local registry is available; set --registry-dir")
+	}
+	return "", fmt.Errorf("SOURCE_CONFLICT: choose an explicit registry from %s", strings.Join(names, ", "))
+}
+
 func (s *Store) localRegistryNames() (map[string]bool, error) {
 	if s.local == "" {
 		return nil, nil

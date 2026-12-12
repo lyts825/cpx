@@ -66,6 +66,7 @@ type solutionState struct {
 	requirements map[packageKey][]requirement
 	edges        map[packageKey][]requirement
 	features     map[packageKey][]string
+	targets      map[packageKey]map[string]bool
 	artifacts    map[packageKey]*model.PrebuiltArtifact
 	prebuilt     map[packageKey]*model.PrebuiltPackage
 	paths        map[packageKey]string
@@ -360,7 +361,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 			}
 		} else {
 			if s.defaultRegistry == "" {
-				s.defaultRegistry, err = defaultSource(s.store)
+				s.defaultRegistry, err = s.store.DefaultSource()
 			}
 			source = s.defaultRegistry
 		}
@@ -389,26 +390,6 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 		features: unique(append(slices.Clone(dep.Features), features...)), components: dep.Components,
 		override: override, path: path,
 	}, nil
-}
-
-func defaultSource(store *registry.Store) (string, error) {
-	if name, err := store.PreferredRegistry(); name != "" || err != nil {
-		return name, err
-	}
-	names, err := store.Names()
-	if err != nil {
-		return "", err
-	}
-	if len(names) == 1 {
-		return names[0], nil
-	}
-	if slices.Contains(names, "default") {
-		return "default", nil
-	}
-	if len(names) == 0 {
-		return "", fmt.Errorf("OFFLINE_OBJECT_MISSING: no local registry is available; set --registry-dir")
-	}
-	return "", fmt.Errorf("SOURCE_CONFLICT: choose an explicit registry from %s", strings.Join(names, ", "))
 }
 
 func versionDisplay(version string) string {

@@ -205,6 +205,10 @@ func Inspect(root, bundle string) (Info, error) {
 	}
 	sum, err := checksum(lock)
 	info.Stale = err != nil || sum != m.LockSHA256
+	if m.Kind == "project" && m.LockSHA256 == "" && errors.Is(err, os.ErrNotExist) {
+		// A temporary feature selection can leave the project without a lock.
+		info.Stale = false
+	}
 	return info, nil
 }
 

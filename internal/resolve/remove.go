@@ -45,7 +45,7 @@ func removeManifestDependencyGroup(data []byte, names []string, dev bool) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	declared := declaredDependencyNames(dependencyGroup(manifest, dev))
+	declared := DependencyNames(dependencyGroup(manifest, dev))
 	dependencies := make(map[string]bool, len(names))
 	for _, name := range names {
 		dependency := declared[strings.ToLower(name)]

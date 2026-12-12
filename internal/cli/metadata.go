@@ -74,13 +74,28 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 			return err
 		}
 		result := metadataGraph{treeGraphResult: treeGraph(graph), Profile: profile.Name, Packages: []metadataPackage{}}
+		profiles := map[string]model.Profile{graph.Root: profile}
+		var profileErr error
 		err = walkTreeWithDepth(graph, treeOptions{}, func(id, _ string, node *model.Node, repeated bool, edges []model.Edge) {
-			if repeated {
+			if repeated || profileErr != nil {
 				return
 			}
+			nodeProfile := profiles[id]
 			entry := treeNode(id, node)
 			for _, edge := range edges {
 				entry.Dependencies = append(entry.Dependencies, treeEdge("", edge))
+				if _, seen := profiles[edge.ID]; seen {
+					continue
+				}
+				// Native generators are separate host builds. Their libraries
+				// inherit the generator profile, just as in the build planner.
+				profiles[edge.ID] = nodeProfile
+				if edge.BuildOnly {
+					profiles[edge.ID], profileErr = model.EffectiveWorkspaceProfile(profileName, manifest.Profiles, graph.Nodes[edge.ID].Manifest.Profiles)
+					if profileErr != nil {
+						return
+					}
+				}
 			}
 			result.Nodes = append(result.Nodes, entry)
 			pkg := metadataPackage{ID: id, PairedDependencies: node.Manifest.PairedDependencies, Directory: node.Dir, WorkspaceMember: node.WorkspaceMember,
@@ -91,15 +106,22 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 			} else if node.Manifest.Build.Driver == "prebuilt" || len(node.Manifest.Artifacts) != 0 {
 				pkg.Prebuilt.Status = "available"
 			}
+			nodeGraph := graph
+			if strings.HasPrefix(id, "host:") {
+				nodeGraph.Target = graph.Host
+			}
 			for _, target := range node.Manifest.Targets {
-				if model.MatchesFeatureConditions(target.When, graph.Host, graph.Target, graph.Conditions, node.Features) {
-					pkg.Targets = append(pkg.Targets, metadataTargetFor(root, graph, node, entry.Name, target, profile))
+				if model.MatchesFeatureConditions(target.When, nodeGraph.Host, nodeGraph.Target, nodeGraph.Conditions, node.Features) {
+					pkg.Targets = append(pkg.Targets, metadataTargetFor(root, nodeGraph, node, entry.Name, target, nodeProfile))
 				}
 			}
 			result.Packages = append(result.Packages, pkg)
 		})
 		if err != nil {
 			return err
+		}
+		if profileErr != nil {
+			return profileErr
 		}
 		report.Graphs = append(report.Graphs, result)
 	}
@@ -121,6 +143,7 @@ func metadataTargetFor(root string, graph model.Graph, node *model.Node, name st
 			t.PrivateDefines = append(t.PrivateDefines, row.Defines...)
 		}
 	}
+	t.PrivateDefines = profile.PrivateDefines(t.PrivateDefines, t.PublicDefines)
 	if node.Prebuilt != nil {
 		if component, ok := node.Prebuilt.Components[name+"/"+target.Name]; ok {
 			file := func(name string) string {

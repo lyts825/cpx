@@ -549,6 +549,9 @@ func parse(cmd command, args []string) (options, error) {
 	if o.values["env"] != "" && (o.values["dist"] != "" || o.values["project"] != "" && cmd.name != "clean" || len(o.with) != 0) {
 		return o, usageError("--env 与此命令的其他环境或目录选择互斥")
 	}
+	if cmd.name == "exec" && len(o.with) != 0 && o.values["workspace-package"] != "" {
+		return o, usageError("exec --with 创建独立的临时环境，无法用 --workspace-package 选择工作区成员")
+	}
 	if o.values["quiet"] != "" && o.values["verbose"] != "" {
 		return o, usageError("--quiet 和 --verbose 只能选择一个")
 	}

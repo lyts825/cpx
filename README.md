@@ -2,7 +2,7 @@
 
 cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
 
-当前开发版本为 **2.3.0-dev.1**。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT；Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
+当前开发版本为 **2.3.0-dev.2**。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。Windows x64 使用 LLVM-MinGW 和 UCRT，Linux x86_64 与 macOS ARM64 使用 Zig 的 Clang 驱动。各平台的实测环境、部署基线和验收结果见[版本记录](CHANGELOG.md)。
 
 本页命令使用当前开发版。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
 
@@ -235,9 +235,11 @@ cmake --build build
 CMake 工程可以用 `find_package(fmt CONFIG REQUIRED)`，并链接 `fmt::fmt`。编译器在 CMake 缓存中指向 `.cpx/env/bin/`，因此后续的 `cmake --build` 可以直接运行。Windows 也可选择 MinGW Makefiles。
 
 - `cpx venv` 默认创建 `.cpx/env`，按一个目标平台、构建配置和工作区成员投影依赖。用 `--include-self` 一并导出成员的库，用 `--no-dev` 排除测试依赖。
+- 环境会保存创建时的 `--prebuilt` 策略。`env repair` 和自动刷新沿用该策略。用 `sync` 显式指定新的 `--prebuilt` 策略并成功刷新环境后，环境会保存新策略。`sync --frozen` 刷新环境时也禁止联网和改写锁文件。
+- 在没有锁文件的工程中，用 `venv --features` 选择未登记的临时组合时，cpx 不创建锁文件。如果随后用 `cpx lock --no-sync-env` 生成锁文件，`cpx env info --json` 会显示 `stale` 为 `true`。运行 `cpx env repair` 可刷新环境。
 - `add`、`remove`、更新锁的 `lock` 和默认的 `sync` 会刷新已有工程环境。加 `--no-sync-env` 可跳过。用 `cpx env info` 查看状态，用 `cpx env repair --verify` 重建并完整校验工具链。
 - `cpx exec -- <命令>` 只为一次调用设置变量。要进入子 Shell，运行 `cpx shell`。要激活当前 Shell，在 Bash/Zsh 运行 `source .cpx/env/activate`，在 PowerShell 运行 `. .\.cpx\env\activate.ps1`，完成后运行 `deactivate`。
-- 在工程外运行 `cpx venv ./lab` 可创建独立环境。激活后在工程外使用 `add`、`remove` 和 `lock` 管理它。临时依赖可用 `cpx exec --with curated/fmt -- pkg-config --modversion fmt`，并按需指定 `--registry-dir`。
+- 在工程外运行 `cpx venv ./lab` 可创建独立环境。激活后在工程外使用 `add`、`remove` 和 `lock` 管理它。临时依赖可用 `cpx exec --with curated/fmt -- pkg-config --modversion fmt`，并按需指定 `--registry-dir`。临时环境按预编译策略分别缓存。加 `--locked` 或 `--frozen` 时，需要已有匹配的缓存环境。
 - `cpx clean --env` 清理工程环境。默认的 `cpx clean` 保留环境。头文件同名且内容不同时，用 `--layout isolated` 保留各库独立的路径。
 
 默认的 `strict` 隔离清除宿主的头文件和库搜索变量。外部构建按环境的编译器、库和元数据工作。`cpx build`、`run` 和 `test` 继续使用 cpx 自己的工具调用和沙箱。
@@ -764,7 +766,7 @@ cpx export spdlog --from-cmake -o ../sdk --offline \
 原生配方可同时声明锁定源码和 `[[artifacts]]`。制包用 `cpx registry pack --source … --artifacts-dir … --sign-key …`。产物可按 `target`、`profile`、`linkage` 和 `cxx-runtime` 选择。使用端须独立配置签名公钥。
 
 - `--prebuilt=auto` 优先验证匹配的产物。回退需要现有锁中的源码归档和源码树摘要。
-- `--prebuilt=only` 要求依赖提供兼容的预编译库。
+- `--prebuilt=only` 要求所选目标依赖的二进制库提供兼容的预编译产物。仅使用头文件的组件无需提供二进制库。
 - `--prebuilt=never` 选择源码，纯预编译库会报错。
 
 ABI 比较包含 C++ 标准、异常、RTTI、STL ABI 宏、运行库和 CRT。警告、调试信息及裁剪等设置可单独修改。可用 `--diagnostic-format=json` 读取不匹配的字段。工作区内的 `cpx info 包名 --offline --json` 和 `cpx explain 包名 --json` 可查看记录的差异与回退决策。

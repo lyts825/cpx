@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"cpx/internal/platform"
 )
@@ -240,6 +241,22 @@ func EffectiveWorkspaceProfile(name string, workspace, member map[string]Profile
 		return EffectiveProfile(name, workspace)
 	}
 	return EffectiveProfile(name, member)
+}
+
+// PrivateDefines applies the profile to target and platform definitions.
+func (p Profile) PrivateDefines(private, public []string) []string {
+	defines := make([]string, 0, len(p.Defines)+len(private))
+	defines = append(defines, p.Defines...)
+	defines = append(defines, private...)
+	isNDEBUG := func(definition string) bool {
+		name, _, _ := strings.Cut(definition, "=")
+		return name == "NDEBUG"
+	}
+	if p.Assertions != nil && !*p.Assertions &&
+		!slices.ContainsFunc(defines, isNDEBUG) && !slices.ContainsFunc(public, isNDEBUG) {
+		defines = append(defines, "NDEBUG")
+	}
+	return defines
 }
 
 // TargetPlatformConditions supplies build defaults for conditional target settings.

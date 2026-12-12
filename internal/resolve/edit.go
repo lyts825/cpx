@@ -23,7 +23,8 @@ type manifestEdit struct {
 	dev           bool
 }
 
-func declaredDependencyNames(dependencies map[string]model.Dependency) map[string]string {
+// DependencyNames maps case-folded dependency keys to their declared spelling.
+func DependencyNames(dependencies map[string]model.Dependency) map[string]string {
 	names := make(map[string]string, len(dependencies))
 	for name := range dependencies {
 		names[strings.ToLower(name)] = name
@@ -169,7 +170,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 		}
 	}
 	replace := make(map[string]bool, len(e.automatic))
-	entries := make([]dependencyEntry, 0, len(e.automatic))
+	entries := make([]DependencyEntry, 0, len(e.automatic))
 	for _, name := range sortedKeys(e.automatic) {
 		value := group[name]
 		version := selected[name]
@@ -183,7 +184,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 		}
 		value.Version = fmt.Sprintf("^%d.%d.%d", version.Major(), version.Minor(), version.Patch())
 		replace[name] = true
-		entries = append(entries, dependencyEntry{name, value})
+		entries = append(entries, DependencyEntry{Name: name, Value: value})
 	}
 	field := dependencyTable(e.dev)
 	data, err := removeDependencyDeclarations(e.after, field, replace)

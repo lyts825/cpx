@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,20 +50,13 @@ func environmentOptions(ctx context.Context, o options) (resolve.Options, error)
 	if err != nil {
 		return resolve.Options{}, err
 	}
-	registry := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
-	if registry != "" {
-		registry, err = filepath.Abs(registry)
-		if err != nil {
-			return resolve.Options{}, err
-		}
+	opt, err := o.resolveOptions(ctx, cache)
+	if err != nil {
+		return resolve.Options{}, err
 	}
-	return resolve.Options{Context: ctx, CacheDir: cache, RegistryDir: registry,
-		Target: cmp.Or(o.values["target"], toolchain.HostTarget()), Profile: cmp.Or(o.values["profile"], "debug"),
-		Locked: o.values["locked"] != "" || o.values["check"] != "", Frozen: o.values["frozen"] != "",
-		Offline: o.values["offline"] != "", Fetch: o.values["fetch"] != "", Features: o.features,
-		AllFeatures: o.values["all-features"] != "", NoDefaultFeatures: o.values["no-default-features"] != "",
-		Conditions: o.conditions, WorkspacePackage: o.values["workspace-package"], Prebuilt: o.values["prebuilt"],
-		Upgrade: o.values["upgrade"] != "", UpgradePackages: o.upgradePackages}, nil
+	opt.Target = cmp.Or(opt.Target, toolchain.HostTarget())
+	opt.Profile = cmp.Or(opt.Profile, "debug")
+	return opt, nil
 }
 
 func venvCommand(ctx context.Context, o options, executable string, out, errOut io.Writer) error {
@@ -147,7 +141,7 @@ func newEnvMetadata(kind, root, destination, member string, opt resolve.Options,
 		return envshim.Metadata{}, usageError("--prompt 含不适用于激活脚本的字符")
 	}
 	return envshim.Metadata{Format: 1, Kind: kind, Version: version.String(), ProjectRoot: project,
-		Member: member, Target: opt.Target, Profile: opt.Profile, Features: cloneFeatures(opt.Features),
+		Member: member, Target: opt.Target, Profile: opt.Profile, Prebuilt: opt.Prebuilt, Features: cloneFeatures(opt.Features),
 		AllFeatures: opt.AllFeatures, NoDefaultFeatures: opt.NoDefaultFeatures, Conditions: opt.Conditions,
 		Dev: o.values["no-dev"] == "", IncludeSelf: o.values["include-self"] != "",
 		Isolation: cmp.Or(o.values["isolation"], "strict"), Layout: cmp.Or(o.values["layout"], "flat"),
@@ -222,7 +216,17 @@ func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadat
 func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root string, m envshim.Metadata,
 	opt resolve.Options, o options, executable string, errOut io.Writer) (resultErr error) {
 	opt.Target, opt.Profile, opt.WorkspacePackage = m.Target, m.Profile, m.Member
+	m.Prebuilt = cmp.Or(opt.Prebuilt, m.Prebuilt)
+	opt.Prebuilt = m.Prebuilt
 	opt.Features, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions = m.Features, m.AllFeatures, m.NoDefaultFeatures, m.Conditions
+	// Metadata stores omitted features as []. The resolver uses nil to allow
+	// the workspace's sole declared row even when it enables extra features.
+	if len(opt.Features) == 0 {
+		opt.Features = nil
+	}
+	if !m.Dev {
+		opt.SelectTarget = func(_, _, kind string) bool { return kind != "test" }
+	}
 	var releaseSources []func() error
 	opt.HoldSource = func(release func() error) { releaseSources = append(releaseSources, release) }
 	defer func() {
@@ -231,16 +235,13 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 		}
 	}()
 	var commit resolve.BuildCommit
+	var report resolve.ResolutionReport
+	opt.Report = &report
 	opt.DeferLockWrite = func(fn resolve.BuildCommit) { commit = fn }
 	graphs, err := resolve.Project(root, opt)
 	if err != nil {
+		recordCompatibility(root, opt.Target, opt.Profile, "rejected", err)
 		return err
-	}
-	if !m.Dev {
-		graphs = slices.DeleteFunc(graphs, func(g model.Graph) bool {
-			t := g.Nodes[g.Root].Manifest.Targets
-			return slices.ContainsFunc(t, func(t model.Target) bool { return t.Name == g.TargetName && t.Kind == "test" })
-		})
 	}
 	tools, err := openToolchainForEnv(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
 	if err != nil {
@@ -249,13 +250,14 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	defer releaseAfter(&resultErr, tools.Close)
 	m.Toolchain, m.RegistryDir = env.Toolchain(opt.CacheDir, tools), opt.RegistryDir
 	var activate func() error
-	handle, closeBuild, err := build.BuildExportLeasedContext(ctx, graphs, build.Options{
+	buildOpt := build.Options{
 		Root: root, Target: opt.Target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
 		ExportExcludeRoot: !m.IncludeSelf, Jobs: o.jobs, Progress: o.buildProgress(errOut, true),
 		AllowNativeTools: o.values["allow-native-tools"] != "", DeferView: func(fn func() error) { activate = fn },
-	})
+	}
+	handle, closeBuild, err := buildWithSourceFallback(ctx, graphs, opt, buildOpt, o, errOut, build.BuildExportLeasedContext)
 	if err != nil {
-		return phase("BUILD_FAILED", err)
+		return err
 	}
 	defer releaseAfter(&resultErr, closeBuild)
 	if commit != nil {
@@ -267,11 +269,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 			return err
 		}
 	}
-	lockData, err := os.ReadFile(filepath.Join(root, "cpx.lock"))
-	if err != nil {
-		return err
-	}
-	m.LockSHA256 = envshim.Digest(lockData)
+	m.LockSHA256 = report.LockSHA256
 	m.DirectComponents, m.CXXRuntime = handle.Interface()
 	if m.Conditions == nil {
 		m.Conditions = map[string]string{}
@@ -321,7 +319,7 @@ func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, op
 		}
 	}
 	opt.RegistryDir = cmp.Or(opt.RegistryDir, m.RegistryDir)
-	opt.Locked, opt.Frozen, opt.Upgrade, opt.UpgradePackages = false, false, false, nil
+	opt.Upgrade, opt.UpgradePackage, opt.UpgradePackages = false, "", nil
 	opt.Report = nil
 	return createEnvironment(ctx, dest, root, m, opt, o, executable, errOut, nil)
 }
@@ -401,16 +399,36 @@ func ephemeralEnvironment(ctx context.Context, o options, executable string, err
 	}
 	specs := slices.Clone(o.with)
 	slices.Sort(specs)
-	key, _ := json.Marshal(append([]string{opt.Target, opt.Profile, toolchain.BundleDigest(), opt.RegistryDir}, specs...))
+	parts := []string{opt.Target, opt.Profile, toolchain.BundleDigest(), opt.RegistryDir}
+	if policy := cmp.Or(opt.Prebuilt, "auto"); policy != "auto" {
+		parts = append(parts, "--prebuilt="+policy)
+	}
+	key, _ := json.Marshal(append(parts, specs...))
 	dest := filepath.Join(opt.CacheDir, "envs", "ephemeral-"+envshim.Digest(key)[:16])
 	m, err := newEnvMetadata("ephemeral", "", dest, "", opt, o)
 	if err != nil {
 		return "", err
 	}
-	if old, err := env.Inspect(dest, toolchain.BundleDigest()); err == nil && !old.Stale && old.ToolchainStatus == "存在" &&
-		old.Layout == m.Layout && old.Isolation == m.Isolation {
+	old, inspectErr := env.Inspect(dest, toolchain.BundleDigest())
+	if inspectErr == nil && !old.Stale && old.ToolchainStatus == "存在" && o.values["verify-toolchain"] == "" &&
+		old.Kind == m.Kind && old.Target == m.Target && old.Profile == m.Profile &&
+		old.Layout == m.Layout && old.Isolation == m.Isolation && old.Dev == m.Dev &&
+		cmp.Or(old.Prebuilt, "auto") == cmp.Or(m.Prebuilt, "auto") &&
+		old.AllFeatures == m.AllFeatures && old.NoDefaultFeatures == m.NoDefaultFeatures &&
+		slices.Equal(old.Features, m.Features) && maps.Equal(old.Conditions, m.Conditions) {
 		now := time.Now()
 		return dest, os.Chtimes(filepath.Join(dest, envshim.MetadataFile), now, now)
+	}
+	if opt.Locked || opt.Frozen {
+		if inspectErr != nil {
+			if strings.HasPrefix(inspectErr.Error(), "ENV_NOT_FOUND:") {
+				return "", fmt.Errorf("LOCK_INVALID: exec --with 没有匹配的缓存环境，请先在不带 --locked 或 --frozen 的情况下创建")
+			}
+			return "", inspectErr
+		}
+		// The dependency list is already part of the cache key. Reproject the
+		// existing state without asking add to edit a read-only lock.
+		return dest, createEnvironment(ctx, dest, "", m, opt, o, executable, errOut, nil)
 	}
 	edit := func(root string, opt resolve.Options) error {
 		return resolve.AddDependencies(root, specs, opt, resolve.DependencyOptions{})

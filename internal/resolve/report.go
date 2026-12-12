@@ -34,7 +34,10 @@ type ResolutionReport struct {
 	Updated       []PackageUpdate  `json:"updated,omitempty"`
 	LockChanged   bool             `json:"lock_changed"`
 	ReusedLock    bool             `json:"reused_lock"`
-	Duration      time.Duration    `json:"-"`
+	// LockSHA256 describes the lock after a successful commit. A temporary
+	// selection in a project without a lock leaves this empty.
+	LockSHA256 string        `json:"-"`
+	Duration   time.Duration `json:"-"`
 }
 
 func buildResolutionReport(oldLock, nextLock *lockFile, lockChanged, reusedLock bool, elapsed time.Duration) ResolutionReport {

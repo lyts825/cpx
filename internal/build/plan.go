@@ -257,11 +257,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			}
 		}
 	}
-	u.defines = append(slices.Clone(b.profile.Defines), u.defines...)
-	if b.profile.Assertions != nil && !*b.profile.Assertions &&
-		!slices.ContainsFunc(u.defines, isNDEBUG) && !slices.ContainsFunc(u.publicDefines, isNDEBUG) {
-		u.defines = append(u.defines, "NDEBUG")
-	}
+	u.defines = b.profile.PrivateDefines(u.defines, u.publicDefines)
 	allowDev := id == b.graph.Root && selected.Kind == "test"
 	if node.Prebuilt != nil && node.Prebuilt.LocalPrefix {
 		u.dependencies, err = b.localPrebuiltDependencies(node.Prebuilt, u.pkg, u.name)
@@ -508,11 +504,6 @@ func (u *unit) setFeatureInputs(packageID string, features []string) {
 	slices.Sort(u.linkFeatures)
 	u.compileFeatures = slices.Compact(u.compileFeatures)
 	u.linkFeatures = slices.Compact(u.linkFeatures)
-}
-
-func isNDEBUG(definition string) bool {
-	name, _, _ := strings.Cut(definition, "=")
-	return name == "NDEBUG"
 }
 
 type compilationInterface struct {

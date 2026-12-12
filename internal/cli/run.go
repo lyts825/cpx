@@ -421,42 +421,14 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return printCompatibility(out, records)
 	}
 
-	locked := o.values["locked"] != "" || o.values["check"] != ""
-	frozen := o.values["frozen"] != ""
-	offline := o.values["offline"] != ""
-
+	opt, err := o.resolveOptions(ctx, cache)
+	if err != nil {
+		return err
+	}
 	var report resolve.ResolutionReport
-	opt := resolve.Options{
-		Context:           ctx,
-		Target:            o.values["target"],
-		RegistryDir:       o.values["registry-dir"],
-		CacheDir:          cache,
-		Profile:           o.values["profile"],
-		Prebuilt:          o.values["prebuilt"],
-		Locked:            locked,
-		Frozen:            frozen,
-		Offline:           offline,
-		Fetch:             o.values["fetch"] != "",
-		Progress:          o.downloadProgress(errOut),
-		AllFeatures:       o.values["all-features"] != "",
-		NoDefaultFeatures: o.values["no-default-features"] != "",
-		Conditions:        o.conditions,
-		WorkspacePackage:  workspacePackage,
-		Upgrade:           o.values["upgrade"] != "",
-		UpgradePackages:   o.upgradePackages,
-		Report:            &report,
-	}
-	if name != "add" {
-		opt.Features = o.features
-	}
-	if opt.RegistryDir == "" {
-		opt.RegistryDir = os.Getenv("CPX_REGISTRY_DIR")
-	}
-	if opt.RegistryDir != "" {
-		opt.RegistryDir, err = filepath.Abs(opt.RegistryDir)
-		if err != nil {
-			return err
-		}
+	opt.Report, opt.Progress, opt.WorkspacePackage = &report, o.downloadProgress(errOut), workspacePackage
+	if name == "add" {
+		opt.Features = nil // add --features applies to the dependency, not the workspace root.
 	}
 	if opt.Target != "" && !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
@@ -534,11 +506,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["ide-only"] != "" {
 			mode = "ide-only"
 		}
-		err := buildCommand(ctx, "sync", mode, root, inv.Executable, o, opt, &report, out, errOut)
-		if mode == "deps-only" {
-			err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
-		}
-		return err
+		return buildCommand(ctx, "sync", mode, root, inv.Executable, o, opt, &report, out, errOut)
 	case "build":
 		mode := ""
 		if o.values["bundle"] != "" {
@@ -548,6 +516,36 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	default:
 		return buildCommand(ctx, name, "", root, inv.Executable, o, opt, &report, out, errOut)
 	}
+}
+
+func (o options) resolveOptions(ctx context.Context, cache string) (resolve.Options, error) {
+	dir := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
+	if dir != "" {
+		absolute, err := filepath.Abs(dir)
+		if err != nil {
+			return resolve.Options{}, err
+		}
+		dir = absolute
+	}
+	return resolve.Options{
+		Context:           ctx,
+		Target:            o.values["target"],
+		RegistryDir:       dir,
+		CacheDir:          cache,
+		Profile:           o.values["profile"],
+		Prebuilt:          o.values["prebuilt"],
+		Locked:            o.values["locked"] != "" || o.values["check"] != "",
+		Frozen:            o.values["frozen"] != "",
+		Offline:           o.values["offline"] != "",
+		Fetch:             o.values["fetch"] != "",
+		Features:          o.features,
+		AllFeatures:       o.values["all-features"] != "",
+		NoDefaultFeatures: o.values["no-default-features"] != "",
+		Conditions:        o.conditions,
+		WorkspacePackage:  o.values["workspace-package"],
+		Upgrade:           o.values["upgrade"] != "",
+		UpgradePackages:   o.upgradePackages,
+	}, nil
 }
 
 func helpArgs(out io.Writer, colorMode string, long bool, args []string) error {
@@ -786,6 +784,40 @@ func sourceFallbackNode(graphs []model.Graph, component string) string {
 	return id
 }
 
+// A failed attempt releases its build view. Retry only a uniquely identified
+// native package whose source is pinned in the lock used for this build.
+func buildWithSourceFallback[T any](ctx context.Context, graphs []model.Graph, opt resolve.Options, cfg build.Options,
+	o options, errOut io.Writer, attempt func(context.Context, []model.Graph, build.Options) (T, func() error, error)) (T, func() error, error) {
+	for {
+		result, release, err := attempt(ctx, graphs, cfg)
+		if err == nil {
+			return result, release, nil
+		}
+		var mismatch *model.PrebuiltMismatch
+		id := ""
+		if o.cmakeGraphs == nil && cmp.Or(opt.Prebuilt, "auto") == "auto" && errors.As(err, &mismatch) {
+			id = sourceFallbackNode(graphs, mismatch.Component)
+		}
+		if id == "" || opt.SourceFallbacks[id] {
+			recordCompatibility(cfg.Root, cfg.Target, cfg.Profile, "rejected", err)
+			return result, nil, phase("BUILD_FAILED", err)
+		}
+		if opt.SourceFallbacks == nil {
+			opt.SourceFallbacks = make(map[string]bool)
+		}
+		opt.SourceFallbacks[id] = true
+		opt.Locked = !opt.Frozen
+		graphs, err = resolve.Project(cfg.Root, opt)
+		if err != nil {
+			return result, nil, err
+		}
+		recordCompatibility(cfg.Root, cfg.Target, cfg.Profile, "source-fallback", mismatch)
+		if o.values["verbose"] != "" && o.showProgress() {
+			fmt.Fprintf(errOut, "%s；使用锁定源码构建 %s\n", mismatch, id)
+		}
+	}
+}
+
 func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, resReport *resolve.ResolutionReport, out, errOut io.Writer) (resultErr error) {
 	jsonOutput := o.values["json"] != ""
 	var completedTestFailure bool
@@ -801,6 +833,12 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 				resultErr = errors.Join(resultErr, err)
 			}
 		}()
+	}
+	if name == "sync" && mode == "deps-only" && o.cmakeGraphs == nil {
+		// Refresh after publishing and releasing the build view, before JSON success.
+		defer func(original resolve.Options) {
+			resultErr = maybeAutoRefreshProjectEnv(ctx, root, original, o, executable, errOut, resultErr)
+		}(opt)
 	}
 	started := time.Now()
 	if err := ctx.Err(); err != nil {
@@ -826,16 +864,18 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	graphs := o.cmakeGraphs
 	if graphs == nil {
 		var err error
+		opt.SelectTarget = buildTargetFilter(name, selected)
 		graphs, err = resolve.Project(root, opt)
 		if err != nil {
 			recordCompatibility(root, cmp.Or(opt.Target, toolchain.HostTarget()), opt.Profile, "rejected", err)
 			return err
 		}
+	} else {
+		graphs = selectGraphs(graphs, name, mode, selected)
 	}
 	if resReport != nil && resReport.LockChanged && o.showProgress() && (name != "run" || o.values["verbose"] != "") {
 		writeResolutionSummary(errOut, o.color, *resReport, false)
 	}
-	graphs = selectGraphs(graphs, name, mode, selected)
 	if len(graphs) == 0 {
 		if name == "test" && (selected == "" || workspaceWildcard) {
 			target := opt.Target
@@ -903,37 +943,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		SBOM:             o.values["sbom"] != "",
 		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
 	}
-	products, releaseView, err := build.BuildLeasedContext(ctx, graphs, buildOpt)
-	for err != nil && o.cmakeGraphs == nil && (opt.Prebuilt == "" || opt.Prebuilt == "auto") {
-		var mismatch *model.PrebuiltMismatch
-		if !errors.As(err, &mismatch) {
-			break
-		}
-		id := sourceFallbackNode(graphs, mismatch.Component)
-		if id == "" || opt.SourceFallbacks[id] {
-			break
-		}
-		if opt.SourceFallbacks == nil {
-			opt.SourceFallbacks = make(map[string]bool)
-		}
-		opt.SourceFallbacks[id] = true
-		if !opt.Frozen {
-			opt.Locked = true
-		}
-		graphs, err = resolve.Project(root, opt)
-		if err != nil {
-			return err
-		}
-		graphs = selectGraphs(graphs, name, mode, selected)
-		recordCompatibility(root, target, opt.Profile, "source-fallback", mismatch)
-		if o.values["verbose"] != "" && o.showProgress() {
-			fmt.Fprintf(errOut, "%s；使用锁定源码构建 %s\n", mismatch, id)
-		}
-		products, releaseView, err = build.BuildLeasedContext(ctx, graphs, buildOpt)
-	}
+	products, releaseView, err := buildWithSourceFallback(ctx, graphs, opt, buildOpt, o, errOut, build.BuildLeasedContext)
 	if err != nil {
-		recordCompatibility(root, target, opt.Profile, "rejected", err)
-		return phase("BUILD_FAILED", err)
+		return err
 	}
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
@@ -1198,6 +1210,9 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 	if opt.RegistryDir != "" {
 		args = append(args, "--registry-dir", opt.RegistryDir)
 	}
+	if opt.Prebuilt != "" {
+		args = append(args, "--prebuilt", opt.Prebuilt)
+	}
 	if opt.WorkspacePackage != "" {
 		args = append(args, "--workspace-package", opt.WorkspacePackage)
 	}
@@ -1219,24 +1234,31 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 	return args
 }
 
-func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
-	result := make([]model.Graph, 0, len(graphs))
+func buildTargetFilter(command, selected string) func(pkg, name, kind string) bool {
 	member, workspaceWildcard := strings.CutSuffix(selected, "/*")
 	skipTests := (command == "build" || command == "export") && (selected == "" || workspaceWildcard)
+	return func(pkg, name, kind string) bool {
+		if workspaceWildcard {
+			if pkg != member {
+				return false
+			}
+		} else if selected != "" && selected != name && selected != pkg+"/"+name {
+			return false
+		}
+		return (command != "run" || kind == "bin") && (command != "test" || kind == "test") && (!skipTests || kind != "test")
+	}
+}
+
+func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
+	result := make([]model.Graph, 0, len(graphs))
+	matches := buildTargetFilter(command, selected)
 	for _, graph := range graphs {
 		root := graph.Nodes[graph.Root]
 		if root == nil || root.Manifest == nil {
 			continue
 		}
-		pkg := root.Manifest.Package.Name
-		if workspaceWildcard && pkg != member {
-			continue
-		}
 		for _, t := range root.Manifest.Targets {
-			if t.Name != graph.TargetName || selected != "" && !workspaceWildcard && selected != t.Name && selected != pkg+"/"+t.Name {
-				continue
-			}
-			if command == "run" && t.Kind != "bin" || command == "test" && t.Kind != "test" || skipTests && t.Kind == "test" {
+			if t.Name != graph.TargetName || !matches(root.Manifest.Package.Name, t.Name, t.Kind) {
 				continue
 			}
 			result = append(result, graph)

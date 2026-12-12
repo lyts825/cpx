@@ -46,6 +46,7 @@ type Metadata struct {
 	Member            string            `json:"member"`
 	Target            string            `json:"target"`
 	Profile           string            `json:"profile"`
+	Prebuilt          string            `json:"prebuilt,omitempty"`
 	Features          []string          `json:"features"`
 	AllFeatures       bool              `json:"all_features"`
 	NoDefaultFeatures bool              `json:"no_default_features"`
@@ -114,6 +115,7 @@ func LoadMetadata(root string) (Metadata, error) {
 	if m.Format != 1 || !slices.Contains([]string{"project", "standalone", "ephemeral"}, m.Kind) ||
 		!slices.Contains([]string{"strict", "inherit"}, m.Isolation) ||
 		!slices.Contains([]string{"flat", "isolated"}, m.Layout) ||
+		!slices.Contains([]string{"", "auto", "never", "only"}, m.Prebuilt) ||
 		m.Target == "" || m.Profile == "" || digestErr != nil || len(m.Toolchain.Digest) != 64 ||
 		m.Toolchain.Root != "" && !filepath.IsAbs(m.Toolchain.Root) ||
 		m.ProjectRoot != "" && filepath.IsAbs(m.ProjectRoot) {
