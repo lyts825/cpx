@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Build the curated registry from pinned upstream source archives."""
+"""Build immutable curated archives or a cpx sparse site and its identical offline ZIP."""
 
 import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -214,19 +216,97 @@ def add_history(versions, files, downloads, fetch):
                 raise ValueError(f"missing or changed historical recipe {identity} for {snapshot}")
 
 
+def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
+    """Use the same packer as package authors. Only expose a fully verified site."""
+    cpx = str(cpx.resolve())
+    names = []
+    with tempfile.TemporaryDirectory(prefix="cpx-site-") as tmp:
+        work = Path(tmp)
+        site = work / "site"
+        env = dict(os.environ, CPX_CACHE_DIR=str(work / "cache"))
+        env.pop("CPX_REGISTRY_DIR", None)
+
+        def run(*args):
+            subprocess.run([cpx, *args], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
+
+        for recipe in sorted((ROOT / "ports").glob("*/port.toml")):
+            entry, objects = package_port(recipe.parent, downloads, fetch)
+            name = entry["name"]
+            if name != recipe.parent.name:
+                raise ValueError(f"unexpected package name {name} in {recipe}")
+            names.append(name)
+            archive = work / f"{name}.zip"
+            archive.write_bytes(objects["archives/" + entry["archive-sha256"]])
+            port = work / "ports" / entry["port-tree-sha256"]
+            for path, data in objects.items():
+                if path.startswith("ports/"):
+                    atomic_write(work / path, data)
+            signing = ["--sign-key", str(sign_key.resolve())] if sign_key else []
+            run("registry", "pack", port, "--source", archive, "--registry-name", "cpx",
+                "--registry-dir", site, *signing)
+        if not names:
+            raise ValueError("no cpx ports found")
+        # Explicit trust comes from the client, never from the downloaded mirror.
+        run("registry", "verify", "--registry-dir", site)
+        files = {p.relative_to(site).as_posix(): p.read_bytes() for p in site.rglob("*") if p.is_file()}
+        packed = mirror_zip(files)
+        mirror = work / "offline.zip"
+        mirror.write_bytes(packed)
+        run("registry", "verify", "--registry-dir", mirror)
+        run("init", "consumer")
+        run("add", *names, "--project", "consumer", "--offline", "--registry-dir", mirror)
+        lock = tomllib.loads((work / "consumer/cpx.lock").read_text(encoding="utf-8"))
+        if {reg["name"] for reg in lock["registry"]} != {"cpx"}:
+            raise ValueError("bundled dependencies must resolve entirely from cpx")
+        if output_dir is not None:
+            # Do not replace an existing immutable snapshot with different bytes.
+            if output_dir.exists() and any(output_dir.iterdir()):
+                existing = {p.relative_to(output_dir).as_posix(): p.read_bytes()
+                            for p in output_dir.rglob("*") if p.is_file()}
+                if existing != files:
+                    raise ValueError(f"choose a new snapshot directory, {output_dir} contains different objects")
+            else:
+                output_dir.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=output_dir.parent) as pending:
+                    staged = Path(pending) / "site"
+                    for path, data in files.items():
+                        atomic_write(staged / path, data)
+                    if output_dir.exists():
+                        output_dir.rmdir()
+                    staged.rename(output_dir)
+        atomic_write(bundle, packed)
+    print(f"cpx: {len(names)} packages, SHA-256 {sha256(packed)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--downloads", type=Path, default=ROOT / ".bootstrap/registry-downloads")
     parser.add_argument("--fetch", action="store_true", help="download missing pinned upstream archives")
     version = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
     dist = ROOT / "dist" / version
-    parser.add_argument("--output-dir", type=Path, default=dist / "offline-registry")
-    parser.add_argument("--bundle", type=Path, default=dist / "cpx-offline-registry.zip")
+    parser.add_argument("--source", choices=("curated", "cpx"), default="curated")
+    parser.add_argument("--cpx", type=Path, help="host cpx binary for sparse publication")
+    parser.add_argument("--sign-key", type=Path, help="Ed25519 key for cpx sparse publication")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
+    if args.source == "cpx":
+        if not args.cpx:
+            parser.error("--source cpx requires --cpx PATH")
+        try:
+            build_site(args.cpx, args.downloads, args.fetch, args.bundle or dist / "cpx-registry.zip",
+                       args.output_dir or dist / "cpx-registry", args.sign_key)
+        except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+            parser.exit(status=1, message=f"{error}\n")
+        return
+    if args.sign_key or args.cpx:
+        parser.error("--sign-key and --cpx require --source cpx")
+    args.output_dir = args.output_dir or dist / "offline-registry"
+    args.bundle = args.bundle or dist / "cpx-offline-registry.zip"
 
     try:
         versions, files = [], {}
-        for recipe in sorted((ROOT / "ports").glob("*/port.toml")):
+        for recipe in sorted((ROOT / "ports/curated").glob("*/port.toml")):
             entry, objects = package_port(recipe.parent, args.downloads, args.fetch)
             versions.append(entry)
             files.update(objects)

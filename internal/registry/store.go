@@ -32,6 +32,7 @@ type Store struct {
 	transport       ObjectTransport
 	metadataMu      sync.Mutex
 	sparseSnapshots map[string]*Snapshot
+	seed            func() (*Store, error)
 }
 
 type Snapshot struct {
@@ -132,6 +133,9 @@ func isRegistryName(name string) bool {
 
 func (s *Store) Names() ([]string, error) {
 	names := make(map[string]bool)
+	if s.seed != nil {
+		names[officialRegistryName] = true
+	}
 	for name := range s.config.Registries {
 		names[name] = true
 	}
@@ -234,6 +238,13 @@ func (s *Store) localRegistryNames() (map[string]bool, error) {
 // Snapshot loads a current registry snapshot or the exact historical offline
 // index digest. Use LockedSparseSnapshot to replay a sparse lock.
 func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
+	if name == officialRegistryName && s.seed != nil && expected == "" {
+		seed, err := s.seed()
+		if err != nil {
+			return nil, err
+		}
+		return seed.Snapshot(name, expected)
+	}
 	if !isRegistryName(name) || expected != "" && !validDigest(expected) {
 		return nil, fmt.Errorf("invalid registry snapshot identity %q SHA-256 %q", name, expected)
 	}

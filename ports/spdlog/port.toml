@@ -2,12 +2,14 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
 ]
 
 [port]
 name = "spdlog"
 version = "1.17.0"
-revision = 2
+revision = 3
+description = "Logging library using fmt"
 abi = "cxx"
 edition = "c++11"
 license = "MIT"
@@ -23,7 +25,7 @@ tree-sha256 = "198255d63adfde8dc29c05c8847004dce2dbd913a351a47ea2eb19a6d008aea6"
 driver = "native"
 
 [dependencies]
-fmt = { registry = "curated", version = "=12.2.0", public = true }
+fmt = { registry = "cpx", version = "=12.2.0", public = true }
 
 [[targets]]
 name = "spdlog"

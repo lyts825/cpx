@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from make_registry import build_site
+
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_GO_VERSION = "go1.27.4"
 ENCODER = ROOT / "scripts" / "packzstd"
@@ -476,6 +478,10 @@ def package(platform, bundle, digests, encoder, args):
             subprocess.run([str(encoder), "tree"], stdin=source, stdout=output, check=True)
         replacements = {str(virtual / name): str(bundle / name) for name in digests}
         replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
+        tags = ["cpx_bundle"]
+        if args.seed:
+            replacements[str(ROOT / "internal/registry/bundles/cpx-registry.zip")] = str(args.seed)
+            tags.append("cpx_registry")
         overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
         link_flags = [
@@ -493,7 +499,7 @@ def package(platform, bundle, digests, encoder, args):
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
             artifact = Path(out) / artifact_name(platform)
             subprocess.run(
-                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=cpx_bundle",
+                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=" + ",".join(tags),
                  f"-overlay={overlay}", "-ldflags=" + " ".join(link_flags),
                  "-o", str(artifact), "./cmd/cpx"],
                 cwd=ROOT, env=env, check=True,
@@ -524,6 +530,7 @@ def build_encoder(go, work):
 def write_checksums(dist):
     paths = [dist / artifact_name(platform) for platform in PLATFORMS]
     paths.append(dist / "cpx-offline-registry.zip")
+    paths.append(dist / "cpx-registry.zip")
     with tempfile.TemporaryDirectory(prefix=".checksums-", dir=dist) as directory:
         checksums = Path(directory) / "SHA256SUMS"
         with checksums.open("w", encoding="ascii", newline="\n") as stream:
@@ -540,6 +547,8 @@ def main():
     parser.add_argument("--go", help=f"path to the release toolchain {RELEASE_GO_VERSION} (.bootstrap/go or PATH)")
     parser.add_argument("--prepare", action="store_true", help="prepare the internal toolchain archives without linking")
     parser.add_argument("--fetch-windows", action="store_true", help="download the pinned Windows archive if missing")
+    parser.add_argument("--fetch-registry", action="store_true", help="download missing pinned package archives")
+    parser.add_argument("--no-bundled-registry", action="store_true", help="build a CLI with no embedded package snapshot")
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
     parser.add_argument("--official-registry-url", help="official HTTPS base URL for the cpx registry")
     parser.add_argument("--official-registry-key", help="official raw Ed25519 public key encoded as standard base64")
@@ -583,10 +592,23 @@ def main():
     args.cache.mkdir(parents=True, exist_ok=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix=".encoder-", dir=args.cache) as directory:
+        args.seed = None
         try:
             encoder = build_encoder(args.go, Path(directory))
+            # A release configured with an HTTPS trust root must never fallback to
+            # an unsigned seed. Both platform binaries embed the very same snapshot.
+            if not (args.prepare or args.official_registry_url or args.no_bundled_registry):
+                host = Path(directory) / ("cpx-host.exe" if os.name == "nt" else "cpx-host")
+                subprocess.run([args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                                "-o", str(host), "./cmd/cpx"], cwd=ROOT, env=go_environment(), check=True)
+                args.seed = Path(directory) / "cpx-registry.zip"
+                build_site(host, args.cache / "registry-downloads", args.fetch_registry, args.seed)
+                publish(args.seed, args.dist / args.seed.name)
+                args.seed = args.dist / args.seed.name
+        except (KeyError, ValueError, tarfile.TarError) as error:
+            parser.error(f"cannot build cpx registry: {error}")
         except (OSError, subprocess.CalledProcessError) as error:
-            parser.error(f"cannot build the offline release encoder: {error}. Populate the pinned Go module cache first")
+            parser.error(f"cannot prepare release tools or registry: {error}")
         for platform in dict.fromkeys(args.platform or PLATFORMS):
             try:
                 bundle, digests = prepare_bundle(platform, args.cache, args.fetch_windows, encoder)

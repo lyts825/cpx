@@ -2,12 +2,15 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
 ]
 
 [port]
 name = "zlib"
 version = "1.4.0"
-revision = 3
+revision = 4
+description = "DEFLATE compression and decompression"
+license-file = "LICENSE"
 abi = "c"
 
 [source]
@@ -24,6 +27,12 @@ name = "zlib"
 kind = "staticlib"
 sources = ["*.c"]
 public-headers = ["include"]
+[[targets.platform]]
+when = { target = "x86_64-w64-windows-gnu" }
+defines = ["HAVE_UNISTD_H=1"]
+
+[[targets.platform]]
+when = { os = "linux" }
 defines = ["HAVE_UNISTD_H=1"]
 
 [targets.export]

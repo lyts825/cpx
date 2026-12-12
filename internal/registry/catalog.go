@@ -187,6 +187,9 @@ func (s *Store) catalog(ctx context.Context, selector, query string, verify, ind
 	} else if names, err = s.Names(); err != nil {
 		return Catalog{}, err
 	}
+	if indexOnly && len(names) == 0 {
+		return Catalog{}, fmt.Errorf("REGISTRY_UNCONFIGURED: no registry available, set --registry-dir or configure a default registry")
+	}
 	report := Catalog{Registries: []CatalogRegistry{}}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {

@@ -2,12 +2,15 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
 ]
 
 [port]
 name = "cjson"
 version = "1.7.19"
-revision = 3
+revision = 4
+description = "JSON parser and encoder for C"
+license-file = "LICENSE"
 abi = "c"
 
 [source]
