@@ -119,9 +119,9 @@ func probeOutputStyle(probe model.Probe) string {
 }
 
 type probeLinkCommand struct {
-	tool             string
-	flags, libraries []string
-	libraryFiles     []string
+	tool         string
+	arguments    func(object, output string) []string
+	libraryFiles []string
 }
 
 func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLinkCommand, error) {
@@ -132,13 +132,25 @@ func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLi
 	linkPlan := *p
 	linkPlan.useCXX, linkPlan.runtimeLibrary = probe.Language == "c++", ""
 	probeUnit := *u
-	probeUnit.kind, probeUnit.cABI = "bin", nil
+	probeUnit.kind, probeUnit.cABI, probeUnit.subsystem = "bin", nil, "console"
+	if b.opt.Target == model.MSVCTarget {
+		return probeLinkCommand{tool: b.opt.Tools.Linker, libraryFiles: libraryFiles,
+			arguments: func(object, output string) []string {
+				inputs := []linkInput{{Input: actioncache.Input{Path: object}}}
+				_, args := msvcLinkArguments(b.opt, &linkPlan, &probeUnit, output, "", inputs, libraries, false)
+				return args
+			}}, nil
+	}
 	tool, flags := linkFlags(b.opt, &linkPlan, &probeUnit, "probe.exe", "")
 	linker, _ := b.opt.Tools.VerifiedFile("bin/ld.lld.exe")
 	if linker != "" {
 		flags = append(flags, "--ld-path="+linker)
 	}
-	return probeLinkCommand{tool: tool, flags: flags, libraries: libraries, libraryFiles: libraryFiles}, nil
+	return probeLinkCommand{tool: tool, libraryFiles: libraryFiles,
+		arguments: func(object, output string) []string {
+			args := append(slices.Clone(flags), "-o", output, object)
+			return append(args, libraries...)
+		}}, nil
 }
 
 func probeGuardFlags(flags []string, probe model.Probe, source string) []string {
@@ -207,9 +219,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		}
 		canonical = append(canonical, flags...)
 		canonical = append(canonical, "-c", source, "-o", "@cpx-probe-object", link.tool)
-		canonical = append(canonical, link.flags...)
-		canonical = append(canonical, "-o", "@cpx-probe-program", "@cpx-probe-object")
-		canonical = append(canonical, link.libraries...)
+		canonical = append(canonical, link.arguments("@cpx-probe-object", "@cpx-probe-program")...)
 	}
 	a := b.action(tool, "configure-"+probe.Kind, u.name+"/"+config.Header+"/"+probe.Macro, p, u, canonical)
 	a.Settings = append(a.Settings, probeSettings(config, probe)...)
@@ -304,7 +314,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 			supported = err == nil
 		}
 		if probe.Kind == "link" && supported {
-			supported, err = b.linkProbe(ctx, u.dir, source, tool, flags, link.tool, link.flags, link.libraries, filepath.Dir(outputs[0]), probe.Symbol)
+			supported, err = b.linkProbe(ctx, u.dir, source, tool, flags, link, filepath.Dir(outputs[0]), probe.Symbol)
 			if err != nil {
 				return err
 			}
@@ -424,7 +434,7 @@ func probeUndefined(ctx context.Context, err error, symbol string) bool {
 	return found
 }
 
-func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags []string, linkTool string, linkArgs, libraries []string, output, symbol string) (supported bool, resultErr error) {
+func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags []string, cmd probeLinkCommand, output, symbol string) (supported bool, resultErr error) {
 	link := func(baseline bool) (bool, error) {
 		args := slices.Clone(flags)
 		if baseline {
@@ -434,8 +444,7 @@ func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags
 		if err := b.command(ctx, dir, tool, compileArguments(args, source, object, "")); err != nil {
 			return false, err
 		}
-		args = append(slices.Clone(linkArgs), "-o", filepath.Join(output, "probe.exe"), object)
-		return true, b.command(ctx, dir, linkTool, append(args, libraries...))
+		return true, b.command(ctx, dir, cmd.tool, cmd.arguments(object, filepath.Join(output, "probe.exe")))
 	}
 	linked, err := link(false)
 	if err == nil {

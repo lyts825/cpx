@@ -237,10 +237,9 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 			return nil, err
 		}
 		object, output := filepath.Join(dir, "probe.o"), filepath.Join(dir, "probe.exe")
-		args := append(slices.Clone(link.flags), "-o", output, object)
 		return []compileCommand{
 			command(source, object, tool, compileArguments(flags, source, object, "")),
-			command(object, output, link.tool, append(args, link.libraries...)),
+			command(object, output, link.tool, link.arguments(object, output)),
 		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported probe kind %q", probe.Kind)
