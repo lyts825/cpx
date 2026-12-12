@@ -42,6 +42,7 @@ var optionSpecs = map[string]optionSpec{
 	"all-features":        {description: "启用所选工作区根包声明的全部特性"},
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
+	"when":                {value: "KEY=VALUE", description: "写入依赖条件，如 --when os=linux。可重复指定不同的键，已有条件按键更新"},
 	"check":               {description: "校验现有 cpx.lock 是否与清单匹配而不修改文件"},
 	"locked":              {description: "要求现有 cpx.lock 完整匹配清单且不改写锁文件"},
 	"frozen":              {description: "离线使用现有 cpx.lock，跳过刷新检查（与 --fetch 互斥）"},

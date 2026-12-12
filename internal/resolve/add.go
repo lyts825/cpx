@@ -3,6 +3,7 @@ package resolve
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ type DependencyOptions struct {
 	Package, Path    string
 	Public, Optional bool
 	Features         []string
+	When             map[string]string
 	Dev, Update      bool
 }
 
@@ -88,6 +90,9 @@ type DependencyEntry struct {
 // PrepareDependencyEdits applies the same name, constraint and source rules to
 // project manifests and inline script declarations without changing either.
 func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, opt DependencyOptions) ([]DependencyEntry, error) {
+	if err := model.ValidateWhen(opt.When); err != nil {
+		return nil, fmt.Errorf("USAGE: --when: %w", err)
+	}
 	if opt.Dev && opt.Public {
 		return nil, fmt.Errorf("USAGE: --dev dependencies are private")
 	}
@@ -124,6 +129,12 @@ func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, o
 		}
 		if opt.Features != nil {
 			value.Features = opt.Features
+		}
+		if len(opt.When) != 0 {
+			merged := make(map[string]string)
+			maps.Copy(merged, value.When)
+			maps.Copy(merged, opt.When)
+			value.When = merged
 		}
 		value.Public = value.Public || opt.Public
 		value.Optional = value.Optional || opt.Optional

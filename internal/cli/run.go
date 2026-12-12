@@ -438,7 +438,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	case "add":
 		err := resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",
-			Optional: o.values["optional"] != "", Features: o.features,
+			Optional: o.values["optional"] != "", Features: o.features, When: o.when,
 			Dev: o.values["dev"] != "",
 		})
 		err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)

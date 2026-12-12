@@ -36,7 +36,7 @@ var commands = []command{
 		name: "add", group: "项目与依赖",
 		usage:       "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]\n      cpx add --script <文件> <[注册表/]包名[@约束]>... [选项]",
 		description: "添加或更新直接依赖并刷新锁文件（默认幂等）",
-		flags:       projectFlags + " package public optional features path dev script offline fetch quiet json env no-sync-env",
+		flags:       projectFlags + " package public optional features when path dev script offline fetch quiet json env no-sync-env",
 		notes:       "默认幂等：重复添加已有依赖时直接更新其约束、特性或来源。在工作区子目录运行时自动识别当前成员包。\n支持 pkg@^1.2、pkg>=1.2、pkg==1.2.0 等约束写法。传入 --script 时直接编辑源码顶部的 // /// cpx 块。",
 		examples:    "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev curated/fmt\ncpx add --script demo.cpp curated/fmt@^12.2.0",
 	},
@@ -283,6 +283,7 @@ type options struct {
 	values           map[string]string
 	features         []string
 	conditions       map[string]string
+	when             map[string]string
 	with             []string
 	upgradePackages  []string
 	positional       []string
@@ -401,7 +402,7 @@ func usageError(format string, args ...any) error {
 }
 
 func repeatableOption(key string) bool {
-	return key == "condition" || key == "with" || key == "upgrade-package" || key == "cmake-define"
+	return key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
 }
 
 func parse(cmd command, args []string) (options, error) {
@@ -516,18 +517,22 @@ func parse(cmd command, args []string) (options, error) {
 				}
 				o.features = append(o.features, f)
 			}
-		case "condition":
+		case "condition", "when":
 			key, value, ok := strings.Cut(v, "=")
-			if !ok {
-				return o, usageError("--condition 需要一个清单可声明的 键=值，收到 %q", v)
+			if !ok || key == "" || value == "" {
+				return o, usageError("--%s 需要一个清单可声明的 键=值，收到 %q", k, v)
 			}
-			if o.conditions == nil {
-				o.conditions = make(map[string]string)
+			conditions := &o.conditions
+			if k == "when" {
+				conditions = &o.when
 			}
-			if _, exists := o.conditions[key]; exists {
+			if *conditions == nil {
+				*conditions = make(map[string]string)
+			}
+			if _, exists := (*conditions)[key]; exists {
 				return o, usageError("条件 %q 重复", key)
 			}
-			o.conditions[key] = value
+			(*conditions)[key] = value
 		case "cmake-define":
 			key, value, ok := strings.Cut(v, "=")
 			if !ok || key == "" {

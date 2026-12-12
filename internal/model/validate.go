@@ -306,6 +306,11 @@ func ValidateMatrixConditions(conditions map[string]string) error {
 	return validateConditions(conditions, true)
 }
 
+// ValidateWhen validates a dependency predicate, including platform selectors.
+func ValidateWhen(conditions map[string]string) error {
+	return validateConditions(conditions, false)
+}
+
 func validateConditions(conditions map[string]string, matrix bool) error {
 	for _, key := range sortedKeys(conditions) {
 		value := conditions[key]

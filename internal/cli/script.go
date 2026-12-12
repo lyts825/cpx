@@ -342,7 +342,7 @@ func editScriptDependenciesCommand(cmdName string, o options, out, errOut io.Wri
 			specs = []string{depManifest.Package.Name}
 		}
 		entries, err := resolve.PrepareDependencyEdits(meta.Dependencies, specs, resolve.DependencyOptions{
-			Path: filepath.ToSlash(o.values["path"]), Features: o.features,
+			Path: filepath.ToSlash(o.values["path"]), Features: o.features, When: o.when,
 			Public: o.values["public"] != "", Optional: o.values["optional"] != "",
 		})
 		if err != nil {

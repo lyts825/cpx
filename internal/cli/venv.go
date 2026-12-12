@@ -366,7 +366,7 @@ func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o op
 	opt.Report = &report
 	edit := func(root string, opt resolve.Options) error {
 		edit := resolve.DependencyOptions{Package: o.values["package"], Public: o.values["public"] != "",
-			Optional: o.values["optional"] != "", Features: o.features, Dev: o.values["dev"] != ""}
+			Optional: o.values["optional"] != "", Features: o.features, Dev: o.values["dev"] != "", When: o.when}
 		if supplied := o.values["path"]; supplied != "" {
 			path, err := filepath.Abs(supplied)
 			if err != nil {
