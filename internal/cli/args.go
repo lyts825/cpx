@@ -19,7 +19,7 @@ type command struct {
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
 const lockNetFlags = " locked frozen offline fetch"
-const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package"
+const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package env-name"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools prebuilt"
 
 // Each command declares its options in help order.
@@ -59,7 +59,7 @@ var commands = []command{
 	{
 		name: "fetch", group: "项目与依赖", usage: "fetch [选项]",
 		description: "按现有锁文件准备依赖输入，不编译或改写工程",
-		flags:       projectFlags + matrixFlags + " locked frozen offline all-targets profile release prebuilt workspace-package quiet json",
+		flags:       projectFlags + matrixFlags + " locked frozen offline all-targets profile release prebuilt workspace-package env-name quiet json",
 		notes:       "默认校验清单与锁的一致性。--all-targets 准备整份锁中的目标和特性组合。--offline 只用本地材料。",
 		examples:    "cpx fetch --locked\ncpx fetch --all-targets --locked\ncpx fetch --offline --registry-dir ../deps.zip",
 	},
@@ -122,7 +122,7 @@ var commands = []command{
 		name: "explain", group: "构建与运行",
 		usage:       "explain <包或目标> [选项]",
 		description: "查看指定包或目标的动作缓存命中和重编译原因",
-		flags:       "project cache-dir target profile release json",
+		flags:       "project cache-dir target profile release env-name json",
 		notes:       "可按 --target、--profile 或 --release 筛选本地缓存诊断记录。",
 		examples:    "cpx explain app\ncpx explain fmt --release",
 	},
@@ -130,7 +130,7 @@ var commands = []command{
 		name: "clean", group: "构建与运行",
 		usage:       "clean [选项]",
 		description: "清理当前工程构建视图、工作目录、IDE 输出或分发目录",
-		flags:       "project dist env quiet",
+		flags:       "project dist env env-name quiet",
 		notes:       "默认清理 .cpx/ 下的构建视图、工作目录与 IDE 数据；--dist 仅清理 .cpx/dist/ 应用分发目录。\n全局共享缓存请使用 cpx cache prune 或 cpx cache clean 管理。",
 		examples:    "cpx clean\ncpx clean --dist",
 	},
@@ -224,25 +224,26 @@ var commands = []command{
 	},
 	{
 		name: "venv", group: "虚拟环境", usage: "venv [路径] [选项]",
-		description: "创建或刷新 C/C++ 虚拟环境，供 CMake 等外部构建工具使用",
-		flags:       buildFlags + " no-dev include-self layout isolation prompt clear json",
+		description: "创建或刷新项目、命名或独立 C/C++ 环境",
+		flags:       buildFlags + " name no-dev include-self layout isolation prompt clear json",
 		examples:    "cpx venv\ncpx venv --layout isolated\ncpx venv ./lab",
 	},
 	{
-		name: "env", group: "虚拟环境", usage: "env <info|list|check|repair|hook> [选项]",
+		name: "env", group: "虚拟环境", usage: "env <use|info|list|check|repair|hook> [选项]",
 		description: "查看、修复或激活环境",
 		examples:    "cpx env info\ncpx env list\ncpx env repair --verify",
 		subcommands: []command{
-			{name: "info", usage: "env info [选项]", description: "显示环境、依赖和工具链状态", flags: "env project json"},
+			{name: "use", usage: "env use <名称> [选项]", description: "设置本机交互终端的工作区默认环境", flags: "project json"},
+			{name: "info", usage: "env info [选项]", description: "显示环境、依赖和工具链状态", flags: "env env-name project json"},
 			{name: "list", usage: "env list [选项]", description: "列出缓存中登记的环境", flags: "cache-dir json"},
-			{name: "check", usage: "env check [选项]", description: "离线验证锁、依赖、环境和工具链，不编译或更新环境", flags: "env project cache-dir registry-dir offline allow-native-tools quiet json"},
-			{name: "repair", usage: "env repair [选项]", description: "从已登记的配置重建环境", flags: "env project cache-dir registry-dir offline verify upgrade-toolchain quiet json"},
-			{name: "hook", usage: "env hook <bash|zsh|fish|powershell|cmd> [选项]", description: "输出当前 Shell 的激活脚本", flags: "env project"},
+			{name: "check", usage: "env check [选项]", description: "离线验证锁、依赖、环境和工具链，不编译或更新环境", flags: "env env-name project cache-dir registry-dir offline allow-native-tools quiet json"},
+			{name: "repair", usage: "env repair [选项]", description: "从已登记的配置重建环境", flags: "env env-name project cache-dir registry-dir offline verify upgrade-toolchain quiet json"},
+			{name: "hook", usage: "env hook <bash|zsh|fish|powershell|cmd> [选项]", description: "输出当前 Shell 的激活脚本", flags: "env env-name project"},
 		},
 	},
 	{
 		name: "shell", group: "虚拟环境", usage: "shell [--env DIR]",
-		description: "用虚拟环境启动一个子 Shell", flags: "env project",
+		description: "用虚拟环境启动一个子 Shell", flags: "env env-name project",
 		examples: "cpx shell\ncpx shell --env ./lab",
 	},
 	{
@@ -288,6 +289,7 @@ var commands = []command{
 }
 
 type options struct {
+	selection        *environmentSelection
 	values           map[string]string
 	features         []string
 	conditions       map[string]string
@@ -558,6 +560,22 @@ func parse(cmd command, args []string) (options, error) {
 	}
 	if o.help {
 		return o, nil
+	}
+	if alias := o.values["name"]; alias != "" {
+		if o.values["env-name"] != "" {
+			return o, usageError("--name 和 --env-name 只能选择一个")
+		}
+		o.values["env-name"] = alias
+	}
+	if name := o.values["env-name"]; name != "" {
+		if !model.ValidEnvironmentName(name) {
+			return o, usageError("无效的环境名称 %q", name)
+		}
+		if o.values["env"] != "" && cmd.name != "clean" || cmd.name == "clean" && o.values["env"] == "" ||
+			len(o.with) != 0 || o.values["script"] != "" || o.values["all-targets"] != "" || o.values["from-cmake"] != "" ||
+			cmd.name == "venv" && len(o.positional) != 0 || cmd.name == "run" && len(o.positional) > 0 && isScriptPath(o.positional[0]) {
+			return o, usageError("--env-name 只能单独选择工作区环境，清理时请用 clean --env --env-name <名称>")
+		}
 	}
 	if o.values["env"] != "" && (o.values["dist"] != "" || o.values["project"] != "" && cmd.name != "clean" || len(o.with) != 0) {
 		return o, usageError("--env 与此命令的其他环境或目录选择互斥")

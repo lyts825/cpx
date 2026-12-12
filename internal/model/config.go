@@ -25,6 +25,13 @@ func SupportedTarget(triple string) bool {
 	return OSForTarget(triple) != ""
 }
 
+func DefaultHostForTarget(target string) string {
+	if target == MSVCTarget {
+		return WindowsTarget
+	}
+	return target
+}
+
 func OSForTarget(triple string) string {
 	switch triple {
 	case WindowsTarget, MSVCTarget:

@@ -64,6 +64,9 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 		return err
 	}
 	mode, source, root := entry.mode, entry.source, entry.root
+	if err := o.selectEnvironment(root); err != nil {
+		return err
+	}
 	if len(o.cmakeDefinitions) != 0 && mode != model.BuildSystemCMakeNative {
 		return usageError("-D 仅用于 cpx 原生读取 CMake 工程")
 	}

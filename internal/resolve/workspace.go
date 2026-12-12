@@ -76,6 +76,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		if m.Package.Name == "" {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q must have a named package", path)
 		}
+		if m.Environments != nil {
+			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [environments]; declare them in the workspace root", path)
+		}
 		if len(m.Patches) != 0 {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [patches]; declare them in the workspace root", path)
 		}
@@ -116,7 +119,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 	rowKeys := make(map[string]bool)
 	for i, row := range w.rows {
 		if row.Host == "" {
-			row.Host = row.Target
+			row.Host = model.DefaultHostForTarget(row.Target)
 		}
 		if row.RootFeatures != nil {
 			row.RootFeatures = unique(row.RootFeatures)
@@ -149,6 +152,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 			return nil, err
 		}
 		w.jobs = append(w.jobs, jobs...)
+	}
+	if err := w.checkEnvironmentRows(); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(w.jobs, func(a, b job) int {
 		if order := strings.Compare(a.domain, b.domain); order != 0 {

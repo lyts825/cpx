@@ -35,6 +35,9 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		commandHelp(out, sub, inv.Color, o.helpLong)
 		return nil
 	}
+	if sub.name == "use" {
+		return useEnvironment(o, out)
+	}
 	if sub.name == "hook" && len(o.positional) != 1 || sub.name != "hook" && len(o.positional) != 0 {
 		return usageError("用法 cpx %s", sub.usage)
 	}
@@ -57,7 +60,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		}
 		return nil
 	}
-	dest, err := locateEnv(o)
+	dest, err := locateEnv(&o)
 	if err != nil {
 		return err
 	}
@@ -70,7 +73,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 			return err
 		}
 		if info.Stale && o.showProgress() {
-			fmt.Fprintln(errOut, "warning[ENV_STALE]: 锁文件已变化，可运行 cpx env repair")
+			fmt.Fprintln(errOut, "warning[ENV_STALE]: 锁文件或环境配置已变化，可运行 cpx env repair")
 		}
 		if o.values["json"] != "" {
 			return writeJSON(out, info)
@@ -131,7 +134,7 @@ func envExecute(ctx context.Context, name string, o options, executable string, 
 		}
 		return launchEnv(ctx, name, dest, o.forward, out, errOut)
 	}
-	dest, err = locateEnv(o)
+	dest, err = locateEnv(&o)
 	if err != nil {
 		return err
 	}

@@ -31,8 +31,14 @@ func ValidName(name string) bool {
 }
 
 func validate(m *Manifest, port bool) error {
-	if m.Format != 1 {
-		return fmt.Errorf("unsupported format %d (expected 1)", m.Format)
+	if m.Format != 1 && (port || m.Format != 2) {
+		return fmt.Errorf("unsupported format %d (projects support 1 and 2, ports support 1)", m.Format)
+	}
+	if m.Environments != nil && m.Format != 2 {
+		return fmt.Errorf("[environments] requires project format = 2")
+	}
+	if err := m.validateEnvironments(); err != nil {
+		return err
 	}
 	if port {
 		if err := validatePort(m); err != nil {
@@ -273,7 +279,7 @@ func validateWorkspace(w Workspace) error {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].target %q", i, row.Target)
 		}
 		if row.Host == "" {
-			row.Host = row.Target
+			row.Host = DefaultHostForTarget(row.Target)
 		}
 		if !SupportedTarget(row.Host) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].host %q", i, row.Host)

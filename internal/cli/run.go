@@ -356,6 +356,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		switch entry.mode {
 		case model.BuildSystemCMakeNative:
+			if err := o.selectEnvironment(entry.root); err != nil {
+				return err
+			}
 			return buildCMakeProject(ctx, name, entry.source, inv.Executable, o, out, errOut)
 		case model.BuildSystemCMakeExternal:
 			return withHint(usageError("cpx %s 仅支持 cpx 和 cmake-native", name),
@@ -379,6 +382,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		m, err := envshim.LoadMetadata(active)
 		if err == nil && (m.Kind != "project" || !strings.EqualFold(filepath.Join(active, filepath.FromSlash(m.ProjectRoot)), root)) {
 			fmt.Fprintf(errOut, "warning[ENV_STALE]: 本次操作使用工程清单 %s\n", filepath.Join(root, "cpx.toml"))
+		}
+	}
+	// Without a named filter, explain must work even for a broken manifest.
+	if !dependencyEdit && (name != "explain" || o.values["env-name"] != "") && o.values["all-targets"] == "" && exportOfflinePath == "" {
+		if err := o.selectEnvironment(root); err != nil {
+			return err
 		}
 	}
 	// Auto-infer workspace member from cwd when not explicitly specified.
@@ -717,7 +726,7 @@ func cleanProjectCommand(ctx context.Context, o options, out io.Writer) error {
 		return err
 	}
 	if o.values["env"] != "" {
-		if err := env.Clean(ctx, defaultEnv(root)); err != nil {
+		if err := env.Clean(ctx, projectEnv(root, o.values["env-name"])); err != nil {
 			return err
 		}
 		if o.values["quiet"] != "" {

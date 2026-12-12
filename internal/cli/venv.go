@@ -28,15 +28,18 @@ var openToolchainForEnv = toolchain.OpenContextWithProgress
 
 func defaultEnv(root string) string { return filepath.Join(root, ".cpx", "env") }
 
-func locateEnv(o options) (string, error) {
+func locateEnv(o *options) (string, error) {
 	if name := o.values["env"]; name != "" {
 		return filepath.Abs(name)
 	}
 	root, _, err := projectContext(o.values["project"])
 	if err == nil {
-		return defaultEnv(root), nil
+		if err := o.selectEnvironment(root); err != nil {
+			return "", err
+		}
+		return o.selectedEnv(root), nil
 	}
-	if o.values["project"] != "" || !errors.Is(err, errNoProject) {
+	if o.values["project"] != "" || o.values["env-name"] != "" || !errors.Is(err, errNoProject) {
 		return "", err
 	}
 	if active := os.Getenv("CPX_ENV"); active != "" {
@@ -63,19 +66,18 @@ func venvCommand(ctx context.Context, o options, executable string, out, errOut 
 	if len(o.positional) > 1 {
 		return usageError("venv 只接受一个环境目录")
 	}
-	opt, err := environmentOptions(ctx, o)
-	if err != nil {
-		return err
-	}
 	root, member, err := projectContext(o.values["project"])
 	kind, destination := "project", ""
 	switch {
 	case err == nil:
-		member, err = envMember(root, cmp.Or(opt.WorkspacePackage, member))
+		if err := o.selectEnvironment(root); err != nil {
+			return err
+		}
+		member, err = envMember(root, cmp.Or(o.values["workspace-package"], member))
 		if err != nil {
 			return err
 		}
-		destination = defaultEnv(root)
+		destination = o.selectedEnv(root)
 	case o.values["project"] != "" || !errors.Is(err, errNoProject):
 		return err
 	case len(o.positional) == 0:
@@ -88,6 +90,10 @@ func venvCommand(ctx context.Context, o options, executable string, out, errOut 
 		if err != nil {
 			return err
 		}
+	}
+	opt, err := environmentOptions(ctx, o)
+	if err != nil {
+		return err
 	}
 	m, err := newEnvMetadata(kind, root, destination, member, opt, o)
 	if err != nil {
@@ -143,12 +149,15 @@ func newEnvMetadata(kind, root, destination, member string, opt resolve.Options,
 	if strings.ContainsAny(prompt, "\r\n\x00\"") {
 		return envshim.Metadata{}, usageError("--prompt 含不适用于激活脚本的字符")
 	}
-	return envshim.Metadata{Format: 1, Kind: kind, Version: version.String(), ProjectRoot: project,
+	m := envshim.Metadata{Format: 1, Kind: kind, Version: version.String(), ProjectRoot: project,
+		AutoPrompt: o.values["prompt"] == "", FeaturesSelected: opt.Features != nil,
 		Member: member, Target: opt.Target, Profile: opt.Profile, Prebuilt: opt.Prebuilt, Features: cloneFeatures(opt.Features),
 		AllFeatures: opt.AllFeatures, NoDefaultFeatures: opt.NoDefaultFeatures, Conditions: opt.Conditions,
 		Dev: o.values["no-dev"] == "", IncludeSelf: o.values["include-self"] != "",
 		Isolation: cmp.Or(o.values["isolation"], "strict"), Layout: cmp.Or(o.values["layout"], "flat"),
-		Prompt: prompt, RegistryDir: opt.RegistryDir}, nil
+		Prompt: prompt, RegistryDir: opt.RegistryDir}
+	o.selection.record(&m)
+	return m, nil
 }
 
 func cloneFeatures(features []string) []string { return append([]string{}, features...) }
@@ -158,9 +167,9 @@ func validateEnvDestination(path, project, cache string, m envshim.Metadata) err
 		inside(path, cache) || project != "" && (inside(path, project) || inside(filepath.Join(project, ".git"), path)) {
 		return usageError("环境目录 %q 与工程根、Git 或共享缓存重叠", path)
 	}
-	if m.Kind == "project" && inside(filepath.Join(project, ".cpx"), path) && !inside(defaultEnv(project), path) &&
+	if m.Kind == "project" && inside(filepath.Join(project, ".cpx"), path) && path != projectEnv(project, m.Environment) &&
 		path != filepath.Join(compilerWorkDir(project, m.Target, m.Profile, m.Member), "env") {
-		return usageError("请使用工程的 .cpx/env 或在 .cpx 外指定环境目录")
+		return usageError("请使用工程的 .cpx/env、venv --name 或在 .cpx 外指定环境目录")
 	}
 	return nil
 }
@@ -224,7 +233,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	opt.Features, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions = m.Features, m.AllFeatures, m.NoDefaultFeatures, m.Conditions
 	// Metadata stores omitted features as []. The resolver uses nil to allow
 	// the workspace's sole declared row even when it enables extra features.
-	if len(opt.Features) == 0 {
+	if len(opt.Features) == 0 && !m.FeaturesSelected {
 		opt.Features = nil
 	}
 	if !m.Dev {
@@ -320,6 +329,9 @@ func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, op
 		if _, err := os.Stat(filepath.Join(root, "cpx.toml")); err != nil {
 			return fmt.Errorf("ENV_NOT_FOUND: 原工程已移动或不存在 %s", root)
 		}
+		if err := refreshDeclaration(root, &m); err != nil {
+			return err
+		}
 	}
 	opt.RegistryDir = cmp.Or(opt.RegistryDir, m.RegistryDir)
 	opt.Upgrade, opt.UpgradePackage, opt.UpgradePackages = false, "", nil
@@ -331,7 +343,7 @@ func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Op
 	if err != nil || o.values["no-sync-env"] != "" {
 		return err
 	}
-	dest := defaultEnv(root)
+	dest := o.selectedEnv(root)
 	m, err := envshim.LoadMetadata(dest)
 	if strings.HasPrefix(fmt.Sprint(err), "ENV_NOT_FOUND:") {
 		return nil
@@ -339,7 +351,7 @@ func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Op
 	if err != nil {
 		return err
 	}
-	if m.Kind != "project" {
+	if m.Kind != "project" || filepath.Clean(filepath.Join(dest, filepath.FromSlash(m.ProjectRoot))) != root {
 		return fmt.Errorf("ENV_MISMATCH: %s 不是工程环境", dest)
 	}
 	return refreshEnvironment(ctx, dest, m, opt, o, executable, errOut)

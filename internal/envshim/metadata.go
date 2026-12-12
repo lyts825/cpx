@@ -39,6 +39,11 @@ type Toolchain struct {
 }
 
 type Metadata struct {
+	Environment       string            `json:"environment,omitempty"`
+	EnvironmentSHA256 string            `json:"environment_sha256,omitempty"`
+	Origins           map[string]string `json:"origins,omitempty"`
+	FeaturesSelected  bool              `json:"features_selected,omitempty"`
+	AutoPrompt        bool              `json:"auto_prompt,omitempty"`
 	Format            int               `json:"format"`
 	Kind              string            `json:"kind"`
 	Version           string            `json:"cpx_version"`
@@ -113,6 +118,7 @@ func LoadMetadata(root string) (Metadata, error) {
 	}
 	_, digestErr := hex.DecodeString(m.Toolchain.Digest)
 	if m.Format != 1 || !slices.Contains([]string{"project", "standalone", "ephemeral"}, m.Kind) ||
+		m.Environment != "" && (m.Kind != "project" || !model.ValidEnvironmentName(m.Environment) || len(m.EnvironmentSHA256) != 64) ||
 		!slices.Contains([]string{"strict", "inherit"}, m.Isolation) ||
 		!slices.Contains([]string{"flat", "isolated"}, m.Layout) ||
 		!slices.Contains([]string{"", "auto", "never", "only"}, m.Prebuilt) ||

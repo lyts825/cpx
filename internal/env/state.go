@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cpx/internal/envshim"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 )
 
@@ -208,6 +209,15 @@ func Inspect(root, bundle string) (Info, error) {
 	if m.Kind == "project" && m.LockSHA256 == "" && errors.Is(err, os.ErrNotExist) {
 		// A temporary feature selection can leave the project without a lock.
 		info.Stale = false
+	}
+	if m.Environment != "" {
+		manifest, err := model.LoadManifest(filepath.Dir(lock))
+		if err != nil {
+			info.Stale = true
+		} else {
+			digest, err := manifest.EnvironmentDigest(m.Environment, m.Profile)
+			info.Stale = info.Stale || err != nil || digest != m.EnvironmentSHA256
+		}
 	}
 	return info, nil
 }

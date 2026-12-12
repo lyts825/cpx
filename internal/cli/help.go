@@ -16,6 +16,8 @@ var optionSpecs = map[string]optionSpec{
 	"generator":           {value: "NAME", description: "为 cmake-external 模式选择生成器，默认优先 Ninja"},
 	"cmake-define":        {short: 'D', value: "KEY=VALUE", description: "为 cpx 原生读取 CMake 工程设置变量，可重复指定"},
 	"env":                 {value: "DIR", description: "选择虚拟环境目录"},
+	"env-name":            {value: "NAME", description: "选择工作区清单声明的命名环境"},
+	"name":                {value: "NAME", description: "按工作区环境名称创建或刷新，等同 --env-name"},
 	"no-dev":              {description: "排除测试目标及其开发依赖"},
 	"include-self":        {description: "构建并导出当前成员自己的库"},
 	"layout":              {value: "flat|isolated", description: "选择头文件布局，默认 flat"},

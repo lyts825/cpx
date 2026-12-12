@@ -48,7 +48,7 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 			return err
 		}
 		if info.Stale {
-			return fmt.Errorf("ENV_STALE: %s 的锁已变化，请运行 cpx env repair", dest)
+			return fmt.Errorf("ENV_STALE: %s 的锁或环境配置已变化，请运行 cpx env repair", dest)
 		}
 		if info.ToolchainStatus == "缺失" {
 			return fmt.Errorf("ENV_TOOLCHAIN_MISSING: %s", info.Toolchain.Digest)
@@ -81,7 +81,8 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 		opt.Target, opt.Profile, opt.Prebuilt = info.Target, info.Profile, info.Prebuilt
 		opt.WorkspacePackage = info.Member
 		opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions = info.AllFeatures, info.NoDefaultFeatures, info.Conditions
-		if len(info.Features) > 0 {
+		opt.Features = nil
+		if len(info.Features) > 0 || info.FeaturesSelected {
 			opt.Features = info.Features
 		}
 		if !info.Dev {
