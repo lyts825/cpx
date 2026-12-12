@@ -43,6 +43,11 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 	}
 	opt.WorkspacePackage = member
 	if _, err := os.Lstat(filepath.Join(dest, envshim.MetadataFile)); err == nil {
+		read, err := envshim.ReadLease(dest)
+		if err != nil {
+			return err
+		}
+		defer releaseAfter(&resultErr, read)
 		info, err := env.Inspect(dest, toolchain.BundleDigest())
 		if err != nil {
 			return err
@@ -52,6 +57,9 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 		}
 		if info.ToolchainStatus == "缺失" {
 			return fmt.Errorf("ENV_TOOLCHAIN_MISSING: %s", info.Toolchain.Digest)
+		}
+		if err := env.Verify(ctx, dest, info.Metadata); err != nil {
+			return err
 		}
 		if info.Kind == "project" {
 			project := filepath.Clean(filepath.Join(dest, filepath.FromSlash(info.ProjectRoot)))

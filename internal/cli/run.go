@@ -110,7 +110,7 @@ func statusFor(code string) int {
 		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING",
-		"ENV_MISMATCH", "ENV_STALE", "ENV_HEADER_CONFLICT", "CMAKE_INVALID", "CMAKE_UNSUPPORTED":
+		"ENV_MISMATCH", "ENV_STALE", "ENV_UNOWNED", "ENV_HEADER_CONFLICT", "CMAKE_INVALID", "CMAKE_UNSUPPORTED":
 		return 2
 	default:
 		return 0
@@ -305,8 +305,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 
 	// Command-specific option validation before opening workspace/cache.
-	if name == "metadata" && o.values["format-version"] != "1" {
-		return usageError("metadata 需要 --format-version 1")
+	if name == "metadata" && o.values["format-version"] != "1" && o.values["format-version"] != "2" {
+		return usageError("metadata 需要 --format-version 1 或 2")
 	}
 	if name == "build" && o.values["sbom"] != "" && o.values["bundle"] == "" {
 		return usageError("--sbom 需要同时指定 --bundle（导出库物料清单请使用 cpx export -o <目录> --sbom）")
@@ -472,7 +472,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if err != nil {
 			return err
 		}
-		return printMetadata(out, root, opt.Profile, graphs)
+		o.values["workspace-package"] = workspacePackage
+		return printMetadata(out, root, opt.Profile, graphs, o)
 	case "tree":
 		graphs, err := resolve.Inspect(root, opt)
 		if err != nil {

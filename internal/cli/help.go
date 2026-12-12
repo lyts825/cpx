@@ -78,7 +78,7 @@ var optionSpecs = map[string]optionSpec{
 	"sbom":                {description: "在 --bundle 或 SDK 导出物中生成 SPDX 2.3 JSON 物料清单"},
 	"json":                {description: "将结构化结果以 JSON 写入标准输出，关闭进度输出"},
 	"from-cmake":          {description: "在严格环境中采集作者侧 CMake 安装产物"},
-	"format-version":      {value: "N", description: "选择 metadata JSON 格式版本（当前支持 1）"},
+	"format-version":      {value: "N", description: "选择 metadata JSON 格式版本，2 额外输出环境配置和组件索引"},
 	"depth":               {short: 'd', value: "N", description: "限制依赖树最大展开深度（0 仅显示根）"},
 	"invert":              {description: "反转依赖树，展示每个包的反向依赖链路"},
 	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},

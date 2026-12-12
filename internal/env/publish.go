@@ -18,9 +18,9 @@ import (
 	"cpx/internal/platform"
 )
 
-const leaseFile = ".cpx-env.lock"
+const leaseFile = envshim.LeaseFile
 
-var managed = []string{"pkgs", "include", "lib", "share", "bin", "activate", "activate.fish", "activate.ps1", "activate.bat"}
+var managed = []string{"generations", "pkgs", "include", "lib", "share", "bin", "activate", "activate.fish", "activate.ps1", "activate.bat"}
 var standaloneFiles = []string{"cpx-env.toml", "cpx-env.lock"}
 
 type Transaction struct {
@@ -103,7 +103,14 @@ func (tx Transaction) DiscardStage(stage string) {
 	_ = platform.RemoveAll(stage)
 }
 
-func (tx Transaction) publish(ctx context.Context, stage string, m envshim.Metadata, state map[string][]byte) error {
+func (tx Transaction) publish(ctx context.Context, stage string, m envshim.Metadata, state map[string][]byte, guard func(func() error) error) error {
+	if old, err := envshim.LoadMetadata(tx.Root); err == nil {
+		if err := checkOwnership(ctx, tx.Root, stage, old, m); err != nil {
+			return err
+		}
+	} else if !strings.HasPrefix(err.Error(), "ENV_NOT_FOUND:") {
+		return err
+	}
 	body, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -147,6 +154,27 @@ func (tx Transaction) publish(ctx context.Context, stage string, m envshim.Metad
 	if err != nil {
 		return errors.Join(err, platform.RemoveAll(backup))
 	}
+	// Finish all hashing, SDK generation and journal writes before entering
+	// the short workspace commit. A failed swap rolls back the lock too.
+	started := false
+	swap := func() error {
+		started = true
+		return tx.activate(ctx, stage, backup, marker, record)
+	}
+	if guard == nil {
+		return swap()
+	}
+	err = guard(swap)
+	if !started {
+		if err == nil {
+			err = fmt.Errorf("WORKSPACE_CHANGED: activation skipped")
+		}
+		return errors.Join(err, platform.RemoveAll(backup))
+	}
+	return err
+}
+
+func (tx Transaction) activate(ctx context.Context, stage, backup, marker string, record journal) error {
 	fail := func(err error) error {
 		return fmt.Errorf("ENV_BUSY: 切换环境失败: %w", errors.Join(err, tx.restore(backup, record)))
 	}
@@ -248,6 +276,10 @@ func (tx Transaction) recover() error {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".staging-") {
+			id, err := os.ReadFile(filepath.Join(tx.Root, entry.Name(), ".cpx-stage"))
+			if err != nil || string(id) != entry.Name() {
+				continue
+			}
 			if err := platform.RemoveAll(filepath.Join(tx.Root, entry.Name())); err != nil {
 				return err
 			}

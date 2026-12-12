@@ -113,6 +113,16 @@ func Clean(ctx context.Context, root string) error {
 		return err
 	}
 	defer tx.Close()
+	m, err = envshim.LoadMetadata(root)
+	if err != nil {
+		return err
+	}
+	if m.Kind != "project" {
+		return fmt.Errorf("ENV_UNOWNED: 保留独立环境及其清单 %s", root)
+	}
+	if err := checkOwnership(ctx, root, "", m, envshim.Metadata{}); err != nil {
+		return err
+	}
 	if err := tx.unlockFile(); err != nil {
 		return err
 	}

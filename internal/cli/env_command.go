@@ -78,6 +78,9 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		if o.values["json"] != "" {
 			return writeJSON(out, info)
 		}
+		if info.Generation != "" {
+			fmt.Fprintf(out, "名称 %s\n代次 %s\n索引 %s\n", info.Environment, info.Generation, info.IndexFile())
+		}
 		_, err = fmt.Fprintf(out, "环境 %s\n类型 %s\n目标 %s\n配置 %s\n成员 %s\n布局 %s / %s\n运行库 %s\n组件数 %d\n工具链 %s\n工程 %s\n",
 			dest, info.Kind, info.Target, info.Profile, info.Member, info.Layout, info.Isolation, info.CXXRuntime, info.Components, info.ToolchainStatus, info.ProjectStatus)
 		return err
@@ -142,6 +145,11 @@ func envExecute(ctx context.Context, name string, o options, executable string, 
 }
 
 func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, errOut io.Writer) (resultErr error) {
+	read, err := envshim.ReadLease(dest)
+	if err != nil {
+		return err
+	}
+	defer releaseAfter(&resultErr, read)
 	m, err := envshim.LoadMetadata(dest)
 	if err != nil {
 		return err

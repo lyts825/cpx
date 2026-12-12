@@ -66,7 +66,7 @@ func (b executor) runAction(ctx context.Context, action actioncache.Action) (act
 	result, err := b.cache.Run(ctx, action)
 	if err == nil {
 		if b.export != nil {
-			b.export.recordAction(action, b.stage)
+			b.export.recordAction(action, b.stage, result.Key)
 		}
 		for i, artifact := range result.Artifacts {
 			if artifact != nil {

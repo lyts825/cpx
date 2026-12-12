@@ -15,6 +15,7 @@ import (
 const exportReceiptPath = "share/cpx/build-receipt.json"
 
 type exportTrace struct {
+	evidence      map[string]model.ComponentEvidence
 	components    map[string]bool
 	externalRoots []actioncache.ImmutableRoot
 	mu            sync.Mutex
@@ -82,6 +83,14 @@ type exportGeneratedProbe struct {
 }
 
 func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
+	if t.evidence == nil {
+		t.evidence = map[string]model.ComponentEvidence{}
+	}
+	input := model.ComponentEvidence{SourceID: u.nodeID, SourceTree: u.sourceTreeSHA256, Patches: u.sourcePatches}
+	if u.prebuilt != nil {
+		input.Prebuilt = u.prebuilt.sdk.SHA256
+	}
+	t.evidence[u.pkg+"/"+u.name] = input
 	if u.prebuilt != nil {
 		evidence := exportPrebuiltComponent{Component: u.pkg + "/" + u.name, SHA256: u.prebuilt.sdk.SHA256}
 		if !slices.Contains(t.prebuilt, evidence) {
@@ -104,7 +113,7 @@ func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
 	}
 }
 
-func (t *exportTrace) recordAction(action actioncache.Action, stage string) {
+func (t *exportTrace) recordAction(action actioncache.Action, stage string, keys ...string) {
 	component := action.Package + "/" + action.TargetName
 	if !t.components[component] {
 		return
@@ -147,6 +156,10 @@ func (t *exportTrace) recordAction(action actioncache.Action, stage string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.actions = append(t.actions, record)
+	if input, ok := t.evidence[component]; ok && len(keys) > 0 {
+		input.Actions = append(input.Actions, model.ActionEvidence{Kind: action.Kind, Key: keys[0]})
+		t.evidence[component] = input
+	}
 }
 
 func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exportGeneratedProbe, contents, templateSHA string) {

@@ -249,6 +249,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	var commit resolve.BuildCommit
 	var report resolve.ResolutionReport
 	opt.Report = &report
+	opt.GuardActivation = m.Kind == "project"
 	opt.DeferLockWrite = func(fn resolve.BuildCommit) { commit = fn }
 	graphs, err := resolve.Project(root, opt)
 	if err != nil {
@@ -272,14 +273,27 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 		return err
 	}
 	defer releaseAfter(&resultErr, closeBuild)
-	if commit != nil {
-		if err := commit(activate); err != nil {
+	publish := func(swap func() error) error {
+		apply := func() error {
+			if activate != nil {
+				if err := activate(); err != nil {
+					return err
+				}
+			}
+			return swap()
+		}
+		if commit != nil {
+			return commit(apply)
+		}
+		return apply()
+	}
+	// Standalone state is private to this transaction. Read its new lock
+	// before copying it alongside the public manifest as one set of slots.
+	if m.Kind != "project" {
+		if err := publish(func() error { return nil }); err != nil {
 			return err
 		}
-	} else if activate != nil {
-		if err := activate(); err != nil {
-			return err
-		}
+		publish = nil
 	}
 	m.LockSHA256 = report.LockSHA256
 	m.DirectComponents, m.CXXRuntime = handle.Interface()
@@ -302,7 +316,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 			return err
 		}
 	}
-	return tx.Project(ctx, stage, m, tools, executable, state)
+	return tx.Project(ctx, stage, m, tools, executable, state, handle.Evidence(), publish)
 }
 
 func writeEnvResult(path string, o options, out, errOut io.Writer) error {

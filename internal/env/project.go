@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cpx/internal/envshim"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/toolchain"
 )
@@ -54,7 +55,11 @@ func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 
 // Project completes and publishes an export staged under the transaction root.
 func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metadata, tools *toolchain.Tools,
-	executable string, state map[string][]byte) error {
+	executable string, state map[string][]byte, inputs map[string]model.ComponentEvidence, guard func(func() error) error) error {
+	m.Generation, m.FilesSHA256 = "", ""
+	if err := platform.WriteFile(filepath.Join(stage, ".cpx-stage"), []byte(filepath.Base(stage)), 0600); err != nil {
+		return err
+	}
 	if err := rewriteInstallation(stage, &m); err != nil {
 		return err
 	}
@@ -73,6 +78,9 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 		}
 	}
 	if err := addRuntime(stage, m, tools); err != nil {
+		return err
+	}
+	if err := createGeneration(ctx, stage, &m, &installation, inputs); err != nil {
 		return err
 	}
 	if err := installShims(stage, executable); err != nil {
@@ -98,7 +106,10 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 			return err
 		}
 	}
-	if err := tx.publish(ctx, stage, m, state); err != nil {
+	if err := writeInventory(ctx, stage, &m); err != nil {
+		return err
+	}
+	if err := tx.publish(ctx, stage, m, state, guard); err != nil {
 		return err
 	}
 	if m.Kind == "ephemeral" {
@@ -155,9 +166,13 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	if err := platform.WriteFile(filename, data, 0o644); err != nil {
 		return err
 	}
+	return nil
+}
+
+func rewriteReceipt(stage string, m *envshim.Metadata, mapping map[string]string) error {
 	// The SDK receipt is retained with the projected install identity.
 	file := filepath.Join(stage, "share", "cpx", "build-receipt.json")
-	data, err = os.ReadFile(file)
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
@@ -174,7 +189,11 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 		for _, header := range headers {
 			var name string
 			if json.Unmarshal(header["install_path"], &name) == nil && strings.HasPrefix(name, "include/") {
-				header["install_path"], _ = json.Marshal("pkgs/" + strings.TrimPrefix(name, "include/"))
+				projected := mapping["pkgs/"+strings.TrimPrefix(name, "include/")]
+				if projected == "" {
+					return fmt.Errorf("ENV_CORRUPT: missing generated header %q", name)
+				}
+				header["install_path"], _ = json.Marshal(projected)
 			}
 		}
 		receipt["generated_headers"], _ = json.Marshal(headers)

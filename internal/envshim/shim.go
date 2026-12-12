@@ -9,7 +9,29 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"cpx/internal/platform"
 )
+
+const LeaseFile = ".cpx-env.lock"
+
+// Acquire a shared lease before opening metadata so a reader cannot observe
+// an index and files from different publications.
+func ReadLease(root string) (func() error, error) {
+	if _, err := os.Lstat(filepath.Join(root, LeaseFile)); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(root, MetadataFile)); err != nil {
+			return nil, fmt.Errorf("ENV_NOT_FOUND: %s", root)
+		}
+	}
+	release, ok, err := platform.TryLeaseFile(filepath.Join(root, LeaseFile), platform.SharedLease)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("ENV_BUSY: %s", root)
+	}
+	return release, nil
+}
 
 var Roles = []string{"cc", "c++", "clang", "clang++", "ar", "ranlib", "ld.lld", "pkg-config", "cpx-cc", "cpx-c++"}
 
@@ -37,6 +59,12 @@ func Main(argv []string) int {
 		}
 		root = filepath.Dir(filepath.Dir(exe))
 	}
+	release, err := ReadLease(root)
+	if err != nil {
+		code, _, _ := strings.Cut(err.Error(), ": ")
+		return failure(os.Stderr, code, err)
+	}
+	defer release()
 	m, err := LoadMetadata(root)
 	if err != nil {
 		code, _, _ := strings.Cut(err.Error(), ": ")
@@ -101,6 +129,10 @@ func Main(argv []string) int {
 	if m.Toolchain.Flavor == "zig" {
 		zig := filepath.Join(m.CacheDir(), "zig", m.Toolchain.Digest)
 		values["ZIG_GLOBAL_CACHE_DIR"], values["ZIG_LOCAL_CACHE_DIR"] = filepath.Join(zig, "global"), filepath.Join(zig, "local")
+	}
+	if m.Generation != "" {
+		// Keep the lease holder alive even where exec closes lock descriptors.
+		return child(file, args, UpdateEnvironment(env, values, remove))
 	}
 	return invoke(file, args, UpdateEnvironment(env, values, remove))
 }

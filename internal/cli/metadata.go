@@ -1,20 +1,79 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"cpx/internal/build"
+	"cpx/internal/env"
+	"cpx/internal/envshim"
 	"cpx/internal/model"
 )
 
 type metadataResult struct {
-	SchemaVersion int               `json:"schema_version"`
-	Workspace     metadataWorkspace `json:"workspace"`
-	Graphs        []metadataGraph   `json:"graphs"`
+	Environment   *metadataEnvironment `json:"environment,omitempty"`
+	SchemaVersion int                  `json:"schema_version"`
+	Workspace     metadataWorkspace    `json:"workspace"`
+	Graphs        []metadataGraph      `json:"graphs"`
+}
+
+type metadataEnvironment struct {
+	Selection    *environmentSelection `json:"selection"`
+	Path         string                `json:"path"`
+	State        string                `json:"state"`
+	Lock         string                `json:"lock_sha256,omitempty"`
+	Index        string                `json:"index,omitempty"`
+	IndexSHA256  string                `json:"index_sha256,omitempty"`
+	Direct       []string              `json:"direct,omitempty"`
+	Installation *envshim.Installation `json:"installation,omitempty"`
+}
+
+func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
+	dest := o.selectedEnv(root)
+	item := &metadataEnvironment{Path: dest, State: "absent", Selection: o.selection}
+	if _, err := os.Stat(filepath.Join(dest, envshim.MetadataFile)); errors.Is(err, os.ErrNotExist) {
+		return item, nil
+	} else if err != nil {
+		return nil, err
+	}
+	release, err := envshim.ReadLease(dest)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	info, err := env.Inspect(dest, "")
+	if err != nil {
+		return nil, err
+	}
+	if info.Kind != "project" || filepath.Clean(filepath.Join(dest, info.ProjectRoot)) != root {
+		return nil, fmt.Errorf("ENV_MISMATCH: %s does not belong to this workspace", dest)
+	}
+	item.Lock = info.LockSHA256
+	s := o.selection.Settings
+	switch {
+	case info.Stale:
+		item.State = "stale"
+		return item, nil
+	case info.Target != s.Target || info.Profile != s.Profile || o.values["workspace-package"] != "" && info.Member != o.values["workspace-package"] ||
+		!maps.Equal(info.Conditions, o.conditions) || !slices.Equal(info.Features, o.features) ||
+		info.NoDefaultFeatures != (o.values["no-default-features"] != "") || info.AllFeatures != (o.values["all-features"] != ""):
+		item.State = "different-selection"
+		return item, nil
+	}
+	install, err := envshim.LoadInstallation(dest, info.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	item.State = "materialized"
+	item.Index, item.IndexSHA256 = info.IndexFile(), info.InstallSHA256
+	item.Installation, item.Direct = &install, info.DirectComponents
+	return item, nil
 }
 
 type metadataWorkspace struct {
@@ -59,13 +118,20 @@ type metadataPrebuilt struct {
 	SHA256 string `json:"sha256,omitempty"`
 }
 
-func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph) error {
+func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph, o options) error {
 	report := metadataResult{SchemaVersion: 1,
 		Workspace: metadataWorkspace{Root: root, Members: []string{}},
 		Graphs:    []metadataGraph{}}
 	manifest, err := model.LoadManifest(root)
 	if err != nil {
 		return err
+	}
+	if o.values["format-version"] == "2" {
+		report.SchemaVersion = 2
+		report.Environment, err = environmentMetadata(root, o)
+		if err != nil {
+			return err
+		}
 	}
 	report.Workspace.Members = append(report.Workspace.Members, manifest.Workspace.Members...)
 	for _, graph := range orderedTrees(graphs) {

@@ -51,7 +51,10 @@ type Options struct {
 	HoldSource      func(release func() error)
 	// DeferLockWrite lets native commands publish a newly solved lock after their
 	// work succeeds. The commit rechecks the workspace under its write lease.
-	DeferLockWrite    func(commit BuildCommit)
+	DeferLockWrite func(commit BuildCommit)
+	// GuardActivation also rechecks an unchanged or temporary resolution
+	// immediately before an external environment becomes visible.
+	GuardActivation   bool
 	forgetPreferences map[string]bool
 	allLockedTargets  bool
 }
@@ -392,6 +395,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
 			}
 		}
+	}
+	if opt.GuardActivation && action == buildProject && opt.DeferLockWrite != nil && (useLock || readOnly || temporary) {
+		opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, beforeLock, func() error { return confirmDirectPorts(results) }))
 	}
 	if opt.Report != nil {
 		reportLock := fresh

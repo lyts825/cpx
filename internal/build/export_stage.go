@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -26,6 +27,23 @@ func BuildExportLeasedContext(ctx context.Context, graphs []model.Graph, opt Opt
 
 func (h ExportHandle) Interface() (direct []string, runtime string) {
 	return slices.Clone(h.view.snapshot.directComponents), h.view.snapshot.cxxRuntime
+}
+
+// Evidence is frozen when the build view is returned. Do not serialize local
+// action keys in the portable format-1 SDK.
+func (h ExportHandle) Evidence() map[string]model.ComponentEvidence {
+	result := map[string]model.ComponentEvidence{}
+	for id, entry := range h.view.snapshot.trace.evidence {
+		entry.Actions = slices.Clone(entry.Actions)
+		slices.SortFunc(entry.Actions, func(a, b model.ActionEvidence) int {
+			if a.Kind != b.Kind {
+				return cmp.Compare(a.Kind, b.Kind)
+			}
+			return cmp.Compare(a.Key, b.Key)
+		})
+		result[id] = entry
+	}
+	return result
 }
 
 func (h ExportHandle) Stage(ctx context.Context, dest string) error {
