@@ -53,6 +53,7 @@ type Options struct {
 	// work succeeds. The commit rechecks the workspace under its write lease.
 	DeferLockWrite    func(commit BuildCommit)
 	forgetPreferences map[string]bool
+	allLockedTargets  bool
 }
 
 type resolved struct {
@@ -75,6 +76,17 @@ const (
 // Project resolves the active host/target graphs and prepares verified sources.
 func Project(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, buildProject, dependencyMutation{})
+}
+
+// Fetch verifies the same inputs that building would use, without modifying
+// project files, invoking the compiler, or publishing an environment.
+func Fetch(root string, opt Options, all bool) ([]model.Graph, error) {
+	if all && (opt.Target != "" || opt.hasRowSelection() || opt.WorkspacePackage != "" || opt.SelectTarget != nil) {
+		return nil, fmt.Errorf("USAGE: --all-targets cannot be combined with a target, feature, condition or member selector")
+	}
+	opt.allLockedTargets = all
+	opt.Locked = !opt.Frozen
+	return Project(root, opt)
 }
 
 // Inspect resolves the active graphs without changing the project manifest or
@@ -234,7 +246,15 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	jobs := w.jobs
 	temporary := false
-	if consume {
+	if opt.allLockedTargets {
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		jobs, err = offlineJobs(w, oldLock)
+		if err != nil {
+			return nil, err
+		}
+	} else if consume {
 		jobs, temporary, err = w.active(opt, allowTemporary)
 		if err != nil {
 			return nil, err
@@ -737,16 +757,20 @@ func materializeGraphSources(sources []*graphSource, holdSource func(func() erro
 		}
 		group.Wait()
 	}
+	var failures []error
 	for _, source := range sources {
 		if source.err != nil {
-			for _, opened := range sources {
-				if opened.release != nil {
-					_ = opened.release()
-				}
-			}
 			j := source.job
-			return fmt.Errorf("%s (host=%s target=%s): %s: %w", j.domain, j.row.Host, j.row.Target, source.path, source.err)
+			failures = append(failures, fmt.Errorf("%s (host=%s target=%s): %s: %w", j.domain, j.row.Host, j.row.Target, source.path, source.err))
 		}
+	}
+	if len(failures) > 0 {
+		for _, opened := range sources {
+			if opened.release != nil {
+				failures = append(failures, opened.release())
+			}
+		}
+		return errors.Join(failures...)
 	}
 	for _, source := range sources {
 		if source.release != nil {

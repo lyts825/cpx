@@ -40,6 +40,7 @@ var optionSpecs = map[string]optionSpec{
 	"profile":             {short: 'p', value: "PROFILE", description: "选择构建配置，例如 debug 或 release"},
 	"features":            {value: "NAME[,NAME...]", description: "启用逗号分隔的工作区根特性"},
 	"all-features":        {description: "启用所选工作区根包声明的全部特性"},
+	"all-targets":         {description: "覆盖锁中全部目标、成员和特性组合"},
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
 	"when":                {value: "KEY=VALUE", description: "写入依赖条件，如 --when os=linux。可重复指定不同的键，已有条件按键更新"},

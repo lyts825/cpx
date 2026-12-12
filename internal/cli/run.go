@@ -110,7 +110,7 @@ func statusFor(code string) int {
 		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING",
-		"ENV_MISMATCH", "ENV_HEADER_CONFLICT", "CMAKE_INVALID", "CMAKE_UNSUPPORTED":
+		"ENV_MISMATCH", "ENV_STALE", "ENV_HEADER_CONFLICT", "CMAKE_INVALID", "CMAKE_UNSUPPORTED":
 		return 2
 	default:
 		return 0
@@ -386,7 +386,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if (name == "add" || name == "remove") && o.values["package"] == "" {
 			o.values["package"] = activeMember
 		}
-		if (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "metadata" || name == "export") &&
+		if (name == "build" || name == "sync" || name == "run" || name == "test" || name == "tree" || name == "metadata" || name == "export" || name == "fetch" && o.values["all-targets"] == "") &&
 			workspacePackage == "" && n == 0 {
 			workspacePackage = activeMember
 		}
@@ -435,6 +435,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 	lock := filepath.Join(root, "cpx.lock")
 	switch name {
+	case "fetch":
+		return checkInputs(ctx, root, "", opt, o, out)
 	case "add":
 		err := resolve.AddDependencies(root, o.positional, opt, resolve.DependencyOptions{
 			Package: o.values["package"], Path: o.values["path"], Public: o.values["public"] != "",

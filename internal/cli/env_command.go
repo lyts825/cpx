@@ -61,6 +61,9 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	if err != nil {
 		return err
 	}
+	if sub.name == "check" {
+		return checkEnvironment(ctx, dest, o, out)
+	}
 	if sub.name == "info" {
 		info, err := env.Inspect(dest, toolchain.BundleDigest())
 		if err != nil {

@@ -57,6 +57,13 @@ var commands = []command{
 		examples:    "cpx lock\ncpx lock --check\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
 	},
 	{
+		name: "fetch", group: "项目与依赖", usage: "fetch [选项]",
+		description: "按现有锁文件准备依赖输入，不编译或改写工程",
+		flags:       projectFlags + matrixFlags + " locked frozen offline all-targets profile release prebuilt workspace-package quiet json",
+		notes:       "默认校验清单与锁的一致性。--all-targets 准备整份锁中的目标和特性组合。--offline 只用本地材料。",
+		examples:    "cpx fetch --locked\ncpx fetch --all-targets --locked\ncpx fetch --offline --registry-dir ../deps.zip",
+	},
+	{
 		name: "sync", group: "项目与依赖",
 		usage:       "sync [目标] [选项]",
 		description: "同步依赖构建产物并更新 IDE 编译数据库（compile_commands.json）",
@@ -222,12 +229,13 @@ var commands = []command{
 		examples:    "cpx venv\ncpx venv --layout isolated\ncpx venv ./lab",
 	},
 	{
-		name: "env", group: "虚拟环境", usage: "env <info|list|repair|hook> [选项]",
+		name: "env", group: "虚拟环境", usage: "env <info|list|check|repair|hook> [选项]",
 		description: "查看、修复或激活环境",
 		examples:    "cpx env info\ncpx env list\ncpx env repair --verify",
 		subcommands: []command{
 			{name: "info", usage: "env info [选项]", description: "显示环境、依赖和工具链状态", flags: "env project json"},
 			{name: "list", usage: "env list [选项]", description: "列出缓存中登记的环境", flags: "cache-dir json"},
+			{name: "check", usage: "env check [选项]", description: "离线验证锁、依赖、环境和工具链，不编译或更新环境", flags: "env project cache-dir registry-dir offline allow-native-tools quiet json"},
 			{name: "repair", usage: "env repair [选项]", description: "从已登记的配置重建环境", flags: "env project cache-dir registry-dir offline verify upgrade-toolchain quiet json"},
 			{name: "hook", usage: "env hook <bash|zsh|fish|powershell|cmd> [选项]", description: "输出当前 Shell 的激活脚本", flags: "env project"},
 		},

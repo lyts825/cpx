@@ -160,51 +160,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if len(graphs) == 0 && opt.SyncOnly {
 		return nil, closeBuild, syncIDE(ctx, opt, work, nil, nil)
 	}
-	var workspaceProfiles map[string]model.Profile
-	workspace, err := model.LoadManifest(opt.Root)
-	if err == nil {
-		workspaceProfiles = workspace.Profiles
-	} else if !errors.Is(err, os.ErrNotExist) {
+	plans, err := preparePlans(ctx, graphs, opt)
+	if err != nil {
 		return nil, nil, err
-	}
-	plans := make([]*plan, 0, len(graphs))
-	for _, graph := range graphs {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		if graph.Target != "" && graph.Target != opt.Target {
-			return nil, nil, fmt.Errorf("build graph for %s cannot be built with %s", graph.Target, opt.Target)
-		}
-		root := graph.Nodes[graph.Root]
-		if root == nil || root.Manifest == nil {
-			return nil, nil, fmt.Errorf("missing build root %q", graph.Root)
-		}
-		if graph.Host == "" {
-			graph.Host = toolchain.HostTarget()
-		}
-		profile, err := model.EffectiveWorkspaceProfile(opt.Profile, workspaceProfiles, root.Manifest.Profiles)
-		if err != nil {
-			return nil, nil, err
-		}
-		dependenciesOnly := opt.DependenciesOnly && !opt.AutoIDE
-		if opt.ExportAllowEmpty && !dependenciesOnly {
-			// Environments may export their own library targets. The external
-			// build still owns root executables and tests.
-			dependenciesOnly = !slices.ContainsFunc(root.Manifest.Targets, func(target model.Target) bool {
-				return target.Name == graph.TargetName && library(target.Kind)
-			})
-		}
-		p, err := planGraph(graph, opt.Target, profile, dependenciesOnly)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := selectRuntime(opt.Tools, p); err != nil {
-			return nil, nil, err
-		}
-		if err := validatePrebuiltPlan(ctx, opt.Tools, p); err != nil {
-			return nil, nil, err
-		}
-		plans = append(plans, p)
 	}
 	var installation *exportSnapshot
 	var trace *exportTrace
@@ -373,6 +331,82 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 	}
 	return products, closeBuild, nil
+}
+
+// CheckInputs validates the build graph and binary requirements without
+// invoking generators, compilers or linkers, or publishing build views.
+func CheckInputs(ctx context.Context, graphs []model.Graph, opt Options) error {
+	if opt.Tools == nil || opt.Target != opt.Tools.Target {
+		return fmt.Errorf("TARGET_RESOURCE_MISSING: no toolchain for %s", opt.Target)
+	}
+	opt.Tools = opt.Tools.WithCompilerDefaults()
+	plans, err := preparePlans(ctx, graphs, opt)
+	if err != nil {
+		return err
+	}
+	for _, p := range plans {
+		for _, u := range p.units {
+			if _, _, err := systemLibraries(opt.Tools, u.systemLibraries); err != nil {
+				return err
+			}
+			for _, gen := range u.generators {
+				if gen.Kind == "tool" && !opt.AllowNativeTools {
+					return fmt.Errorf("CONFIG_INVALID: %s requires --allow-native-tools", u.key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func preparePlans(ctx context.Context, graphs []model.Graph, opt Options) ([]*plan, error) {
+	var workspaceProfiles map[string]model.Profile
+	workspace, err := model.LoadManifest(opt.Root)
+	if err == nil {
+		workspaceProfiles = workspace.Profiles
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	plans := make([]*plan, 0, len(graphs))
+	for _, graph := range graphs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if graph.Target != "" && graph.Target != opt.Target {
+			return nil, fmt.Errorf("build graph for %s cannot be built with %s", graph.Target, opt.Target)
+		}
+		root := graph.Nodes[graph.Root]
+		if root == nil || root.Manifest == nil {
+			return nil, fmt.Errorf("missing build root %q", graph.Root)
+		}
+		if graph.Host == "" {
+			graph.Host = toolchain.HostTarget()
+		}
+		profile, err := model.EffectiveWorkspaceProfile(opt.Profile, workspaceProfiles, root.Manifest.Profiles)
+		if err != nil {
+			return nil, err
+		}
+		dependenciesOnly := opt.DependenciesOnly && !opt.AutoIDE
+		if opt.ExportAllowEmpty && !dependenciesOnly {
+			// Environments may export their own library targets. The external
+			// build still owns root executables and tests.
+			dependenciesOnly = !slices.ContainsFunc(root.Manifest.Targets, func(target model.Target) bool {
+				return target.Name == graph.TargetName && library(target.Kind)
+			})
+		}
+		p, err := planGraph(graph, opt.Target, profile, dependenciesOnly)
+		if err != nil {
+			return nil, err
+		}
+		if err := selectRuntime(opt.Tools, p); err != nil {
+			return nil, err
+		}
+		if err := validatePrebuiltPlan(ctx, opt.Tools, p); err != nil {
+			return nil, err
+		}
+		plans = append(plans, p)
+	}
+	return plans, nil
 }
 
 func stem(u *unit) string {
