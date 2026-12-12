@@ -173,7 +173,7 @@ func materializeView(ctx context.Context, stage, mode, digest string, files []pr
 	name := digest[:viewDigestPrefix]
 	view = filepath.Join(mode, name)
 	if _, err := os.Lstat(view); errors.Is(err, os.ErrNotExist) {
-		return view, name, platform.Rename(stage, view)
+		return view, name, platform.PublishNewDirectory(stage, view)
 	} else if err != nil {
 		return "", "", err
 	}
@@ -192,7 +192,7 @@ func materializeView(ctx context.Context, stage, mode, digest string, files []pr
 		return "", "", err
 	}
 	view = filepath.Join(dir, "products")
-	if err := platform.Rename(stage, view); err != nil {
+	if err := platform.PublishNewDirectory(stage, view); err != nil {
 		_ = platform.RemoveAll(dir)
 		return "", "", err
 	}
