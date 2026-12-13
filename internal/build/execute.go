@@ -157,6 +157,9 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		}
 		a.Inputs[0].ExpectedSHA256 = digest
 	}
+	if !assembly && pch == nil && len(modules.actual) == 0 {
+		a.UndefinedByDriver = b.undefinedMacroProbe(ctx, u.dir, tool, textual)
+	}
 	if language != "assembler" {
 		a.Scan = func(ctx context.Context, dep string) error {
 			return b.scanCompileInputs(ctx, u.dir, tool, textual, source, dep, preprocessedAssembly)

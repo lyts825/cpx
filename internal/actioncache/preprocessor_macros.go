@@ -55,6 +55,11 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 			return nil, nil, false, false
 		}
 		parsed, end, ok := ppArguments(tail)
+		// A variadic fallback such as #define HAS(...) 0 ignores its
+		// arguments. Other definitions of HAS are still checked separately.
+		if ok && m.opaque && len(m.body) == 1 && (m.body[0].text == "0" || m.body[0].text == "1") {
+			return [][]ppToken{m.body}, tail[end:], true, true
+		}
 		if ok && len(parsed) == 0 && len(m.params) == 1 {
 			parsed = [][]ppToken{nil}
 		}
@@ -75,6 +80,18 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 		return token.text == "#" || token.text == "%:" || token.text == "##"
 	}) {
 		return [][]ppToken{m.body}, remaining, true, true
+	}
+
+	// The # operator quotes the original tokens. Only a single, resolved
+	// identifier has an unambiguous spelling without escaping or whitespace.
+	// An outer forwarding macro already enumerates its argument variants.
+	// verifyHeader still has to prove the resulting lookup is tracked.
+	if m.function && len(m.params) == 1 && len(m.body) == 2 && m.body[0].text == "#" &&
+		m.body[1].text == m.params[0] && len(args[0]) == 1 {
+		t := args[0][0]
+		if !t.unresolved && ppName(t.text) && !ppPredefinedName(t.text) && !isPPBuiltin(t.text) && len(t.text) <= maxHeaderSpellingBytes {
+			return [][]ppToken{{{text: "\"" + t.text + "\""}}}, remaining, true, true
+		}
 	}
 
 	// Parameters beside ## use their original tokens. Elsewhere C expands the

@@ -99,7 +99,7 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 	for i, s := range sources {
 		path := reads[i].path.physical
 		for _, include := range s.includes {
-			if slices.ContainsFunc(include.guards, p.alwaysFalse) {
+			if slices.ContainsFunc(include.guards, p.alwaysFalse) || p.inactivePlugin(include) {
 				continue
 			}
 			if err := p.verifyHeader(path, include.operand, include.next, false, 0); err != nil {
@@ -117,6 +117,31 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 		a.inputState.traversals = traversals
 	}
 	return nil
+}
+
+// Only accept a paired defined(HEADER) / #include HEADER. The driver
+// must prove absence, and no source may supply a header name. An empty
+// marker definition cannot form the sole operand of a valid #include.
+func (p ppProof) inactivePlugin(include ppInclude) bool {
+	if len(include.operand) != 1 || p.action.UndefinedByDriver == nil {
+		return false
+	}
+	name := include.operand[0].text
+	if !ppName(name) || ppPredefinedName(name) || p.command[name] {
+		return false
+	}
+	for _, m := range p.macros[name] {
+		if m.opaque || m.function || len(m.body) != 0 {
+			return false
+		}
+	}
+	for _, guard := range include.guards {
+		if len(guard) == 2 && (guard[0].text == "ifdef" || guard[0].text == "defined") && guard[1].text == name ||
+			len(guard) == 4 && guard[0].text == "defined" && guard[1].text == "(" && guard[2].text == name && guard[3].text == ")" {
+			return p.action.UndefinedByDriver(name)
+		}
+	}
+	return false
 }
 
 func describePPTokens(tokens []ppToken) string {

@@ -433,6 +433,10 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 
 	if name == "explain" {
 		target := o.values["target"]
+		if o.selection != nil {
+			target = o.selection.Settings.Target
+			o.values["profile"] = o.selection.Settings.Profile
+		}
 		if target != "" && !model.SupportedTarget(target) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
 		}
@@ -961,6 +965,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
 		mode != "ide-only" && o.values["no-ide"] == ""
 	var activateView func() error
+	progress, finishProgress := o.buildProgress(errOut, name == "run")
 	buildOpt := build.Options{
 		DeferView:        func(activate func() error) { activateView = activate },
 		Root:             root,
@@ -973,7 +978,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		AutoIDE:          autoIDE,
 		Export:           mode == "export",
 		Jobs:             o.jobs,
-		Progress:         o.buildProgress(errOut, name == "run"),
+		Progress:         progress,
 		AllowNativeTools: o.values["allow-native-tools"] != "",
 		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
 		SBOM:             o.values["sbom"] != "",
@@ -986,6 +991,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if err != nil {
 		return err
 	}
+	finishProgress()
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
 	}
@@ -1126,13 +1132,11 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	return nil
 }
 
-func (o options) progress(w io.Writer) func(build.Event) {
-	return o.buildProgress(w, false)
-}
-
-func (o options) buildProgress(w io.Writer, silentOnWarm bool) func(build.Event) {
+// Multiple independent task graphs can run in a single build. Only the
+// caller knows when all phases have completed successfully.
+func (o options) buildProgress(w io.Writer, silentOnWarm bool) (func(build.Event), func()) {
 	if !o.showProgress() {
-		return nil
+		return nil, func() {}
 	}
 	started := time.Now()
 	ui := newTerminalUI(w, o.color)
@@ -1140,30 +1144,29 @@ func (o options) buildProgress(w io.Writer, silentOnWarm bool) func(build.Event)
 	executed := 0
 	verbose := o.values["verbose"] != ""
 	return func(e build.Event) {
-		if e.Hit {
-			hits++
-		} else {
-			executed++
-		}
-		if !e.Hit || verbose {
-			suffix := ""
 			if e.Hit {
-				suffix = ui.dim("（缓存命中）")
+				hits++
+			} else {
+				executed++
 			}
-			fmt.Fprintf(w, "%s %s %s%s\n", ui.dim(fmt.Sprintf("[%d/%d]", e.Completed, e.Total)), e.Kind, e.Name, suffix)
-		}
-		if e.Completed == e.Total {
-			if silentOnWarm && executed == 0 && !verbose {
+			if !e.Hit || verbose {
+				suffix := ""
+				if e.Hit {
+					suffix = ui.dim("（缓存命中）")
+				}
+				fmt.Fprintf(w, "%s %s %s%s\n", ui.dim(fmt.Sprintf("[%d/%d]", e.Completed, e.Total)), e.Kind, e.Name, suffix)
+			}
+		}, func() {
+			if hits+executed == 0 || silentOnWarm && executed == 0 && !verbose {
 				return
 			}
 			elapsed := ui.dim(formatDuration(time.Since(started)))
 			if executed == 0 {
-				fmt.Fprintf(w, "已是最新（缓存命中 %d/%d），耗时 %s\n", hits, e.Total, elapsed)
+				fmt.Fprintf(w, "已是最新（缓存命中 %d/%d），耗时 %s\n", hits, hits+executed, elapsed)
 			} else {
 				fmt.Fprintf(w, "构建完成（执行 %d 个动作，缓存命中 %d 个），耗时 %s\n", executed, hits, elapsed)
 			}
 		}
-	}
 }
 
 func (o options) showProgress() bool {

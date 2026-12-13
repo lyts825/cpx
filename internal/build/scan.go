@@ -5,11 +5,61 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"cpx/internal/actioncache"
 )
+
+// Query the actual compiler on demand, never assume a project-specific
+// macro is absent. A failed probe keeps the compile uncached. This does
+// not compile code, load user headers, or run an external configure script.
+func (b executor) undefinedMacroProbe(ctx context.Context, dir, tool string, flags []string) func(string) bool {
+	probe := sync.OnceValue(func() map[string]bool {
+		for _, arg := range flags {
+			if strings.HasPrefix(arg, "-include") || strings.HasPrefix(arg, "-imacros") || strings.HasPrefix(arg, "-fmodule") {
+				return nil
+			}
+		}
+		if b.scratch == nil || b.scratch.prepare() != nil {
+			return nil
+		}
+		file, err := os.CreateTemp(b.stage, "predefined-*.c")
+		if err != nil {
+			return nil
+		}
+		defer os.Remove(file.Name())
+		if file.Close() != nil {
+			return nil
+		}
+		args := append(scanFlags(flags), "-E", "-dM", file.Name())
+		var out bytes.Buffer
+		if err := b.commandOutput(ctx, dir, tool, args, &out); err != nil {
+			return nil
+		}
+		names := map[string]bool{}
+		for line := range strings.SplitSeq(out.String(), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			def, ok := strings.CutPrefix(line, "#define ")
+			if !ok {
+				return nil
+			}
+			name, _, _ := strings.Cut(def, " ")
+			name, _, _ = strings.Cut(name, "(")
+			names[name] = true
+		}
+		if !names["__clang__"] {
+			return nil
+		}
+		return names
+	})
+	return func(name string) bool { defined := probe(); return defined != nil && !defined[name] }
+}
 
 func (b executor) scanCompileInputs(ctx context.Context, dir, tool string, flags []string, source, dep string, preprocessedAssembly bool) error {
 	var dates datePragmaAudit

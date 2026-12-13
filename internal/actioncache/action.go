@@ -82,12 +82,16 @@ type Action struct {
 	// PrepareStage optionally initializes a caller-owned staging directory
 	// before the action first needs physical inputs or outputs.
 	PrepareStage func() error
-	Scan         func(context.Context, string) error
-	Execute      func(context.Context, []string, string) error
-	paths        []pathMapping
-	inputState   *inputValidation
-	session      *Session
-	materialized bool
+	// UndefinedByDriver confirms absence in the compiler's built-in and
+	// command-line macros for these exact language, target and profile flags.
+	// A nil callback or inconclusive result cannot justify a skipped include.
+	UndefinedByDriver func(string) bool
+	Scan              func(context.Context, string) error
+	Execute           func(context.Context, []string, string) error
+	paths             []pathMapping
+	inputState        *inputValidation
+	session           *Session
+	materialized      bool
 }
 
 type Result struct {

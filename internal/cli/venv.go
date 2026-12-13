@@ -287,15 +287,17 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	}
 	m.RegistryDir = opt.RegistryDir
 	var activate func() error
+	progress, finishProgress := o.buildProgress(errOut, true)
 	buildOpt := build.Options{
 		Root: root, Target: opt.Target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
-		ExportExcludeRoot: !m.IncludeSelf, Jobs: o.jobs, Progress: o.buildProgress(errOut, true),
+		ExportExcludeRoot: !m.IncludeSelf, Jobs: o.jobs, Progress: progress,
 		AllowNativeTools: o.values["allow-native-tools"] != "", DeferView: func(fn func() error) { activate = fn },
 	}
 	handle, closeBuild, err := buildWithSourceFallback(ctx, graphs, opt, buildOpt, o, errOut, build.BuildExportLeasedContext)
 	if err != nil {
 		return err
 	}
+	finishProgress()
 	defer releaseAfter(&resultErr, closeBuild)
 	publish := func(swap func() error) error {
 		apply := func() error {
