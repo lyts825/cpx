@@ -46,7 +46,7 @@ func cmakeToolchain(m envshim.Metadata) string {
 		fmt.Fprintf(&b, "set(CMAKE_MSVC_RUNTIME_LIBRARY %q)\n", value)
 		b.WriteString("set(CMAKE_C_COMPILER_TARGET x86_64-pc-windows-msvc)\nset(CMAKE_CXX_COMPILER_TARGET x86_64-pc-windows-msvc)\n")
 	}
-	if m.Target == model.WASITarget {
+	if model.IsWASI(m.Target) {
 		b.WriteString("set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_SYSTEM_PROCESSOR wasm32)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\nset(CMAKE_EXECUTABLE_SUFFIX_C .wasm)\nset(CMAKE_EXECUTABLE_SUFFIX_CXX .wasm)\n")
 		return b.String()
 	}

@@ -71,7 +71,9 @@
         "bin/wasm-ld.exe": "bin/wasm-ld.exe",
         "bin/llvm-ar.exe": "bin/llvm-ar.exe",
         "bin/libxml2.dll": "bin/libxml2.dll"
-      }
+      },
+      "threads_index_sha256": "3bc65bf45b4f7567d0762229fa1672b6d1444e4bea50212a2e71f1ae8e8e640d",
+      "threads_count": 2297
     },
     "linux-amd64": {
       "filename": "wasi-sdk-35.0-x86_64-linux.tar.gz",
@@ -87,7 +89,16 @@
         "bin/llvm-ar": "bin/llvm-ar",
         "lib/libLLVM.so.23.1-wasi-sdk": "lib/libLLVM.so.23.1-wasi-sdk",
         "lib/libclang-cpp.so.23.1-wasi-sdk": "lib/libclang-cpp.so.23.1-wasi-sdk"
-      }
+      },
+      "threads_index_sha256": "7a6ffdd1556cda69f23f9169a474074b58e0a12e40b5254ce39124e8b3cf37f0",
+      "threads_count": 2300
     }
-  }
+  },
+  "threads_include": [
+    "lib/clang/23/include/",
+    "share/wasi-sysroot/include/",
+    "lib/clang/23/lib/wasm32-unknown-wasip1-threads/",
+    "lib/clang/23/lib/wasm32-unknown-wasi-threads/",
+    "share/wasi-sysroot/lib/wasm32-wasip1-threads/"
+  ]
 }

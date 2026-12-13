@@ -12,15 +12,18 @@ import (
 )
 
 const (
-	WindowsTarget = platform.WindowsTarget
-	MSVCTarget    = platform.MSVCTarget
-	LinuxTarget   = platform.LinuxTarget
-	WASITarget    = platform.WASITarget
+	WindowsTarget     = platform.WindowsTarget
+	MSVCTarget        = platform.MSVCTarget
+	LinuxTarget       = platform.LinuxTarget
+	WASITarget        = platform.WASITarget
+	WASIThreadsTarget = platform.WASIThreadsTarget
 )
 
 func HostTarget() string {
 	return platform.HostTarget()
 }
+
+func IsWASI(target string) bool { return platform.IsWASI(target) }
 
 func SupportedTarget(triple string) bool {
 	return OSForTarget(triple) != ""
@@ -39,7 +42,7 @@ func OSForTarget(triple string) string {
 		return "windows"
 	case LinuxTarget:
 		return "linux"
-	case WASITarget:
+	case WASITarget, WASIThreadsTarget:
 		return "wasi"
 	default:
 		return ""
@@ -50,7 +53,7 @@ func ArchForTarget(triple string) string {
 	switch triple {
 	case WindowsTarget, MSVCTarget, LinuxTarget:
 		return "x86_64"
-	case WASITarget:
+	case WASITarget, WASIThreadsTarget:
 		return "wasm32"
 	default:
 		return ""

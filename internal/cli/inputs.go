@@ -245,9 +245,9 @@ func (r *inputReport) prepareTools(ctx context.Context, opt resolve.Options, gra
 		}
 		var tools *toolchain.Tools
 		var err error
-		if target == model.WASITarget {
+		if model.IsWASI(target) {
 			download := opt.Report != nil && opt.Report.FetchAllowed && !opt.Offline && !opt.Frozen
-			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, download, nil)
+			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, target, download, nil)
 		} else {
 			tools, err = toolchain.OpenContext(ctx, opt.CacheDir, target, true)
 		}

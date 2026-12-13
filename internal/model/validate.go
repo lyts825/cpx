@@ -278,13 +278,13 @@ func validateWorkspace(w Workspace) error {
 		if !SupportedTarget(row.Target) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].target %q", i, row.Target)
 		}
-		if row.Target == WASITarget && row.Host != WindowsTarget && row.Host != LinuxTarget {
-			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d] requires an explicit Windows or Linux host for %s", i, WASITarget)
+		if IsWASI(row.Target) && row.Host != WindowsTarget && row.Host != LinuxTarget {
+			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d] requires an explicit Windows or Linux host for %s", i, row.Target)
 		}
 		if row.Host == "" {
 			row.Host = DefaultHostForTarget(row.Target)
 		}
-		if !SupportedTarget(row.Host) || row.Host == WASITarget {
+		if !SupportedTarget(row.Host) || IsWASI(row.Host) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].host %q", i, row.Host)
 		}
 		if err := validateNames(row.RootFeatures); err != nil {
@@ -335,7 +335,7 @@ func validateConditions(conditions map[string]string, matrix bool) error {
 				return fmt.Errorf("unsupported architecture condition %q", value)
 			}
 		case "host", "target":
-			if !SupportedTarget(value) || key == "host" && value == WASITarget {
+			if !SupportedTarget(value) || key == "host" && IsWASI(value) {
 				return fmt.Errorf("TARGET_UNSUPPORTED: %s condition %q", key, value)
 			}
 		case "os":

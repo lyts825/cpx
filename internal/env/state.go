@@ -220,7 +220,7 @@ func Inspect(root, bundle string) (Info, error) {
 			break
 		}
 	}
-	if m.Target == model.WASITarget || m.Target == model.MSVCTarget {
+	if model.IsWASI(m.Target) || m.Target == model.MSVCTarget {
 		bundle = toolchain.DigestForTarget(m.Target)
 	}
 	if info.ToolchainStatus == "存在" && bundle != "" && m.Toolchain.Digest != bundle {

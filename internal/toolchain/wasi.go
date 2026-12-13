@@ -31,32 +31,43 @@ var wasiSpec []byte
 var wasiLicenses embed.FS
 
 type wasiArchive struct {
-	Tools    map[string]string
-	Filename string
-	Size     int64
-	SHA256   string
-	Index    string `json:"index_sha256"`
-	Count    int
+	Tools        map[string]string
+	Filename     string
+	Size         int64
+	SHA256       string
+	Index        string `json:"index_sha256"`
+	Count        int
+	ThreadsIndex string `json:"threads_index_sha256"`
+	ThreadsCount int    `json:"threads_count"`
 }
 type wasiRelease struct {
 	Version, Target string
 	Compiler        string `json:"compiler_target"`
 	Include         []string
+	ThreadsInclude  []string `json:"threads_include"`
 	Licenses        map[string]struct{ SHA256, URL string }
 	Hosts           map[string]wasiArchive
 }
 
-func wasiPackage() (wasiRelease, wasiArchive) {
+func wasiPackage(target string) (wasiRelease, wasiArchive) {
 	var spec wasiRelease
 	if err := json.Unmarshal(wasiSpec, &spec); err != nil {
 		return spec, wasiArchive{}
 	}
-	return spec, spec.Hosts[runtime.GOOS+"-"+runtime.GOARCH]
+	pin := spec.Hosts[runtime.GOOS+"-"+runtime.GOARCH]
+	// Never mix the thread-enabled sysroot and the original libraries. Keeping
+	// the original index also preserves already installed single-thread SDKs.
+	if target == platform.WASIThreadsTarget {
+		spec.Target, spec.Compiler = target, target
+		spec.Include = spec.ThreadsInclude
+		pin.Index, pin.Count = pin.ThreadsIndex, pin.ThreadsCount
+	}
+	return spec, pin
 }
 
 func DigestForTarget(target string) string {
-	if target == platform.WASITarget {
-		_, pin := wasiPackage()
+	if platform.IsWASI(target) {
+		_, pin := wasiPackage(target)
 		return pin.Index
 	}
 	if target == platform.MSVCTarget {
@@ -65,7 +76,7 @@ func DigestForTarget(target string) string {
 	return BundleDigest()
 }
 
-func (pin wasiArchive) read(ctx context.Context, version string, download bool) (*os.File, bool, error) {
+func (pin wasiArchive) read(ctx context.Context, version, target string, download bool) (*os.File, bool, error) {
 	source := os.Getenv("CPX_WASI_SDK")
 	explicit := source != ""
 	if !explicit {
@@ -81,7 +92,7 @@ func (pin wasiArchive) read(ctx context.Context, version string, download bool) 
 	case err == nil:
 		in = file
 	case explicit || !download || !errors.Is(err, os.ErrNotExist):
-		return nil, false, fmt.Errorf("TOOLCHAIN_MISSING: set CPX_WASI_SDK to %s or run cpx fetch --target %s: %w", pin.Filename, platform.WASITarget, err)
+		return nil, false, fmt.Errorf("TOOLCHAIN_MISSING: set CPX_WASI_SDK to %s or run cpx fetch --target %s: %w", pin.Filename, target, err)
 	default:
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-"+version+"/"+pin.Filename, nil)
 		if err != nil {
@@ -258,7 +269,7 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 	if progress != nil {
 		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", Total: pin.Count})
 	}
-	data, temporary, err := pin.read(ctx, spec.Version, download)
+	data, temporary, err := pin.read(ctx, spec.Version, spec.Target, download)
 	if err != nil {
 		return err
 	}
@@ -294,9 +305,9 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 }
 
 // OpenWASI permits network access only during an explicit online fetch.
-func OpenWASI(ctx context.Context, cache string, download bool, progress func(InstallEvent)) (*Tools, error) {
-	spec, pin := wasiPackage()
-	if !validDigest(pin.Index) || spec.Target != platform.WASITarget || cache == "" || len(spec.Licenses) == 0 {
+func OpenWASI(ctx context.Context, cache, target string, download bool, progress func(InstallEvent)) (*Tools, error) {
+	spec, pin := wasiPackage(target)
+	if !validDigest(pin.Index) || !platform.IsWASI(target) || spec.Target != target || cache == "" || len(spec.Licenses) == 0 {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: WASI SDK on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	root, err := filepath.Abs(filepath.Join(cache, "toolchains", pin.Index))
@@ -327,6 +338,9 @@ func OpenWASI(ctx context.Context, cache string, download bool, progress func(In
 				licenses = append(licenses, filepath.Join(root, "licenses", filepath.FromSlash(name)))
 			}
 			driver := []string{"--target=" + spec.Compiler, "--sysroot=" + filepath.Join(root, "share", "wasi-sysroot"), "-resource-dir=" + filepath.Join(root, "lib", "clang", "23"), "-no-canonical-prefixes", "-fintegrated-cc1"}
+			if target == platform.WASIThreadsTarget {
+				driver = append(driver, "-pthread")
+			}
 			return &Tools{Root: root, ID: pin.Index, Target: spec.Target, Flavor: "wasi-sdk", CompilerTarget: spec.Compiler,
 				CC: bin("clang"), CXX: bin("clang"), AR: bin("llvm-ar"), Linker: bin("wasm-ld"), CCArgs: driver, LicenseFiles: licenses,
 				CXXArgs: append([]string{"--driver-mode=g++", "-fno-exceptions", "-fno-rtti"}, driver...), release: release}, nil

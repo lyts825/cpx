@@ -130,7 +130,7 @@ func envMember(root, selected string) (string, error) {
 
 func canBuildHere(target string) bool {
 	host := toolchain.HostTarget()
-	return target == host || target == model.WASITarget || (target == model.MSVCTarget && host == model.WindowsTarget)
+	return target == host || model.IsWASI(target) || (target == model.MSVCTarget && host == model.WindowsTarget)
 }
 
 func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {

@@ -155,7 +155,7 @@ func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 		// An implicit matrix belongs to the host that created the lock.
 		// Export can authenticate those recipes on any supported host.
 		host := lock.Solutions[0].Host
-		if !model.SupportedTarget(host) || host == model.WASITarget {
+		if !model.SupportedTarget(host) || model.IsWASI(host) {
 			return nil, fmt.Errorf("LOCK_INVALID: unsupported implicit lock host %q", host)
 		}
 		var err error
