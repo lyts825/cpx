@@ -40,7 +40,7 @@ var commands = []command{
 		description: "添加或更新直接依赖并刷新锁文件（默认幂等）",
 		flags:       projectFlags + " package public optional features when path dev script offline fetch quiet json env no-sync-env",
 		notes:       "默认幂等：重复添加已有依赖时直接更新其约束、特性或来源。在工作区子目录运行时自动识别当前成员包。\n支持 pkg@^1.2、pkg>=1.2、pkg==1.2.0 等约束写法。传入 --script 时直接编辑源码顶部的 // /// cpx 块。",
-		examples:    "cpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev curated/fmt\ncpx add --script demo.cpp curated/fmt@^12.2.0",
+		examples:    "cpx add spdlog\ncpx add zlib --when os=linux\ncpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev doctest\ncpx add --script demo.cpp fmt@^12.2.0",
 	},
 	{
 		name: "remove", group: "项目与依赖",
@@ -75,11 +75,11 @@ var commands = []command{
 	},
 	{
 		name: "run", group: "构建与运行",
-		usage:       "run [目标|脚本文件] [选项] [-- 参数...]",
+		usage:       "run [目标|脚本文件] [选项] [-- 参数...]\n      cpx run <应用.wasm> [选项] [-- 参数...]",
 		description: "构建并运行工程目标，或直接运行 C/C++ 文件和 WASI 应用",
 		flags:       buildFlags + " with script edition no-ide cmake cmake-define timeout allow-dir allow-write-dir allow-env",
 		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
-		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with curated/fmt hello.cpp -- arg1",
+		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with fmt hello.cpp -- arg1\ncpx run --env-name portable\ncpx run ./demo.wasm -- arg1",
 	},
 	{
 		name: "test", group: "构建与运行",
@@ -107,10 +107,10 @@ var commands = []command{
 	},
 	{
 		name: "metadata", group: "构建与运行",
-		usage:       "metadata --format-version 1 [选项]",
+		usage:       "metadata --format-version <1|2> [选项]",
 		description: "以版本化 JSON 输出工作区、目标、依赖和 SDK 元数据",
 		flags:       graphFlags + " format-version prebuilt profile release",
-		examples:    "cpx metadata --format-version 1 --locked --offline",
+		examples:    "cpx metadata --format-version 1 --locked --offline\ncpx metadata --format-version 2 --env-name ci --frozen",
 	},
 	{
 		name: "export", group: "构建与运行",
@@ -248,7 +248,7 @@ var commands = []command{
 		name: "venv", group: "虚拟环境", usage: "venv [路径] [选项]",
 		description: "创建或刷新项目、命名或独立 C/C++ 环境",
 		flags:       buildFlags + " name no-dev include-self layout isolation prompt clear json",
-		examples:    "cpx venv\ncpx venv --layout isolated\ncpx venv ./lab",
+		examples:    "cpx venv\ncpx venv --name ci\ncpx venv --layout isolated\ncpx venv ./lab",
 	},
 	{
 		name: "env", group: "虚拟环境", usage: "env <use|info|list|check|repair|hook> [选项]",
@@ -264,12 +264,12 @@ var commands = []command{
 		},
 	},
 	{
-		name: "shell", group: "虚拟环境", usage: "shell [--env DIR]",
+		name: "shell", group: "虚拟环境", usage: "shell [--env DIR | --env-name NAME]",
 		description: "用虚拟环境启动一个子 Shell", flags: "env env-name project",
 		examples: "cpx shell\ncpx shell --env ./lab",
 	},
 	{
-		name: "exec", group: "虚拟环境", usage: "exec [--env DIR | --with PKG...] -- <命令> [参数 ...]",
+		name: "exec", group: "虚拟环境", usage: "exec [--env DIR | --env-name NAME | --with PKG...] -- <命令> [参数 ...]",
 		description: "在已创建或临时依赖环境中执行命令",
 		flags:       buildFlags + " env with no-dev layout isolation",
 		examples:    "cpx exec -- cmake -S . -B build -G Ninja\ncpx exec --with curated/fmt -- pkg-config --libs fmt",

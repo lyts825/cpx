@@ -62,6 +62,10 @@ func (s *Store) OnlineEnabled() bool {
 	return s.transport != nil
 }
 
+// FetchAllowed reports the effective policy for downloading inputs outside
+// the registry, including when dependencies come from an embedded mirror.
+func (s *Store) FetchAllowed() bool { return s.policy.Fetch }
+
 type sparseConfigDocument struct {
 	Format             int               `json:"format"`
 	Name               string            `json:"name"`

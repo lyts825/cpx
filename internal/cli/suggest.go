@@ -59,6 +59,9 @@ func ExtractHint(err error, code string) string {
 	case "WORKSPACE_TRANSACTION_PENDING":
 		return "运行 `cpx lock` 恢复上次中断的依赖事务"
 	case "TOOLCHAIN_MISSING":
+		if err != nil && strings.Contains(err.Error(), "CPX_WASI_SDK") {
+			return "将对应宿主的 WASI SDK 归档放在 cpx 旁，或用 CPX_WASI_SDK 指定归档文件"
+		}
 		return "请使用与当前操作系统和架构匹配的 cpx 发行可执行文件"
 	}
 	return ""

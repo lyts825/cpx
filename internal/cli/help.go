@@ -85,7 +85,7 @@ var optionSpecs = map[string]optionSpec{
 	"sbom":                {description: "在 --bundle 或 SDK 导出物中生成 SPDX 2.3 JSON 物料清单"},
 	"json":                {description: "将结构化结果以 JSON 写入标准输出，关闭进度输出"},
 	"from-cmake":          {description: "在严格环境中采集作者侧 CMake 安装产物"},
-	"format-version":      {value: "N", description: "选择 metadata JSON 格式版本，2 额外输出环境配置和组件索引"},
+	"format-version":      {value: "N", description: "选择 metadata JSON 格式，版本 2 还列出环境、组件和运行权限"},
 	"depth":               {short: 'd', value: "N", description: "限制依赖树最大展开深度（0 仅显示根）"},
 	"invert":              {description: "反转依赖树，展示每个包的反向依赖链路"},
 	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},
@@ -193,7 +193,9 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
 	case cmdName == "clean" && key == "env":
-		return "删除当前工程的 .cpx/env 虚拟环境"
+		return "删除选中的项目环境，可用 --env-name 指定名称"
+	case cmdName == "variants" && key == "verify":
+		return "按变体收据复核缓存对象的摘要"
 	case cmdName == "configure" && key == "offline":
 		return "禁止 cpx 依赖解析联网，外部 CMake 配置由工程控制"
 	case (cmdName == "build" || cmdName == "run") && key == "cmake":

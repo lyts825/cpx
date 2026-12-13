@@ -428,6 +428,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			reportLock = oldLock
 		}
 		*opt.Report = buildResolutionReport(oldLock, reportLock, lockChanged, useLock, time.Since(started))
+		opt.Report.FetchAllowed = store.FetchAllowed()
 		if lockSnapshot != nil {
 			opt.Report.LockSHA256 = fmt.Sprintf("%x", sha256.Sum256(lockSnapshot))
 		}
