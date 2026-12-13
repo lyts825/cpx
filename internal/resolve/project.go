@@ -203,7 +203,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	pinned := opt.Locked || opt.Frozen
 	inspect := action == inspectProject || action == metadataProject
 	consume := action == buildProject || inspect
-	readOnly := pinned || inspect
+	readOnly := pinned || inspect || mutation.migration != nil && mutation.migration.apply == ""
 	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
@@ -232,7 +232,12 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var edit *manifestEdit
-	if action == addDependency || action == removeDependency {
+	if m := mutation.migration; m != nil {
+		edit, err = m.edits(root, beforeManifest, beforeLock)
+		if err != nil {
+			return nil, err
+		}
+	} else if action == addDependency || action == removeDependency {
 		edit, err = editDependency(root, beforeManifest, rootManifest.Overrides, store, mutation, action)
 		if err != nil {
 			return nil, err
@@ -319,7 +324,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var graphs []model.Graph
-	prepareSources := action == buildProject || store.OnlineEnabled() && !opt.Offline || opt.Fetch
+	prepareSources := action == buildProject || mutation.migration != nil || store.OnlineEnabled() && !opt.Offline || opt.Fetch
 	if pinned && !prepareSources {
 		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind }) ||
 			slices.ContainsFunc(fresh.Packages, func(pin packageLock) bool { return pin.Kind == directKind })
@@ -340,6 +345,24 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	if consume {
 		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil, fresh, useLock)
+	}
+	if m := mutation.migration; m != nil {
+		body, err := marshalLock(fresh)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.review(edit, beforeLock, body, oldLock, fresh); err != nil {
+			return nil, err
+		}
+		if m.apply == "" {
+			if err := unchanged(root, beforeManifest, beforeLock); err != nil {
+				return nil, err
+			}
+			if err := edit.checkUnchanged(root); err != nil {
+				return nil, err
+			}
+			return nil, confirmWorkspaceInputs(w, manifest, edit)
+		}
 	}
 	lockChanged := false
 	lockSnapshot := beforeLock

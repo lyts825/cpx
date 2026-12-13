@@ -12,8 +12,9 @@ import (
 )
 
 type dependencyMutation struct {
-	specs []string
-	opt   DependencyOptions
+	migration *migrationRequest
+	specs     []string
+	opt       DependencyOptions
 }
 
 type manifestEdit struct {

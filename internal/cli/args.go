@@ -162,7 +162,7 @@ var commands = []command{
 	},
 	{
 		name: "registry", group: "注册表与缓存",
-		usage:       "registry <list|verify|publish|pack> [选项]",
+		usage:       "registry <list|verify|publish|pack|migrate> [选项]",
 		description: "查询与校验注册表，写入旧版离线镜像或生成静态稀疏注册表",
 		examples:    "cpx registry list fmt\ncpx registry verify --registry-dir ./mirror\ncpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
 		subcommands: []command{
@@ -172,6 +172,13 @@ var commands = []command{
 				flags:       "project cache-dir registry-dir locked frozen offline fetch quiet json",
 				notes:       "支持在工程外直接配合 --registry-dir 查询；--offline 或 --frozen 仅查本地目录与缓存。",
 				examples:    "cpx registry list\ncpx registry list curated/fmt --registry-dir ./offline-registry.zip",
+			},
+			{
+				name: "migrate", usage: "registry migrate [选项]",
+				description: "预览注册表迁移，用预览摘要确认后统一更新成员清单和锁",
+				flags:       "project cache-dir registry-dir from to apply offline quiet json",
+				notes:       "默认从 curated 迁往 cpx。预览可填充缓存。确认时需沿用相同的源和选项。",
+				examples:    "cpx registry migrate --offline --json\ncpx registry migrate --offline --apply <SHA256>",
 			},
 			{
 				name: "verify", usage: "registry verify [选项]",

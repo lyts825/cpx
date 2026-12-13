@@ -47,6 +47,8 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		mirror = os.Getenv("CPX_REGISTRY_DIR")
 	}
 	switch sub.name {
+	case "migrate":
+		return migrateRegistry(ctx, o, out, errOut)
 	case "list":
 		if len(o.positional) > 1 {
 			return usageError("用法  cpx %s", sub.usage)
