@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "spdlog"
 version = "1.17.0"
-revision = 3
+revision = 4
 description = "Logging library using fmt"
 abi = "cxx"
 edition = "c++11"
@@ -50,3 +52,9 @@ public-defines = ["SPDLOG_SHARED_LIB"]
 [[targets.platform]]
 when = { os = "linux" }
 system-libraries = ["pthread"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["_WASI_EMULATED_GETPID"]
+public-defines = ["SPDLOG_NO_EXCEPTIONS"]
+system-libraries = ["wasi-emulated-getpid"]

@@ -1,0 +1,13 @@
+release = "https://github.com/google/googletest/tree/v1.18.0"
+url = "https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.18.0"
+filename = "gtest-1.18.0-source.tar.gz"
+sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"
+root = "googletest-1.18.0"
+licenses = ["LICENSE"]
+include = [
+  "googletest/include/gtest/*.h",
+  "googletest/include/gtest/*/*.h",
+  "googletest/include/gtest/*/*/*.h",
+  "googletest/src/*.cc",
+  "googletest/src/*.h",
+]

@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "zstd"
 version = "1.5.7"
-revision = 4
+revision = 5
 description = "Zstandard compression library"
 license-file = "LICENSE"
 abi = "c"
@@ -38,3 +40,7 @@ defines = ["ZSTD_DISABLE_ASM=1", "ZSTD_LEGACY_SUPPORT=0"]
 cmake-package = "zstd"
 cmake-targets = ["zstd::libzstd","zstd::libzstd_{linkage}"]
 pkg-config = ["libzstd"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1-threads" }
+defines = ["ZSTD_MULTITHREAD=1"]

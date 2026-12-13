@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "sqlite3"
 version = "3.55.0"
-revision = 1
+revision = 2
 description = "Embedded relational database with extension loading disabled"
 license = "Public domain"
 license-file = "LICENSE.sqlite3"
@@ -28,18 +30,31 @@ name = "sqlite3"
 kind = "staticlib"
 sources = ["sqlite3.c"]
 public-headers = ["include"]
-defines = ["SQLITE_THREADSAFE=1"]
 public-defines = ["SQLITE_OMIT_LOAD_EXTENSION=1"]
 
 [[targets.platform]]
 when = { os = "linux" }
+defines = ["SQLITE_THREADSAFE=1"]
 system-libraries = ["pthread", "m"]
 
 [[targets.platform]]
 when = { os = "windows" }
+defines = ["SQLITE_THREADSAFE=1"]
 system-libraries = ["advapi32"]
 
 [targets.export]
 cmake-package = "SQLite3"
 cmake-targets = ["SQLite::SQLite3"]
 pkg-config = ["sqlite3"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["SQLITE_OMIT_WAL=1", "SQLITE_TEMP_STORE=3"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+defines = ["SQLITE_THREADSAFE=0"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1-threads" }
+defines = ["SQLITE_THREADSAFE=1"]

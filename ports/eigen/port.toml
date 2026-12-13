@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "eigen"
 version = "5.0.1"
-revision = 1
+revision = 2
 description = "Header-only linear algebra and matrix operations"
 license = "MPL-2.0 and third-party terms in COPYING.README"
 license-file = "COPYING.MPL2"

@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "doctest"
 version = "2.5.3"
-revision = 1
+revision = 2
 description = "Single-header C++ testing framework"
 license = "MIT"
 license-file = "LICENSE.txt"
@@ -33,3 +35,7 @@ public-headers = ["include"]
 cmake-package = "doctest"
 cmake-targets = ["doctest::doctest"]
 pkg-config = ["doctest"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+public-defines = ["DOCTEST_CONFIG_NO_POSIX_SIGNALS", "DOCTEST_CONFIG_NO_EXCEPTIONS"]

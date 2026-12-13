@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "zlib"
 version = "1.4.0"
-revision = 4
+revision = 5
 description = "DEFLATE compression and decompression"
 license-file = "LICENSE"
 abi = "c"
@@ -39,3 +41,7 @@ defines = ["HAVE_UNISTD_H=1"]
 cmake-package = "ZLIB"
 cmake-targets = ["ZLIB::ZLIB"]
 cmake-legacy-vars = "ZLIB"
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["HAVE_UNISTD_H=1"]

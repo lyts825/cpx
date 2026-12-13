@@ -3,12 +3,14 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "gtest"
 version = "1.18.0"
-revision = 1
+revision = 2
 description = "GoogleTest assertions and C++ test runner"
 license = "BSD-3-Clause"
 license-file = "LICENSE"
@@ -39,3 +41,17 @@ system-libraries = ["pthread"]
 cmake-package = "GTest"
 cmake-targets = ["GTest::gtest"]
 pkg-config = ["gtest"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["_WASI_EMULATED_SIGNAL", "_WASI_EMULATED_GETPID"]
+public-defines = ["GTEST_HAS_EXCEPTIONS=0", "GTEST_HAS_POSIX_RE=0", "GTEST_HAS_STREAM_REDIRECTION=0"]
+system-libraries = ["wasi-emulated-signal", "wasi-emulated-getpid"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+public-defines = ["GTEST_HAS_PTHREAD=0"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1-threads" }
+public-defines = ["GTEST_HAS_PTHREAD=1"]
