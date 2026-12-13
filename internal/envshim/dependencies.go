@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"cpx/internal/platform"
 )
 
 func driverLinks(user []string) bool {
@@ -74,6 +76,9 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 			}
 		}
 		for _, lib := range i.SystemLibraries {
+			if platform.IsWASI(m.Target) && !platform.WASISystemLibrary(m.Target, lib) {
+				return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: system library %s is unavailable on %s", lib, m.Target)
+			}
 			if m.Toolchain.Flavor == "msvc" {
 				link = append(link, "-Xlinker", "/defaultlib:"+lib+".lib")
 			} else {

@@ -13,6 +13,21 @@ func ParseSystemLibrary(value string) (string, bool) {
 	return value, systemLibraryName.MatchString(value) && !strings.HasSuffix(value, ".")
 }
 
+// WASISystemLibrary only admits static libraries in the pinned WASI sysroot.
+// The emulation archives implement guest APIs without host process access.
+func WASISystemLibrary(target, name string) bool {
+	if !IsWASI(target) {
+		return false
+	}
+	switch name {
+	case "c", "m", "wasi-emulated-getpid", "wasi-emulated-mman", "wasi-emulated-process-clocks", "wasi-emulated-signal":
+		return true
+	case "pthread":
+		return target == WASIThreadsTarget
+	}
+	return false
+}
+
 func WindowsSystemDLL(name string) bool {
 	switch strings.ToLower(name) {
 	case "advapi32.dll", "bcrypt.dll", "cfgmgr32.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",

@@ -227,8 +227,11 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 			return fmt.Errorf("TARGET_UNSUPPORTED: %s requires the baseline CPU and static unsanitized runtime without LTO or a native CRT", tools.Target)
 		}
 		for _, u := range p.units {
-			if u.prebuilt != nil || u.kind == "sharedlib" || len(u.systemLibraries) > 0 || u.subsystem != "" || u.cABI != nil {
+			if u.prebuilt != nil || u.kind == "sharedlib" || u.subsystem != "" || u.cABI != nil {
 				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires native binaries, shared libraries or system facilities unavailable on %s", u.key, tools.Target)
+			}
+			if _, _, err := systemLibraries(tools, u.systemLibraries); err != nil {
+				return fmt.Errorf("%s: %w", u.key, err)
 			}
 			if u.exceptions != nil && *u.exceptions || u.rtti != nil && *u.rtti {
 				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires exceptions or RTTI on %s", u.key, tools.Target)
@@ -378,6 +381,9 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 		name, ok := platform.ParseSystemLibrary(value)
 		if !ok {
 			return nil, nil, fmt.Errorf("invalid target system library %q", value)
+		}
+		if model.IsWASI(tools.Target) && !platform.WASISystemLibrary(tools.Target, name) {
+			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: system library %s is unavailable on %s", name, tools.Target)
 		}
 		if zigToolchain(tools) && !zigSystemLibrary(name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is unavailable in the %s system library baseline", name, tools.Target)
