@@ -4,33 +4,50 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 18 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时支持单线程和多线程目标。CMake 和 pkg-config 列供原生项目使用。
+下表列出 18 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 16 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | `asio` | 1.38.2 #1 | `asio::asio` | `asio` | — |
-| `cjson` | 1.7.19 #4 | `cJSON::cJSON` | `libcjson` | — |
+| `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
-| `doctest` | 2.5.3 #1 | `doctest::doctest` | `doctest` | — |
-| `eigen` | 5.0.1 #1 | `Eigen3::Eigen` | `eigen3` | — |
+| `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
+| `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
 | `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
-| `gtest` | 1.18.0 #1 | `GTest::gtest` | `gtest` | — |
-| `libpng` | 1.6.59 #1 | `PNG::PNG` | `libpng` | — |
+| `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
+| `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
 | `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
 | `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
-| `spdlog` | 1.17.0 #3 | `spdlog::spdlog` | `spdlog` | — |
-| `sqlite3` | 3.55.0 #1 | `SQLite::SQLite3` | `sqlite3` | — |
+| `spdlog` | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
+| `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
 | `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
-| `utf8cpp` | 5.0.1 #1 | `utf8cpp::utf8cpp` | `utf8cpp` | — |
+| `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
 | `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
-| `zlib` | 1.4.0 #4 | `ZLIB::ZLIB` | `zlib` | — |
-| `zstd` | 1.5.7 #4 | `zstd::libzstd_static` | `libzstd` | — |
+| `zlib` | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
+| `zstd` | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
 
 - `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
-- `asio` 使用独立版。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 启用线程安全，关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
-- 在 Wasm 目标上，`fmt` 不编译 `os.cc`，公开 `FMT_USE_FCNTL=0` 和 `FMT_USE_EXCEPTIONS=0`。`pugixml` 和 `tomlplusplus` 也关闭异常。运行范围和权限见[可移植程序说明](../README.md#wasm-适用范围和权限)。
-- 线程目标使用独立的静态库。六个配方已在同一应用的四个工作线程中验证。单线程旧锁仍按旧修订重放。接入新目标时请核对 `cpx lock` 的修订变化，详见[多线程 Wasm](../README.md#多线程-wasm)。
+- `asio` 使用独立版。它和 `cli11` 当前仅提供原生配方。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 在原生目标上启用线程安全，所有目标都关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
+- 旧锁文件继续使用已锁定的配方修订。为已有工程增加 Wasm 目标时，执行 `cpx lock --offline` 并核对修订变化。若需要升级特定依赖，使用 `cpx lock --upgrade-package <包名> --offline`。迁移步骤见[多线程 Wasm](../README.md#多线程-wasm)。
+
+### Wasm 库的使用限制
+
+两个 Wasm 目标分别编译静态库。请在项目的 `portable` 或其他命名环境下构建，也可通过 `cpx exec --env-name <名称> -- cpx-c++ …` 使用环境提供的编译参数和库。两种目标均关闭 C++ 异常和 RTTI。
+
+| 包 | 可用功能和限制 |
+| --- | --- |
+| `sqlite3` | 支持内存库和磁盘事务。单线程目标使用 `SQLITE_THREADSAFE=0`，线程目标使用 `SQLITE_THREADSAFE=1`。临时表存入内存，关闭 WAL 和扩展加载 |
+| `zlib`、`zstd`、`lz4`、`xxhash` | 支持压缩、解压和散列。Zstd 仅在线程目标启用 `ZSTD_MULTITHREAD`，可设置 `ZSTD_c_nbWorkers`。工作线程计入运行器总额度 |
+| `libpng` | 通过底层 `png_read_*` 和 `png_write_*` 接口读写 PNG。未启用 `setjmp` 和简化的 `png_image_*` 接口。致命错误可能终止模块 |
+| `utf8cpp` | 支持 UTF-8、UTF-16 和 UTF-32 转换。无异常时，受检转换遇到非法输入会终止模块。先调用 `utf8::is_valid` 检查 UTF-8，或用 `utf8::replace_invalid` 替换无效序列 |
+| `spdlog`、`fmt` | 支持控制台输出和授权目录内的日志文件。异步日志需要线程目标。`fmt` 不编译 `os.cc`，关闭 `FMT_USE_FCNTL` 和 `FMT_USE_EXCEPTIONS` |
+| `doctest`、`gtest` | 支持常规断言和测试运行。doctest 关闭异常和 POSIX 信号处理，请在主线程执行断言。GoogleTest 关闭异常、POSIX 正则和标准流重定向，未提供死亡测试。仅在线程目标启用 pthread |
+| `cjson`、`nlohmann-json`、`pugixml`、`tomlplusplus`、`eigen` | 提供 JSON、XML、TOML 处理和矩阵运算。按无异常模式检查解析返回值和错误状态 |
+
+写入 SQLite 数据库时，把文件放到单独的 `manage` 目录。WASI 默认使用 `unix-dotfile`，需要创建并清理锁目录及回滚日志。两个进程争用写事务时应处理 `SQLITE_BUSY`。请勿让采用不同锁机制的原生客户端同时修改该文件。参见 [SQLite VFS 说明](https://www.sqlite.org/vfs.html)。
+
+只读挂载适合独立快照。先关闭所有写入连接并复制稳定的数据库，再用 `sqlite3_open_v2`、`SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` 和 `file:/input/ledger.db?immutable=1` 打开副本。[SQLite 的不可变模式](https://www.sqlite.org/uri.html)跳过锁和变更检测，文件被并发修改时可能返回错误结果。完整用法见[记账示例](../examples/ledger/README.md)和[目录授权](../README.md#wasm-适用范围和权限)。
 
 ### 重建默认源
 

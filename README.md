@@ -2,9 +2,9 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.2**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.3**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 ## 构建第一个工程
 
@@ -122,7 +122,7 @@ prebuilt = "never"
 
 两种 Wasm 目标都使用静态链接和 32 位指针，构建命令行程序时关闭 C++ 异常和 RTTI。原生动态库、预编译原生对象和依赖系统图形界面的程序不能直接搬入。默认执行时限为 30 秒，可用 `--timeout` 调整至最多 1 小时。模块上限 16 MiB，线性内存最多 64 MiB，标准输出和标准错误共用 16 MiB 额度。
 
-应用默认可用参数、标准流、时钟和随机数。宿主目录、环境变量、网络和子进程默认不可用。目录和变量需要在应用对应的 `[[targets]]` 下声明。例如需要读取输入目录、可选写入结果时，可增加以下内容。
+应用默认可用参数、标准流、时钟和随机数。运行器不提供网络或子进程接口。宿主目录和环境变量默认不可见。要让程序读取输入、写入结果或维护数据库，先在对应的 `[[targets]]` 下声明需要的权限。
 
 ```toml
 [targets.wasi.required]
@@ -130,12 +130,43 @@ read = ["data"]
 
 [targets.wasi.optional]
 write = ["out"]
+manage = ["store"]
 env = ["APP_MODE"]
 ```
 
-重新构建后，用 `cpx-vm --allow-dir data=./input --allow-write-dir out=./results guide.wasm` 映射两个已存在的目录。应用看到的是 `/data` 和 `/out`。传入 `--allow-env APP_MODE` 才会转交该变量。运行器会拒绝未声明的授权，并在缺少必需权限时停止。裸模块不能申请额外权限。
+运行器按应用声明、命令行授权和本机策略的交集授予权限。宿主目录必须已经存在。应用只能看到映射名，例如 `/data`。同一个目录名只能声明一次，大小写不同也视为重复。运行器会拒绝未声明的授权，缺少必需权限时拒绝启动。裸模块不能申请额外权限。
 
-可用 `CPX_WASI_POLICY` 指定本机 JSON 策略文件。例如 `{"format":1,"allow":{"read":["data"],"write":[],"env":[]}}` 只允许用户再授予 `data` 读权限。运行器检查模块摘要、导入与资源要求。描述文件与模块同时来自第三方时，仍须通过可信渠道验证发行者。
+| 清单中的目录权限 | 运行时选项 | 允许的操作 |
+| --- | --- | --- |
+| `read` | `--allow-dir data=./input` | 读文件、查询属性、列目录 |
+| `write` | `--allow-write-dir out=./results` | 还可创建目录、创建或改写文件、截断和同步文件。不能重命名或删除 |
+| `manage` | `--allow-manage-dir store=./db` | 还可在同一挂载内重命名、更新访问和修改时间、删除文件和空目录 |
+
+`manage` 允许替换已有文件，应用也可以逐项删除目录中的内容。请只授权专用目录。运行器拒绝跨挂载重命名和移除挂载根目录，不提供创建链接的接口。`--allow-env APP_MODE` 只传递已声明的同名环境变量。
+
+重新构建后，可通过独立运行器映射输入和输出目录。有完整管理器时，`cpx run` 和 `cpx test` 接受相同的授权选项。运行测试时，权限须与各测试目标的声明匹配。
+
+```sh
+cpx-vm --allow-dir data=./input --allow-write-dir out=./results guide.wasm
+cpx run ./guide.wasm --allow-dir data=./input --allow-manage-dir store=./db
+```
+
+将 `CPX_WASI_POLICY` 指向本机 JSON 文件即可收紧权限。例如 `{"format":1,"allow":{"read":["data"],"manage":["store"]}}` 只允许命令行授予这两项权限。旧策略未列出 `manage` 时，应用不能取得管理权限。运行器会核对模块摘要、导入和资源要求。描述文件与模块同时来自第三方时，仍须通过可信渠道验证发行者。
+
+### 用 SQLite 保存数据
+
+[记账示例](examples/ledger/README.md)包含两种 Wasm 目标及原生目标，演示写入、读快照和导出压缩 JSON。准备好当前系统的 WASI SDK 后，从仓库根目录运行以下命令。
+
+```sh
+cd examples/ledger
+cpx fetch --all-targets --frozen
+cpx run --env-name portable --frozen
+mkdir data
+cpx run --env-name parallel --frozen --allow-manage-dir store=./data -- add 20 茶
+cpx run --env-name parallel --frozen --allow-manage-dir store=./data -- add 22 面包
+```
+
+第一条 `run` 只使用内存。后两次调用先后写入 `data/ledger.db`，从空目录开始时最后一次输出 `count=2 total=42`。磁盘数据库需要清理事务日志和锁文件，请使用 `manage`。只读查询可使用已关闭且不再变化的独立快照，详见[配方限制](ports/README.md#wasm-库的使用限制)。
 
 ## 单文件 C/C++ 脚本模式（零样板运行）
 
@@ -171,7 +202,7 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 18 个原生包，其中 6 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。运行 `cpx search --target wasm32-wasip1-threads --page 1 --limit 10` 可按目标查询。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 18 个原生包，其中 16 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。目前 `asio` 和 `cli11` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 20` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
 
 | 操作 | 核验范围 |
 | --- | --- |
