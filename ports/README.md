@@ -2,9 +2,9 @@
 
 ## 默认源 cpx
 
-开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。使用 `cpx search --target wasm32-wasip1` 可查支持可移植目标的版本。
+开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 18 个包的当前修订和常用导出名。三种原生组合均已用 C++20 应用验证，分别为 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏只标记经两端运行器验证的组合。CMake 和 pkg-config 列供原生项目使用。
+下表列出 18 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时支持单线程和多线程目标。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
@@ -13,23 +13,24 @@
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | `doctest` | 2.5.3 #1 | `doctest::doctest` | `doctest` | — |
 | `eigen` | 5.0.1 #1 | `Eigen3::Eigen` | `eigen3` | — |
-| `fmt` | 12.2.0 #6 | `fmt::fmt` | `fmt` | 支持 |
+| `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
 | `gtest` | 1.18.0 #1 | `GTest::gtest` | `gtest` | — |
 | `libpng` | 1.6.59 #1 | `PNG::PNG` | `libpng` | — |
-| `lz4` | 1.11.1 #1 | `LZ4::lz4_static` | `liblz4` | 支持 |
-| `nlohmann-json` | 3.12.0 #6 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
-| `pugixml` | 1.16.0 #1 | `pugixml::pugixml` | `pugixml` | 支持 |
+| `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
+| `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
+| `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
 | `spdlog` | 1.17.0 #3 | `spdlog::spdlog` | `spdlog` | — |
 | `sqlite3` | 3.55.0 #1 | `SQLite::SQLite3` | `sqlite3` | — |
-| `tomlplusplus` | 3.5.1 #2 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
+| `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
 | `utf8cpp` | 5.0.1 #1 | `utf8cpp::utf8cpp` | `utf8cpp` | — |
-| `xxhash` | 0.8.4 #1 | `xxHash::xxhash` | `libxxhash` | 支持 |
+| `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
 | `zlib` | 1.4.0 #4 | `ZLIB::ZLIB` | `zlib` | — |
 | `zstd` | 1.5.7 #4 | `zstd::libzstd_static` | `libzstd` | — |
 
 - `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
 - `asio` 使用独立版。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 启用线程安全，关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
 - 在 Wasm 目标上，`fmt` 不编译 `os.cc`，公开 `FMT_USE_FCNTL=0` 和 `FMT_USE_EXCEPTIONS=0`。`pugixml` 和 `tomlplusplus` 也关闭异常。运行范围和权限见[可移植程序说明](../README.md#wasm-适用范围和权限)。
+- 线程目标使用独立的静态库。六个配方已在同一应用的四个工作线程中验证。单线程旧锁仍按旧修订重放。接入新目标时请核对 `cpx lock` 的修订变化，详见[多线程 Wasm](../README.md#多线程-wasm)。
 
 ### 重建默认源
 

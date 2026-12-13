@@ -2,9 +2,9 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.1**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.2**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 ## 构建第一个工程
 
@@ -72,9 +72,55 @@ cpx-vm guide.wasm
 
 装有完整管理器时也可用 `cpx run ./guide.wasm -- 参数`。独立运行器保留模块的退出状态。通过 `cpx run` 运行的应用失败时，管理器返回 5，`--diagnostic-format json` 中的 `child_exit` 记录子程序状态。
 
+### 多线程 Wasm
+
+使用 `--threads` 创建线程项目。它会启用可移植模板，把 `portable` 环境的目标设为 `wasm32-wasip1-threads`。运行下面的命令前，按[跨系统运行](#用同一份源码运行原生程序和-wasm)准备本机 WASI SDK。
+
+```sh
+cpx init thread-demo --threads
+cd thread-demo
+cpx lock --offline
+cpx run --env-name portable --frozen --max-threads 3
+cpx test --env-name portable --frozen --max-threads 3
+cpx build --env-name portable --frozen --bundle --sbom
+```
+
+默认 C++ 模板用两个 `std::thread` 分别向同一个原子变量加 20 和 22。主线程等待两者结束，输出 `Hello from thread-demo! answer=42`。该示例需要 C++11 或更新标准。C 项目可用 `cpx init thread-c --c --threads` 生成 `pthread_create` 和 `pthread_join` 示例。两个项目都能用 `cpx run --env-name ci --frozen` 运行原生版本。
+
+把 `.cpx/dist/wasm32-wasip1-threads/release/thread-demo/` 整个目录复制到接收端，进入目录后执行以下命令。`--inspect` 显示线程入口 `wasi_thread_start` 和共享内存的最小、最大页数。
+
+```sh
+cpx-vm --inspect thread-demo.wasm
+cpx-vm --max-threads 3 thread-demo.wasm
+```
+
+**线程上限包含主线程。** `cpx run`、`cpx test` 和 `cpx-vm` 都接受 `--max-threads N`，默认 16，范围为 1 至 64。设为 1 时不能创建工作线程。`cpx test` 对每个测试程序分别计数，`--jobs` 控制并行任务数。管理员可在 `CPX_WASI_POLICY` 指向的 JSON 文件中设置 `{"format":1,"max_threads":4,"allow":{}}`，实际额度取命令值与策略上限中的较小值。此示例同时禁止额外目录和环境变量授权。
+
+额度用尽时，`pthread_create` 返回 `EAGAIN`。当前构建关闭了 C++ 异常，`std::thread` 构造失败可能直接终止程序，运行器会报告 `WASI_RESOURCE_LIMIT`。所有线程共享应用的 64 MiB 线性内存、文件描述符、权限和输出额度。运行多线程模块需要支持 SSE4.1 的 x86-64 处理器，宿主须允许进程映射可执行内存。
+
+#### 已有项目同时保留两种 Wasm 目标
+
+对使用 `--portable` 创建的格式 2 工程，保留原有 `portable` 环境，在 `[workspace]` 的 `resolve-targets` 数组中追加下面两行。
+
+```toml
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1-threads" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1-threads" },
+```
+
+在根清单中另加一个命名环境。
+
+```toml
+[environments.parallel]
+extends = "ci"
+target = "wasm32-wasip1-threads"
+prebuilt = "never"
+```
+
+用 `cpx lock --offline` 解析新增的组合，核对并保留 `cpx.lock` 的变化。之后可分别执行 `cpx run --env-name portable --frozen` 和 `cpx run --env-name parallel --frozen`。两种目标使用各自的库和构建目录。同一份源码兼容两种目标时，可用 `#if defined(__wasm_atomics__)` 包围依赖 Wasm 原子指令的代码。只传 `--portable` 仍会生成单线程 Wasm 项目。
+
 ### Wasm 适用范围和权限
 
-第一版支持单线程、静态链接、32 位指针的命令行程序，关闭 C++ 异常和 RTTI。原生动态库、预编译原生对象和依赖系统图形界面的程序不能直接搬入。默认执行时限为 30 秒，可用 `--timeout` 调整至最多 1 小时。模块上限 16 MiB，线性内存最多 64 MiB，标准输出和标准错误共用 16 MiB 额度。
+两种 Wasm 目标都使用静态链接和 32 位指针，构建命令行程序时关闭 C++ 异常和 RTTI。原生动态库、预编译原生对象和依赖系统图形界面的程序不能直接搬入。默认执行时限为 30 秒，可用 `--timeout` 调整至最多 1 小时。模块上限 16 MiB，线性内存最多 64 MiB，标准输出和标准错误共用 16 MiB 额度。
 
 应用默认可用参数、标准流、时钟和随机数。宿主目录、环境变量、网络和子进程默认不可用。目录和变量需要在应用对应的 `[[targets]]` 下声明。例如需要读取输入目录、可选写入结果时，可增加以下内容。
 
@@ -125,7 +171,7 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 18 个原生包，其中 6 个也支持 `wasm32-wasip1`。运行 `cpx search --target wasm32-wasip1 --page 1 --limit 10` 可按目标查询。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 18 个原生包，其中 6 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。运行 `cpx search --target wasm32-wasip1-threads --page 1 --limit 10` 可按目标查询。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
 
 | 操作 | 核验范围 |
 | --- | --- |
@@ -308,7 +354,7 @@ cpx metadata --format-version 2 --env-name ci --frozen
 
 ### 命名环境和选择规则
 
-`cpx init --portable` 生成格式 2 清单。已有原生项目也可将顶层 `format` 调为 `2`，在工作区根清单添加下面两个表，并保留原来的 `[workspace]` 和包声明。
+`cpx init --portable` 和 `cpx init --threads` 都生成格式 2 清单。已有原生项目也可将顶层 `format` 调为 `2`，在工作区根清单添加下面两个表，并保留原来的 `[workspace]` 和包声明。
 
 ```toml
 [environments.default]
