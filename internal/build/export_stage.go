@@ -25,6 +25,8 @@ func BuildExportLeasedContext(ctx context.Context, graphs []model.Graph, opt Opt
 	return ExportHandle{products[0].install}, release, nil
 }
 
+func (h ExportHandle) CRT() string { return h.view.snapshot.crt }
+
 func (h ExportHandle) Interface() (direct []string, runtime string) {
 	return slices.Clone(h.view.snapshot.directComponents), h.view.snapshot.cxxRuntime
 }

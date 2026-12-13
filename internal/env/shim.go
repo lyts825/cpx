@@ -27,7 +27,7 @@ func SetShimBinary(path string) {
 	shimSource.path = path
 }
 
-func installShims(stage, executable string) error {
+func installShims(stage, executable, flavor string) error {
 	const limit = 32 << 20
 	base := envshim.Program(stage, "cpx-shim")
 	shimSource.RLock()
@@ -70,7 +70,11 @@ func installShims(stage, executable string) error {
 			return err
 		}
 	}
-	for _, role := range envshim.Roles {
+	roles := envshim.Roles
+	if flavor == "msvc" {
+		roles = append(roles[:len(roles):len(roles)], envshim.MSVCRoles...)
+	}
+	for _, role := range roles {
 		dest := envshim.Program(stage, role)
 		var err error
 		if runtime.GOOS == "windows" {

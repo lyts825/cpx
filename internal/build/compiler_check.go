@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"cpx/internal/actioncache"
+	"cpx/internal/model"
 	"cpx/internal/toolchain"
 )
 
@@ -44,7 +46,16 @@ func CheckCompiler(ctx context.Context, cache string, tools *toolchain.Tools) (r
 			flags = append(flags, "--ld-path="+linker)
 		}
 		output := source + ".exe"
-		if err := b.command(ctx, stage.path, probe.tool, append(flags, source, "-o", output)); err != nil {
+		if tools.Target == model.MSVCTarget {
+			obj := source + ".obj"
+			if err := b.command(ctx, stage.path, probe.tool, append(flags, "-fms-runtime-lib=static", "-c", source, "-o", obj)); err != nil {
+				return fmt.Errorf("%s 编译失败: %w", probe.language, err)
+			}
+			driver, args := msvcLinkArguments(opt, &plan{}, &unit{kind: "bin"}, output, "", []linkInput{{Input: actioncache.Input{Path: obj}}}, nil, false)
+			if err := b.command(ctx, stage.path, driver, args); err != nil {
+				return fmt.Errorf("%s 链接失败: %w", probe.language, err)
+			}
+		} else if err := b.command(ctx, stage.path, probe.tool, append(flags, source, "-o", output)); err != nil {
 			return fmt.Errorf("%s 编译或链接失败: %w", probe.language, err)
 		}
 		info, err := os.Stat(output)

@@ -64,6 +64,7 @@ type Metadata struct {
 	Toolchain         Toolchain         `json:"toolchain"`
 	LockSHA256        string            `json:"lock_sha256"`
 	InstallSHA256     string            `json:"install_sha256"`
+	CRT               string            `json:"crt,omitempty"`
 	CXXRuntime        string            `json:"cxx_runtime"`
 	Isolation         string            `json:"isolation"`
 	Layout            string            `json:"layout"`
@@ -261,6 +262,9 @@ func (m Metadata) CacheDir() string {
 func (m Metadata) ToolRoot() string {
 	if m.Toolchain.Root != "" {
 		return m.Toolchain.Root
+	}
+	if m.Target == model.MSVCTarget {
+		return filepath.Join(m.CacheDir(), "msvc-toolchains", m.Toolchain.Digest)
 	}
 	return filepath.Join(m.CacheDir(), "toolchains", m.Toolchain.Digest)
 }

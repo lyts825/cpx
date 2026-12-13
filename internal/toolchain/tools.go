@@ -71,6 +71,37 @@ func (tools *Tools) Close() error {
 	return tools.release()
 }
 
+// DriverDefaults returns the options needed by external build systems which
+// use a single clang driver to compile and link, including the selected CRT.
+// Native cpx compilation and its explicit linker actions remain separate.
+func (tools *Tools) DriverDefaults(crt string) *Tools {
+	if tools.Target != platform.MSVCTarget {
+		return tools.WithCompilerDefaults()
+	}
+	clone := *tools
+	runtime := "static"
+	switch crt {
+	case "MD":
+		runtime = "dll"
+	case "MDd":
+		runtime = "dll_dbg"
+	}
+	flags := []string{"-fms-runtime-lib=" + runtime, "-fuse-ld=lld", "-Wno-unused-command-line-argument", "-Xlinker", "/Brepro", "-Xlinker", "/defaultlib:kernel32.lib"}
+	for _, dir := range []string{"vc/lib", "sdk/lib/ucrt", "sdk/lib/um"} {
+		flags = append(flags, "-Xlinker", "/libpath:"+filepath.Join(tools.Root, filepath.FromSlash(dir)))
+	}
+	clone.CCArgs = slices.Concat(tools.CCArgs, flags)
+	clone.CXXArgs = slices.Concat([]string{"--driver-mode=g++"}, tools.CXXArgs, flags)
+	switch crt {
+	case "MDd":
+		clone.RuntimeDirs = tools.DebugRuntimeDirs
+	case "MD":
+	default:
+		clone.RuntimeDirs = nil
+	}
+	return &clone
+}
+
 // WithCompilerDefaults supplies the driver options required to invoke the
 // private LLVM-MinGW toolchain either directly or from a staged Windows root.
 // It leaves caller-owned tool descriptions and other toolchains untouched.

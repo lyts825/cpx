@@ -77,7 +77,7 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 	if !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() && opt.Target != model.WASITarget {
+	if !canBuildHere(opt.Target) {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	if !model.ValidName(opt.Profile) {
@@ -134,6 +134,7 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 		return phase("COMPILER_CHECK_FAILED", err)
 	}
 	delete(o.values, "verify-toolchain") // The probe already checked the requested tree.
+	o.checkedCompiler = tools
 	result := compilerResult{Mode: mode, Project: source, Target: opt.Target, Profile: opt.Profile,
 		Toolchain: tools.Flavor, ToolchainDigest: tools.ID, CC: tools.CC, CXX: tools.CXX}
 	if mode == model.BuildSystemCMakeNative {

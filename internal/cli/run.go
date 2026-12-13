@@ -940,20 +940,24 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			resultErr = &TargetError{Triple: target, Subject: selected, cause: resultErr}
 		}
 	}()
-	if target != model.WASITarget && target != toolchain.HostTarget() && !(target == model.MSVCTarget && toolchain.HostTarget() == model.WindowsTarget) {
+	if !canBuildHere(target) {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
 	}
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
 	}
-	tools, err := toolchain.OpenContextWithProgress(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
-	if err != nil {
-		if errors.Is(err, toolchain.ErrUntrusted) {
-			return phase("ARTIFACT_UNTRUSTED", err)
+	tools := o.checkedCompiler
+	if tools == nil || tools.Target != target {
+		var err error
+		tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		if err != nil {
+			if errors.Is(err, toolchain.ErrUntrusted) {
+				return phase("ARTIFACT_UNTRUSTED", err)
+			}
+			return phase("TOOLCHAIN_MISSING", err)
 		}
-		return phase("TOOLCHAIN_MISSING", err)
+		defer releaseAfter(&resultErr, tools.Close)
 	}
-	defer releaseAfter(&resultErr, tools.Close)
 	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
 		mode != "ide-only" && o.values["no-ide"] == ""
 	var activateView func() error

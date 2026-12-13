@@ -24,7 +24,7 @@ import (
 func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	tools = tools.WithCompilerDefaults()
 	r := envshim.Toolchain{Digest: tools.ID, Flavor: tools.Flavor, CompilerTarget: tools.CompilerTarget, CacheDir: cache}
-	if filepath.Clean(tools.Root) != filepath.Join(cache, "toolchains", tools.ID) {
+	if filepath.Clean(tools.Root) != filepath.Join(cache, "toolchains", tools.ID) && !(tools.Target == model.MSVCTarget && filepath.Clean(tools.Root) == filepath.Join(cache, "msvc-toolchains", tools.ID)) {
 		r.Root = tools.Root
 	}
 	relative := func(file string) string {
@@ -85,7 +85,7 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 	if err := createGeneration(ctx, stage, &m, &installation, inputs); err != nil {
 		return err
 	}
-	if err := installShims(stage, executable); err != nil {
+	if err := installShims(stage, executable, m.Toolchain.Flavor); err != nil {
 		return err
 	}
 	if err := writeBatchDeactivate(stage, m); err != nil {

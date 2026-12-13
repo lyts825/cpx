@@ -128,11 +128,16 @@ func envMember(root, selected string) (string, error) {
 	return "", usageError("请进入工作区成员目录，或使用 --workspace-package 选择一个成员")
 }
 
+func canBuildHere(target string) bool {
+	host := toolchain.HostTarget()
+	return target == host || target == model.WASITarget || (target == model.MSVCTarget && host == model.WindowsTarget)
+}
+
 func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {
 	if !model.SupportedTarget(opt.Target) {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() && opt.Target != model.WASITarget {
+	if !canBuildHere(opt.Target) {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	if !model.ValidName(opt.Profile) {
@@ -265,12 +270,22 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 		recordCompatibility(root, opt.Target, opt.Profile, "rejected", err)
 		return err
 	}
-	tools, err := openToolchainForEnv(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
-	if err != nil {
-		return phase("ENV_TOOLCHAIN_MISSING", err)
+	tools := o.checkedCompiler
+	if tools == nil || tools.Target != opt.Target {
+		tools, err = openToolchainForEnv(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		if err != nil {
+			if errors.Is(err, toolchain.ErrUntrusted) {
+				return phase("ARTIFACT_UNTRUSTED", err)
+			}
+			return phase("ENV_TOOLCHAIN_MISSING", err)
+		}
+		defer releaseAfter(&resultErr, tools.Close)
 	}
-	defer releaseAfter(&resultErr, tools.Close)
-	m.Toolchain, m.RegistryDir = env.Toolchain(opt.CacheDir, tools), opt.RegistryDir
+	if m.Toolchain.Flavor == tools.Flavor && m.Toolchain.Digest != "" && m.Toolchain.Digest != tools.ID && o.values["upgrade-toolchain"] == "" {
+		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 已登记工具链 %s 与当前工具链 %s 不符", m.Toolchain.Digest, tools.ID),
+			"恢复原工具链，或运行 cpx env repair --upgrade-toolchain")
+	}
+	m.RegistryDir = opt.RegistryDir
 	var activate func() error
 	buildOpt := build.Options{
 		Root: root, Target: opt.Target, Profile: opt.Profile, CacheDir: opt.CacheDir, Tools: tools,
@@ -312,6 +327,12 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	}
 	m.LockSHA256 = report.LockSHA256
 	m.DirectComponents, m.CXXRuntime = handle.Interface()
+	m.CRT = handle.CRT()
+	if m.Target == model.MSVCTarget && m.CRT == "" {
+		m.CRT = "MT"
+	}
+	tools = tools.DriverDefaults(m.CRT)
+	m.Toolchain = env.Toolchain(opt.CacheDir, tools)
 	if m.Conditions == nil {
 		m.Conditions = map[string]string{}
 	}

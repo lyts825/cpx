@@ -35,6 +35,7 @@ type exportSnapshot struct {
 	inventory        *sbom.Inventory
 	trace            exportTrace
 	directComponents []string
+	crt              string
 	cxxRuntime       string
 }
 
@@ -298,6 +299,12 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		}
 		if !s.opt.ExportExcludeRoot && library(p.root.kind) {
 			direct[p.root.pkg+"/"+p.root.name] = true
+		}
+		if p.profile.CRT != "" {
+			if s.crt != "" && s.crt != p.profile.CRT {
+				return nil, fmt.Errorf("RUNTIME_ABI_CONFLICT: mixed CRT settings %s and %s in one prefix", s.crt, p.profile.CRT)
+			}
+			s.crt = p.profile.CRT
 		}
 		if p.runtime == "shared" || p.runtime == "static" && s.cxxRuntime == "c-only" {
 			s.cxxRuntime = p.runtime
@@ -578,7 +585,17 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 
 func (s *exportSnapshot) windowsRuntimeFiles(usesASan bool) ([]string, error) {
 	var files []string
-	for _, dir := range s.opt.Tools.RuntimeDirs {
+	dirs := s.opt.Tools.RuntimeDirs
+	if s.opt.Target == model.MSVCTarget && s.crt == "MDd" {
+		if !s.opt.CMakeBridge {
+			return nil, fmt.Errorf("TARGET_UNSUPPORTED: MDd is limited to local development environments")
+		}
+		dirs = s.opt.Tools.DebugRuntimeDirs
+		if len(dirs) == 0 {
+			return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: MSVC debug runtime is unavailable")
+		}
+	}
+	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return nil, err

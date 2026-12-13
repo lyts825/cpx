@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"cpx/internal/platform"
 	"golang.org/x/sys/windows"
@@ -23,6 +25,44 @@ import (
 type msvcInput struct {
 	source, destination string
 	digest              string
+}
+
+// Hash independent files concurrently but always fold their digests into the
+// snapshot in the original sorted order. The second pass checks the installed
+// tree against the same inputs instead of trusting timestamps.
+func hashMSVCTree(ctx context.Context, inputs []msvcInput, root string) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	workers := min(8, runtime.GOMAXPROCS(0), len(inputs))
+	var group sync.WaitGroup
+	for worker := range workers {
+		group.Go(func() {
+			for i := worker; i < len(inputs); i += workers {
+				if ctx.Err() != nil {
+					return
+				}
+				item := &inputs[i]
+				name := item.source
+				if root != "" {
+					name = filepath.Join(root, filepath.FromSlash(item.destination))
+				}
+				digest, err := msvcHash(name)
+				if root != "" && (err != nil || digest != item.digest) {
+					cancel(fmt.Errorf("%w: installed MSVC toolchain file %s", ErrUntrusted, item.destination))
+					return
+				}
+				if err != nil {
+					cancel(err)
+					return
+				}
+				if root == "" {
+					item.digest = digest
+				}
+			}
+		})
+	}
+	group.Wait()
+	return context.Cause(ctx)
 }
 
 func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
@@ -97,6 +137,20 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 	llvmBin := filepath.Join(llvm, "bin")
 	for _, name := range []string{"clang.exe", "lld-link.exe", "llvm-ar.exe"} {
 		if err := add(filepath.Join(llvmBin, name), filepath.Join("bin", name)); err != nil {
+			return nil, err
+		}
+	}
+	// Ninja's Windows platform support uses the resource compiler and
+	// manifest tool even when the C++ compiler has a GNU-style interface.
+	for _, name := range []string{"rc.exe", "rcdll.dll", "mt.exe", "mt.exe.config", "midlrtmd.dll", "ServicingCommon.dll"} {
+		file := filepath.Join(kits, "bin", sdk, "x64", name)
+		if !msvcFile(file) {
+			if name == "mt.exe.config" || name == "midlrtmd.dll" || name == "ServicingCommon.dll" {
+				continue
+			}
+			return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Windows SDK %s is missing %s", sdk, name)
+		}
+		if err := add(file, filepath.Join("bin", name)); err != nil {
 			return nil, err
 		}
 	}
@@ -184,6 +238,9 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		}
 	}
 	slices.SortFunc(inputs, func(a, b msvcInput) int { return strings.Compare(a.destination, b.destination) })
+	if err := hashMSVCTree(ctx, inputs, ""); err != nil {
+		return nil, err
+	}
 	identity := sha256.New()
 	fmt.Fprintf(identity, "msvc-v1\x00%s\x00%s\x00", filepath.Base(vc), sdk)
 	previous := ""
@@ -194,10 +251,6 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 			return nil, fmt.Errorf("duplicate Windows toolchain path %q", input.destination)
 		}
 		previous = key
-		input.digest, err = msvcHash(input.source)
-		if err != nil {
-			return nil, err
-		}
 		fmt.Fprintf(identity, "%s\x00%s\x00", input.destination, input.digest)
 	}
 	id := fmt.Sprintf("%x", identity.Sum(nil))
@@ -219,14 +272,27 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		return nil, err
 	}
 	if installed {
-		for _, input := range inputs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+		// Headers and libraries are searched by directory. Reject additional
+		// files as well as edits to the entries already in the snapshot.
+		files := 0
+		err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
 			}
-			sum, err := msvcHash(filepath.Join(root, filepath.FromSlash(input.destination)))
-			if err != nil || sum != input.digest {
-				return nil, fmt.Errorf("%w: installed MSVC toolchain file %s", ErrUntrusted, input.destination)
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("%w: invalid MSVC snapshot entry %s", ErrUntrusted, name)
 			}
+			files++
+			return ctx.Err()
+		})
+		if err != nil {
+			return nil, err
+		}
+		if files != len(inputs) {
+			return nil, fmt.Errorf("%w: MSVC snapshot inventory has changed", ErrUntrusted)
+		}
+		if err := hashMSVCTree(ctx, inputs, root); err != nil {
+			return nil, err
 		}
 	} else {
 		stage, err := os.MkdirTemp(cacheRoot, "stage-")
@@ -266,6 +332,20 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		CompilerTarget: platform.MSVCTarget, RuntimeDirs: []string{filepath.Join(root, "redist")},
 		CC: filepath.Join(root, "bin", "clang.exe"), CXX: filepath.Join(root, "bin", "clang.exe"),
 		AR: filepath.Join(root, "bin", "llvm-ar.exe"), Linker: filepath.Join(root, "bin", "lld-link.exe")}
+	config.verifiedFiles = make(map[string]criticalFile)
+	for _, item := range inputs {
+		if !strings.HasPrefix(item.destination, "redist/") && !strings.HasPrefix(item.destination, "debug-runtime/") {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(item.destination)))
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: MSVC runtime %s", ErrUntrusted, item.destination)
+		}
+		config.verifiedFiles[item.destination] = criticalFile{Size: info.Size()}
+	}
 	config.CCArgs = []string{"--target=" + platform.MSVCTarget, "-nostdinc", "-fms-compatibility-version=19." + strings.Split(filepath.Base(vc), ".")[1],
 		"-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"}
 	for _, include := range []string{"clang/include", "vc/include", "sdk/include/ucrt", "sdk/include/shared", "sdk/include/um"} {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cpx/internal/model"
+	"cpx/internal/toolchain"
 	"cpx/internal/wasirun"
 )
 
@@ -296,6 +297,7 @@ var commands = []command{
 }
 
 type options struct {
+	checkedCompiler  *toolchain.Tools // borrowed for one compiler configure invocation
 	grants           wasirun.Grants
 	selection        *environmentSelection
 	values           map[string]string

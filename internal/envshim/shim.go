@@ -72,6 +72,8 @@ func ReadLease(root string) (func() error, error) {
 
 var Roles = []string{"cc", "c++", "clang", "clang++", "ar", "ranlib", "ld.lld", "pkg-config", "cpx-cc", "cpx-c++"}
 
+var MSVCRoles = []string{"rc", "mt"}
+
 var HostVariables = []string{"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "INCLUDE", "LIB"}
 
 func roleOf(arg string) string {
@@ -80,7 +82,7 @@ func roleOf(arg string) string {
 
 func IsShimInvocation(arg string) bool {
 	role := roleOf(arg)
-	return role == "cpx-shim" || slices.Contains(Roles, role)
+	return role == "cpx-shim" || slices.Contains(Roles, role) || runtime.GOOS == "windows" && slices.Contains(MSVCRoles, role)
 }
 
 func Main(argv []string) int {
@@ -127,9 +129,24 @@ func Main(argv []string) int {
 		tool = m.Toolchain.AR
 	case "ld.lld":
 		tool = m.Toolchain.Linker
+	case "rc", "mt":
+		if m.Toolchain.Flavor != "msvc" {
+			return failure(os.Stderr, "TARGET_UNSUPPORTED", fmt.Errorf("%s requires an MSVC environment", role))
+		}
+		tool = Tool{Path: "bin/" + role + ".exe"}
+		if role == "rc" {
+			for _, sub := range []string{"vc/include", "sdk/include/ucrt", "sdk/include/shared", "sdk/include/um"} {
+				tool.Args = append(tool.Args, "/I", filepath.Join(m.ToolRoot(), filepath.FromSlash(sub)))
+			}
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "error[USAGE]: 未知工具 %q\n", role)
 		return 2
+	}
+	if m.Toolchain.Flavor == "msvc" && (tool.Path == m.Toolchain.CC.Path || tool.Path == m.Toolchain.CXX.Path) {
+		if err := validateMSVCFlags(m.CRT, argv[1:]); err != nil {
+			return failure(os.Stderr, "RUNTIME_ABI_CONFLICT", err)
+		}
 	}
 	toolRoot := m.ToolRoot()
 	file := filepath.Join(toolRoot, filepath.FromSlash(tool.Path))
@@ -171,6 +188,13 @@ func Main(argv []string) int {
 	}
 	env := os.Environ()
 	values := map[string]string{"PATH": Prepend(filepath.Dir(file), Value(env, "PATH"))}
+	if m.Toolchain.Flavor == "msvc" {
+		var dirs []string
+		for _, d := range []string{"vc/lib", "sdk/lib/ucrt", "sdk/lib/um"} {
+			dirs = append(dirs, filepath.Join(toolRoot, filepath.FromSlash(d)))
+		}
+		values["LIB"] = strings.Join(dirs, string(os.PathListSeparator))
+	}
 	if m.Toolchain.Flavor == "zig" {
 		zig := filepath.Join(m.CacheDir(), "zig", m.Toolchain.Digest)
 		values["ZIG_GLOBAL_CACHE_DIR"], values["ZIG_LOCAL_CACHE_DIR"] = filepath.Join(zig, "global"), filepath.Join(zig, "local")
@@ -180,6 +204,28 @@ func Main(argv []string) int {
 		return child(file, args, UpdateEnvironment(env, values, remove))
 	}
 	return invoke(file, args, UpdateEnvironment(env, values, remove))
+}
+
+// Clang's GNU driver uses -MD and -MT for dependency files. Only
+// inspect explicit runtime and target selections, never those switches.
+func validateMSVCFlags(crt string, args []string) error {
+	expected := map[string]string{"MT": "static", "MD": "dll", "MDd": "dll_dbg"}[crt]
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if value, found := strings.CutPrefix(arg, "-fms-runtime-lib="); found && value != expected {
+			return fmt.Errorf("CRT %s 需要 -fms-runtime-lib=%s，收到 %s", crt, expected, arg)
+		}
+		target, selected := strings.CutPrefix(arg, "--target=")
+		if (arg == "-target" || arg == "--target") && i+1 < len(args) {
+			target, selected = args[i+1], true
+		}
+		if selected && target != platform.MSVCTarget {
+			return fmt.Errorf("当前 MSVC 环境目标为 %s，收到 %s", platform.MSVCTarget, target)
+		}
+	}
+	return nil
 }
 
 func failure(w io.Writer, code string, err error) int {

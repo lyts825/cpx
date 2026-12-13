@@ -32,7 +32,7 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 	if cxx && standard != 0 && !slices.ContainsFunc(user, func(s string) bool { return strings.HasPrefix(s, "-std=") }) {
 		compile = append(compile, "-std=c++"+strconv.Itoa(standard%100))
 	}
-	if strings.Contains(m.Target, "windows") && m.CXXRuntime == "static" && !slices.Contains(user, "-shared") {
+	if m.Toolchain.Flavor != "msvc" && strings.Contains(m.Target, "windows") && m.CXXRuntime == "static" && !slices.Contains(user, "-shared") {
 		compile = append(compile, "-static", "-Wno-unused-command-line-argument")
 	}
 	for _, arg := range user {
@@ -57,12 +57,18 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 			name := filepath.Join(root, filepath.FromSlash(file))
 			if !whole[id] {
 				link = append(link, name)
+			} else if m.Toolchain.Flavor == "msvc" {
+				link = append(link, "-Xlinker", "/wholearchive:"+name)
 			} else {
 				link = append(link, "-Wl,--whole-archive", name, "-Wl,--no-whole-archive")
 			}
 		}
 		for _, lib := range i.SystemLibraries {
-			link = append(link, "-l"+lib)
+			if m.Toolchain.Flavor == "msvc" {
+				link = append(link, "-Xlinker", "/defaultlib:"+lib+".lib")
+			} else {
+				link = append(link, "-l"+lib)
+			}
 		}
 	}
 	if linux && shared {
