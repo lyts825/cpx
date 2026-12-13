@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"cpx/internal/model"
+	"cpx/internal/platform"
 )
 
 const MetadataFile = "cpx-env.json"
@@ -255,8 +256,11 @@ func (m Metadata) CacheDir() string {
 	if m.Toolchain.CacheDir != "" {
 		return m.Toolchain.CacheDir
 	}
-	dir, _ := os.UserCacheDir()
-	return filepath.Join(dir, "cpx")
+	dir, err := platform.DefaultCacheDir()
+	if err != nil {
+		return "cpx"
+	}
+	return dir
 }
 
 func (m Metadata) ToolRoot() string {

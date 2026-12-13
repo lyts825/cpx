@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cpx/internal/model"
+	"cpx/internal/platform"
 	"cpx/internal/registry"
 )
 
@@ -466,11 +467,7 @@ func registryCacheDir(opt Options) (string, error) {
 		if supplied := os.Getenv("CPX_CACHE_DIR"); supplied != "" {
 			cache = supplied
 		} else {
-			root, err := os.UserCacheDir()
-			if err != nil {
-				return "", err
-			}
-			cache = filepath.Join(root, "cpx")
+			return platform.DefaultCacheDir()
 		}
 	}
 	return cache, nil
