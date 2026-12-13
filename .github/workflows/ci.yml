@@ -105,6 +105,22 @@ jobs:
           if ((& $vm $app.products[0].path) -ne 'Hello from portable-app!' -or (Get-FileHash $lock).Hash -ne $digest) {
             throw 'Portable replay failed or changed the lock'
           }
+          $threaded = Join-Path $env:RUNNER_TEMP 'threaded-app'
+          & $cpx init $threaded --threads
+          & $cpx lock --project $threaded --offline
+          $lock = Join-Path $threaded 'cpx.lock'
+          $digest = (Get-FileHash $lock).Hash
+          $options = @('--env-name', 'portable', '--project', $threaded, '--frozen')
+          & $cpx run @options --max-threads 3
+          & $cpx test @options --max-threads 3
+          $app = & $cpx build @options --bundle --json | ConvertFrom-Json
+          $module = $app.products[0].path
+          $info = & $vm --inspect $module | ConvertFrom-Json
+          if ($info.target -ne 'wasm32-wasip1-threads' -or $info.threads.entry -ne 'wasi_thread_start' -or
+              (& $vm --max-threads 3 $module) -ne 'Hello from threaded-app! answer=42' -or
+              (Get-FileHash $lock).Hash -ne $digest) {
+            throw 'Threaded replay failed or changed the lock'
+          }
           $library = Join-Path $env:RUNNER_TEMP 'native-library'
           $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
           & $cpx init $library --c --lib --edition c17
@@ -170,6 +186,19 @@ jobs:
           "$vm" --inspect "$module"
           "$vm" "$module" | grep -Fx 'Hello from portable-app!'
           cmp cpx.lock "$project/portable.lock"
+          cpx_offline init "$project/threaded-app" --threads
+          cd "$project/threaded-app"
+          cpx_offline lock --cache-dir "$project/cache" --offline
+          cp cpx.lock "$project/threaded.lock"
+          cpx_offline run "${portable[@]}" --max-threads 3
+          cpx_offline test "${portable[@]}" --max-threads 3
+          cpx_offline build --bundle "${portable[@]}"
+          module=".cpx/dist/wasm32-wasip1-threads/release/threaded-app/threaded-app.wasm"
+          "$vm" --inspect "$module" | python3 -c 'import json, sys
+          info = json.load(sys.stdin)
+          assert info["target"] == "wasm32-wasip1-threads" and info["threads"]["entry"] == "wasi_thread_start"'
+          "$vm" --max-threads 3 "$module" | grep -Fx 'Hello from threaded-app! answer=42'
+          cmp cpx.lock "$project/threaded.lock"
           cpx_offline init "$project/smoke"
           cd "$project/smoke"
           registry=(--cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
