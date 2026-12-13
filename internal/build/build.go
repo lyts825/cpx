@@ -279,7 +279,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 	}
 	var view string
-	if opt.Target == model.WASITarget && !opt.DependenciesOnly && !opt.Export {
+	if model.IsWASI(opt.Target) && !opt.DependenciesOnly && !opt.Export {
 		outputs, err = stageApplications(ctx, stagedProducts, outputs, plans, opt)
 		if err != nil {
 			return nil, nil, err

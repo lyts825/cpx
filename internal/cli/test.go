@@ -22,6 +22,7 @@ import (
 
 type productRunner struct {
 	grants       wasirun.Grants
+	maxThreads   int
 	root, target string
 	tools        *toolchain.Tools
 	args         []string
@@ -39,8 +40,8 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 		defer cancel()
 	}
 	started := time.Now()
-	if r.target == wasirun.Target {
-		err := wasirun.Run(ctx, path, wasirun.Options{Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut, Grants: r.grants, Timeout: timeout, PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true})
+	if platform.IsWASI(r.target) {
+		err := wasirun.Run(ctx, path, wasirun.Options{Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut, Grants: r.grants, Timeout: timeout, MaxThreads: r.maxThreads, PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true})
 		return path, time.Since(started), err
 	}
 	child := exec.CommandContext(ctx, path, r.args...)

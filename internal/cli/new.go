@@ -19,9 +19,9 @@ var projectName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 type templateFile struct{ name, body string }
 
 type projectTemplate struct {
-	kind, edition    string
-	useC, workspace  bool
-	script, portable bool
+	kind, edition             string
+	useC, workspace           bool
+	script, portable, threads bool
 }
 
 func newProjectTemplate(o options) (projectTemplate, error) {
@@ -30,7 +30,8 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 		useC:      o.values["c"] != "",
 		workspace: o.values["workspace"] != "",
 		script:    o.values["script"] != "",
-		portable:  o.values["portable"] != "",
+		portable:  o.values["portable"] != "" || o.values["threads"] != "",
+		threads:   o.values["threads"] != "",
 	}
 	if t.script && len(o.positional) == 1 {
 		if t.useC && !scriptUsesC(o.positional[0]) {
@@ -40,7 +41,7 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 	}
 	shared, headerOnly, lib := o.values["shared"] != "", o.values["header-only"] != "", o.values["lib"] != ""
 	if t.portable && (t.script || shared) {
-		return t, usageError("--portable 需要工程清单和静态链接，不能与 --script 或 --shared 同用")
+		return t, usageError("--portable 和 --threads 需要工程清单和静态链接，不能与 --script 或 --shared 同用")
 	}
 	if t.script && (shared || headerOnly || lib || t.workspace) {
 		return t, usageError("--script 不能与 --lib、--shared、--header-only 或 --workspace 一起使用")
@@ -100,6 +101,9 @@ func (t projectTemplate) workspaceHeader(member string) string {
 	version, targets := 1, templateResolveTargets
 	if t.portable {
 		version, targets = 2, portableWorkspace
+		if t.threads {
+			targets = strings.ReplaceAll(targets, model.WASITarget, model.WASIThreadsTarget)
+		}
 	}
 	var members string
 	if member != "" {
@@ -152,6 +156,23 @@ int main(void) {
 		header += "#include <string_view>\n"
 		signature, empty = "std::string_view greeting() noexcept", "greeting().empty()"
 		implementationPrefix = "inline constexpr "
+	}
+	if t.threads && t.kind == "bin" && !t.useC && model.CXXLevel(t.edition) >= 2011 {
+		main = `#include "greeting.hpp"
+#include <atomic>
+#include <iostream>
+#include <thread>
+
+int main() {
+    std::atomic<int> answer{0};
+    std::thread first([&] { answer.fetch_add(20); });
+    std::thread second([&] { answer.fetch_add(22); });
+    first.join();
+    second.join();
+    std::cout << greeting() << " answer=" << answer.load() << '\n';
+    return answer.load() == 42 ? 0 : 1;
+}
+`
 	}
 	headerName := "greeting.hpp"
 	if t.useC {

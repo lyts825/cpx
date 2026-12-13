@@ -24,7 +24,7 @@ func platformFor(target string) (platform, error) {
 		return windows, nil
 	case osplatform.LinuxTarget:
 		return linux, nil
-	case osplatform.WASITarget:
+	case osplatform.WASITarget, osplatform.WASIThreadsTarget:
 		return wasi, nil
 	default:
 		return unknown, fmt.Errorf("unsupported bundle target %q", target)

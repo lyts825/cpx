@@ -27,7 +27,6 @@ import (
 	"cpx/internal/resolve"
 	"cpx/internal/toolchain"
 	"cpx/internal/version"
-	"cpx/internal/wasirun"
 )
 
 type phaseError struct {
@@ -249,7 +248,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		for key := range o.values {
 			switch key {
-			case "allow-env", "allow-dir", "allow-write-dir", "timeout", "quiet", "verbose":
+			case "allow-env", "allow-dir", "allow-write-dir", "timeout", "max-threads", "quiet", "verbose":
 			default:
 				return usageError("直接运行 .wasm 时不支持 --%s", key)
 			}
@@ -257,7 +256,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return runWASI(ctx, o.positional[0], o, out, errOut)
 	}
 	if name == "run" && o.vmOptions() && (o.values["script"] != "" || o.values["cmake"] != "" || len(o.positional) > 0 && isScriptPath(o.positional[0])) {
-		return usageError("运行权限和超时选项仅适用于 WASI 应用")
+		return usageError("运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
 	// Handle script mode for add/remove/run before project validation.
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
@@ -407,8 +406,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return err
 		}
 	}
-	if (name == "run" && o.vmOptions() || name == "test" && o.hasGrants()) && o.values["target"] != wasirun.Target {
-		return usageError("运行权限和超时选项仅适用于 WASI 应用")
+	if (name == "run" && o.vmOptions() || name == "test" && (o.hasGrants() || o.maxThreads > 0)) && !model.IsWASI(o.values["target"]) {
+		return usageError("运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
 	// Auto-infer workspace member from cwd when not explicitly specified.
 	if activeMember != "" && o.values["project"] == "" {
@@ -1081,7 +1080,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return usageError("--bundle 需要一个可执行目标")
 		}
 	}
-	runner := productRunner{root: root, target: target, tools: tools, args: o.forward, grants: o.grants}
+	runner := productRunner{root: root, target: target, tools: tools, args: o.forward, grants: o.grants, maxThreads: o.maxThreads}
 	if name == "test" {
 		subject, err := runTests(ctx, runner, products, opt.Profile, started, o, out, errOut)
 		completedTestFailure = err != nil

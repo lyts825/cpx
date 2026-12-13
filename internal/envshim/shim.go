@@ -158,6 +158,11 @@ func Main(argv []string) int {
 	for _, arg := range tool.Args {
 		args = append(args, strings.ReplaceAll(arg, "${TOOLCHAIN_ROOT}", toolRoot))
 	}
+	// External CMake and cpx-c++ must link the same importable shared
+	// memory that the project builder and VM expect.
+	if platform.IsWASI(m.Target) && (tool.Path == m.Toolchain.CC.Path || tool.Path == m.Toolchain.CXX.Path) && driverLinks(argv[1:]) {
+		args = append(args, platform.WASILinkArgs(m.Target)...)
+	}
 	if role == "ranlib" {
 		if len(argv) == 1 {
 			return 0

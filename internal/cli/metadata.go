@@ -140,6 +140,7 @@ type metadataTarget struct {
 type metadataRuntime struct {
 	Runner      string                 `json:"runner"`
 	ABI         string                 `json:"abi,omitempty"`
+	Threads     bool                   `json:"threads,omitempty"`
 	Permissions *model.WASIPermissions `json:"permissions,omitempty"`
 	Descriptor  string                 `json:"descriptor,omitempty"`
 }
@@ -148,13 +149,13 @@ func runtimeMetadata(triple string, t metadataTarget, permissions *model.WASIPer
 	if t.Kind != "bin" && t.Kind != "test" {
 		return nil
 	}
-	if triple != model.WASITarget {
+	if !model.IsWASI(triple) {
 		return &metadataRuntime{Runner: "native"}
 	}
 	if permissions == nil {
 		permissions = &model.WASIPermissions{}
 	}
-	r := &metadataRuntime{Runner: "cpx-vm", ABI: wasirun.ABI, Permissions: permissions}
+	r := &metadataRuntime{Runner: "cpx-vm", ABI: wasirun.ABI, Permissions: permissions, Threads: triple == model.WASIThreadsTarget}
 	if t.Output != "" {
 		if st, err := os.Lstat(t.Output + ".json"); err == nil && st.Mode().IsRegular() {
 			r.Descriptor = t.Output + ".json"

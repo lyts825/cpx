@@ -9,6 +9,22 @@ import (
 	"strings"
 )
 
+func driverLinks(user []string) bool {
+	if len(user) == 1 && user[0] == "-v" {
+		return false
+	}
+	for _, arg := range user {
+		switch arg {
+		case "-c", "-E", "-S", "-M", "-MM", "-fsyntax-only", "--version", "-###", "-dumpmachine":
+			return false
+		}
+		if strings.HasPrefix(arg, "-print-") {
+			return false
+		}
+	}
+	return true
+}
+
 func DependencyFlags(root string, m Metadata, installation Installation, cxx bool, user []string) (compile, link []string, err error) {
 	index := Index(installation)
 	standard := 0
@@ -35,14 +51,8 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 	if m.Toolchain.Flavor != "msvc" && strings.Contains(m.Target, "windows") && m.CXXRuntime == "static" && !slices.Contains(user, "-shared") {
 		compile = append(compile, "-static", "-Wno-unused-command-line-argument")
 	}
-	for _, arg := range user {
-		switch arg {
-		case "-c", "-E", "-S", "-M", "-MM", "-fsyntax-only", "--version", "-v", "-###", "-dumpmachine":
-			return compile, nil, nil
-		}
-		if strings.HasPrefix(arg, "-print-") {
-			return compile, nil, nil
-		}
+	if !driverLinks(user) {
+		return compile, nil, nil
 	}
 	order, whole, err := linkOrder(index, m.DirectComponents)
 	if err != nil {

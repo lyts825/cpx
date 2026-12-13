@@ -208,7 +208,7 @@ func outputNames(target string, u *unit) (main, importLib string) {
 			return filepath.Join("lib", "lib"+u.name+".so"), ""
 		}
 	case "bin", "test":
-		if target == model.WASITarget {
+		if model.IsWASI(target) {
 			return filepath.Join("bin", u.name+".wasm"), ""
 		}
 		if system == "windows" {
@@ -221,7 +221,7 @@ func outputNames(target string, u *unit) (main, importLib string) {
 }
 
 func selectRuntime(tools *toolchain.Tools, p *plan) error {
-	if tools.Target == model.WASITarget {
+	if model.IsWASI(tools.Target) {
 		if p.profile.CPU != "" && p.profile.CPU != "baseline" || p.profile.CXXRuntime == "shared" || p.profile.CRT != "" ||
 			len(p.profile.Sanitize) > 0 || p.profile.LTO != "" && p.profile.LTO != "off" {
 			return fmt.Errorf("TARGET_UNSUPPORTED: %s requires the baseline CPU and static unsanitized runtime without LTO or a native CRT", tools.Target)
@@ -320,7 +320,7 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 	}
 	switch model.OSForTarget(opt.Target) {
 	case "wasi":
-		flags = append(flags, "-Wl,--max-memory=67108864")
+		flags = append(flags, platform.WASILinkArgs(opt.Target)...)
 		if u.debugInfo == "none" {
 			flags = append(flags, "-Wl,--strip-all")
 		}
@@ -477,7 +477,7 @@ func zigIDECommand(tools *toolchain.Tools, language, optimization string) (strin
 
 func ideFlags(tools *toolchain.Tools, language string) []string {
 	root := tools.Root
-	if tools.Target == model.WASITarget {
+	if model.IsWASI(tools.Target) {
 		return nil
 	} // Driver arguments already provide the WASI sysroot.
 	if zigToolchain(tools) {

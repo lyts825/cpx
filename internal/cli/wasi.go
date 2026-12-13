@@ -10,7 +10,7 @@ import (
 )
 
 func (o options) vmOptions() bool {
-	return o.timeout > 0 || o.hasGrants()
+	return o.timeout > 0 || o.maxThreads > 0 || o.hasGrants()
 }
 
 func (o options) hasGrants() bool {
@@ -18,11 +18,11 @@ func (o options) hasGrants() bool {
 }
 
 func runWASI(ctx context.Context, file string, o options, out, errOut io.Writer) error {
-	err := wasirun.Run(ctx, file, wasirun.Options{
-		Args: o.forward, Stdin: os.Stdin, Stdout: out, Stderr: errOut, Timeout: o.timeout, Grants: o.grants, PolicyFile: os.Getenv("CPX_WASI_POLICY"),
+	target, err := wasirun.RunTarget(ctx, file, wasirun.Options{
+		Args: o.forward, Stdin: os.Stdin, Stdout: out, Stderr: errOut, Timeout: o.timeout, MaxThreads: o.maxThreads, Grants: o.grants, PolicyFile: os.Getenv("CPX_WASI_POLICY"),
 	})
 	if err != nil {
-		return &TargetError{Triple: wasirun.Target, Subject: filepath.Base(file), cause: err}
+		return &TargetError{Triple: target, Subject: filepath.Base(file), cause: err}
 	}
 	return nil
 }

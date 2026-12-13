@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"cpx/internal/platform"
 	"cpx/internal/wasirun"
 )
 
@@ -45,6 +46,9 @@ func stageApplications(ctx context.Context, stage string, outputs []stagedProduc
 				return nil, err
 			}
 		}
+		if descriptor.Target != opt.Target {
+			return nil, fmt.Errorf("WASI_MODULE_INVALID: expected %s but linked %s", opt.Target, descriptor.Target)
+		}
 		if descriptor.SHA256 != module.digest {
 			return nil, fmt.Errorf("INTEGRITY_FAILURE: changed WASI output %s", name)
 		}
@@ -54,7 +58,11 @@ func stageApplications(ctx context.Context, stage string, outputs []stagedProduc
 		descriptor.BuildID = strings.TrimPrefix(u.linkKey, "sha256:")
 		descriptor.Toolchain = opt.Tools.ID
 		descriptor.Lock = opt.LockSHA256
-		descriptor.Arguments = []string{"--target=" + opt.Tools.CompilerTarget, "-Wl,--max-memory=67108864"}
+		descriptor.Arguments = []string{"--target=" + opt.Tools.CompilerTarget}
+		if opt.Target == platform.WASIThreadsTarget {
+			descriptor.Arguments = append(descriptor.Arguments, "-pthread")
+		}
+		descriptor.Arguments = append(descriptor.Arguments, platform.WASILinkArgs(opt.Target)...)
 		if u.cxx {
 			descriptor.Arguments = append(descriptor.Arguments, "-std="+u.standard, "-fno-exceptions", "-fno-rtti")
 		}
