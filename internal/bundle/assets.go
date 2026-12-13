@@ -21,7 +21,7 @@ type bundleAssetSource struct {
 }
 
 func (a *bundleAssetSource) open() (*os.File, error) {
-	info, err := assetPathInfo(a.root, a.name, false)
+	info, err := platformfs.AssetPathInfo(a.root, a.name, false)
 	if err != nil {
 		return nil, err
 	}
@@ -35,102 +35,6 @@ func (a *bundleAssetSource) open() (*os.File, error) {
 		return nil, fmt.Errorf("bundle asset %q changed while opening", a.name)
 	}
 	return file, nil
-}
-
-func assetPathInfo(root *os.Root, name string, directory bool) (fs.FileInfo, error) {
-	parts := strings.Split(name, "/")
-	var info fs.FileInfo
-	for i := range parts {
-		current := strings.Join(parts[:i+1], "/")
-		var err error
-		info, err = root.Lstat(current)
-		if err != nil {
-			return nil, err
-		}
-		want := os.FileMode(0)
-		if directory || i < len(parts)-1 {
-			want = os.ModeDir
-		}
-		if info.Mode().Type() != want {
-			return nil, fmt.Errorf("bundle asset path %q must use ordinary directories and files", current)
-		}
-	}
-	return info, nil
-}
-
-// assetMatches walks only relevant parts of the tree. Root.FS confines the
-// traversal even when a package changes while its assets are being read.
-func assetMatches(ctx context.Context, root *os.Root, asset model.Asset) (names []string, prefix string, err error) {
-	if !asset.Glob() {
-		return []string{asset.From}, path.Dir(asset.From), nil
-	}
-	parts := strings.Split(asset.From, "/")
-	firstGlob := 0
-	for !strings.ContainsAny(parts[firstGlob], "*?[") {
-		firstGlob++
-	}
-	prefix = path.Join(parts[:firstGlob]...)
-	if prefix == "" {
-		prefix = "."
-	} else if _, err := assetPathInfo(root, prefix, true); err != nil {
-		return nil, "", err
-	}
-	pattern := parts[firstGlob:]
-	err = fs.WalkDir(root.FS(), prefix, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if name == prefix {
-			if !entry.IsDir() {
-				return fmt.Errorf("bundle asset glob root %q must be an ordinary directory", name)
-			}
-			return nil
-		}
-		if strings.EqualFold(entry.Name(), ".git") || strings.EqualFold(entry.Name(), ".cpx") {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		relative := name
-		if prefix != "." {
-			relative = strings.TrimPrefix(name, prefix+"/")
-		}
-		components := strings.Split(relative, "/")
-		if entry.IsDir() || entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			reachable := false
-			for i := 1; i <= len(pattern); i++ {
-				if platformfs.MatchPathGlob(pattern[:i], components) {
-					reachable = true
-					break
-				}
-			}
-			if entry.Type() != os.ModeDir {
-				if reachable {
-					return fmt.Errorf("bundle asset glob encounters a link or irregular entry %q", name)
-				}
-				return nil
-			}
-			if !reachable {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if platformfs.MatchPathGlob(pattern, components) {
-			if !entry.Type().IsRegular() {
-				return fmt.Errorf("bundle asset %q must be an ordinary file", name)
-			}
-			names = append(names, name)
-		}
-		return nil
-	})
-	if err == nil && len(names) == 0 {
-		err = fmt.Errorf("bundle asset glob %q matched no files", asset.From)
-	}
-	return names, prefix, err
 }
 
 func (c *closure) collectAssets(ctx context.Context, assets []build.BundleAsset, roots map[string]*os.Root) error {
@@ -150,7 +54,7 @@ func (c *closure) collectAssets(ctx context.Context, assets []build.BundleAsset,
 			}
 			roots[asset.Directory] = root
 		}
-		sources, prefix, err := assetMatches(ctx, root, asset.Asset)
+		sources, prefix, err := platformfs.AssetMatches(ctx, root, asset.From)
 		if err != nil {
 			return fmt.Errorf("bundle assets %q in %s: %w", asset.From, asset.Directory, err)
 		}

@@ -101,6 +101,11 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		return nil, err
 	}
 	p := &plan{graph: graph, root: unit, units: planner.order, profile: profile}
+	if !dependenciesOnly && (unit.kind == "bin" || unit.kind == "test") {
+		if err := p.bindApplication(rootTarget, target); err != nil {
+			return nil, err
+		}
+	}
 	shared := false
 	sharedOutputs := map[string]string{}
 	licenseDirs := map[string]bool{}

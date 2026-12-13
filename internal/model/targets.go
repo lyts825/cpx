@@ -66,6 +66,14 @@ func validateTargets(m *Manifest, port bool) error {
 }
 
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
+	if t.Embedded != nil {
+		if prebuilt || t.Kind != "bin" && t.Kind != "test" {
+			return fmt.Errorf("embedded assets require a bin or test target")
+		}
+		if err := t.Embedded.validate(); err != nil {
+			return err
+		}
+	}
 	if t.WASI != nil {
 		if t.Kind != "bin" && t.Kind != "test" {
 			return fmt.Errorf("wasi permissions require bin or test")

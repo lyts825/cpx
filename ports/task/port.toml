@@ -1,0 +1,47 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "task"
+version = "0.1.0"
+revision = 1
+description = "Adaptive parallel loops and jobs for native and WASI targets"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "e185dd9c7dd89e4d8d1436d52ec75de4b27bf52fd27771eb67b22d18b0d6129e"
+tree-sha256 = "27549dde717e577f2ab22e99c2e51c4e5871d5916a787abf4ed85002e2bc551b"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "task"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_task"
+cmake-targets = ["cpx_task::task"]
+pkg-config = ["cpx-task"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1-threads" }
+system-libraries = ["pthread"]

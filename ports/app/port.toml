@@ -1,0 +1,36 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "app"
+version = "0.1.0"
+revision = 1
+description = "Application metadata from the selected cpx target"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "039155c63a9180e30ee96a90a87d7ea25776b0c7e2eca696a9cbe66d14cf8279"
+tree-sha256 = "f3b3f332bbc6fe95677dcf32c066bfe006b1afc87bd47bd834852e81be3d35b7"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "app"
+kind = "header-only"
+public-headers = ["include"]
+public-defines = ["CPX_APP_API=1"]
+
+[targets.export]
+cmake-package = "cpx_app"
+cmake-targets = ["cpx_app::app"]
+pkg-config = ["cpx-app"]

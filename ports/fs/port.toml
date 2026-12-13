@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "fs"
+version = "0.1.0"
+revision = 1
+description = "Named native directories and WASI preopened slots"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "490ea892d6ce97890906ae868af67923ac02868174259e8097e98fab371d1dec"
+tree-sha256 = "1853fd95bf2d14911f67db711017d43de127dd23c0106fec23751798e3a460f3"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "fs"
+kind = "header-only"
+public-headers = ["include"]
+public-defines = ["CPX_FS_API=1"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_fs"
+cmake-targets = ["cpx_fs::fs"]
+pkg-config = ["cpx-fs"]

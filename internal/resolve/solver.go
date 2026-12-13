@@ -106,6 +106,14 @@ func (e graphConflict) Error() string { return e.err.Error() }
 
 func (s *solver) solve() (map[packageKey]*choice, *solutionState, error) {
 	root := packageKey{"target", s.job.root.manifest.Package.Name}
+	// An executable-only project cannot provide a library. Keep its workspace
+	// identity distinct from a same-named dependency (e.g. app -> cpx/app).
+	// Library providers still share one key per name and context.
+	if !slices.ContainsFunc(s.job.root.manifest.Targets, func(t model.Target) bool {
+		return model.LibraryTarget(t.Kind)
+	}) {
+		root.name = s.job.root.id
+	}
 	s.constraints = make(map[string]*semver.Constraints)
 	s.versions = make(map[string]*semver.Version)
 	s.catalogs = make(map[packageKey]*candidateCatalog)

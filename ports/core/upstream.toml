@@ -1,0 +1,3 @@
+kind = "local"
+include = ["include/cpx/result.hpp"]
+licenses = ["NOTICE"]

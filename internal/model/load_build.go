@@ -9,7 +9,7 @@ type targetDocument struct {
 	RawPlatform     []platformDocument  `toml:"platform"`
 	LegacyConfigure *configureDocument  `toml:"configure"`
 	ConfigureArray  []configureDocument `toml:"cpx-internal-configure-array"`
-	RawAssets       []any               `toml:"assets"`
+	RawAssets       any                 `toml:"assets"`
 }
 
 type platformDocument struct {
@@ -32,7 +32,16 @@ func decodeTargets(raw []targetDocument) ([]Target, error) {
 		field := fmt.Sprintf("targets[%d]", i)
 		target := doc.Target
 		var err error
-		target.Assets, err = decodeAssets(doc.RawAssets)
+		switch assets := doc.RawAssets.(type) {
+		case nil:
+		case []any:
+			target.Assets, err = decodeAssets(assets)
+		case map[string]any:
+			target.Embedded = new(EmbeddedAssets)
+			err = decodeTable(assets, target.Embedded)
+		default:
+			err = fmt.Errorf("assets requires an array of bundle files or an embedding table")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}

@@ -6,6 +6,28 @@ import (
 	"strings"
 )
 
+// The table embeds data in a binary. The existing array still copies files
+// to the distribution directory, without changing the source of the program.
+type EmbeddedAssets struct {
+	Files       []string `toml:"files"`
+	Compression string   `toml:"compression"`
+}
+
+func (a EmbeddedAssets) validate() error {
+	if len(a.Files) == 0 {
+		return fmt.Errorf("assets.files requires at least one pattern")
+	}
+	if a.Compression != "" && a.Compression != "none" && a.Compression != "zstd" {
+		return fmt.Errorf("assets.compression must be none or zstd")
+	}
+	for _, pattern := range a.Files {
+		if err := validateAssetPath(pattern, true); err != nil {
+			return fmt.Errorf("assets.files: %w", err)
+		}
+	}
+	return nil
+}
+
 func decodeAssets(raw []any) ([]Asset, error) {
 	var assets []Asset
 	for i, item := range raw {
@@ -48,9 +70,14 @@ func (a Asset) Validate() error {
 // Glob reports whether From contains a wildcard component.
 func (a Asset) Glob() bool { return strings.ContainsAny(a.From, "*?[") }
 
+// ValidateAssetFile validates a concrete name after glob expansion.
+func ValidateAssetFile(value string) error {
+	return validateAssetPath(value, false)
+}
+
 // ValidateAssetDestination checks a file or directory in the published layout.
 func ValidateAssetDestination(value string) error {
-	if err := validateAssetPath(value, false); err != nil {
+	if err := ValidateAssetFile(value); err != nil {
 		return fmt.Errorf("to: %w", err)
 	}
 	first, _, _ := strings.Cut(strings.ToLower(value), "/")

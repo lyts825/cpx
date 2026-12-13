@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "embed"
+version = "0.1.0"
+revision = 1
+description = "Indexed application resources with optional Zstandard decoding"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "c08c8c0e424fc487dc84a8c52c1b67421961af2c00f685a39999cecb5fd049bc"
+tree-sha256 = "2acea9829f3fe897af42bb83aa61debd9386f3d4661b16f223bd6f5bafc515a0"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+zstd = { registry = "cpx", version = "=1.5.7", public = true }
+
+[[targets]]
+name = "embed"
+kind = "header-only"
+public-headers = ["include"]
+public-defines = ["CPX_EMBED_API=1"]
+dependencies = ["core", "zstd"]
+
+[targets.export]
+cmake-package = "cpx_embed"
+cmake-targets = ["cpx_embed::embed"]
+pkg-config = ["cpx-embed"]

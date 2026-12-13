@@ -149,6 +149,11 @@ func (b executor) generateDeclaredAction(ctx context.Context, p *plan, u *unit, 
 	if err := ctx.Err(); err != nil {
 		return generatedGroup{}, err
 	}
+	if generator.Kind == assetsGenerator {
+		if err := expandEmbeddedAssets(ctx, u, &generator); err != nil {
+			return generatedGroup{}, err
+		}
+	}
 	settings, err := json.Marshal(generator)
 	if err != nil {
 		return generatedGroup{}, err
@@ -312,6 +317,11 @@ func readGeneratorModule(p *plan, u *unit, generator model.Generator) (generator
 func runDeclaredGenerator(ctx context.Context, g model.Generator, variables map[string]string, inputs map[string][]byte,
 	module []byte, tool *nativeGeneratorTool, paths []string) (map[string][]byte, error) {
 	switch g.Kind {
+	case infoGenerator:
+		return map[string][]byte{g.Outputs[0]: []byte(variables["header"])}, nil
+	case assetsGenerator:
+		header, err := renderAssets(ctx, g, inputs)
+		return map[string][]byte{g.Outputs[0]: header}, err
 	case "embed":
 		value, err := renderEmbedded(g, inputs[g.Inputs[0]])
 		return map[string][]byte{g.Outputs[0]: value}, err

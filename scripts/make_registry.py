@@ -171,12 +171,28 @@ def read_patches(directory, source):
     return files
 
 
+def local_sources(directory, upstream):
+    """Only the explicitly listed, tracked cpx headers enter a first-party archive."""
+    files = {"NOTICE": (ROOT / "ports/NOTICE").read_bytes()}
+    for name in upstream["include"]:
+        if (not re.fullmatch(r"include/cpx/[a-z_]+\.h(pp)?", name) or name in files):
+            raise ValueError(f"invalid local header {name!r}")
+        source = directory / name
+        if source.is_symlink() or not source.resolve().is_relative_to(directory.resolve()):
+            raise ValueError(f"invalid local source path {source}")
+        files[name] = source.read_bytes()
+    return files
+
+
 def package_port(directory, downloads, fetch):
     recipe = (directory / "port.toml").read_text(encoding="utf-8")
     provenance = (directory / "upstream.toml").read_text(encoding="utf-8")
     port = tomllib.loads(recipe)
     upstream = tomllib.loads(provenance)
-    files = select_files(read_upstream(upstream, downloads, fetch), upstream)
+    if upstream.get("kind") == "local":
+        files = local_sources(directory, upstream)
+    else:
+        files = select_files(read_upstream(upstream, downloads, fetch), upstream)
     # Store source members so identical upstream bytes produce identical archive hashes.
     archive = zip_files(files, zipfile.ZIP_STORED)
     archive_hash = sha256(archive)

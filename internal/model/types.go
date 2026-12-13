@@ -124,6 +124,7 @@ type Target struct {
 	LocalDependencies     map[string]bool   `toml:"-"`
 	LocalWholeArchive     map[string]bool   `toml:"-"`
 	Assets                []Asset           `toml:"assets"`
+	Embedded              *EmbeddedAssets   `toml:"-" json:",omitempty"`
 	Platform              []Platform        `toml:"platform"`
 	CABI                  *CABIContract     `toml:"c-abi"`
 	Configure             []Configure       `toml:"configure" json:",omitempty"`
