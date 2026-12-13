@@ -231,10 +231,15 @@ func validateMSVCFlags(crt string, args []string) error {
 func failure(w io.Writer, code string, err error) int {
 	detail := strings.TrimPrefix(err.Error(), code+": ")
 	fmt.Fprintf(w, "error[%s]: %s\n", code, detail)
-	fmt.Fprintln(w, "  hint: 运行 `cpx env repair --verify` 修复环境")
-	if code == "ENV_BUSY" {
+	switch code {
+	case "ENV_BUSY":
+		fmt.Fprintln(w, "  hint: 等待正在运行的环境操作结束后重试")
 		return 5
+	case "TARGET_UNSUPPORTED", "RUNTIME_ABI_CONFLICT":
+		fmt.Fprintln(w, "  hint: 使用与当前环境匹配的目标和运行库，或选择相应环境")
+		return 2
 	}
+	fmt.Fprintln(w, "  hint: 运行 `cpx env repair --verify` 修复环境")
 	if code == "ENV_STALE" {
 		return 2
 	}
