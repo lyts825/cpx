@@ -16,6 +16,7 @@ import (
 
 const (
 	Target         = model.WASITarget
+	ThreadsTarget  = model.WASIThreadsTarget
 	ABI            = "wasi_snapshot_preview1"
 	MaxModuleSize  = 16 << 20
 	maxDescriptor  = 1 << 20
@@ -25,18 +26,25 @@ const (
 type Capabilities = model.WASICapabilities
 type Permissions = model.WASIPermissions
 
+type ThreadRequirements struct {
+	Entry   string `json:"entry,omitempty"`
+	Minimum uint32 `json:"min_pages"`
+	Maximum uint32 `json:"max_pages"`
+}
+
 type Manifest struct {
-	Format      int         `json:"format"`
-	Target      string      `json:"target"`
-	ABI         string      `json:"abi"`
-	Entry       string      `json:"entry"`
-	SHA256      string      `json:"sha256"`
-	Imports     []string    `json:"imports"`
-	Permissions Permissions `json:"permissions"`
-	BuildID     string      `json:"build_id,omitempty"`
-	Toolchain   string      `json:"toolchain_sha256,omitempty"`
-	Lock        string      `json:"lock_sha256,omitempty"`
-	Arguments   []string    `json:"compiler_flags,omitempty"`
+	Threads     *ThreadRequirements `json:"threads,omitempty"`
+	Format      int                 `json:"format"`
+	Target      string              `json:"target"`
+	ABI         string              `json:"abi"`
+	Entry       string              `json:"entry"`
+	SHA256      string              `json:"sha256"`
+	Imports     []string            `json:"imports"`
+	Permissions Permissions         `json:"permissions"`
+	BuildID     string              `json:"build_id,omitempty"`
+	Toolchain   string              `json:"toolchain_sha256,omitempty"`
+	Lock        string              `json:"lock_sha256,omitempty"`
+	Arguments   []string            `json:"compiler_flags,omitempty"`
 }
 
 func readFile(name string, limit int) ([]byte, error) {
@@ -96,7 +104,7 @@ func readModule(file string) ([]byte, *Manifest, error) {
 	if err := decode(sidecar, &m); err != nil {
 		return nil, nil, fmt.Errorf("WASI_MODULE_INVALID: %w", err)
 	}
-	if m.Format != 1 || m.ABI != ABI || m.Target != Target || m.Entry != "_start" {
+	if m.Format != 1 || m.ABI != ABI || !model.IsWASI(m.Target) || m.Entry != "_start" {
 		return nil, nil, fmt.Errorf("WASI_MODULE_INVALID: unsupported application descriptor %s", sidecar)
 	}
 	if digest(data) != m.SHA256 {

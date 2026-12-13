@@ -24,6 +24,7 @@ func run() int {
 	showVersion := flag.Bool("version", false, "print version")
 	licenses := flag.Bool("licenses", false, "print third-party notices")
 	flag.DurationVar(&opt.Timeout, "timeout", 30*time.Second, "execution time limit")
+	flag.IntVar(&opt.MaxThreads, "max-threads", wasirun.DefaultThreads, fmt.Sprintf("maximum simultaneous threads including main (1-%d)", wasirun.MaxThreads))
 	for name, values := range map[string]*[]string{"allow-env": &opt.Grants.Env, "allow-dir": &opt.Grants.Read, "allow-write-dir": &opt.Grants.Write} {
 		flag.Func(name, "grant a declared variable or SLOT=DIR", func(v string) error { *values = append(*values, v); return nil })
 	}
@@ -36,8 +37,12 @@ func run() int {
 		return 0
 	}
 	if *showVersion {
-		fmt.Println("cpx-vm", version.String(), wasirun.Target)
+		fmt.Println("cpx-vm", version.String(), wasirun.Target, wasirun.ThreadsTarget)
 		return 0
+	}
+	if opt.MaxThreads < 1 || opt.MaxThreads > wasirun.MaxThreads {
+		fmt.Fprintf(os.Stderr, "USAGE: max-threads must be between 1 and %d\n", wasirun.MaxThreads)
+		return 2
 	}
 	if opt.Timeout <= 0 || opt.Timeout > time.Hour {
 		fmt.Fprintln(os.Stderr, "USAGE: timeout must be positive and at most 1h")

@@ -35,8 +35,8 @@ func (s *section) block() (section, error) {
 }
 
 // Bound allocations before decoding. wazero remains the authoritative binary
-// validator. The VM only accepts function imports and finite command tables.
-func checkSections(data []byte) error {
+// validator. Threaded commands may additionally import one bounded env.memory.
+func checkSections(data []byte, shared *ThreadRequirements) error {
 	if len(data) < 8 || string(data[:8]) != "\x00asm\x01\x00\x00\x00" {
 		return malformed
 	}
@@ -64,15 +64,33 @@ func checkSections(data []byte) error {
 				return fmt.Errorf("WASI_RESOURCE_LIMIT: excessive imports")
 			}
 			for range n {
-				if _, err = s.block(); err != nil {
+				ns, err := s.block()
+				if err != nil {
 					return err
 				}
-				if _, err = s.block(); err != nil {
+				name, err := s.block()
+				if err != nil {
 					return err
 				}
 				kind, err := s.take(1)
 				if err != nil {
 					return err
+				}
+				if kind[0] == 2 && string(ns) == "env" && string(name) == "memory" && shared.Maximum == 0 {
+					flags, err := s.take(1)
+					if err != nil || flags[0] != 3 {
+						return fmt.Errorf("WASI_IMPORT_DENIED: env.memory must be shared, 32-bit and bounded")
+					}
+					if shared.Minimum, err = s.number(); err != nil {
+						return err
+					}
+					if shared.Maximum, err = s.number(); err != nil {
+						return err
+					}
+					if shared.Minimum > shared.Maximum || shared.Maximum == 0 || shared.Maximum > maxMemoryPages {
+						return fmt.Errorf("WASI_RESOURCE_LIMIT: invalid shared memory limits (maximum 64 MiB)")
+					}
+					continue
 				}
 				if kind[0] != 0 {
 					return fmt.Errorf("WASI_IMPORT_DENIED: non-function import")
@@ -110,8 +128,15 @@ func checkSections(data []byte) error {
 			if n == 0 {
 				continue
 			}
-			if _, err := s.number(); err != nil {
+			if n != 1 || shared.Maximum != 0 {
+				return fmt.Errorf("WASI_MODULE_INVALID: multiple memories")
+			}
+			flags, err := s.take(1)
+			if err != nil {
 				return err
+			}
+			if flags[0] > 1 {
+				return fmt.Errorf("WASI_IMPORT_DENIED: shared memory must be imported as env.memory")
 			}
 			initial, err := s.number()
 			if err != nil {
@@ -119,6 +144,19 @@ func checkSections(data []byte) error {
 			}
 			if initial > maxMemoryPages {
 				return fmt.Errorf("WASI_RESOURCE_LIMIT: initial linear memory exceeds 64 MiB")
+			}
+		case 11:
+			if shared.Maximum != 0 {
+				// Worker instantiation must not copy initial bytes over live
+				// application state. wasm-ld emits guarded passive segments.
+				for range n {
+					if kind, err := s.number(); err != nil || kind != 1 {
+						return fmt.Errorf("WASI_MODULE_INVALID: shared memory requires passive data segments")
+					}
+					if _, err := s.block(); err != nil {
+						return err
+					}
+				}
 			}
 		case 10:
 			var locals uint64

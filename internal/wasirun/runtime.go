@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -23,6 +26,7 @@ type Options struct {
 	Stdin           io.Reader
 	Stdout, Stderr  io.Writer
 	Timeout         time.Duration
+	MaxThreads      int
 	Grants          Grants
 	PolicyFile      string
 }
@@ -51,11 +55,16 @@ func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledM
 	if len(data) > MaxModuleSize {
 		return nil, nil, m, fmt.Errorf("WASI_RESOURCE_LIMIT: maximum module size is %d bytes", MaxModuleSize)
 	}
-	if err := checkSections(data); err != nil {
+	var shared ThreadRequirements
+	if err := checkSections(data, &shared); err != nil {
 		return nil, nil, m, err
 	}
-	cfg := wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(maxMemoryPages).WithCloseOnContextDone(true)
-	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
+	cfg := wazero.NewRuntimeConfigInterpreter()
+	if shared.Maximum != 0 {
+		// Inspection and validation never need to map executable memory.
+		cfg = cfg.WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesThreads)
+	}
+	rt := wazero.NewRuntimeWithConfig(ctx, cfg.WithMemoryLimitPages(maxMemoryPages).WithCloseOnContextDone(true))
 	ok := false
 	defer func() {
 		if !ok {
@@ -66,7 +75,7 @@ func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledM
 	if err != nil {
 		return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: %w", err)
 	}
-	if len(mod.ImportedMemories()) > 0 {
+	if (shared.Maximum != 0) != (len(mod.ImportedMemories()) == 1) {
 		return nil, nil, m, fmt.Errorf("WASI_IMPORT_DENIED: imported memory")
 	}
 	entry := mod.ExportedFunctions()["_start"]
@@ -77,12 +86,31 @@ func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledM
 		return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: imported entry")
 	}
 	m = Manifest{Format: 1, Target: Target, ABI: ABI, Entry: "_start", SHA256: digest(data), Imports: []string{}}
+	if shared.Maximum != 0 {
+		m.Target, m.Threads = ThreadsTarget, &shared
+		m.Imports = append(m.Imports, "env.memory")
+		if worker := mod.ExportedFunctions()[threadEntry]; worker != nil {
+			_, _, imported := worker.Import()
+			if imported || !slices.Equal(worker.ParamTypes(), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}) || len(worker.ResultTypes()) != 0 {
+				return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: expected wasi_thread_start(i32, i32) without results")
+			}
+			shared.Entry = threadEntry
+		}
+	}
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		return nil, nil, m, fmt.Errorf("WASI_EXEC_FAILED: %w", err)
 	}
 	defs := rt.Module(ABI).ExportedFunctionDefinitions()
 	for _, fn := range mod.ImportedFunctions() {
 		ns, name, valid := fn.Import()
+		if valid && ns == "wasi" && name == threadSpawn && m.Threads != nil {
+			i32 := []api.ValueType{api.ValueTypeI32}
+			if !slices.Equal(fn.ParamTypes(), i32) || !slices.Equal(fn.ResultTypes(), i32) || shared.Entry == "" {
+				return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: wasi.thread-spawn(i32) -> i32 requires wasi_thread_start(i32, i32)")
+			}
+			m.Imports = append(m.Imports, ns+"."+name)
+			continue
+		}
 		def := defs[name]
 		if !valid || ns != ABI || !permitted(name) || def == nil {
 			return nil, nil, m, fmt.Errorf("WASI_IMPORT_DENIED: %s.%s", ns, name)
@@ -133,6 +161,10 @@ func Inspect(ctx context.Context, file string) (Manifest, error) {
 }
 
 func verifyImports(descriptor *Manifest, actual Manifest) error {
+	if descriptor != nil && (descriptor.Target != actual.Target || (descriptor.Threads == nil) != (actual.Threads == nil) ||
+		descriptor.Threads != nil && *descriptor.Threads != *actual.Threads) {
+		return fmt.Errorf("INTEGRITY_FAILURE: WASI target or thread requirements differ from descriptor")
+	}
 	if descriptor != nil && !slices.Equal(descriptor.Imports, actual.Imports) {
 		return fmt.Errorf("INTEGRITY_FAILURE: WASI import list differs from descriptor")
 	}
@@ -140,34 +172,61 @@ func verifyImports(descriptor *Manifest, actual Manifest) error {
 }
 
 func Run(ctx context.Context, file string, opt Options) error {
+	_, err := RunTarget(ctx, file, opt)
+	return err
+}
+
+// RunTarget also reports the actual target of an application invoked by path.
+func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
+	target := Target
 	if opt.Timeout == 0 {
 		opt.Timeout = 30 * time.Second
 	}
 	if opt.Timeout < 0 || opt.Timeout > time.Hour {
-		return fmt.Errorf("USAGE: WASI timeout must be positive and at most 1h")
+		return target, fmt.Errorf("USAGE: WASI timeout must be positive and at most 1h")
+	}
+	if opt.MaxThreads == 0 {
+		opt.MaxThreads = DefaultThreads
+	}
+	if opt.MaxThreads < 1 || opt.MaxThreads > MaxThreads {
+		return target, fmt.Errorf("USAGE: max-threads must be between 1 and %d", MaxThreads)
 	}
 	ctx, cancel := context.WithTimeout(ctx, opt.Timeout)
 	defer cancel()
 	data, manifest, err := readModule(file)
 	if err != nil {
-		return err
+		return target, err
 	}
-	if manifest == nil && opt.RequireManifest {
-		return fmt.Errorf("INTEGRITY_FAILURE: missing required WASI descriptor")
+	if manifest != nil {
+		target = manifest.Target
+	} else if opt.RequireManifest {
+		return target, fmt.Errorf("INTEGRITY_FAILURE: missing required WASI descriptor")
 	}
 	a, err := authorize(manifest, opt.Grants, opt.PolicyFile)
 	if err != nil {
-		return err
+		return target, err
 	}
 	defer a.close()
 	rt, mod, actual, err := prepare(ctx, data)
 	if err != nil {
-		return err
+		return target, err
 	}
 	defer rt.Close(context.Background())
 	if err := verifyImports(manifest, actual); err != nil {
-		return err
+		return actual.Target, err
 	}
+	if a.maxThreads > 0 {
+		opt.MaxThreads = min(opt.MaxThreads, a.maxThreads)
+	}
+	err = execute(ctx, rt, mod, file, data, actual, opt, &a)
+	return actual.Target, err
+}
+
+func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModule, file string, data []byte, actual Manifest, opt Options, a *access) error {
+	// Use one cancellation signal for all Wasm calls and all host I/O. A
+	// worker's exit must also interrupt a sibling suspended in stdin or sleep.
+	ctx, stop := context.WithCancelCause(parent)
+	defer stop(nil)
 	argv := append([]string{filepath.Base(file)}, opt.Args...)
 	size := 0
 	for _, arg := range argv {
@@ -176,7 +235,7 @@ func Run(ctx context.Context, file string, opt Options) error {
 			return fmt.Errorf("WASI_RESOURCE_LIMIT: invalid or excessive arguments")
 		}
 	}
-	budget := &outputBudget{ctx: ctx, left: 16 << 20, cancel: cancel}
+	budget := &outputBudget{ctx: ctx, left: 16 << 20, cancel: func() { stop(nil) }}
 	config := wazero.NewModuleConfig().WithArgs(argv...).WithName("").
 		WithRandSource(rand.Reader).WithSysNanotime().WithSysWalltime().WithNanosleep(func(ns int64) {
 		if ns <= 0 {
@@ -198,16 +257,20 @@ func Run(ctx context.Context, file string, opt Options) error {
 	if opt.Stderr != nil {
 		config = config.WithStderr(limitedOutput{budget, opt.Stderr})
 	}
-	config, err = a.configure(config)
+	config, err := a.configure(config)
 	if err != nil {
 		return err
 	}
-	_, err = rt.InstantiateModule(ctx, mod, config)
+	if actual.Threads != nil {
+		err = runThreads(ctx, stop, rt.Module(ABI), config, data, *actual.Threads, opt.MaxThreads, uint32(len(mod.ImportedFunctions())))
+	} else {
+		_, err = rt.InstantiateModule(ctx, mod, config)
+	}
 	if budget.err != nil {
 		return budget.err
 	}
-	if ctx.Err() != nil {
-		return fmt.Errorf("WASI_RESOURCE_LIMIT: %w (timeout %s)", ctx.Err(), opt.Timeout)
+	if parent.Err() != nil {
+		return fmt.Errorf("WASI_RESOURCE_LIMIT: %w (timeout %s)", parent.Err(), opt.Timeout)
 	}
 	if err == nil {
 		return nil
@@ -219,10 +282,14 @@ func Run(ctx context.Context, file string, opt Options) error {
 		}
 		return &ExitError{Code: exit.ExitCode()}
 	}
+	if strings.HasPrefix(err.Error(), "WASI_") {
+		return err
+	}
 	return fmt.Errorf("WASI_EXEC_FAILED: %w", err)
 }
 
 type outputBudget struct {
+	mu     sync.Mutex
 	ctx    context.Context
 	left   int
 	cancel context.CancelFunc
@@ -234,6 +301,8 @@ type limitedOutput struct {
 }
 
 func (w limitedOutput) Write(p []byte) (int, error) {
+	w.budget.mu.Lock()
+	defer w.budget.mu.Unlock()
 	if len(p) > w.budget.left {
 		w.budget.err = fmt.Errorf("WASI_RESOURCE_LIMIT: combined output exceeds 16 MiB")
 		w.budget.cancel()

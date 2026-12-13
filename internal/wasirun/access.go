@@ -20,8 +20,9 @@ type Grants struct {
 }
 
 type Policy struct {
-	Format int          `json:"format"`
-	Allow  Capabilities `json:"allow"`
+	Format     int          `json:"format"`
+	Allow      Capabilities `json:"allow"`
+	MaxThreads *int         `json:"max_threads,omitempty"`
 }
 
 type mount struct {
@@ -30,9 +31,10 @@ type mount struct {
 }
 
 type access struct {
-	env   []string
-	dirs  []mount
-	roots []*os.Root
+	env        []string
+	dirs       []mount
+	roots      []*os.Root
+	maxThreads int
 }
 
 func (a *access) close() {
@@ -51,6 +53,12 @@ func authorize(m *Manifest, g Grants, policyFile string) (access, error) {
 	if policyFile != "" {
 		if err := decode(policyFile, &policy); err != nil {
 			return a, fmt.Errorf("WASI_PERMISSION_DENIED: policy: %w", err)
+		}
+		if policy.MaxThreads != nil {
+			a.maxThreads = *policy.MaxThreads
+			if a.maxThreads < 1 || a.maxThreads > MaxThreads {
+				return a, fmt.Errorf("WASI_PERMISSION_DENIED: max_threads must be between 1 and %d", MaxThreads)
+			}
 		}
 		if policy.Format != 1 || (Permissions{Required: policy.Allow}).Validate() != nil {
 			return a, fmt.Errorf("WASI_PERMISSION_DENIED: invalid policy %s", policyFile)
