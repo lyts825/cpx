@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"cpx/internal/build"
 	"cpx/internal/env"
@@ -22,14 +23,16 @@ import (
 )
 
 type inputReport struct {
-	Command     string   `json:"command"`
-	Lock        string   `json:"lock_sha256"`
-	Solutions   int      `json:"solutions"`
-	Targets     []string `json:"targets"`
-	Packages    []string `json:"packages"`
-	Toolchain   string   `json:"toolchain,omitempty"`
-	Environment string   `json:"environment,omitempty"`
-	Fallbacks   []string `json:"source_fallbacks,omitempty"`
+	Command     string            `json:"command"`
+	Lock        string            `json:"lock_sha256"`
+	Solutions   int               `json:"solutions"`
+	Targets     []string          `json:"targets"`
+	Packages    []string          `json:"packages"`
+	Toolchain   string            `json:"toolchain,omitempty"`
+	Toolchains  map[string]string `json:"toolchains,omitempty"`
+	Deferred    []string          `json:"deferred_toolchains,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Fallbacks   []string          `json:"source_fallbacks,omitempty"`
 }
 
 // Use the registered selection when checking an existing environment. An
@@ -134,20 +137,15 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 			return withHint(err, "核对锁和离线源，或在联网环境运行 cpx fetch --locked")
 		}
 		if !check {
-			if opt.Target == model.WASITarget || slices.ContainsFunc(graphs, func(g model.Graph) bool { return g.Target == model.WASITarget && g.Host == model.HostTarget() }) {
-				tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, !opt.Offline && !opt.Frozen, nil)
-				if err != nil {
-					return phase("TOOLCHAIN_MISSING", err)
-				}
-				inputs.Toolchain = tools.ID
-				defer releaseAfter(&resultErr, tools.Close)
+			if err = inputs.prepareTools(ctx, opt, graphs, all); err != nil {
+				return err
 			}
 			break
 		}
 		if tools == nil {
 			tools, err = toolchain.OpenContext(ctx, opt.CacheDir, opt.Target, true)
 			if err != nil {
-				return phase("TOOLCHAIN_MISSING", err)
+				return inputToolError(err)
 			}
 			defer releaseAfter(&resultErr, tools.Close)
 			inputs.Command, inputs.Toolchain, inputs.Environment = "env check", tools.ID, o.values["env"]
@@ -198,8 +196,66 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 		return writeJSON(out, inputs)
 	}
 	if o.values["quiet"] == "" {
+		for _, row := range inputs.Deferred {
+			if _, err := fmt.Fprintf(out, "工具链待在对应宿主核验  %s\n", row); err != nil {
+				return err
+			}
+		}
 		_, err := fmt.Fprintf(out, "%s 已核验 %d 个解、%d 个依赖，锁文件未改写\n", inputs.Command, len(graphs), len(packages))
 		return err
 	}
+	return nil
+}
+
+func inputToolError(err error) error {
+	if errors.Is(err, toolchain.ErrUntrusted) {
+		return phase("ARTIFACT_UNTRUSTED", err)
+	}
+	return phase("TOOLCHAIN_MISSING", err)
+}
+
+// Cross-host fetch prepares dependency objects for every selected row.
+// Verify locally distributable compilers once per target. A vendor SDK
+// is checked on an explicit selection, not required to assemble a mirror.
+func (r *inputReport) prepareTools(ctx context.Context, opt resolve.Options, graphs []model.Graph, all bool) error {
+	local, deferred := map[string]bool{}, map[string]bool{}
+	host := model.HostTarget()
+	for _, graph := range graphs {
+		if graph.Host != host || !canBuildHere(graph.Target) || graph.Target == model.MSVCTarget && all {
+			deferred[graph.Host+" -> "+graph.Target] = true
+			continue
+		}
+		local[graph.Target] = true
+		for id := range graph.Nodes {
+			if strings.HasPrefix(id, "host:") {
+				local[host] = true
+				break
+			}
+		}
+	}
+	r.Toolchains = make(map[string]string)
+	for _, target := range slices.Sorted(maps.Keys(local)) {
+		if target == host && toolchain.BundleDigest() == "" {
+			// A source-only CLI can fetch a mirror without a release SDK.
+			deferred[host+" -> "+target] = true
+			continue
+		}
+		var tools *toolchain.Tools
+		var err error
+		if target == model.WASITarget {
+			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, !opt.Offline && !opt.Frozen, nil)
+		} else {
+			tools, err = toolchain.OpenContext(ctx, opt.CacheDir, target, true)
+		}
+		if err != nil {
+			return inputToolError(err)
+		}
+		r.Toolchains[target] = tools.ID
+		if err = tools.Close(); err != nil {
+			return err
+		}
+	}
+	r.Toolchain = r.Toolchains[opt.Target]
+	r.Deferred = slices.Sorted(maps.Keys(deferred))
 	return nil
 }

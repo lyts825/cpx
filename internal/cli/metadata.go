@@ -14,6 +14,8 @@ import (
 	"cpx/internal/env"
 	"cpx/internal/envshim"
 	"cpx/internal/model"
+	"cpx/internal/toolchain"
+	"cpx/internal/wasirun"
 )
 
 type metadataResult struct {
@@ -29,13 +31,29 @@ type metadataEnvironment struct {
 	StaleReasons []string              `json:"stale_reasons,omitempty"`
 	State        string                `json:"state"`
 	Lock         string                `json:"lock_sha256,omitempty"`
+	Generation   string                `json:"generation,omitempty"`
+	Toolchain    *metadataToolchain    `json:"toolchain,omitempty"`
 	Index        string                `json:"index,omitempty"`
 	IndexSHA256  string                `json:"index_sha256,omitempty"`
 	Direct       []string              `json:"direct,omitempty"`
 	Installation *envshim.Installation `json:"installation,omitempty"`
 }
 
+type metadataToolchain struct {
+	Flavor string `json:"flavor"`
+	Target string `json:"compiler_target"`
+	Digest string `json:"digest"`
+}
+
 func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
+	if o.selection == nil {
+		if err := o.selectEnvironment(root); err != nil {
+			return nil, err
+		}
+		if o.selection == nil {
+			return nil, usageError("metadata 需要指定工作区")
+		}
+	}
 	dest := o.selectedEnv(root)
 	item := &metadataEnvironment{Path: dest, State: "absent", Selection: o.selection}
 	if _, err := os.Stat(filepath.Join(dest, envshim.MetadataFile)); errors.Is(err, os.ErrNotExist) {
@@ -48,7 +66,7 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 		return nil, err
 	}
 	defer release()
-	info, err := env.Inspect(dest, "")
+	info, err := env.Inspect(dest, toolchain.BundleDigest())
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +74,8 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 		return nil, fmt.Errorf("ENV_MISMATCH: %s does not belong to this workspace", dest)
 	}
 	item.Lock = info.LockSHA256
+	item.Generation = info.Generation
+	item.Toolchain = &metadataToolchain{Flavor: info.Toolchain.Flavor, Target: info.Toolchain.CompilerTarget, Digest: info.Toolchain.Digest}
 	s := o.selection.Settings
 	switch {
 	case info.Stale:
@@ -112,6 +132,35 @@ type metadataTarget struct {
 	ImportLibrary   string              `json:"import_library,omitempty"`
 	RuntimeFiles    []string            `json:"runtime_files,omitempty"`
 	Export          *model.TargetExport `json:"export,omitempty"`
+	Runtime         *metadataRuntime    `json:"runtime,omitempty"`
+}
+
+// The declarations describe what the application can request. They do
+// not grant access, nor expose a user's host paths or environment values.
+type metadataRuntime struct {
+	Runner      string                 `json:"runner"`
+	ABI         string                 `json:"abi,omitempty"`
+	Permissions *model.WASIPermissions `json:"permissions,omitempty"`
+	Descriptor  string                 `json:"descriptor,omitempty"`
+}
+
+func runtimeMetadata(triple string, t metadataTarget, permissions *model.WASIPermissions) *metadataRuntime {
+	if t.Kind != "bin" && t.Kind != "test" {
+		return nil
+	}
+	if triple != model.WASITarget {
+		return &metadataRuntime{Runner: "native"}
+	}
+	if permissions == nil {
+		permissions = &model.WASIPermissions{}
+	}
+	r := &metadataRuntime{Runner: "cpx-vm", ABI: wasirun.ABI, Permissions: permissions}
+	if t.Output != "" {
+		if st, err := os.Lstat(t.Output + ".json"); err == nil && st.Mode().IsRegular() {
+			r.Descriptor = t.Output + ".json"
+		}
+	}
+	return r
 }
 
 type metadataPrebuilt struct {
@@ -180,7 +229,11 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 			}
 			for _, target := range node.Manifest.Targets {
 				if model.MatchesFeatureConditions(target.When, nodeGraph.Host, nodeGraph.Target, nodeGraph.Conditions, node.Features) {
-					pkg.Targets = append(pkg.Targets, metadataTargetFor(root, nodeGraph, node, entry.Name, target, nodeProfile))
+					item := metadataTargetFor(root, nodeGraph, node, entry.Name, target, nodeProfile)
+					if report.SchemaVersion == 2 {
+						item.Runtime = runtimeMetadata(nodeGraph.Target, item, target.WASI)
+					}
+					pkg.Targets = append(pkg.Targets, item)
 				}
 			}
 			result.Packages = append(result.Packages, pkg)
