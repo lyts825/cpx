@@ -28,6 +28,10 @@ func run() int {
 	for name, values := range map[string]*[]string{"allow-env": &opt.Grants.Env, "allow-dir": &opt.Grants.Read, "allow-write-dir": &opt.Grants.Write} {
 		flag.Func(name, "grant a declared variable or SLOT=DIR", func(v string) error { *values = append(*values, v); return nil })
 	}
+	flag.Func("allow-manage-dir", "grant a declared SLOT=DIR for reading, writing, renaming and removing entries", func(v string) error {
+		opt.Grants.Manage = append(opt.Grants.Manage, v)
+		return nil
+	})
 	flag.Parse()
 	if *licenses {
 		if err := notices.Write(os.Stdout); err != nil {

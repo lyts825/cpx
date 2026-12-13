@@ -248,7 +248,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		for key := range o.values {
 			switch key {
-			case "allow-env", "allow-dir", "allow-write-dir", "timeout", "max-threads", "quiet", "verbose":
+			case "allow-env", "allow-dir", "allow-write-dir", "allow-manage-dir", "timeout", "max-threads", "quiet", "verbose":
 			default:
 				return usageError("直接运行 .wasm 时不支持 --%s", key)
 			}

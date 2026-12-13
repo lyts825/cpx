@@ -248,7 +248,7 @@ func (f *processFiles) stripe(fd uint32) uint32 {
 
 func (f *processFiles) acquire(name string, stack []uint64) func() {
 	switch name {
-	case "path_open":
+	case "path_open", "path_create_directory", "path_rename", "path_unlink_file", "path_remove_directory", "path_filestat_set_times":
 		f.table.Lock()
 		return f.table.Unlock
 	case "poll_oneoff":

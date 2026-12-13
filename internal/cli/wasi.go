@@ -14,7 +14,7 @@ func (o options) vmOptions() bool {
 }
 
 func (o options) hasGrants() bool {
-	return len(o.grants.Env)+len(o.grants.Read)+len(o.grants.Write) > 0
+	return len(o.grants.Env)+len(o.grants.Read)+len(o.grants.Write)+len(o.grants.Manage) > 0
 }
 
 func runWASI(ctx context.Context, file string, o options, out, errOut io.Writer) error {

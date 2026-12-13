@@ -9,9 +9,10 @@ import (
 
 // WASICapabilities names guest slots, never physical host paths or values.
 type WASICapabilities struct {
-	Env   []string `json:"env,omitempty" toml:"env,omitempty"`
-	Read  []string `json:"read,omitempty" toml:"read,omitempty"`
-	Write []string `json:"write,omitempty" toml:"write,omitempty"`
+	Env    []string `json:"env,omitempty" toml:"env,omitempty"`
+	Read   []string `json:"read,omitempty" toml:"read,omitempty"`
+	Write  []string `json:"write,omitempty" toml:"write,omitempty"`
+	Manage []string `json:"manage,omitempty" toml:"manage,omitempty"`
 }
 
 type WASIPermissions struct {
@@ -32,7 +33,7 @@ func (p WASIPermissions) Validate() error {
 			}
 			names[k] = true
 		}
-		for _, v := range slices.Concat(caps.Read, caps.Write) {
+		for _, v := range slices.Concat(caps.Read, caps.Write, caps.Manage) {
 			k := "dir:" + strings.ToUpper(v)
 			if names[k] || !wasiDirectory.MatchString(v) {
 				return fmt.Errorf("invalid or repeated directory permission %q", v)

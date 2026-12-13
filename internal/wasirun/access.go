@@ -2,21 +2,19 @@ package wasirun
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/tetratelabs/wazero"
-	sys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/experimental/sysfs"
 )
 
 type Grants struct {
-	Env   []string
-	Read  []string
-	Write []string
+	Env    []string
+	Read   []string
+	Write  []string
+	Manage []string
 }
 
 type Policy struct {
@@ -26,8 +24,8 @@ type Policy struct {
 }
 
 type mount struct {
-	name, dir string
-	write     bool
+	name, dir     string
+	write, manage bool
 }
 
 type access struct {
@@ -72,6 +70,7 @@ func authorize(m *Manifest, g Grants, policyFile string) (access, error) {
 		{"env", p.Required.Env, p.Optional.Env, g.Env, policy.Allow.Env},
 		{"read", p.Required.Read, p.Optional.Read, g.Read, policy.Allow.Read},
 		{"write", p.Required.Write, p.Optional.Write, g.Write, policy.Allow.Write},
+		{"manage", p.Required.Manage, p.Optional.Manage, g.Manage, policy.Allow.Manage},
 	} {
 		for _, item := range rule.grant {
 			slot, dir, assigned := strings.Cut(item, "=")
@@ -95,7 +94,10 @@ func authorize(m *Manifest, g Grants, policyFile string) (access, error) {
 				}
 				a.env = append(a.env, slot)
 			} else {
-				a.dirs = append(a.dirs, mount{slot, dir, rule.kind == "write"})
+				a.dirs = append(a.dirs, mount{
+					name: slot, dir: dir,
+					write: rule.kind == "write" || rule.kind == "manage", manage: rule.kind == "manage",
+				})
 			}
 			granted[key] = true
 		}
@@ -119,78 +121,8 @@ func (a *access) configure(config wazero.ModuleConfig) (wazero.ModuleConfig, err
 			return nil, fmt.Errorf("WASI_PERMISSION_DENIED: %s: %w", entry.name, err)
 		}
 		a.roots = append(a.roots, root)
-		fsys := &rootFS{AdaptFS: &sysfs.AdaptFS{FS: root.FS()}, root: root, writable: entry.write}
+		fsys := &rootFS{root: root, writable: entry.write, managed: entry.manage}
 		files = files.(sysfs.FSConfig).WithSysFSMount(fsys, "/"+entry.name)
 	}
 	return config.WithFSConfig(files), nil
-}
-
-// Open through os.Root instead of concatenating forwarded paths. Only reading
-// directories, regular file I/O and creating directories are supported. The
-// adapter leaves link, rename, device and deletion operations unimplemented.
-type rootFS struct {
-	*sysfs.AdaptFS
-	root     *os.Root
-	writable bool
-}
-
-type opener func(string) (fs.File, error)
-
-func (f opener) Open(name string) (fs.File, error) { return f(name) }
-
-func localName(name string) bool {
-	return fs.ValidPath(name) && !strings.ContainsAny(name, "\\:\x00") && filepath.IsLocal(filepath.FromSlash(name))
-}
-
-func (r *rootFS) OpenFile(name string, flag sys.Oflag, perm fs.FileMode) (sys.File, sys.Errno) {
-	if !localName(name) {
-		return nil, sys.EPERM
-	}
-	write := flag&(sys.O_TRUNC|sys.O_CREAT|sys.O_WRONLY|sys.O_RDWR|sys.O_APPEND) != 0
-	if write && !r.writable {
-		return nil, sys.EROFS
-	}
-	flags := os.O_RDONLY
-	if flag&sys.O_RDWR != 0 {
-		flags = os.O_RDWR
-	} else if flag&sys.O_WRONLY != 0 {
-		flags = os.O_WRONLY
-	}
-	if flag&sys.O_TRUNC != 0 {
-		flags |= os.O_TRUNC
-	}
-	if flag&sys.O_CREAT != 0 {
-		flags |= os.O_CREATE
-	}
-	if flag&sys.O_EXCL != 0 {
-		flags |= os.O_EXCL
-	}
-	if flag&sys.O_APPEND != 0 {
-		flags |= os.O_APPEND
-	}
-	fsAdapter := sysfs.AdaptFS{FS: opener(func(p string) (fs.File, error) {
-		if !localName(p) {
-			return nil, fs.ErrPermission
-		}
-		file := filepath.FromSlash(p)
-		st, err := r.root.Stat(file)
-		if err == nil && !st.Mode().IsRegular() && !st.IsDir() {
-			return nil, fs.ErrPermission
-		}
-		if err == nil && flag&sys.O_DIRECTORY != 0 && !st.IsDir() {
-			return nil, fs.ErrInvalid
-		}
-		return r.root.OpenFile(file, flags, 0600)
-	})}
-	return fsAdapter.OpenFile(name, flag, perm)
-}
-
-func (r *rootFS) Mkdir(name string, _ fs.FileMode) sys.Errno {
-	if !r.writable {
-		return sys.EROFS
-	}
-	if !localName(name) {
-		return sys.EPERM
-	}
-	return sys.UnwrapOSError(r.root.Mkdir(filepath.FromSlash(name), 0700))
 }

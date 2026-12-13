@@ -77,7 +77,7 @@ var commands = []command{
 		name: "run", group: "构建与运行",
 		usage:       "run [目标|脚本文件] [选项] [-- 参数...]\n      cpx run <应用.wasm> [选项] [-- 参数...]",
 		description: "构建并运行工程目标，或直接运行 C/C++ 文件和 WASI 应用",
-		flags:       buildFlags + " with script edition no-ide cmake cmake-define timeout max-threads allow-dir allow-write-dir allow-env",
+		flags:       buildFlags + " with script edition no-ide cmake cmake-define timeout max-threads allow-dir allow-write-dir allow-manage-dir allow-env",
 		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
 		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with fmt hello.cpp -- arg1\ncpx run --env-name portable\ncpx run ./demo.wasm -- arg1",
 	},
@@ -85,7 +85,7 @@ var commands = []command{
 		name: "test", group: "构建与运行",
 		usage:       "test [目标] [选项] [-- 参数...]",
 		description: "构建并运行选中的测试目标，按目标汇总结果",
-		flags:       buildFlags + " fail-fast no-run timeout max-threads no-ide json allow-dir allow-write-dir allow-env",
+		flags:       buildFlags + " fail-fast no-run timeout max-threads no-ide json allow-dir allow-write-dir allow-manage-dir allow-env",
 		notes:       "在多包工作区可用 '包名/*' 选择该成员的所有测试目标。",
 		examples:    "cpx test\ncpx test app-test --locked\ncpx test --jobs 4 --timeout 30s --json",
 	},
@@ -437,7 +437,7 @@ func usageError(format string, args ...any) error {
 }
 
 func repeatableOption(key string) bool {
-	return key == "allow-env" || key == "allow-dir" || key == "allow-write-dir" || key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
+	return key == "allow-env" || key == "allow-dir" || key == "allow-write-dir" || key == "allow-manage-dir" || key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
 }
 
 func parse(cmd command, args []string) (options, error) {
@@ -528,6 +528,8 @@ func parse(cmd command, args []string) (options, error) {
 			o.grants.Read = append(o.grants.Read, v)
 		case "allow-write-dir":
 			o.grants.Write = append(o.grants.Write, v)
+		case "allow-manage-dir":
+			o.grants.Manage = append(o.grants.Manage, v)
 		case "allow-env":
 			o.grants.Env = append(o.grants.Env, v)
 		case "with":
