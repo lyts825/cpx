@@ -1,0 +1,157 @@
+format = 2
+manifest-sha256 = '6edad003b7a909ae80a93ccdd931049ed2a25864aceed1b5c4a6023d429ea3b0'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = '7e35f87c1a8bb81dbebc6a4e1b060eefac518d5d89b124e71513e60acfb73878'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/fmt@12.2.0#7'
+archive-sha256 = '8ced244bb10f4867296d3c3eae0de1bbc7502655cf3d5cc3510edb85e72e76b4'
+source-tree-sha256 = 'acda0ea8ba19a35bd0100e77dfcd901fc23d6ef7d6b0173c47a61fa174ffc15e'
+port-tree-sha256 = 'ee8377f8141351b6013704c760005a5344e9fe230cb4674d88293a3126fbffd9'
+port-archive-sha256 = '19a0d400c62d3483970cd9ecdf5f4150201cac38d406e54185c4b7490c0900af'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/nlohmann-json@3.12.0#7'
+archive-sha256 = '0c6d7380d8e8d3cff80026825989d3c3eee6b8091004bc256fb05ed1ff2cf793'
+source-tree-sha256 = '7071d873518a4eea9667e1b4628155af8350791123a1433b5fb2ae6ae88a9c33'
+port-tree-sha256 = '6567ddd940ba08a2d9c029b24814ad2749e8889b2065e133ba667eae3b1aa193'
+port-archive-sha256 = '10d6159c838f03f66ddb8a803926d8068acfc27b7d7a0effa93cbf96adbf9a37'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/sqlite3@3.55.0#2'
+archive-sha256 = 'eb1034a238c64b91f3c41e7b0805991846a7afbf968b8fc1ae2f2b38e9bb103c'
+source-tree-sha256 = '619a0bc07cda4096edecfe6eeda863096c68adfd20b72b379ed82755acc84805'
+port-tree-sha256 = '0769fe0815a23f39274f2dd6205298a80bae5b0419e39f3d1fdef03e49e42e77'
+port-archive-sha256 = '2a51f6dd76e1a8c97c19cb7d79f4b42d57ff3f184465e9f818570bd850ed74eb'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/utf8cpp@5.0.1#2'
+archive-sha256 = '770007da15241444633da6b59344eb36a30a09cd80522d435b07a96efd68014c'
+source-tree-sha256 = '04739e3e71842b364ed21f743ef9a9af4fe1f28548915c96cb063457f28e0ef9'
+port-tree-sha256 = 'd8c234a61d119f0ee6b089fb6dc3e38bc3f6b46c2d863ebc8676ca987d96ff26'
+port-archive-sha256 = '254ff6d947bf310df6f3042b32c274e09ec144c402de22a718f00c65f86ebb59'
+patch-sha256 = ['f4a855361ecf4640bbba54594647401d456fab5e92577ef2d2c8c4e2cc63117e']
+effective-source-tree-sha256 = '01108b631d0d681a0b605ec2c0ea08980aebdd2c684c169a9541d828bd11b5fc'
+
+[[package]]
+id = 'cpx/xxhash@0.8.4#2'
+archive-sha256 = '2d88819cb9babc1bfac080fb8d305f12a5179bb657e950e0361887e108e008d4'
+source-tree-sha256 = '4a3f982774c8a5eb7a363dbd18c9c52d10eef6c407921b00b82c8bbbe67fc2fa'
+port-tree-sha256 = '1284549525ba9839b1e576c736b106aa5fd34f1471911a1177bdda47d406e0cc'
+port-archive-sha256 = '85a28f7c781ed182b65643cc1e1912374ebde2d9409ac7663ae7b210fe767d3d'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/zstd@1.5.7#5'
+archive-sha256 = '2d9dcffc2fc1e44ba51bc15d78a4372766b9b509de06df08730954cf925c63e0'
+source-tree-sha256 = '7db95db98759bec9e1128b7a0e8e3d7d48860544916eb6764fc08a6fbdb5b422'
+port-tree-sha256 = '2d9dda6fb6edc59c6cad746c168a7c18903912ac836867d55eeb6d8b15ef7093'
+port-archive-sha256 = 'f692da7d6265ace4a2203886d223b6e4266d1d8ff8a6ddf23b11a0cb726456c2'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/fmt@12.2.0#7'
+name = 'fmt'
+context = 'target'
+public = false
+features = []
+request = '^12.2.0'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/nlohmann-json@3.12.0#7'
+name = 'nlohmann-json'
+context = 'target'
+public = false
+features = []
+request = '^3.12.0'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/sqlite3@3.55.0#2'
+name = 'sqlite3'
+context = 'target'
+public = false
+features = []
+request = '^3.55.0'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/utf8cpp@5.0.1#2'
+name = 'utf8cpp'
+context = 'target'
+public = false
+features = []
+request = '^5.0.1'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/xxhash@0.8.4#2'
+name = 'xxhash'
+context = 'target'
+public = false
+features = []
+request = '^0.8.4'
+
+[[solution.edge]]
+from = 'workspace:ledger'
+to = 'cpx/zstd@1.5.7#5'
+name = 'zstd'
+context = 'target'
+public = false
+features = []
+request = '^1.5.7'
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:ledger/ledger'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

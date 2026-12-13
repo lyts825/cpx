@@ -1,0 +1,8 @@
+/.cpx/
+/data/
+/out/
+/snapshot/
+/ledger.db
+/ledger.db-*
+/ledger.db.lock/
+/ledger.json.zst
