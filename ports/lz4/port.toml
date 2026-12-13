@@ -4,12 +4,13 @@ supports = [
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
   { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "lz4"
 version = "1.11.1"
-revision = 1
+revision = 2
 description = "Fast LZ4 block and frame compression"
 license = "BSD-2-Clause"
 license-file = "lib/LICENSE"

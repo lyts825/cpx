@@ -4,12 +4,13 @@ supports = [
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
   { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "pugixml"
 version = "1.16.0"
-revision = 1
+revision = 2
 description = "XML DOM parser and XPath engine"
 license = "MIT"
 license-file = "LICENSE.md"
@@ -32,7 +33,7 @@ sources = ["src/pugixml.cpp"]
 public-headers = ["include"]
 
 [[targets.platform]]
-when = { target = "wasm32-wasip1" }
+when = { os = "wasi" }
 public-defines = ["PUGIXML_NO_EXCEPTIONS"]
 
 [targets.export]

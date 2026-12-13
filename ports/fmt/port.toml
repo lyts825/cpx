@@ -4,12 +4,13 @@ supports = [
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
   { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "fmt"
 version = "12.2.0"
-revision = 6
+revision = 7
 description = "Formatting library for C++"
 license-file = "LICENSE"
 abi = "cxx"
@@ -31,7 +32,7 @@ sources = ["src/format.cc", "src/os.cc"]
 public-headers = ["include"]
 
 [[targets.platform]]
-when = { target = "wasm32-wasip1" }
+when = { os = "wasi" }
 exclude = ["src/os.cc"]
 public-defines = ["FMT_USE_EXCEPTIONS=0", "FMT_USE_FCNTL=0"]
 

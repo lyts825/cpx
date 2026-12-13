@@ -4,12 +4,13 @@ supports = [
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
   { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "tomlplusplus"
 version = "3.5.1"
-revision = 2
+revision = 3
 description = "TOML parser and serializer for C++17"
 license = "MIT"
 license-file = "LICENSE"
@@ -33,7 +34,7 @@ kind = "header-only"
 public-headers = ["include"]
 
 [[targets.platform]]
-when = { target = "wasm32-wasip1" }
+when = { os = "wasi" }
 public-defines = ["TOML_EXCEPTIONS=0"]
 
 [targets.export]

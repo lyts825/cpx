@@ -1,0 +1,12 @@
+release = "https://github.com/marzer/tomlplusplus/tree/v3.5.1"
+url = "https://codeload.github.com/marzer/tomlplusplus/tar.gz/refs/tags/v3.5.1"
+filename = "tomlplusplus-3.5.1-source.tar.gz"
+sha256 = "4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b"
+root = "tomlplusplus-3.5.1"
+licenses = ["LICENSE"]
+include = [
+  "include/toml++/*.h",
+  "include/toml++/*.hpp",
+  "include/toml++/impl/*.hpp",
+  "include/toml++/impl/*.inl",
+]

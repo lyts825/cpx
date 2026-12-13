@@ -4,12 +4,13 @@ supports = [
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
   { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "xxhash"
 version = "0.8.4"
-revision = 1
+revision = 2
 description = "xxHash non-cryptographic hashing"
 license = "BSD-2-Clause"
 license-file = "LICENSE"

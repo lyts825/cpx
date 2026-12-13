@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+]
+
+[port]
+name = "pugixml"
+version = "1.16.0"
+revision = 1
+description = "XML DOM parser and XPath engine"
+license = "MIT"
+license-file = "LICENSE.md"
+repository = "https://github.com/zeux/pugixml"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "11894227c43857a7b2b29d2ebee967e4882497e99729b94f1188ef3ce9a6a34d"
+tree-sha256 = "6f8de5a54c91aafc7235b12e1c78b91c44a819caabd68c52aaf7f919199e3c9e"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "pugixml"
+kind = "staticlib"
+sources = ["src/pugixml.cpp"]
+public-headers = ["include"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+public-defines = ["PUGIXML_NO_EXCEPTIONS"]
+
+[targets.export]
+cmake-package = "pugixml"
+cmake-targets = ["pugixml::pugixml"]
+pkg-config = ["pugixml"]
