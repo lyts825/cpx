@@ -150,9 +150,9 @@ var commands = []command{
 	},
 	{
 		name: "search", group: "注册表与缓存", usage: "search [包名片段] [选项]",
-		description: "按包名查询稀疏索引摘要",
-		flags:       "project cache-dir registry-dir offline quiet json",
-		examples:    "cpx search fmt\ncpx search --offline --registry-dir ./mirror",
+		description: "按包名和目标查询索引摘要，同一包的修订在同一页显示",
+		flags:       "project cache-dir registry-dir registry-name target page limit offline quiet json",
+		examples:    "cpx search fmt\ncpx search --target wasm32-wasip1 --limit 10 --page 1\ncpx search --offline --registry-dir ./mirror",
 	},
 	{
 		name: "info", group: "注册表与缓存", usage: "info <[注册表/]包名> [选项]",
