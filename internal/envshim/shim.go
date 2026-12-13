@@ -110,7 +110,8 @@ func Main(argv []string) int {
 		return failure(os.Stderr, code, err)
 	}
 	if err := RequireCurrent(root, m); err != nil {
-		return failure(os.Stderr, "ENV_STALE", err)
+		code, _, _ := strings.Cut(err.Error(), ": ")
+		return failure(os.Stderr, code, err)
 	}
 	_, releaseCache, err := platform.LeaseCacheContext(context.Background(), m.CacheDir(), platform.SharedLease)
 	if err != nil {
@@ -232,6 +233,10 @@ func failure(w io.Writer, code string, err error) int {
 	detail := strings.TrimPrefix(err.Error(), code+": ")
 	fmt.Fprintf(w, "error[%s]: %s\n", code, detail)
 	switch code {
+	case "ARTIFACT_UNTRUSTED":
+		return 4
+	case "CONFIG_INVALID":
+		return 2
 	case "ENV_BUSY":
 		fmt.Fprintln(w, "  hint: 等待正在运行的环境操作结束后重试")
 		return 5

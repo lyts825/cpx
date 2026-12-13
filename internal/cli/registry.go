@@ -47,6 +47,33 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		mirror = os.Getenv("CPX_REGISTRY_DIR")
 	}
 	switch sub.name {
+	case "yank":
+		if len(o.positional) != 1 || o.values["registry-dir"] == "" {
+			return usageError("用法  cpx %s", sub.usage)
+		}
+		plan, err := registry.Yank(ctx, registry.YankOptions{
+			RegistryDir: mirror, RegistryName: o.values["registry-name"], SignKey: o.values["sign-key"],
+			Revision: o.positional[0], Undo: o.values["undo"] != "", Apply: o.values["apply"],
+		})
+		if err != nil {
+			return err
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, plan)
+		}
+		if o.values["quiet"] != "" {
+			return nil
+		}
+		verb := "撤回"
+		if !plan.To {
+			verb = "恢复"
+		}
+		if plan.Applied {
+			_, err = fmt.Fprintf(out, "已确认%s %s，索引 SHA-256 %s\n", verb, plan.ID, plan.Index)
+		} else {
+			_, err = fmt.Fprintf(out, "预览%s %s，撤回标志 %t → %t\n索引 SHA-256 %s → %s\n确认时沿用相同参数并加 --apply %s\n", verb, plan.ID, plan.From, plan.To, plan.Previous, plan.Index, plan.Plan)
+		}
+		return err
 	case "migrate":
 		return migrateRegistry(ctx, o, out, errOut)
 	case "list":

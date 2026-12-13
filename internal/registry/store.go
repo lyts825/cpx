@@ -28,6 +28,7 @@ type Store struct {
 	local           string
 	ctx             context.Context
 	config          Config
+	revocations     model.Revocations
 	policy          FetchPolicy
 	transport       ObjectTransport
 	metadataMu      sync.Mutex
@@ -93,7 +94,11 @@ func Open(cacheDir, registryDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{cache: filepath.Join(cache, "registry"), ctx: context.Background()}
+	policy, err := model.LoadRevocations()
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{cache: filepath.Join(cache, "registry"), ctx: context.Background(), revocations: policy}
 	if err := store.initializeLegacy(); err != nil {
 		return nil, fmt.Errorf("CACHE_FAILED: initialize registry inventory: %w", err)
 	}
@@ -398,6 +403,11 @@ func (s *Snapshot) Versions(name string) []Version {
 
 func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 	id := version.id(s.Name)
+	if s.store != nil {
+		if err := s.store.revocations.Check(id); err != nil {
+			return nil, err
+		}
+	}
 	found := false
 	for _, candidate := range s.Versions(version.Name) {
 		if candidate == version {

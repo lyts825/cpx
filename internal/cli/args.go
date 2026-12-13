@@ -162,7 +162,7 @@ var commands = []command{
 	},
 	{
 		name: "registry", group: "注册表与缓存",
-		usage:       "registry <list|verify|publish|pack|migrate> [选项]",
+		usage:       "registry <list|verify|publish|pack|migrate|yank> [选项]",
 		description: "查询与校验注册表，写入旧版离线镜像或生成静态稀疏注册表",
 		examples:    "cpx registry list fmt\ncpx registry verify --registry-dir ./mirror\ncpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
 		subcommands: []command{
@@ -172,6 +172,13 @@ var commands = []command{
 				flags:       "project cache-dir registry-dir locked frozen offline fetch quiet json",
 				notes:       "支持在工程外直接配合 --registry-dir 查询；--offline 或 --frozen 仅查本地目录与缓存。",
 				examples:    "cpx registry list\ncpx registry list curated/fmt --registry-dir ./offline-registry.zip",
+			},
+			{
+				name: "yank", usage: "registry yank <包名@版本#修订> --registry-dir <目录> [选项]",
+				description: "预览撤回或恢复本地稀疏源的一项修订，按预览摘要写入",
+				flags:       "registry-dir registry-name sign-key undo apply quiet json",
+				notes:       "普通撤回排除新求解，保留旧锁和历史对象。已签名目录需要对应的签名密钥。",
+				examples:    "cpx registry yank 'fmt@12.2.0#6' --registry-dir ./site --json\ncpx registry yank 'fmt@12.2.0#6' --registry-dir ./site --apply <SHA256>",
 			},
 			{
 				name: "migrate", usage: "registry migrate [选项]",

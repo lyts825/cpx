@@ -22,6 +22,6 @@ func (s *Store) enableBundledRegistry() {
 		if err != nil {
 			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: bundled registry: %w", err)
 		}
-		return &Store{cache: s.cache, local: dir, ctx: s.ctx, config: s.config}, nil
+		return &Store{cache: s.cache, local: dir, ctx: s.ctx, config: s.config, revocations: s.revocations}, nil
 	})
 }

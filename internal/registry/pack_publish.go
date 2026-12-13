@@ -85,16 +85,25 @@ func (p *sparsePack) publish(ctx context.Context, mirror, work string) (_ PackPu
 	if newMirror {
 		return p.publishNewMirror(ctx, parent, mirror, work)
 	}
-	root, err := os.OpenRoot(mirror)
+	root, err := openPublicationRoot(mirror, info)
 	if err != nil {
 		return PackPublication{}, err
 	}
 	defer root.Close()
+	return p.publishInto(ctx, root, mirror, mirror, work)
+}
+
+func openPublicationRoot(mirror string, info fs.FileInfo) (*os.Root, error) {
+	root, err := os.OpenRoot(mirror)
+	if err != nil {
+		return nil, err
+	}
 	opened, err := root.Stat(".")
 	if err != nil || !os.SameFile(info, opened) {
-		return PackPublication{}, fmt.Errorf("ARTIFACT_UNTRUSTED: sparse registry output changed")
+		root.Close()
+		return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: sparse registry output changed")
 	}
-	return p.publishInto(ctx, root, mirror, mirror, work)
+	return root, nil
 }
 
 func (p *sparsePack) publishNewMirror(ctx context.Context, parent, mirror, work string) (_ PackPublication, resultErr error) {
@@ -297,22 +306,35 @@ func (p *sparsePack) encodeMetadata(kind, identity string, doc any, maxBytes int
 	return body, nil
 }
 
-func (p *sparsePack) updateIndex(destination, path string, version Version, summary CatalogSummary) ([]byte, []byte, error) {
-	index := sparseIndexDocument{Format: 1, Name: version.Name}
+func (p *sparsePack) readIndex(destination, path, name string) (sparseIndexDocument, []byte, error) {
+	index := sparseIndexDocument{Format: 1, Name: name}
 	previous, err := readMetadataFile(destination, path, signedSize(maxSparseIndex))
+	if err != nil {
+		return index, nil, err
+	}
+	subject := SignatureSubject{Kind: "index", Registry: p.name, Identity: name}
+	payload, _, err := VerifyEnvelope(subject, previous, p.policy, maxSparseIndex)
 	if err == nil {
-		subject := SignatureSubject{Kind: "index", Registry: p.name, Identity: version.Name}
-		payload, _, err := VerifyEnvelope(subject, previous, p.policy, maxSparseIndex)
-		if err == nil {
-			err = decodeRegistryJSON(payload, &index)
-		}
-		if err != nil || index.Format != 1 || index.Name != version.Name || index.Versions == nil {
-			return nil, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: invalid existing sparse index for %q: %v", version.Name, err)
-		}
-		if _, err := parseIndexVersions(p.name, version.Name, index.Versions, true); err != nil {
-			return nil, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: existing sparse index %q: %w", version.Name, err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+		err = decodeRegistryJSON(payload, &index)
+	}
+	if err == nil && (index.Format != 1 || index.Name != name || index.Versions == nil) {
+		err = errors.New("invalid package name, format or versions")
+	}
+	if err == nil {
+		_, err = parseIndexVersions(p.name, name, index.Versions, true)
+	}
+	if err == nil {
+		err = validateCatalogSummaries(index.Versions, index.Summaries)
+	}
+	if err != nil {
+		return index, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: existing sparse index %q: %w", name, err)
+	}
+	return index, previous, nil
+}
+
+func (p *sparsePack) updateIndex(destination, path string, version Version, summary CatalogSummary) ([]byte, []byte, error) {
+	index, previous, err := p.readIndex(destination, path, version.Name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, err
 	}
 	for _, prior := range index.Versions {

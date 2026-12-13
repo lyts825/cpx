@@ -92,6 +92,24 @@ func StaleReasons(root string, m Metadata) []string {
 }
 
 func RequireCurrent(root string, m Metadata) error {
+	policy, err := model.LoadRevocations()
+	if err != nil {
+		return err
+	}
+	if len(policy) != 0 {
+		index, err := LoadInstallation(root, m)
+		if err != nil {
+			return err
+		}
+		for _, component := range index.Components {
+			if component.Origin == "" {
+				return fmt.Errorf("ENV_STALE: 无法核验旧环境组件来源，请运行 cpx env repair --verify")
+			}
+			if err := policy.Check(component.Origin); err != nil {
+				return err
+			}
+		}
+	}
 	if m.Generation == "" {
 		return nil
 	}

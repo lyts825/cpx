@@ -58,6 +58,9 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 		if info.Stale {
 			return fmt.Errorf("ENV_STALE: %s 的锁或环境配置已变化，请运行 cpx env repair", dest)
 		}
+		if err := envshim.RequireCurrent(dest, info.Metadata); err != nil {
+			return err
+		}
 		if info.ToolchainStatus == "缺失" {
 			return fmt.Errorf("ENV_TOOLCHAIN_MISSING: %s", info.Toolchain.Digest)
 		}
