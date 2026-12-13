@@ -4,16 +4,20 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 18 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 16 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 23 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 21 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
+| `app` | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
 | `asio` | 1.38.2 #1 | `asio::asio` | `asio` | — |
 | `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
+| `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
 | `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
+| `embed` | 0.1.0 #1 | `cpx_embed::embed` | `cpx-embed` | 支持 |
 | `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
+| `fs` | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
 | `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
 | `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
 | `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
@@ -21,6 +25,7 @@
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
 | `spdlog` | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
 | `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
+| `task` | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
 | `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
 | `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
 | `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
@@ -30,6 +35,12 @@
 - `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
 - `asio` 使用独立版。它和 `cli11` 当前仅提供原生配方。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 在原生目标上启用线程安全，所有目标都关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
 - 旧锁文件继续使用已锁定的配方修订。为已有工程增加 Wasm 目标时，执行 `cpx lock --offline` 并核对修订变化。若需要升级特定依赖，使用 `cpx lock --upgrade-package <包名> --offline`。迁移步骤见[多线程 Wasm](../README.md#多线程-wasm)。
+
+### cpx 应用库
+
+`app`、`fs`、`task` 和 `embed` 提供 C 与 C++ 头文件。后三个包公开依赖 `core`，其中包含 `cpx::result<T>` 和错误类型。`embed` 还公开依赖 `zstd`，方便按需解压数据。接口、资源大小限制和命令见[单词统计示例](../examples/wordcount/README.md)。
+
+在由 cpx 构建的 `bin` 或 `test` 目标中使用 `app`、`embed` 和 Wasm 版 `fs`。这些接口需要目标专用的生成头。外部 CMake、pkg-config 和单独调用环境编译器只提供库接口，无法自动取得目标生成头。
 
 ### Wasm 库的使用限制
 
@@ -92,6 +103,8 @@ python scripts/make_registry.py --fetch
 0.3.0 交付 ZIP 的外层 Deflate 使用 Python 3.14.4 随附的 zlib-ng 生成。在 Python 3.12.10 和 zlib 1.3.1 下重建，32 个成员各自的 SHA-256 和注册表快照摘要均相同，外层 ZIP 摘要不同。需要逐字节复制作好的 ZIP 时，使用相同的维护端压缩实现。
 
 ## 维护配方
+
+应用库的 `upstream.toml` 使用 `kind = "local"`，逐项列出包内头文件。制包脚本加入共用的 `ports/NOTICE`，按第三方配方相同的规则核验归档和源码树摘要。维护者修改头文件后要更新两项摘要。发布新修订时，历史目录应同时保留原配方和对应头文件。
 
 默认源升级时，保留已经发布的配方与源码对象，二者仍须可按旧锁取回。在新修订中核对上游文件清单、线程开关、汇编和生成文件。更新 `upstream.toml` 中的标签、归档摘要和选入文件，再更新 `port.toml` 的版本或修订。生成器在摘要不匹配时报告实际摘要。先核对上游内容与改动，再更新源码树和镜像归档的固定值。
 

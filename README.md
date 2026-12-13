@@ -2,9 +2,9 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.3**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.4**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+[原生入门](#构建第一个工程) · [应用库示例](examples/wordcount/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 ## 构建第一个工程
 
@@ -32,6 +32,18 @@ cd hello
 首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。默认模板为 Windows 和 Linux 各生成一个程序目标和一个测试目标，锁文件共记录四个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用本机的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
 
 cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx lock`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
+
+## 使用 cpx 应用库
+
+进入工程目录，按需安装 `cpx/app`、`cpx/fs`、`cpx/task` 和 `cpx/embed`。四个库随默认注册表提供，无需单独下载。下面的命令给原生工程添加四个库。
+
+```sh
+cpx add cpx/app cpx/fs cpx/task cpx/embed --offline
+```
+
+`app` 查询构建配置和依赖版本。`fs` 按目录名访问文件。`task` 在工作线程不可用时支持顺序执行。`embed` 按名称读取编译进程序的资源。C++ 接口要求 C++17，也可使用同名的 C 头文件。
+
+[单词统计示例](examples/wordcount/README.md)用一份源码演示四个库。构建时，cpx 为程序或测试生成应用信息、Wasm 目录声明及资源索引。资源表 `[targets.assets]` 将数据嵌入程序，原有 `assets = [...]` 仍将文件复制到分发目录。
 
 ## 用同一份源码运行原生程序和 Wasm
 
@@ -202,7 +214,7 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 18 个原生包，其中 16 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。目前 `asio` 和 `cli11` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 20` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 23 个原生包，其中 21 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。目前 `asio` 和 `cli11` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 30` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
 
 | 操作 | 核验范围 |
 | --- | --- |
