@@ -47,7 +47,15 @@ func lockWorkspace(root string, readOnly bool) (func(), error) {
 	return func() { _ = release() }, nil
 }
 
+type manifestChange struct {
+	Path          string
+	Before, After []byte
+}
+
 type journal struct {
+	// Keep the one-manifest format for existing clients. Multiple edits
+	// use only Manifests so an older reader cannot recover a partial set.
+	Manifests      []manifestChange `json:",omitempty"`
 	BeforeManifest []byte
 	BeforeLock     []byte
 	AfterManifest  []byte
@@ -72,42 +80,57 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: %s: %w", path, err)
 	}
-	if len(record.BeforeManifest) == 0 || len(record.AfterManifest) == 0 || len(record.AfterLock) == 0 {
-		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: %s lacks the expected manifest or lock bytes", path)
+	if len(record.AfterLock) == 0 {
+		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: %s lacks the expected lock bytes", path)
 	}
-	manifestName := record.ManifestPath
-	if manifestName == "" {
-		manifestName = "cpx.toml"
-	}
-	manifestPath, err := checkedEditPath(root, manifestName)
-	if err != nil {
-		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: %s: %w", path, err)
-	}
-	lockPath := filepath.Join(root, "cpx.lock")
-	manifest, err := readOptional(manifestPath)
-	if err != nil {
-		return err
-	}
-	lock, err := readOptional(lockPath)
-	if err != nil {
-		return err
-	}
-	manifestBefore := equalContent(manifest, record.BeforeManifest)
-	manifestAfter := equalContent(manifest, record.AfterManifest)
-	lockBefore := equalContent(lock, record.BeforeLock)
-	lockAfter := equalContent(lock, record.AfterLock)
-	conflict := fmt.Errorf("WORKSPACE_TRANSACTION_CONFLICT: %s or cpx.lock changed after the interrupted update; preserve %s and review the current files", manifestName, path)
-	if !(manifestBefore || manifestAfter) || !(lockBefore || lockAfter) {
-		return conflict
-	}
-	if rollback || !manifestAfter || !lockAfter {
-		if !manifestBefore {
-			if err := restorePublishedFile(manifestPath, record.AfterManifest, record.BeforeManifest, conflict); err != nil {
-				return err
-			}
+	if len(record.Manifests) == 0 {
+		if record.ManifestPath == "" {
+			record.ManifestPath = "cpx.toml"
 		}
-		if !lockBefore {
-			if err := restorePublishedFile(lockPath, record.AfterLock, record.BeforeLock, conflict); err != nil {
+		record.Manifests = []manifestChange{{record.ManifestPath, record.BeforeManifest, record.AfterManifest}}
+	} else if record.BeforeManifest != nil || record.AfterManifest != nil || record.ManifestPath != "" {
+		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: ambiguous manifest records in %s", path)
+	}
+	// Check the complete set before rolling back any file. A concurrent
+	// manual edit must be preserved even if another member is still pending.
+	seen := map[string]bool{}
+	files := make([]manifestChange, 0, len(record.Manifests)+1)
+	for _, change := range record.Manifests {
+		key := strings.ToLower(change.Path)
+		if seen[key] || len(change.Before) == 0 || len(change.After) == 0 {
+			return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: invalid or duplicate manifest %q", change.Path)
+		}
+		seen[key] = true
+		name, err := checkedEditPath(root, change.Path)
+		if err != nil {
+			return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: %s: %w", path, err)
+		}
+		change.Path = name
+		files = append(files, change)
+	}
+	files = append(files, manifestChange{filepath.Join(root, "cpx.lock"), record.BeforeLock, record.AfterLock})
+	complete := true
+	var restore []manifestChange
+	for _, change := range files {
+		actual, err := readOptional(change.Path)
+		if err != nil {
+			return err
+		}
+		before, after := equalContent(actual, change.Before), equalContent(actual, change.After)
+		if !before && !after {
+			return fmt.Errorf("WORKSPACE_TRANSACTION_CONFLICT: %s changed after the interrupted update; preserve %s and review the current files", change.Path, path)
+		}
+		if !after {
+			complete = false
+		}
+		if !before {
+			restore = append(restore, change)
+		}
+	}
+	if rollback || !complete {
+		for _, change := range restore {
+			conflict := fmt.Errorf("WORKSPACE_TRANSACTION_CONFLICT: %s changed during recovery; preserve %s", change.Path, path)
+			if err := restorePublishedFile(change.Path, change.After, change.Before, conflict); err != nil {
 				return err
 			}
 		}
@@ -116,14 +139,28 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 }
 
 func commitBoth(root string, edit *manifestEdit, beforeLock, afterLock []byte) error {
-	manifestPath, err := checkedEditPath(root, edit.path)
-	if err != nil {
-		return err
+	edits := edit.all()
+	if len(edits) == 0 {
+		return fmt.Errorf("WORKSPACE_TRANSACTION_INVALID: missing manifest edits")
 	}
-	data, err := json.Marshal(journal{
-		ManifestPath: edit.path, BeforeManifest: edit.before, BeforeLock: beforeLock,
-		AfterManifest: edit.after, AfterLock: afterLock,
-	})
+	record := journal{BeforeLock: beforeLock, AfterLock: afterLock}
+	seen := map[string]bool{}
+	for _, m := range edits {
+		if _, err := checkedEditPath(root, m.path); err != nil {
+			return err
+		}
+		key := strings.ToLower(m.path)
+		if seen[key] {
+			return fmt.Errorf("MANIFEST_INVALID: ambiguous member path %q", m.path)
+		}
+		seen[key] = true
+		if len(edits) == 1 {
+			record.ManifestPath, record.BeforeManifest, record.AfterManifest = m.path, m.before, m.after
+		} else {
+			record.Manifests = append(record.Manifests, manifestChange{m.path, m.before, m.after})
+		}
+	}
+	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
@@ -132,17 +169,42 @@ func commitBoth(root string, edit *manifestEdit, beforeLock, afterLock []byte) e
 		return err
 	}
 	lockPath := filepath.Join(root, "cpx.lock")
-	if err := unchangedFiles(manifestPath, lockPath, edit.before, beforeLock); err != nil {
+	if err := requireContent(lockPath, beforeLock); err != nil {
 		return errors.Join(err, platform.Remove(path))
 	}
-	if err := atomicWrite(manifestPath, edit.after); err != nil {
-		return errors.Join(err, recoverTransaction(root, false, true))
+	if err := edit.checkUnchanged(root); err != nil {
+		return errors.Join(err, platform.Remove(path))
 	}
-	if err := unchangedFiles(manifestPath, lockPath, edit.after, beforeLock); err != nil {
-		return errors.Join(err, recoverTransaction(root, false, true))
+	abort := func(err error) error { return errors.Join(err, recoverTransaction(root, false, true)) }
+	for i, m := range edits {
+		file, err := checkedEditPath(root, m.path)
+		if err == nil {
+			err = requireContent(file, m.before)
+		}
+		if err != nil {
+			if i == 0 {
+				return errors.Join(err, platform.Remove(path))
+			}
+			return abort(err)
+		}
+		if err := atomicWrite(file, m.after); err != nil {
+			return abort(err)
+		}
+	}
+	for _, m := range edits {
+		file, err := checkedEditPath(root, m.path)
+		if err != nil {
+			return abort(err)
+		}
+		if err := requireContent(file, m.after); err != nil {
+			return abort(err)
+		}
+	}
+	if err := requireContent(lockPath, beforeLock); err != nil {
+		return abort(err)
 	}
 	if err := atomicWrite(lockPath, afterLock); err != nil {
-		return errors.Join(err, recoverTransaction(root, false, true))
+		return abort(err)
 	}
 	return platform.Remove(path)
 }
@@ -186,15 +248,18 @@ func unchanged(root string, beforeManifest, beforeLock []byte) error {
 }
 
 func unchangedFiles(manifestPath, lockPath string, beforeManifest, beforeLock []byte) error {
-	manifest, err := readOptional(manifestPath)
+	if err := requireContent(manifestPath, beforeManifest); err != nil {
+		return err
+	}
+	return requireContent(lockPath, beforeLock)
+}
+
+func requireContent(path string, expected []byte) error {
+	data, err := readOptional(path)
 	if err != nil {
 		return err
 	}
-	lock, err := readOptional(lockPath)
-	if err != nil {
-		return err
-	}
-	if !equalContent(manifest, beforeManifest) || !equalContent(lock, beforeLock) {
+	if !equalContent(data, expected) {
 		return errWorkspaceChanged
 	}
 	return nil

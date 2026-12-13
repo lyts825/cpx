@@ -21,6 +21,7 @@ type manifestEdit struct {
 	before, after []byte
 	automatic     map[string]bool
 	dev           bool
+	others        map[string]*manifestEdit
 }
 
 // DependencyNames maps case-folded dependency keys to their declared spelling.
@@ -114,27 +115,40 @@ func selectManifest(root string, data []byte, packageName string) (*manifestEdit
 	return nil, fmt.Errorf("MANIFEST_INVALID: workspace package %q is not declared", packageName)
 }
 
+func (e *manifestEdit) find(path string) *manifestEdit {
+	if e == nil || e.path == path {
+		return e
+	}
+	return e.others[path]
+}
+
+func (e *manifestEdit) all() []*manifestEdit {
+	if e == nil {
+		return nil
+	}
+	items := []*manifestEdit{e}
+	for _, path := range sortedKeys(e.others) {
+		items = append(items, e.others[path])
+	}
+	return items
+}
+
 func (e *manifestEdit) rootData(before []byte) []byte {
-	if e != nil && e.path == "cpx.toml" {
-		return e.after
+	if first := e.find("cpx.toml"); first != nil {
+		return first.after
 	}
 	return before
 }
 
 func (e *manifestEdit) checkUnchanged(root string) error {
-	if e == nil || e.path == "cpx.toml" {
-		return nil
-	}
-	path, err := checkedEditPath(root, e.path)
-	if err != nil {
-		return err
-	}
-	data, err := readOptional(path)
-	if err != nil {
-		return err
-	}
-	if !equalContent(data, e.before) {
-		return errWorkspaceChanged
+	for _, m := range e.all() {
+		path, err := checkedEditPath(root, m.path)
+		if err != nil {
+			return err
+		}
+		if err := requireContent(path, m.before); err != nil {
+			return err
+		}
 	}
 	return nil
 }

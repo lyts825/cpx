@@ -65,7 +65,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q is duplicated", path)
 		}
 		var m *model.Manifest
-		if edit != nil && edit.path == relative(root, filepath.Join(dir, "cpx.toml")) {
+		if edit := edit.find(relative(root, filepath.Join(dir, "cpx.toml"))); edit != nil {
 			m, err = model.ParseManifest(edit.after)
 		} else {
 			m, err = model.LoadManifest(dir)
