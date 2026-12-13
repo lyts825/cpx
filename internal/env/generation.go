@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"cpx/internal/actioncache"
 	"cpx/internal/envshim"
 	"cpx/internal/model"
 	"cpx/internal/platform"
@@ -125,7 +126,7 @@ func componentFiles(ctx context.Context, stage string, c envshim.Component, inpu
 	return p, err
 }
 
-func (p componentPlan) project(ctx context.Context, stage, base string, c *envshim.Component, mapping map[string]string) error {
+func (p componentPlan) project(ctx context.Context, stage, base, cache string, c *envshim.Component, mapping map[string]string) error {
 	r := p.receipt
 	version := cmp.Or(c.Version, "0.0.0")
 	if !model.ValidName(c.Package) || !validRelative(version) || strings.Contains(version, "/") {
@@ -140,21 +141,21 @@ func (p componentPlan) project(ctx context.Context, stage, base string, c *envsh
 	for src, dst := range p.paths {
 		mapping[src] = path.Join(prefix, dst)
 	}
-	for _, f := range r.Files {
-		if err := ctx.Err(); err != nil {
+	inputs, err := json.Marshal(r.Inputs)
+	if err != nil {
+		return err
+	}
+	variant := actioncache.Variant{BuildID: r.BuildID, ArtifactDigest: r.ArtifactDigest, Inputs: inputs, Files: r.Files}
+	sources := make(map[string]string, len(r.Files))
+	for name, src := range p.sources {
+		sources[name] = filepath.Join(stage, filepath.FromSlash(src))
+	}
+	if err := actioncache.ProjectVariant(ctx, cache, filepath.Join(stage, filepath.FromSlash(prefix)), variant, sources); err != nil {
+		return err
+	}
+	for _, dir := range c.Interface.IncludeDirs {
+		if err := os.MkdirAll(filepath.Join(stage, filepath.FromSlash(prefix), filepath.FromSlash(p.paths[dir])), 0755); err != nil {
 			return err
-		}
-		src := p.sources[f.Path]
-		from, to := filepath.Join(stage, filepath.FromSlash(src)), filepath.Join(stage, filepath.FromSlash(path.Join(prefix, f.Path)))
-		if err := copyFile(from, to, fs.FileMode(f.Mode)); err != nil {
-			return err
-		}
-		sum, err := checksum(to)
-		if err != nil {
-			return err
-		}
-		if sum != f.SHA256 {
-			return fmt.Errorf("ENV_CORRUPT: materialized file differs: %s", to)
 		}
 	}
 	rewrite := func(name string) string {
@@ -180,7 +181,7 @@ func (p componentPlan) project(ctx context.Context, stage, base string, c *envsh
 	for i, v := range c.Modules {
 		c.Modules[i].Source = rewrite(v.Source)
 	}
-	_, err := writeDocument(stage, c.Receipt, r)
+	_, err = writeDocument(stage, c.Receipt, r)
 	return err
 }
 
@@ -218,7 +219,7 @@ func createGeneration(ctx context.Context, stage string, m *envshim.Metadata, in
 	base := path.Dir(m.IndexFile())
 	mapping := map[string]string{}
 	for i, p := range plans {
-		if err := p.project(ctx, stage, base, &install.Components[i], mapping); err != nil {
+		if err := p.project(ctx, stage, base, m.Toolchain.CacheDir, &install.Components[i], mapping); err != nil {
 			return err
 		}
 	}

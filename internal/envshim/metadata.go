@@ -42,6 +42,7 @@ type Metadata struct {
 	Generation        string            `json:"generation,omitempty"`
 	FilesSHA256       string            `json:"files_sha256,omitempty"`
 	Environment       string            `json:"environment,omitempty"`
+	WorkspaceSHA256   string            `json:"workspace_sha256,omitempty"`
 	EnvironmentSHA256 string            `json:"environment_sha256,omitempty"`
 	Origins           map[string]string `json:"origins,omitempty"`
 	FeaturesSelected  bool              `json:"features_selected,omitempty"`
@@ -155,6 +156,7 @@ func LoadMetadata(root string) (Metadata, error) {
 	_, digestErr := hex.DecodeString(m.Toolchain.Digest)
 	if m.Format != 1 || !slices.Contains([]string{"project", "standalone", "ephemeral"}, m.Kind) ||
 		(m.Generation != "" || m.FilesSHA256 != "") && (!isDigest(m.Generation) || !isDigest(m.FilesSHA256)) ||
+		m.WorkspaceSHA256 != "" && (m.Kind != "project" || !isDigest(m.WorkspaceSHA256)) ||
 		m.Environment != "" && (m.Kind != "project" || !model.ValidEnvironmentName(m.Environment) || len(m.EnvironmentSHA256) != 64) ||
 		!slices.Contains([]string{"strict", "inherit"}, m.Isolation) ||
 		!slices.Contains([]string{"flat", "isolated"}, m.Layout) ||

@@ -1,6 +1,7 @@
 package envshim
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"cpx/internal/platform"
 )
@@ -23,12 +25,47 @@ func ReadLease(root string) (func() error, error) {
 			return nil, fmt.Errorf("ENV_NOT_FOUND: %s", root)
 		}
 	}
+	// Admission closes the gap between unlinking the lease file and
+	// removing an environment on Windows. Other readers hold this directory
+	// mutex only until they have acquired their shared file lease.
+	var admit func() error
+	for attempt := 0; attempt < 20; attempt++ {
+		unlock, ok, err := platform.TryDirectoryLease(root)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, fmt.Errorf("ENV_NOT_FOUND: %s", root)
+			}
+			return nil, err
+		}
+		if ok {
+			admit = unlock
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if admit == nil {
+		return nil, fmt.Errorf("ENV_BUSY: %s", root)
+	}
+	defer admit()
 	release, ok, err := platform.TryLeaseFile(filepath.Join(root, LeaseFile), platform.SharedLease)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("ENV_BUSY: %s", root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		_ = release()
+		return nil, err
+	}
+	for _, entry := range entries {
+		if suffix, found := strings.CutPrefix(entry.Name(), ".backup-"); found && entry.IsDir() && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
+			if _, err := os.Lstat(filepath.Join(root, entry.Name(), "journal.json")); !os.IsNotExist(err) {
+				_ = release()
+				return nil, fmt.Errorf("ENV_BUSY: 未完成的环境事务，请先运行 cpx env repair --verify")
+			}
+		}
 	}
 	return release, nil
 }
@@ -70,6 +107,14 @@ func Main(argv []string) int {
 		code, _, _ := strings.Cut(err.Error(), ": ")
 		return failure(os.Stderr, code, err)
 	}
+	if err := RequireCurrent(root, m); err != nil {
+		return failure(os.Stderr, "ENV_STALE", err)
+	}
+	_, releaseCache, err := platform.LeaseCacheContext(context.Background(), m.CacheDir(), platform.SharedLease)
+	if err != nil {
+		return failure(os.Stderr, "ENV_BUSY", err)
+	}
+	defer releaseCache()
 	if role == "pkg-config" {
 		return PkgConfig(root, m.Isolation, argv[1:], os.Stdout, os.Stderr)
 	}
@@ -141,6 +186,12 @@ func failure(w io.Writer, code string, err error) int {
 	detail := strings.TrimPrefix(err.Error(), code+": ")
 	fmt.Fprintf(w, "error[%s]: %s\n", code, detail)
 	fmt.Fprintln(w, "  hint: 运行 `cpx env repair --verify` 修复环境")
+	if code == "ENV_BUSY" {
+		return 5
+	}
+	if code == "ENV_STALE" {
+		return 2
+	}
 	if code == "ENV_CORRUPT" {
 		return 4
 	}

@@ -90,13 +90,21 @@ func (tx Transaction) Stage() (string, error) {
 	return os.MkdirTemp(tx.Root, ".staging-")
 }
 
+func transactionDir(name, prefix string) bool {
+	id, ok := strings.CutPrefix(name, prefix)
+	return ok && id != "" && strings.Trim(id, "0123456789") == ""
+}
+
 func (tx Transaction) DiscardStage(stage string) {
 	entries, err := os.ReadDir(tx.Root)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), ".backup-") {
+		if e.IsDir() && transactionDir(e.Name(), ".backup-") {
+			if _, err := os.Lstat(filepath.Join(tx.Root, e.Name(), "journal.json")); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return // Recovery still needs the staged marker.
 		}
 	}
@@ -174,6 +182,25 @@ func (tx Transaction) publish(ctx context.Context, stage string, m envshim.Metad
 	return err
 }
 
+// The journal moves a slot only to an absent destination. Publishing whole
+// directories this way also handles transient Windows sharing conflicts.
+func moveSlot(from, to string) error {
+	if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("ENV_UNOWNED: 目标路径已存在 %s", to)
+	}
+	st, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return platform.PublishNewDirectory(from, to)
+	}
+	return platform.Rename(from, to)
+}
+
 func (tx Transaction) activate(ctx context.Context, stage, backup, marker string, record journal) error {
 	fail := func(err error) error {
 		return fmt.Errorf("ENV_BUSY: 切换环境失败: %w", errors.Join(err, tx.restore(backup, record)))
@@ -184,12 +211,12 @@ func (tx Transaction) activate(ctx context.Context, stage, backup, marker string
 		}
 		dest := filepath.Join(tx.Root, slot.Name)
 		if slot.Old {
-			if err := platform.Rename(dest, filepath.Join(backup, slot.Name)); err != nil {
+			if err := moveSlot(dest, filepath.Join(backup, slot.Name)); err != nil {
 				return fail(err)
 			}
 		}
 		if slot.Next {
-			if err := platform.Rename(filepath.Join(stage, slot.Name), dest); err != nil {
+			if err := moveSlot(filepath.Join(stage, slot.Name), dest); err != nil {
 				return fail(err)
 			}
 		}
@@ -222,12 +249,12 @@ func (tx Transaction) restore(backup string, record journal) error {
 				return err
 			}
 			if slot.Next && !unmoved && (saved || !slot.Old) {
-				if err := platform.Rename(dest, source); err != nil {
+				if err := moveSlot(dest, source); err != nil {
 					return err
 				}
 			}
 			if saved {
-				if err := platform.Rename(prev, dest); err != nil {
+				if err := moveSlot(prev, dest); err != nil {
 					return err
 				}
 			}
@@ -245,37 +272,57 @@ func (tx Transaction) recover() error {
 		return err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".backup-") {
+		if !entry.IsDir() || !transactionDir(entry.Name(), ".backup-") {
 			continue
 		}
 		dir := filepath.Join(tx.Root, entry.Name())
 		data, err := os.ReadFile(filepath.Join(dir, "journal.json"))
 		if errors.Is(err, os.ErrNotExist) {
-			// An interrupt before journal publication cannot have moved any slot.
-			files, readErr := os.ReadDir(dir)
-			if readErr == nil && len(files) == 0 {
-				if err := os.Remove(dir); err != nil {
-					return err
-				}
-				continue
-			}
+			// Without a journal no swap could have started. Its name alone
+			// is insufficient to establish ownership of this directory.
+			continue
 		}
 		var record journal
 		if err != nil || json.Unmarshal(data, &record) != nil ||
-			filepath.Base(record.Stage) != record.Stage || !strings.HasPrefix(record.Stage, ".staging-") {
+			!transactionDir(record.Stage, ".staging-") || len(record.Slots) == 0 {
 			return fmt.Errorf("ENV_CORRUPT: 无法恢复环境事务 %s", dir)
 		}
+		known := map[string]bool{"journal.json": true}
 		for _, slot := range record.Slots {
-			if !slices.Contains(managed, slot.Name) && !slices.Contains(standaloneFiles, slot.Name) {
+			if known[slot.Name] || !slices.Contains(managed, slot.Name) && !slices.Contains(standaloneFiles, slot.Name) {
 				return fmt.Errorf("ENV_CORRUPT: 环境事务含未知路径 %q", slot.Name)
 			}
+			known[slot.Name] = true
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if !known[file.Name()] {
+				return unowned(dir, file.Name())
+			}
+		}
+		stage := filepath.Join(tx.Root, record.Stage)
+		if fi, err := os.Lstat(stage); err == nil {
+			if !fi.IsDir() {
+				return unowned(tx.Root, record.Stage)
+			}
+			marker, readErr := os.ReadFile(filepath.Join(stage, ".cpx-stage"))
+			if readErr != nil || string(marker) != record.Stage {
+				if _, err := os.Lstat(filepath.Join(stage, envshim.MetadataFile)); err != nil {
+					return unowned(tx.Root, record.Stage)
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		if err := tx.restore(dir, record); err != nil {
 			return fmt.Errorf("ENV_BUSY: 无法恢复环境事务: %w", err)
 		}
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".staging-") {
+		if entry.IsDir() && transactionDir(entry.Name(), ".staging-") {
 			id, err := os.ReadFile(filepath.Join(tx.Root, entry.Name(), ".cpx-stage"))
 			if err != nil || string(id) != entry.Name() {
 				continue

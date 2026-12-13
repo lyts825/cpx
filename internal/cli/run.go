@@ -60,10 +60,6 @@ var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
 // Classify maps a diagnostic to the published process exit status. The inner
 // package can provide a more specific cause, e.g. a bad archive during build.
 func Classify(err error) (string, int) {
-	var guest *wasirun.ExitError
-	if errors.As(err, &guest) && guest.Code > 0 && guest.Code <= 255 {
-		return "WASI_EXEC_FAILED", int(guest.Code)
-	}
 	if code := diagnosticCode(err); code != "" {
 		return code, statusFor(code)
 	}

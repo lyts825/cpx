@@ -23,6 +23,7 @@ type Entry struct {
 	Target    string    `json:"target"`
 	Profile   string    `json:"profile"`
 	Toolchain string    `json:"toolchain"`
+	Variants  []string  `json:"variants,omitempty"`
 	Updated   time.Time `json:"updated"`
 }
 
@@ -72,10 +73,17 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b) || os.PathSeparator == '\\' && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
-func Register(ctx context.Context, cache, root string, m envshim.Metadata) error {
+func Register(ctx context.Context, cache, root string, m envshim.Metadata, components ...envshim.Component) error {
+	var builds []string
+	for _, c := range components {
+		if c.BuildID != "" {
+			builds = append(builds, c.BuildID)
+		}
+	}
+	slices.Sort(builds)
 	_, err := registry(ctx, cache, true, func(entries []Entry) ([]Entry, bool) {
 		entries = slices.DeleteFunc(entries, func(e Entry) bool { return samePath(e.Path, root) })
-		entries = append(entries, Entry{root, m.Kind, m.Target, m.Profile, m.Toolchain.Digest, time.Now().UTC()})
+		entries = append(entries, Entry{Path: root, Kind: m.Kind, Target: m.Target, Profile: m.Profile, Toolchain: m.Toolchain.Digest, Variants: builds, Updated: time.Now().UTC()})
 		slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
 		return entries, true
 	})
@@ -157,12 +165,21 @@ func PruneEphemeral(cache string, cutoff time.Time, dry bool) (int, error) {
 		if err != nil || m.Kind != "ephemeral" {
 			continue
 		}
+		if err := checkOwnership(context.Background(), dir, "", m, envshim.Metadata{}); err != nil {
+			if strings.HasPrefix(err.Error(), "ENV_UNOWNED:") {
+				continue
+			}
+			return count, err
+		}
 		if !dry {
 			tx, err := Begin(dir)
 			if err != nil {
 				return count, err
 			}
-			err = tx.unlockFile()
+			err = checkOwnership(context.Background(), dir, "", m, envshim.Metadata{})
+			if err == nil {
+				err = tx.unlockFile()
+			}
 			if err == nil {
 				err = platform.RemoveAll(dir)
 			}
@@ -178,11 +195,12 @@ func PruneEphemeral(cache string, cutoff time.Time, dry bool) (int, error) {
 
 type Info struct {
 	envshim.Metadata
-	Path            string `json:"path"`
-	Components      int    `json:"components"`
-	ToolchainStatus string `json:"toolchain_status"`
-	ProjectStatus   string `json:"project_status"`
-	Stale           bool   `json:"stale"`
+	Path            string   `json:"path"`
+	Components      int      `json:"components"`
+	ToolchainStatus string   `json:"toolchain_status"`
+	ProjectStatus   string   `json:"project_status"`
+	StaleReasons    []string `json:"stale_reasons,omitempty"`
+	Stale           bool     `json:"stale"`
 }
 
 func Inspect(root, bundle string) (Info, error) {
@@ -208,7 +226,6 @@ func Inspect(root, bundle string) (Info, error) {
 	if info.ToolchainStatus == "存在" && bundle != "" && m.Toolchain.Digest != bundle {
 		info.ToolchainStatus = "可升级"
 	}
-	lock := filepath.Join(root, "cpx-env.lock")
 	if m.Kind == "project" {
 		project := filepath.Join(root, filepath.FromSlash(m.ProjectRoot))
 		if found, _ := exists(filepath.Join(project, "cpx.toml")); !found {
@@ -216,23 +233,9 @@ func Inspect(root, bundle string) (Info, error) {
 			return info, nil
 		}
 		info.ProjectStatus = "存在"
-		lock = filepath.Join(project, "cpx.lock")
 	}
-	sum, err := checksum(lock)
-	info.Stale = err != nil || sum != m.LockSHA256
-	if m.Kind == "project" && m.LockSHA256 == "" && errors.Is(err, os.ErrNotExist) {
-		// A temporary feature selection can leave the project without a lock.
-		info.Stale = false
-	}
-	if m.Environment != "" {
-		manifest, err := model.LoadManifest(filepath.Dir(lock))
-		if err != nil {
-			info.Stale = true
-		} else {
-			digest, err := manifest.EnvironmentDigest(m.Environment, m.Profile)
-			info.Stale = info.Stale || err != nil || digest != m.EnvironmentSHA256
-		}
-	}
+	info.StaleReasons = envshim.StaleReasons(root, m)
+	info.Stale = len(info.StaleReasons) > 0
 	return info, nil
 }
 

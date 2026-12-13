@@ -118,7 +118,7 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 		now := time.Now()
 		return os.Chtimes(filepath.Join(tx.Root, envshim.MetadataFile), now, now)
 	}
-	return Register(ctx, m.Toolchain.CacheDir, tx.Root, m)
+	return Register(ctx, m.Toolchain.CacheDir, tx.Root, m, installation.Components...)
 }
 
 func rewriteInstallation(stage string, m *envshim.Metadata) error {
@@ -126,7 +126,7 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	if present, err := exists(include); err != nil {
 		return err
 	} else if present {
-		if err := platform.Rename(include, filepath.Join(stage, "pkgs")); err != nil {
+		if err := platform.PublishNewDirectory(include, filepath.Join(stage, "pkgs")); err != nil {
 			return err
 		}
 	}

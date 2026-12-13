@@ -197,7 +197,7 @@ var commands = []command{
 	},
 	{
 		name: "cache", group: "注册表与缓存",
-		usage:       "cache <dir|prune|clean> [选项]",
+		usage:       "cache <dir|variants|prune|clean> [选项]",
 		description: "查看、回收或清空全局本地缓存",
 		examples:    "cpx cache dir\ncpx cache prune --dry-run --max-age 30d\ncpx cache clean --dry-run",
 		subcommands: []command{
@@ -206,6 +206,12 @@ var commands = []command{
 				description: "打印当前生效的全局缓存目录路径",
 				flags:       "cache-dir",
 				examples:    "cpx cache dir",
+			},
+			{
+				name: "variants", usage: "cache variants [选项]",
+				description: "列出按构建身份保存的组件变体，--verify 复核关联对象",
+				flags:       "cache-dir verify json",
+				examples:    "cpx cache variants --verify --json",
 			},
 			{
 				name: "prune", usage: "cache prune [选项]",

@@ -68,12 +68,17 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		return checkEnvironment(ctx, dest, o, out)
 	}
 	if sub.name == "info" {
+		release, err := envshim.ReadLease(dest)
+		if err != nil {
+			return err
+		}
+		defer release()
 		info, err := env.Inspect(dest, toolchain.BundleDigest())
 		if err != nil {
 			return err
 		}
 		if info.Stale && o.showProgress() {
-			fmt.Fprintln(errOut, "warning[ENV_STALE]: 锁文件或环境配置已变化，可运行 cpx env repair")
+			fmt.Fprintf(errOut, "warning[ENV_STALE]: %v，请运行 cpx env repair --verify\n", info.StaleReasons)
 		}
 		if o.values["json"] != "" {
 			return writeJSON(out, info)
@@ -87,9 +92,21 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	}
 	m, err := envshim.LoadMetadata(dest)
 	if err != nil {
+		if sub.name == "repair" && o.selection != nil && o.values["env"] == "" && strings.HasPrefix(err.Error(), "ENV_NOT_FOUND:") {
+			// A named view can be reconstructed from its declaration if the
+			// whole derived directory was removed. Never infer a standalone
+			// environment from an arbitrary --env path.
+			if o.values["verify"] != "" {
+				o.values["verify-toolchain"] = "true"
+			}
+			return venvCommand(ctx, o, inv.Executable, out, errOut)
+		}
 		return err
 	}
 	if sub.name == "hook" {
+		if err := envshim.RequireCurrent(dest, m); err != nil {
+			return err
+		}
 		body, err := env.Activation(o.positional[0], dest, m)
 		return writeResult(out, body, err)
 	}
@@ -111,7 +128,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	if err := refreshEnvironment(ctx, dest, m, opt, o, inv.Executable, errOut); err != nil {
 		return err
 	}
-	return writeEnvResult(dest, o, out, errOut)
+	return writeEnvResult(ctx, dest, o, out, errOut)
 }
 
 func envExecute(ctx context.Context, name string, o options, executable string, out, errOut io.Writer) (resultErr error) {
@@ -159,6 +176,9 @@ func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, 
 		return err
 	}
 	defer releaseAfter(&resultErr, release)
+	if err := envshim.RequireCurrent(dest, m); err != nil {
+		return err
+	}
 	if _, err := envshim.LoadInstallation(dest, m); err != nil {
 		return err
 	}

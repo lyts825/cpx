@@ -70,8 +70,10 @@ func venvCommand(ctx context.Context, o options, executable string, out, errOut 
 	kind, destination := "project", ""
 	switch {
 	case err == nil:
-		if err := o.selectEnvironment(root); err != nil {
-			return err
+		if o.selection == nil {
+			if err := o.selectEnvironment(root); err != nil {
+				return err
+			}
 		}
 		member, err = envMember(root, cmp.Or(o.values["workspace-package"], member))
 		if err != nil {
@@ -102,7 +104,7 @@ func venvCommand(ctx context.Context, o options, executable string, out, errOut 
 	if err := createEnvironment(ctx, destination, root, m, opt, o, executable, errOut, nil); err != nil {
 		return err
 	}
-	return writeEnvResult(destination, o, out, errOut)
+	return writeEnvResult(ctx, destination, o, out, errOut)
 }
 
 func envMember(root, selected string) (string, error) {
@@ -251,6 +253,13 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	opt.Report = &report
 	opt.GuardActivation = m.Kind == "project"
 	opt.DeferLockWrite = func(fn resolve.BuildCommit) { commit = fn }
+	if m.Kind == "project" {
+		digest, err := envshim.WorkspaceDigest(root, m.Profile)
+		if err != nil {
+			return phase("MANIFEST_INVALID", err)
+		}
+		m.WorkspaceSHA256 = digest
+	}
 	graphs, err := resolve.Project(root, opt)
 	if err != nil {
 		recordCompatibility(root, opt.Target, opt.Profile, "rejected", err)
@@ -275,6 +284,12 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	defer releaseAfter(&resultErr, closeBuild)
 	publish := func(swap func() error) error {
 		apply := func() error {
+			if m.Kind == "project" {
+				digest, err := envshim.WorkspaceDigest(root, m.Profile)
+				if err != nil || digest != m.WorkspaceSHA256 {
+					return fmt.Errorf("WORKSPACE_CHANGED: 工程声明已改变，已放弃环境切换")
+				}
+			}
 			if activate != nil {
 				if err := activate(); err != nil {
 					return err
@@ -319,10 +334,23 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	return tx.Project(ctx, stage, m, tools, executable, state, handle.Evidence(), publish)
 }
 
-func writeEnvResult(path string, o options, out, errOut io.Writer) error {
+func writeEnvResult(ctx context.Context, path string, o options, out, errOut io.Writer) error {
+	release, err := envshim.ReadLease(path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	info, err := env.Inspect(path, toolchain.BundleDigest())
 	if err != nil {
 		return err
+	}
+	if o.values["verify"] != "" {
+		if err := envshim.RequireCurrent(path, info.Metadata); err != nil {
+			return err
+		}
+		if err := env.Verify(ctx, path, info.Metadata); err != nil {
+			return err
+		}
 	}
 	if o.values["json"] != "" {
 		return writeJSON(out, info)

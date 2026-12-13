@@ -26,6 +26,7 @@ type metadataResult struct {
 type metadataEnvironment struct {
 	Selection    *environmentSelection `json:"selection"`
 	Path         string                `json:"path"`
+	StaleReasons []string              `json:"stale_reasons,omitempty"`
 	State        string                `json:"state"`
 	Lock         string                `json:"lock_sha256,omitempty"`
 	Index        string                `json:"index,omitempty"`
@@ -59,6 +60,7 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 	switch {
 	case info.Stale:
 		item.State = "stale"
+		item.StaleReasons = info.StaleReasons
 		return item, nil
 	case info.Target != s.Target || info.Profile != s.Profile || o.values["workspace-package"] != "" && info.Member != o.values["workspace-package"] ||
 		!maps.Equal(info.Conditions, o.conditions) || !slices.Equal(info.Features, o.features) ||

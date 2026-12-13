@@ -52,6 +52,20 @@ func cacheCommand(ctx context.Context, parent command, args []string, inv Invoca
 	case "dir":
 		_, err := fmt.Fprintln(out, cache)
 		return err
+	case "variants":
+		items, err := actioncache.Variants(ctx, cache, o.values["verify"] != "")
+		if err != nil {
+			return phase("CACHE_FAILED", err)
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, items)
+		}
+		for _, item := range items {
+			if _, err := fmt.Fprintf(out, "%s  %s  %s  %s  %d B\n", item.BuildID, item.Component, item.Origin, item.Target, item.Bytes); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "prune":
 		age, err := maxAge(o.values["max-age"])
 		if err != nil {
@@ -108,7 +122,17 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 	}
 	defer releaseAfter(&resultErr, release)
 	cutoff := time.Now().Add(-age)
-	report, err := actioncache.GCContext(ctx, cache, root, dry, age)
+	environments, err := env.List(ctx, cache, dry)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	pinned := map[string]bool{}
+	for _, entry := range environments {
+		for _, id := range entry.Variants {
+			pinned[id] = true
+		}
+	}
+	report, err := actioncache.GCWithVariants(ctx, cache, root, dry, age, pinned)
 	if err != nil {
 		return phase("CACHE_FAILED", err)
 	}
@@ -116,10 +140,6 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 		if err := writeResult(out, report, nil); err != nil {
 			return err
 		}
-	}
-	environments, err := env.List(ctx, cache, dry)
-	if err != nil {
-		return phase("CACHE_FAILED", err)
 	}
 	protected := make(map[string]bool, len(environments))
 	for _, entry := range environments {

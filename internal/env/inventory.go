@@ -13,19 +13,13 @@ import (
 	"slices"
 	"strings"
 
+	"cpx/internal/actioncache"
 	"cpx/internal/envshim"
 )
 
 const inventoryPath = "share/cpx/files.json"
 
-type ownedFile struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-	Mode   uint32 `json:"mode,omitempty"`
-	Dir    bool   `json:"directory,omitempty"`
-	Link   string `json:"symlink,omitempty"`
-}
+type ownedFile = actioncache.FileRecord
 type inventory struct {
 	Format     int         `json:"format"`
 	Generation string      `json:"generation"`
@@ -202,6 +196,9 @@ func checkOwnership(ctx context.Context, root, stage string, old, next envshim.M
 			return err
 		}
 		for _, d := range entries {
+			if old.Kind == "ephemeral" && (d.Name() == ".cpx-state" && d.IsDir() || slices.Contains(standaloneFiles, d.Name()) && d.Type().IsRegular()) {
+				continue
+			}
 			if n := d.Name(); n != leaseFile && n != envshim.MetadataFile && !slices.Contains(managed, n) {
 				return unowned(root, n)
 			}
