@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -76,6 +77,44 @@ type Artifact struct {
 func (a *Artifact) Name() string      { return a.entry.Name }
 func (a *Artifact) Digest() string    { return a.entry.Digest }
 func (a *Artifact) Mode() os.FileMode { return os.FileMode(a.entry.Mode) }
+
+// ReadBounded authenticates a small artifact without materializing a second
+// copy in the workspace. The caller sets a format-specific upper bound.
+func (a *Artifact) ReadBounded(ctx context.Context, limit int64) ([]byte, error) {
+	if a == nil || a.session == nil || limit <= 0 {
+		return nil, errors.New("invalid action artifact read")
+	}
+	s := a.session
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.release == nil {
+		return nil, errors.New("action cache session is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	name := s.objectPath(a.Digest())
+	info, err := os.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, fmt.Errorf("invalid action artifact or size exceeds %d", limit)
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit || bytesDigest(data) != a.Digest() {
+		return nil, fmt.Errorf("INTEGRITY_FAILURE: changed action artifact %s", a.Name())
+	}
+	return data, nil
+}
 
 // Materialize writes a private copy of the authenticated artifact. The bytes
 // are verified again when copied, so a cache edit cannot reach the destination.

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cpx/internal/envshim"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/sdkglue"
 )
@@ -38,6 +39,10 @@ func cmakeToolchain(m envshim.Metadata) string {
 	b.WriteString("list(PREPEND CMAKE_PREFIX_PATH \"${_cpx_env}\")\nset(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)\n")
 	if m.Isolation == "strict" {
 		b.WriteString("set(ENV{PKG_CONFIG_LIBDIR} \"${_cpx_env}/lib/pkgconfig\")\nunset(ENV{PKG_CONFIG_PATH})\n")
+	}
+	if m.Target == model.WASITarget {
+		b.WriteString("set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_SYSTEM_PROCESSOR wasm32)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\nset(CMAKE_EXECUTABLE_SUFFIX_C .wasm)\nset(CMAKE_EXECUTABLE_SUFFIX_CXX .wasm)\n")
+		return b.String()
 	}
 	if runtime.GOOS != "windows" {
 		b.WriteString("list(APPEND CMAKE_BUILD_RPATH \"${_cpx_env}/lib\")\n")

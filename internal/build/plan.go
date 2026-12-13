@@ -32,6 +32,8 @@ type unit struct {
 	exceptions, rtti, warningsAsErrors  *bool
 	sourceTreeSHA256                    string
 	sourcePatches                       *model.SourcePatches
+	wasi                                *model.WASIPermissions
+	linkKey                             string
 	publicStandard                      string
 	sources, includes, defines          []string
 	assets                              []model.Asset
@@ -182,6 +184,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		key: key, pkg: packageName(node), name: selected.Name, kind: selected.Kind, dir: dir,
 		nodeID:         id,
 		sourcePatches:  node.SourcePatches,
+		wasi:           selected.WASI,
 		packageVersion: cmp.Or(node.Manifest.Port.Version, node.Manifest.Package.Version),
 		packageABI:     cmp.Or(node.Manifest.Port.ABI, node.Manifest.Package.ABI), packageRevision: node.Manifest.Port.Revision,
 		cStandard:        cmp.Or(selected.CStandard, b.profile.CStandard),

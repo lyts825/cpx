@@ -3,12 +3,13 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
 ]
 
 [port]
 name = "nlohmann-json"
 version = "3.12.0"
-revision = 5
+revision = 6
 description = "Header-only JSON library for C++"
 license-file = "LICENSE.MIT"
 abi = "cxx"
@@ -27,6 +28,10 @@ driver = "header-only"
 name = "nlohmann-json"
 kind = "header-only"
 public-headers = ["single_include"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+public-defines = ["JSON_NOEXCEPTION=1"]
 
 [targets.export]
 cmake-package = "nlohmann_json"

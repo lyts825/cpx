@@ -77,7 +77,7 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 	if !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() {
+	if opt.Target != toolchain.HostTarget() && opt.Target != model.WASITarget {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	if !model.ValidName(opt.Profile) {

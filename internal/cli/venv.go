@@ -130,7 +130,7 @@ func newEnvMetadata(kind, root, destination, member string, opt resolve.Options,
 	if !model.SupportedTarget(opt.Target) {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() {
+	if opt.Target != toolchain.HostTarget() && opt.Target != model.WASITarget {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	if !model.ValidName(opt.Profile) {
@@ -337,6 +337,7 @@ func writeEnvResult(path string, o options, out, errOut io.Writer) error {
 
 func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, opt resolve.Options,
 	o options, executable string, errOut io.Writer) error {
+	m.Version = version.String()
 	root := ""
 	if m.Kind == "project" {
 		root = filepath.Join(dest, filepath.FromSlash(m.ProjectRoot))

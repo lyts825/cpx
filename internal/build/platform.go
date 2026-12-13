@@ -72,7 +72,7 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 		flags = append(flags, flag)
 	}
 	flags = append(flags, cpu...)
-	if language != "assembler" && model.OSForTarget(opt.Target) != "windows" {
+	if language != "assembler" && model.OSForTarget(opt.Target) == "linux" {
 		flags = append(flags, "-fPIC")
 	}
 	inputs := u.compilerInterface()
@@ -208,6 +208,9 @@ func outputNames(target string, u *unit) (main, importLib string) {
 			return filepath.Join("lib", "lib"+u.name+".so"), ""
 		}
 	case "bin", "test":
+		if target == model.WASITarget {
+			return filepath.Join("bin", u.name+".wasm"), ""
+		}
 		if system == "windows" {
 			return filepath.Join("bin", u.name+".exe"), ""
 		}
@@ -218,6 +221,22 @@ func outputNames(target string, u *unit) (main, importLib string) {
 }
 
 func selectRuntime(tools *toolchain.Tools, p *plan) error {
+	if tools.Target == model.WASITarget {
+		if p.profile.CPU != "" && p.profile.CPU != "baseline" || p.profile.CXXRuntime == "shared" || p.profile.CRT != "" ||
+			len(p.profile.Sanitize) > 0 || p.profile.LTO != "" && p.profile.LTO != "off" {
+			return fmt.Errorf("TARGET_UNSUPPORTED: %s requires the baseline CPU and static unsanitized runtime without LTO or a native CRT", tools.Target)
+		}
+		for _, u := range p.units {
+			if u.prebuilt != nil || u.kind == "sharedlib" || len(u.systemLibraries) > 0 || u.subsystem != "" || u.cABI != nil {
+				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires native binaries, shared libraries or system facilities unavailable on %s", u.key, tools.Target)
+			}
+			if u.exceptions != nil && *u.exceptions || u.rtti != nil && *u.rtti {
+				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires exceptions or RTTI on %s", u.key, tools.Target)
+			}
+			disabled := false
+			u.exceptions, u.rtti = &disabled, &disabled
+		}
+	}
 	if tools.Target == model.MSVCTarget {
 		return selectMSVCRuntime(p)
 	}
@@ -300,6 +319,11 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 		flags = append(flags, "-shared")
 	}
 	switch model.OSForTarget(opt.Target) {
+	case "wasi":
+		flags = append(flags, "-Wl,--max-memory=67108864")
+		if u.debugInfo == "none" {
+			flags = append(flags, "-Wl,--strip-all")
+		}
 	case "windows":
 		flags = append(flags, "-Wl,--no-insert-timestamp")
 		if p.runtime == "static" && useCXX {
@@ -453,6 +477,9 @@ func zigIDECommand(tools *toolchain.Tools, language, optimization string) (strin
 
 func ideFlags(tools *toolchain.Tools, language string) []string {
 	root := tools.Root
+	if tools.Target == model.WASITarget {
+		return nil
+	} // Driver arguments already provide the WASI sysroot.
 	if zigToolchain(tools) {
 		lib := filepath.Join(root, "lib")
 		var include []string

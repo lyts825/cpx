@@ -27,6 +27,7 @@ import (
 	"cpx/internal/resolve"
 	"cpx/internal/toolchain"
 	"cpx/internal/version"
+	"cpx/internal/wasirun"
 )
 
 type phaseError struct {
@@ -59,6 +60,10 @@ var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
 // Classify maps a diagnostic to the published process exit status. The inner
 // package can provide a more specific cause, e.g. a bad archive during build.
 func Classify(err error) (string, int) {
+	var guest *wasirun.ExitError
+	if errors.As(err, &guest) && guest.Code > 0 && guest.Code <= 255 {
+		return "WASI_EXEC_FAILED", int(guest.Code)
+	}
 	if code := diagnosticCode(err); code != "" {
 		return code, statusFor(code)
 	}
@@ -106,7 +111,7 @@ func statusFor(code string) int {
 		return 5
 	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
 		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
-		"TARGET_UNSUPPORTED", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED",
+		"TARGET_UNSUPPORTED", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED", "WASI_PERMISSION_DENIED",
 		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING",
@@ -241,6 +246,22 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return venvCommand(ctx, o, inv.Executable, out, errOut)
 	case "exec", "shell":
 		return envExecute(ctx, name, o, inv.Executable, out, errOut)
+	}
+	if name == "run" && len(o.positional) > 0 && strings.EqualFold(filepath.Ext(o.positional[0]), ".wasm") && o.values["script"] == "" {
+		if len(o.positional) != 1 {
+			return usageError("WASI 应用参数放在 -- 后面")
+		}
+		for key := range o.values {
+			switch key {
+			case "allow-env", "allow-dir", "allow-write-dir", "timeout", "quiet", "verbose":
+			default:
+				return usageError("直接运行 .wasm 时不支持 --%s", key)
+			}
+		}
+		return runWASI(ctx, o.positional[0], o, out, errOut)
+	}
+	if name == "run" && o.vmOptions() && (o.values["script"] != "" || o.values["cmake"] != "" || len(o.positional) > 0 && isScriptPath(o.positional[0])) {
+		return usageError("运行权限和超时选项仅适用于 WASI 应用")
 	}
 	// Handle script mode for add/remove/run before project validation.
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
@@ -389,6 +410,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if err := o.selectEnvironment(root); err != nil {
 			return err
 		}
+	}
+	if (name == "run" && o.vmOptions() || name == "test" && o.hasGrants()) && o.values["target"] != wasirun.Target {
+		return usageError("运行权限和超时选项仅适用于 WASI 应用")
 	}
 	// Auto-infer workspace member from cwd when not explicitly specified.
 	if activeMember != "" && o.values["project"] == "" {
@@ -920,7 +944,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			resultErr = &TargetError{Triple: target, Subject: selected, cause: resultErr}
 		}
 	}()
-	if target != toolchain.HostTarget() && !(target == model.MSVCTarget && toolchain.HostTarget() == model.WindowsTarget) {
+	if target != model.WASITarget && target != toolchain.HostTarget() && !(target == model.MSVCTarget && toolchain.HostTarget() == model.WindowsTarget) {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
 	}
 	if err := ctx.Err(); err != nil {
@@ -954,6 +978,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		IDEReplay:        ideReplayCommand(executable, root, target, selected, o, opt),
 		SBOM:             o.values["sbom"] != "",
 		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
+	}
+	if resReport != nil {
+		buildOpt.LockSHA256 = resReport.LockSHA256
 	}
 	products, releaseView, err := buildWithSourceFallback(ctx, graphs, opt, buildOpt, o, errOut, build.BuildLeasedContext)
 	if err != nil {
@@ -1048,7 +1075,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return usageError("--bundle 需要一个可执行目标")
 		}
 	}
-	runner := productRunner{root: root, target: target, tools: tools, args: o.forward}
+	runner := productRunner{root: root, target: target, tools: tools, args: o.forward, grants: o.grants}
 	if name == "test" {
 		subject, err := runTests(ctx, runner, products, opt.Profile, started, o, out, errOut)
 		completedTestFailure = err != nil
@@ -1072,7 +1099,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 					return err
 				}
 			}
-			_, _, err := runner.execute(ctx, name, p, "", os.Stdin, 0, out, errOut)
+			_, _, err := runner.execute(ctx, name, p, "", os.Stdin, o.timeout, out, errOut)
 			return err
 		}
 		file := p.Path

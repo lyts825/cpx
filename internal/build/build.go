@@ -20,6 +20,7 @@ import (
 )
 
 type Options struct {
+	LockSHA256                          string
 	Root, Target, Profile, CacheDir     string
 	Tools                               *toolchain.Tools
 	SyncOnly, DependenciesOnly          bool
@@ -278,6 +279,12 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 	}
 	var view string
+	if opt.Target == model.WASITarget && !opt.DependenciesOnly && !opt.Export {
+		outputs, err = stageApplications(ctx, stagedProducts, outputs, plans, opt)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	var activateView func() error
 	files := make([]productFile, len(outputs))
 	for i, output := range outputs {

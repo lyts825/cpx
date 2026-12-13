@@ -92,6 +92,7 @@ type ResolveTarget struct {
 }
 
 type Target struct {
+	WASI                  *WASIPermissions  `toml:"wasi,omitempty" json:",omitempty"`
 	Export                *TargetExport     `toml:"export,omitempty" json:",omitempty"`
 	ConsumerTest          bool              `toml:"consumer-test,omitempty" json:",omitempty"`
 	Name                  string            `toml:"name"`

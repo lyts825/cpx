@@ -134,6 +134,14 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 			return withHint(err, "核对锁和离线源，或在联网环境运行 cpx fetch --locked")
 		}
 		if !check {
+			if opt.Target == model.WASITarget || slices.ContainsFunc(graphs, func(g model.Graph) bool { return g.Target == model.WASITarget && g.Host == model.HostTarget() }) {
+				tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, !opt.Offline && !opt.Frozen, nil)
+				if err != nil {
+					return phase("TOOLCHAIN_MISSING", err)
+				}
+				inputs.Toolchain = tools.ID
+				defer releaseAfter(&resultErr, tools.Close)
+			}
 			break
 		}
 		if tools == nil {

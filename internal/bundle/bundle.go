@@ -103,7 +103,7 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 	if !validLeaf(name) || p == windows && (strings.EqualFold(name, "bundle.json") || strings.EqualFold(name, "sbom.spdx.json")) {
 		return "", nil, fmt.Errorf("bundle: invalid executable name %q", name)
 	}
-	if p != windows {
+	if p == linux {
 		name = path.Join("bin", name)
 	}
 	state := &closure{
@@ -174,7 +174,25 @@ func RunEnvironment(env []string, target string) []string {
 
 func (c *closure) collect(root string, product build.Product, tools *toolchain.Tools) error {
 	appInput := inputFile{path: product.Path, root: filepath.Dir(product.Path)}
-	if _, err := c.addBinary(c.manifest.Entry, appInput, true); err != nil {
+	if c.target == wasi {
+		if len(product.RuntimeFiles) != 0 || !strings.HasSuffix(c.manifest.Entry, ".wasm") {
+			return fmt.Errorf("TARGET_UNSUPPORTED: WASI bundle requires a command module without native libraries")
+		}
+		for _, suffix := range []string{"", ".json"} {
+			in := inputFile{path: product.Path + suffix, root: appInput.root}
+			name, err := in.regular()
+			if err != nil {
+				return err
+			}
+			file, err := newBundledFile(name)
+			if err != nil {
+				return err
+			}
+			file.Path = c.manifest.Entry + suffix
+			file.mode = 0644
+			c.files[c.target.key(file.Path)] = file
+		}
+	} else if _, err := c.addBinary(c.manifest.Entry, appInput, true); err != nil {
 		return err
 	}
 	for _, filename := range product.RuntimeFiles {

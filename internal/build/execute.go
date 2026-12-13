@@ -383,6 +383,7 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if err != nil {
 		return false, fmt.Errorf("link %s: %w", u.key, err)
 	}
+	u.linkKey = result.Key
 	return result.Hit, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"cpx/internal/cli"
 	"cpx/internal/envshim"
 	"cpx/internal/model"
+	"cpx/internal/wasirun"
 )
 
 func main() {
@@ -47,6 +48,11 @@ func main() {
 				failure.Compatibility = mismatch
 			}
 			var child *exec.ExitError
+			var guest *wasirun.ExitError
+			if errors.As(err, &guest) {
+				exit := int(guest.Code)
+				failure.ChildExit = &exit
+			}
 			if errors.As(err, &child) {
 				exit := child.ExitCode()
 				failure.ChildExit = &exit

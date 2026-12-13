@@ -14,6 +14,7 @@ import (
 	"cpx/internal/envshim"
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/toolchain"
 )
 
 type Entry struct {
@@ -200,6 +201,9 @@ func Inspect(root, bundle string) (Info, error) {
 			info.ToolchainStatus = "缺失"
 			break
 		}
+	}
+	if m.Target == model.WASITarget {
+		bundle = toolchain.DigestForTarget(m.Target)
 	}
 	if info.ToolchainStatus == "存在" && bundle != "" && m.Toolchain.Digest != bundle {
 		info.ToolchainStatus = "可升级"

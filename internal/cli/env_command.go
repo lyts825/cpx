@@ -93,7 +93,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		body, err := env.Activation(o.positional[0], dest, m)
 		return writeResult(out, body, err)
 	}
-	if old, bundled := m.Toolchain.Digest, toolchain.BundleDigest(); bundled != "" && old != bundled && o.values["upgrade-toolchain"] == "" {
+	if old, bundled := m.Toolchain.Digest, toolchain.DigestForTarget(m.Target); bundled != "" && old != bundled && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 当前发行文件无法复核环境的工具链 %s", old),
 			"使用原发行文件修复，或加 --upgrade-toolchain 切换到当前工具链")
 	}

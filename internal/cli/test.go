@@ -17,9 +17,11 @@ import (
 	"cpx/internal/bundle"
 	"cpx/internal/platform"
 	"cpx/internal/toolchain"
+	"cpx/internal/wasirun"
 )
 
 type productRunner struct {
+	grants       wasirun.Grants
 	root, target string
 	tools        *toolchain.Tools
 	args         []string
@@ -37,6 +39,10 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 		defer cancel()
 	}
 	started := time.Now()
+	if r.target == wasirun.Target {
+		err := wasirun.Run(ctx, path, wasirun.Options{Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut, Grants: r.grants, Timeout: timeout, PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true})
+		return path, time.Since(started), err
+	}
 	child := exec.CommandContext(ctx, path, r.args...)
 	child.Dir, child.Stdin = dir, stdin
 	child.Stdout, child.Stderr = out, errOut
@@ -168,6 +174,11 @@ func runTest(ctx context.Context, runner productRunner, product build.Product, s
 	result.Status, result.Error = "failed", err.Error()
 	result.TimedOut = errors.Is(err, context.DeadlineExceeded)
 	var child *exec.ExitError
+	var guest *wasirun.ExitError
+	if errors.As(err, &guest) {
+		code := int(guest.Code)
+		result.ExitCode = &code
+	}
 	if errors.As(err, &child) {
 		code := child.ExitCode()
 		result.ExitCode = &code

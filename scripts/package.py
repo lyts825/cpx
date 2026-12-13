@@ -352,8 +352,8 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
     (workspace / INDEX_NAME).write_bytes(data)
 
 
-def artifact_name(platform):
-    return f"cpx-{platform}" + (".exe" if platform.startswith("windows-") else "")
+def artifact_name(platform, program="cpx"):
+    return f"{program}-{platform}" + (".exe" if platform.startswith("windows-") else "")
 
 
 def publish(source, destination):
@@ -381,18 +381,41 @@ def license_supplements(provenance):
     return supplements
 
 
-def fetch_windows(archive, upstream):
+def fetch_archive(archive, upstream):
     print(f"Downloading {upstream.name}...", flush=True)
-    with tempfile.TemporaryDirectory(prefix=".download-windows-", dir=upstream.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix=".download-", dir=upstream.parent) as directory:
         download = Path(directory) / upstream.name
         subprocess.run(
             ["curl", "--fail", "--location", "--retry", "1", "--connect-timeout", "12",
-             "--max-time", "240", "--silent", "--show-error", "--output", str(download), archive["url"]],
+             "--max-time", "600", "--proto", "=https", "--silent", "--show-error",
+             "--output", str(download), archive["url"]],
             check=True,
         )
         if download.stat().st_size != archive["size"] or sha256(download) != archive["sha256"]:
-            raise ValueError(f"downloaded Windows archive failed verification: {archive['url']}")
+            raise ValueError(f"downloaded archive failed verification: {archive['url']}")
         os.replace(download, upstream)
+
+
+def wasi_release():
+    return json.loads((ROOT / "internal/toolchain/wasi.json").read_text(encoding="utf-8"))
+
+
+def prepare_wasi(platform, args):
+    spec = wasi_release()
+    pin = spec["hosts"][platform]
+    archive = args.cache / pin["filename"]
+    if not archive.exists() and args.fetch_wasi:
+        url = f'https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-{spec["version"]}/{archive.name}'
+        fetch_archive(dict(pin, url=url), archive)
+    if not archive.is_file() or archive.stat().st_size != pin["size"] or sha256(archive) != pin["sha256"]:
+        raise ValueError(f"missing or incorrect WASI SDK archive {archive} (see --fetch-wasi)")
+    if args.with_wasi_sdk and not args.prepare:
+        with tempfile.TemporaryDirectory(prefix=".wasi-", dir=args.dist) as work:
+            copy = Path(work) / archive.name
+            shutil.copyfile(archive, copy)
+            if sha256(copy) != pin["sha256"]:
+                raise ValueError(f"WASI SDK archive changed during copy: {archive}")
+            publish(copy, args.dist / archive.name)
 
 
 def prepared_digests(directory):
@@ -429,7 +452,7 @@ def prepare_bundle(platform, cache, download_windows, encoder):
     upstream = cache / filename
     if not upstream.is_file() and download_windows and platform == "windows-amd64":
         cache.mkdir(parents=True, exist_ok=True)
-        fetch_windows(archive, upstream)
+        fetch_archive(archive, upstream)
     if not upstream.is_file():
         raise ValueError(f"put the pinned upstream archive at {upstream} (source {archive['url']})")
     actual_digest = sha256(upstream)
@@ -505,6 +528,14 @@ def package(platform, bundle, digests, encoder, args):
                 cwd=ROOT, env=env, check=True,
             )
             artifact.chmod(0o755)
+            runner = Path(out) / artifact_name(platform, "cpx-vm")
+            subprocess.run(
+                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                 "-ldflags=-s -w", "-o", str(runner), "./cmd/cpx-vm"],
+                cwd=ROOT, env=env, check=True,
+            )
+            runner.chmod(0o755)
+            publish(runner, args.dist / runner.name)
             destination = args.dist / artifact.name
             publish(artifact, destination)
         print(f"Built {destination}", flush=True)
@@ -528,7 +559,9 @@ def build_encoder(go, work):
 
 
 def write_checksums(dist):
-    paths = [dist / artifact_name(platform) for platform in PLATFORMS]
+    paths = [dist / artifact_name(platform, program)
+             for platform in PLATFORMS for program in ("cpx", "cpx-vm")]
+    paths.extend(dist / pin["filename"] for pin in wasi_release()["hosts"].values())
     paths.append(dist / "cpx-offline-registry.zip")
     paths.append(dist / "cpx-registry.zip")
     with tempfile.TemporaryDirectory(prefix=".checksums-", dir=dist) as directory:
@@ -548,6 +581,8 @@ def main():
     parser.add_argument("--prepare", action="store_true", help="prepare the internal toolchain archives without linking")
     parser.add_argument("--fetch-windows", action="store_true", help="download the pinned Windows archive if missing")
     parser.add_argument("--fetch-registry", action="store_true", help="download missing pinned package archives")
+    parser.add_argument("--fetch-wasi", action="store_true", help="cache and verify missing WASI SDK archives")
+    parser.add_argument("--with-wasi-sdk", action="store_true", help="copy verified WASI SDK archives next to cpx")
     parser.add_argument("--no-bundled-registry", action="store_true", help="build a CLI with no embedded package snapshot")
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
     parser.add_argument("--official-registry-url", help="official HTTPS base URL for the cpx registry")
@@ -611,16 +646,19 @@ def main():
             parser.error(f"cannot prepare release tools or registry: {error}")
         for platform in dict.fromkeys(args.platform or PLATFORMS):
             try:
+                if args.fetch_wasi or args.with_wasi_sdk:
+                    prepare_wasi(platform, args)
                 bundle, digests = prepare_bundle(platform, args.cache, args.fetch_windows, encoder)
                 if args.prepare:
                     print(bundle / PAYLOAD_NAME, flush=True)
                 else:
                     package(platform, bundle, digests, encoder, args)
-                    write_checksums(args.dist)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError,
                     zipfile.BadZipFile) as error:
                 print(f"{platform}: {error}", file=sys.stderr)
                 failed = True
+        if not failed and not args.prepare:
+            write_checksums(args.dist)
     return int(failed)
 
 

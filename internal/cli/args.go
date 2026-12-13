@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cpx/internal/model"
+	"cpx/internal/wasirun"
 )
 
 type command struct {
@@ -28,9 +29,9 @@ var commands = []command{
 		name: "init", group: "项目与依赖",
 		usage:       "init [目录|脚本文件] [选项]",
 		description: "创建或初始化 C/C++ 工程、工作区或单文件脚本",
-		flags:       "lib c shared header-only workspace script edition quiet",
+		flags:       "lib c shared header-only workspace portable script edition quiet",
 		notes:       "省略目录时在当前目录初始化工程并保留已有文件；传入 --script 时创建带 // /// cpx 内联元数据的单文件脚本。",
-		examples:    "cpx init hello\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
+		examples:    "cpx init hello\ncpx init hello --portable\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
 	},
 	{
 		name: "add", group: "项目与依赖",
@@ -74,8 +75,8 @@ var commands = []command{
 	{
 		name: "run", group: "构建与运行",
 		usage:       "run [目标|脚本文件] [选项] [-- 参数...]",
-		description: "构建并运行可执行目标，或直接零配置运行单个 C/C++ 文件",
-		flags:       buildFlags + " with script edition no-ide cmake cmake-define",
+		description: "构建并运行工程目标，或直接运行 C/C++ 文件和 WASI 应用",
+		flags:       buildFlags + " with script edition no-ide cmake cmake-define timeout allow-dir allow-write-dir allow-env",
 		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
 		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with curated/fmt hello.cpp -- arg1",
 	},
@@ -83,7 +84,7 @@ var commands = []command{
 		name: "test", group: "构建与运行",
 		usage:       "test [目标] [选项] [-- 参数...]",
 		description: "构建并运行选中的测试目标，按目标汇总结果",
-		flags:       buildFlags + " fail-fast no-run timeout no-ide json",
+		flags:       buildFlags + " fail-fast no-run timeout no-ide json allow-dir allow-write-dir allow-env",
 		notes:       "在多包工作区可用 '包名/*' 选择该成员的所有测试目标。",
 		examples:    "cpx test\ncpx test app-test --locked\ncpx test --jobs 4 --timeout 30s --json",
 	},
@@ -289,6 +290,7 @@ var commands = []command{
 }
 
 type options struct {
+	grants           wasirun.Grants
 	selection        *environmentSelection
 	values           map[string]string
 	features         []string
@@ -412,7 +414,7 @@ func usageError(format string, args ...any) error {
 }
 
 func repeatableOption(key string) bool {
-	return key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
+	return key == "allow-env" || key == "allow-dir" || key == "allow-write-dir" || key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
 }
 
 func parse(cmd command, args []string) (options, error) {
@@ -493,6 +495,12 @@ func parse(cmd command, args []string) (options, error) {
 			if !slices.Contains(o.upgradePackages, v) {
 				o.upgradePackages = append(o.upgradePackages, v)
 			}
+		case "allow-dir":
+			o.grants.Read = append(o.grants.Read, v)
+		case "allow-write-dir":
+			o.grants.Write = append(o.grants.Write, v)
+		case "allow-env":
+			o.grants.Env = append(o.grants.Env, v)
 		case "with":
 			if strings.TrimSpace(v) == "" {
 				return o, usageError("--with 需要非空依赖声明")
@@ -595,7 +603,7 @@ func parse(cmd command, args []string) (options, error) {
 	if o.values["no-ide"] != "" && o.values["ide-only"] != "" {
 		return o, usageError("--no-ide 和 --ide-only 不能同时使用")
 	}
-	if o.values["no-run"] != "" && (o.timeout > 0 || o.values["fail-fast"] != "" || len(o.forward) > 0) {
+	if o.values["no-run"] != "" && (o.vmOptions() || o.values["fail-fast"] != "" || len(o.forward) > 0) {
 		return o, usageError("--no-run 只构建测试目标，不能同时指定 --timeout、--fail-fast 或测试程序参数")
 	}
 	if o.values["release"] != "" {

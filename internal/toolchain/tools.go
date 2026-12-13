@@ -186,6 +186,9 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 	if target == platform.MSVCTarget {
 		return openMSVC(ctx, cacheDir)
 	}
+	if target == platform.WASITarget {
+		return OpenWASI(ctx, cacheDir, false, progress)
+	}
 	if target != host {
 		return nil, fmt.Errorf("toolchain target %q is unavailable on %s", target, host)
 	}

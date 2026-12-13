@@ -1,0 +1,76 @@
+// cpx-vm runs a portable application without a project, cache or compiler.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"cpx/internal/notices"
+	"cpx/internal/version"
+	"cpx/internal/wasirun"
+)
+
+func main() { os.Exit(run()) }
+func run() int {
+	opt := wasirun.Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PolicyFile: os.Getenv("CPX_WASI_POLICY")}
+	inspect := flag.Bool("inspect", false, "print module requirements without invoking it")
+	showVersion := flag.Bool("version", false, "print version")
+	licenses := flag.Bool("licenses", false, "print third-party notices")
+	flag.DurationVar(&opt.Timeout, "timeout", 30*time.Second, "execution time limit")
+	for name, values := range map[string]*[]string{"allow-env": &opt.Grants.Env, "allow-dir": &opt.Grants.Read, "allow-write-dir": &opt.Grants.Write} {
+		flag.Func(name, "grant a declared variable or SLOT=DIR", func(v string) error { *values = append(*values, v); return nil })
+	}
+	flag.Parse()
+	if *licenses {
+		if err := notices.Write(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 5
+		}
+		return 0
+	}
+	if *showVersion {
+		fmt.Println("cpx-vm", version.String(), wasirun.Target)
+		return 0
+	}
+	if opt.Timeout <= 0 || opt.Timeout > time.Hour {
+		fmt.Fprintln(os.Stderr, "USAGE: timeout must be positive and at most 1h")
+		return 2
+	}
+	if flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "usage: cpx-vm [flags] FILE.wasm [--] [arguments...]")
+		return 2
+	}
+	file := flag.Arg(0)
+	opt.Args = flag.Args()[1:]
+	if len(opt.Args) > 0 && opt.Args[0] == "--" {
+		opt.Args = opt.Args[1:]
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	var err error
+	if *inspect {
+		var m wasirun.Manifest
+		m, err = wasirun.Inspect(ctx, file)
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(m)
+		}
+	} else {
+		err = wasirun.Run(ctx, file, opt)
+	}
+	if err == nil {
+		return 0
+	}
+	var exit *wasirun.ExitError
+	if errors.As(err, &exit) && exit.Code <= 255 {
+		return int(exit.Code)
+	}
+	fmt.Fprintln(os.Stderr, err)
+	return 5
+}

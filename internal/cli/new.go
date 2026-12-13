@@ -19,9 +19,9 @@ var projectName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 type templateFile struct{ name, body string }
 
 type projectTemplate struct {
-	kind, edition   string
-	useC, workspace bool
-	script          bool
+	kind, edition    string
+	useC, workspace  bool
+	script, portable bool
 }
 
 func newProjectTemplate(o options) (projectTemplate, error) {
@@ -30,6 +30,7 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 		useC:      o.values["c"] != "",
 		workspace: o.values["workspace"] != "",
 		script:    o.values["script"] != "",
+		portable:  o.values["portable"] != "",
 	}
 	if t.script && len(o.positional) == 1 {
 		if t.useC && !scriptUsesC(o.positional[0]) {
@@ -38,6 +39,9 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 		t.useC = scriptUsesC(o.positional[0])
 	}
 	shared, headerOnly, lib := o.values["shared"] != "", o.values["header-only"] != "", o.values["lib"] != ""
+	if t.portable && (t.script || shared) {
+		return t, usageError("--portable 需要工程清单和静态链接，不能与 --script 或 --shared 同用")
+	}
 	if t.script && (shared || headerOnly || lib || t.workspace) {
 		return t, usageError("--script 不能与 --lib、--shared、--header-only 或 --workspace 一起使用")
 	}
@@ -71,11 +75,45 @@ const templateResolveTargets = `resolve-targets = [
 ]
 `
 
+const portableWorkspace = `resolve-targets = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+]
+
+[environments.default]
+profile = "debug"
+layout = "isolated"
+
+[environments.ci]
+extends = "default"
+profile = "release"
+
+[environments.portable]
+extends = "ci"
+target = "wasm32-wasip1"
+prebuilt = "never"
+`
+
+func (t projectTemplate) workspaceHeader(member string) string {
+	version, targets := 1, templateResolveTargets
+	if t.portable {
+		version, targets = 2, portableWorkspace
+	}
+	var members string
+	if member != "" {
+		members = fmt.Sprintf("members = [%q]\n", member)
+	}
+	return fmt.Sprintf("format = %d\n\n[workspace]\n%s%s", version, members, targets)
+}
+
 func (t projectTemplate) files(name string) (string, []templateFile) {
 	var manifest strings.Builder
-	manifest.WriteString("format = 1\n")
-	if !t.workspace {
-		manifest.WriteString("\n[workspace]\n" + templateResolveTargets)
+	if t.workspace {
+		manifest.WriteString("format = 1\n")
+	} else {
+		manifest.WriteString(t.workspaceHeader(""))
 	}
 	fmt.Fprintf(&manifest, `
 [package]
@@ -294,7 +332,7 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 		packageDir = filepath.Join(dest, member)
 		directories = append(directories, packageDir)
 		files = append(files, templateFile{"cpx.toml", manifest})
-		manifest = fmt.Sprintf("format = 1\n\n[workspace]\nmembers = [%q]\n%s", member, templateResolveTargets)
+		manifest = template.workspaceHeader(member)
 	}
 	files = append(files, templateFile{".gitignore", ".cpx/\n"})
 

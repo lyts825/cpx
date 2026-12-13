@@ -229,12 +229,15 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
         def run(*args):
             subprocess.run([cpx, *args], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
 
-        for recipe in sorted((ROOT / "ports").glob("*/port.toml")):
+        history = sorted((ROOT / "ports/cpx-history").glob("*/*/port.toml"))
+        current = sorted((ROOT / "ports").glob("*/port.toml"))
+        for recipe in history + current:
             entry, objects = package_port(recipe.parent, downloads, fetch)
             name = entry["name"]
             if name != recipe.parent.name:
                 raise ValueError(f"unexpected package name {name} in {recipe}")
-            names.append(name)
+            if recipe in current:
+                names.append(name)
             archive = work / f"{name}.zip"
             archive.write_bytes(objects["archives/" + entry["archive-sha256"]])
             port = work / "ports" / entry["port-tree-sha256"]

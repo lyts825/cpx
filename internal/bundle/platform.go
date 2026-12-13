@@ -15,6 +15,7 @@ const (
 	unknown platform = iota
 	windows
 	linux
+	wasi
 )
 
 func platformFor(target string) (platform, error) {
@@ -23,6 +24,8 @@ func platformFor(target string) (platform, error) {
 		return windows, nil
 	case osplatform.LinuxTarget:
 		return linux, nil
+	case osplatform.WASITarget:
+		return wasi, nil
 	default:
 		return unknown, fmt.Errorf("unsupported bundle target %q", target)
 	}
@@ -41,6 +44,8 @@ func (p platform) target() string {
 		return osplatform.WindowsTarget
 	case linux:
 		return osplatform.LinuxTarget
+	case wasi:
+		return osplatform.WASITarget
 	default:
 		return ""
 	}

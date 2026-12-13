@@ -3,12 +3,13 @@ supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
   { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
 ]
 
 [port]
 name = "fmt"
 version = "12.2.0"
-revision = 5
+revision = 6
 description = "Formatting library for C++"
 license-file = "LICENSE"
 abi = "cxx"
@@ -28,6 +29,11 @@ name = "fmt"
 kind = "staticlib"
 sources = ["src/format.cc", "src/os.cc"]
 public-headers = ["include"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+exclude = ["src/os.cc"]
+public-defines = ["FMT_USE_EXCEPTIONS=0", "FMT_USE_FCNTL=0"]
 
 [targets.export]
 cmake-package = "fmt"

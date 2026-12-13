@@ -1,0 +1,14 @@
+release = "https://github.com/fmtlib/fmt/releases/tag/12.2.0"
+url = "https://codeload.github.com/fmtlib/fmt/tar.gz/refs/tags/12.2.0"
+filename = "fmt-12.2.0-source.tar.gz"
+sha256 = "8b852bb5aa6e7d8564f9e81394055395dd1d1936d38dfd3a17792a02bebd7af0"
+root = "fmt-12.2.0"
+licenses = ["LICENSE"]
+include = [
+  "include/fmt/args.h", "include/fmt/base.h", "include/fmt/chrono.h",
+  "include/fmt/color.h", "include/fmt/compile.h", "include/fmt/core.h",
+  "include/fmt/format-inl.h", "include/fmt/format.h", "include/fmt/os.h",
+  "include/fmt/ostream.h", "include/fmt/printf.h", "include/fmt/ranges.h",
+  "include/fmt/std.h", "include/fmt/xchar.h",
+  "src/format.cc", "src/os.cc",
+]

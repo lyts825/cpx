@@ -44,6 +44,8 @@ func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	r.CC, r.CXX, r.AR = record(tools.CC, tools.CCArgs), record(tools.CXX, tools.CXXArgs), record(tools.AR, tools.ARArgs)
 	if tools.Flavor == "zig" {
 		r.Linker = record(tools.CC, []string{"ld.lld"})
+	} else if tools.Linker != "" {
+		r.Linker = record(tools.Linker, nil)
 	} else {
 		r.Linker = envshim.Tool{Path: "bin/ld.lld.exe"}
 	}

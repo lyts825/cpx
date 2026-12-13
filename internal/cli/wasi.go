@@ -1,0 +1,28 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+
+	"cpx/internal/wasirun"
+)
+
+func (o options) vmOptions() bool {
+	return o.timeout > 0 || o.hasGrants()
+}
+
+func (o options) hasGrants() bool {
+	return len(o.grants.Env)+len(o.grants.Read)+len(o.grants.Write) > 0
+}
+
+func runWASI(ctx context.Context, file string, o options, out, errOut io.Writer) error {
+	err := wasirun.Run(ctx, file, wasirun.Options{
+		Args: o.forward, Stdin: os.Stdin, Stdout: out, Stderr: errOut, Timeout: o.timeout, Grants: o.grants, PolicyFile: os.Getenv("CPX_WASI_POLICY"),
+	})
+	if err != nil {
+		return &TargetError{Triple: wasirun.Target, Subject: filepath.Base(file), cause: err}
+	}
+	return nil
+}
