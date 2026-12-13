@@ -1,10 +1,10 @@
 # cpx
 
-cpx 是面向原生 C 和 C++ 工程的包管理与构建工具。每个平台各有一个可执行文件，内含编译器、链接器、归档器和目标系统头文件。第一次构建会将工具链解包到当前用户的缓存。创建和构建示例工程只需操作系统、对应文件和用户可写的磁盘空间。第三方库可从本地镜像导入，或从[配置的 HTTPS 注册表](#online-registry)下载。
+cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版本为 **3.0.0-dev**。项目只维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。工程清单沿用格式 1，新写入的 `cpx.lock` 使用格式 2。详见[版本记录](CHANGELOG.md)。
+当前开发版为 **3.0.0-dev.1**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-本页命令使用当前开发版。从源码生成单文件发行产物的方法见[构建说明](#从源码重建发行文件)。历史候选版及其离线套件见[版本记录](CHANGELOG.md)。
+[原生入门](#构建第一个工程) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 ## 构建第一个工程
 
@@ -33,24 +33,82 @@ cd hello
 
 cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx lock`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
 
+## 用同一份源码运行原生程序和 Wasm
+
+下面的命令假定已将本机程序命名为 `cpx` 和 `cpx-vm` 并放入 `PATH`。构建可移植目标时，先把本机的 `wasi-sdk-35.0-x86_64-windows.tar.gz` 或 `wasi-sdk-35.0-x86_64-linux.tar.gz` 放到 `cpx` 同目录，也可以把 `CPX_WASI_SDK` 设为该归档的完整路径。联网时，`cpx fetch` 可以下载缺失的 SDK。只执行现成模块时只需本机运行器和应用文件。
+
+```sh
+cpx init guide --portable
+cd guide
+cpx add fmt
+cpx fetch --all-targets --locked
+```
+
+将 `src/main.cpp` 替换为以下代码。
+
+```cpp
+#include <fmt/format.h>
+int main() {
+    fmt::print("answer={}\n", 6 * 7);
+}
+```
+
+```sh
+cpx run --env-name ci --frozen
+cpx test --env-name ci --frozen
+cpx run --env-name portable --frozen
+cpx test --env-name portable --frozen
+cpx build --env-name portable --frozen --bundle --sbom
+```
+
+两个 `run` 都输出 `answer=42`。`ci` 生成当前系统的原生程序，`portable` 生成 WASI Preview 1 命令行模块。模板为主程序和测试各声明两条原生组合和两条 Wasm 组合，锁中共八个解。新增依赖必须支持实际用到的目标，按目标添加依赖可用 `cpx add zlib --when os=linux`。
+
+将 `.cpx/dist/wasm32-wasip1/release/guide/` 整个目录复制到另一台受支持的机器，进入该目录。保留 `guide.wasm.json`、许可文件和物料清单。接收端可以使用以下命令。
+
+```sh
+cpx-vm --inspect guide.wasm
+cpx-vm guide.wasm
+```
+
+装有完整管理器时也可用 `cpx run ./guide.wasm -- 参数`。独立运行器保留模块的退出状态。通过 `cpx run` 运行的应用失败时，管理器返回 5，`--diagnostic-format json` 中的 `child_exit` 记录子程序状态。
+
+### Wasm 适用范围和权限
+
+第一版支持单线程、静态链接、32 位指针的命令行程序，关闭 C++ 异常和 RTTI。原生动态库、预编译原生对象和依赖系统图形界面的程序不能直接搬入。默认执行时限为 30 秒，可用 `--timeout` 调整至最多 1 小时。模块上限 16 MiB，线性内存最多 64 MiB，标准输出和标准错误共用 16 MiB 额度。
+
+应用默认可用参数、标准流、时钟和随机数。宿主目录、环境变量、网络和子进程默认不可用。目录和变量需要在应用对应的 `[[targets]]` 下声明。例如需要读取输入目录、可选写入结果时，可增加以下内容。
+
+```toml
+[targets.wasi.required]
+read = ["data"]
+
+[targets.wasi.optional]
+write = ["out"]
+env = ["APP_MODE"]
+```
+
+重新构建后，用 `cpx-vm --allow-dir data=./input --allow-write-dir out=./results guide.wasm` 映射两个已存在的目录。应用看到的是 `/data` 和 `/out`。传入 `--allow-env APP_MODE` 才会转交该变量。运行器会拒绝未声明的授权，并在缺少必需权限时停止。裸模块不能申请额外权限。
+
+可用 `CPX_WASI_POLICY` 指定本机 JSON 策略文件。例如 `{"format":1,"allow":{"read":["data"],"write":[],"env":[]}}` 只允许用户再授予 `data` 读权限。运行器检查模块摘要、导入与资源要求。描述文件与模块同时来自第三方时，仍须通过可信渠道验证发行者。
+
 ## 单文件 C/C++ 脚本模式（零样板运行）
 
-无需创建 `cpx.toml`，可以直接编译并运行任意单个 `.cpp` / `.c` 源文件；支持用可重复的 `-w`/`--with` 传入临时依赖，或在源码顶部写入对标 PEP 723 的 `// /// cpx` 内联元数据块：
+单个 C 或 C++ 源文件可以直接运行。用可重复的 `-w` 或 `--with` 传入临时依赖，也可以在源码顶部写入 `// /// cpx` 内联元数据块。
 
 ```sh
 cpx init --script hello.cpp
-cpx add --script hello.cpp curated/fmt@^12.2.0
-cpx run hello.cpp --registry-dir ../cpx-offline-registry.zip
-cpx run --with curated/nlohmann-json hello.cpp -- --arg1
+cpx add --script hello.cpp fmt@^12.2.0
+cpx run hello.cpp
+cpx run --with nlohmann-json hello.cpp -- --arg1
 ```
 
-源码中的内联元数据支持简洁依赖列表或标准 `[dependencies]` 表：
+源码中的内联元数据支持简洁依赖列表和标准 `[dependencies]` 表。
 
 ```cpp
 // /// cpx
 // edition = "c++20"
 // dependencies = [
-//   "curated/fmt@^12.2.0",
+//   "cpx/fmt@^12.2.0",
 // ]
 // ///
 
@@ -67,7 +125,17 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-配置 HTTPS 注册表后，`cpx add` 会下载缺失的依赖，`cpx build` 会补齐当前构建所需的材料。以下步骤使用 2.0.0-dev。已有的 `v1.1.0-rc.1` 候选版可继续使用[精选离线 ZIP](#使用精选依赖)。
+默认开发版的 `cpx` 源含 18 个原生包，其中 6 个也支持 `wasm32-wasip1`。运行 `cpx search --target wasm32-wasip1 --page 1 --limit 10` 可按目标查询。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+
+| 操作 | 核验范围 |
+| --- | --- |
+| `cpx lock --check --offline` | 检查清单与锁的一致性。源码可能尚未备齐 |
+| `cpx fetch --locked` | 按锁取件，核验本机工具链，不编译、不改锁 |
+| `cpx fetch --all-targets --locked --json` | 为锁中全部组合准备依赖。`toolchains` 是已核验的本机工具链，`deferred_toolchains` 列出需在其他机器或显式目标下核验的行 |
+| `cpx env check --offline` | 核对当前选择的输入、工具链及已有环境，检查可静态判断的构建限制。动态探针仍须实际构建 |
+| `cpx build --frozen` | 用现有锁和本地材料构建，允许写入派生缓存和构建结果 |
+
+显式使用 `fetch --env-name <名称>` 可核验本机 MSVC 环境。预取所有目标不安装厂商 SDK。导出注册表镜像时，另行保存编译工具、项目代码、本地依赖和补丁。
 
 ### 配置注册表并构建
 
@@ -121,7 +189,7 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 `--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
 
-使用 `cpx add <包名>` 时，显式单源镜像优先。其次使用用户配置根级的 `default-registry`，再使用发行文件内置的公共源。也可用 `cpx add 注册表/包名` 指定来源。用户配置根级的 `offline = true` 禁用注册表联网，包括联网补件。
+未限定来源的包优先使用显式单源镜像，其次使用配置的默认源。无其他来源配置时，默认开发版使用内置的 `cpx` 快照。配置正式 HTTPS 地址和根公钥的发行程序会使用指定服务。显式的 `注册表/包名` 限定来源。用户配置根级的 `offline = true` 同时禁止注册表和 WASI SDK 联网取件。
 
 `cpx search <包名片段>` 查询匹配的包。用 `cpx info <[注册表/]包名> --json` 读取版本及摘要。两条命令只读取索引元数据。制包时可在配方的 `[port]` 中填写 `description` 和 `license`。新索引还记录特性、支持条件、预编译 ABI 和收据摘要。旧索引可查询版本和修订。
 
@@ -181,8 +249,11 @@ fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 
 | --- | --- |
 | 在当前目录或新目录初始化工程 | `cpx init`、`cpx init hello` 或 `cpx init --lib`；默认生成 `src/**/*.cpp` 递归 glob |
 | 创建 C 工程、工作区或单文件脚本 | `cpx init math --c --edition c17 --shared`；单文件脚本用 `cpx init --script demo.cpp` |
-| 直接运行单个 C/C++ 文件 | `cpx run demo.cpp` 或 `cpx run --with curated/fmt demo.cpp -- arg1` |
-| 添加或更新直接依赖（默认幂等） | `cpx add curated/fmt "curated/zlib>=1.3"`；在工作区成员目录内自动识别当前包，也可用 `-p app` 显式指定；脚本用 `--script demo.cpp` |
+| 直接运行单个 C/C++ 文件 | `cpx run demo.cpp` 或 `cpx run --with fmt demo.cpp -- arg1` |
+| 添加或更新直接依赖 | `cpx add fmt "zlib>=1.3"`，也可用 `-p app` 指定成员 |
+| 添加条件依赖 | `cpx add zlib --when os=linux`。重复传入 `--when` 可按键组合条件 |
+| 准备命名环境 | `cpx venv --name ci`、`cpx env check --env-name ci --offline` |
+| 构建和运行可移植程序 | `cpx run --env-name portable`、`cpx run ./guide.wasm` |
 | 批量移除直接依赖 | `cpx remove fmt zstd`（或 `-p app`、`--dev`、`--script demo.cpp`） |
 | 生成、校验或升级锁文件 | `cpx lock`、`cpx lock --check`、`cpx lock -P fmt -P zlib`、`cpx lock --upgrade`（`-U`） |
 | 同步依赖与 IDE 编译数据库 | `cpx sync` 构建依赖并更新 `.cpx/ide/compile_commands.json` 和 `debug-maps.json`。只刷新 IDE 数据时用 `cpx sync --ide-only` |
@@ -210,11 +281,11 @@ fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 
 
 `add` 和 `remove` 都可以一次处理多个直接依赖，且 `add` 默认幂等（重复添加直接更新约束、特性或来源）。整批求解成功后才提交成员清单与根锁文件，任一项失败时保留原文件。在虚拟工作区子包目录运行 `add`、`remove`、`build`、`sync`、`run`、`test`、`tree` 或 SDK 版 `export` 时，省略项目和目标选择即可自动选中当前成员。
 
-`cpx add curated/fmt` 将选中的版本写成兼容约束（如 `^12.2.0`），以简洁行内表插入 `[dependencies]` 节下。显式写 `curated/fmt@*` 可保留通配约束，也支持 `curated/fmt>=12.0`、`curated/fmt==12.2.0` 写法。按当前注册表更新锁文件时，运行 `cpx lock -P fmt`（可重复指定多个 `-P`）或 `cpx lock --upgrade`（`-U`）。
+`cpx add cpx/fmt` 将选中的版本写成兼容约束（如 `^12.2.0`），以简洁行内表插入 `[dependencies]` 节下。显式写 `cpx/fmt@*` 可保留通配约束，也支持 `cpx/fmt>=12.0`、`cpx/fmt==12.2.0` 写法。按当前注册表更新锁文件时，运行 `cpx lock -P fmt`（可重复指定多个 `-P`）或 `cpx lock --upgrade`（`-U`）。
 
 执行 `cpx add --dev 包名` 将依赖写入 `[dev-dependencies]`。只有该成员自己的 `test` 目标可用这些依赖。用 `cpx test --workspace-package app` 或 `cpx test "app/*"` 只运行 `app` 的测试。
 
-在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "curated", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。
+在工作区根的 `[workspace.dependencies]` 中声明 `fmt = { registry = "cpx", version = "^12.2.0" }`，成员可在自己的依赖表中写 `fmt = { workspace = true }`。
 
 `cpx registry list --registry-dir ../cpx-offline-registry.zip --json` 可在工程外查询包、版本、修订、特性和支持条件。`cpx registry verify` 校验当前索引、历史快照和引用的材料。
 
@@ -222,24 +293,59 @@ fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 
 
 ## 虚拟环境
 
-已有 CMake 工程可以用 cpx 管理第三方库和工具链。在工程目录初始化清单，添加依赖，再创建环境。示例假设离线 ZIP 位于工程上级目录，且已安装 CMake 3.24 或更新版本及 Ninja。
+项目清单和锁决定依赖。`cpx venv` 把选中成员、目标和配置的工具与库安装到工程内。无需先安装 CMake，也无需激活 Shell。沿用上面的 `guide` 工程即可验证。
+
+```sh
+cpx venv --name ci --frozen
+cpx env info --env-name ci --json
+cpx env check --env-name ci --offline
+cpx exec --env-name ci -- pkg-config --modversion fmt
+cpx exec --env-name ci -- cpx-c++ -std=c++20 src/main.cpp -o local.exe
+cpx metadata --format-version 2 --env-name ci --frozen
+```
+
+示例中的 `local.exe` 是 Windows 原生输出名，在 Linux 上可换成 `local`。`cpx exec` 在宿主上执行工具。普通的 `cpx build`、`run`、`test` 可直接使用环境声明，首次运行前不必先执行 `venv`。
+
+### 命名环境和选择规则
+
+`cpx init --portable` 生成格式 2 清单。已有原生项目也可将顶层 `format` 调为 `2`，在工作区根清单添加下面两个表，并保留原来的 `[workspace]` 和包声明。
+
+```toml
+[environments.default]
+profile = "debug"
+layout = "isolated"
+
+[environments.ci]
+extends = "default"
+profile = "release"
+```
+
+- 环境可继承一个父环境。`features` 整组替换，`[]` 可清空，`conditions` 按键合并。目标与特性组合须能匹配工作区的求解矩阵。
+- `--env-name ci` 只影响当前调用。`cpx env use ci` 将本机偏好写到 `.cpx/selected-env`，仅供交互终端使用。CI、非交互输入和 `--frozen` 忽略此偏好，建议明确写环境名。`--env DIR` 始终表示已有环境路径。
+- 默认环境在 `.cpx/env/`，其他环境在 `.cpx/envs/<名称>/`。格式 1 默认保留扁平布局，格式 2 默认按包隔离。`cpx-env.json` 指向当前代次，`generations/<代次>/components.json` 列出组件。每个包在 `pkgs/<包名>/<版本>/<构建标识>/` 保存副本和 `receipt.json`，可查来源、修订与文件摘要。
+- 运行 `cpx env repair --env-name ci --verify` 重建已过期环境。工具链变化时先确认兼容性，再显式加 `--upgrade-toolchain`。使用中的环境会拒绝清理或切换。若出现 `ENV_UNOWNED`，先移走提示中的自建文件。
+- `cpx clean --env --env-name ci` 只清理指定工程环境。`cpx cache variants --verify --json` 复核全局变体。`cpx explain guide --env-name ci` 解释最近一次构建的缓存决策。
+
+### 接入外部 CMake
+
+已有 CMake 工程可以用同一套环境管理第三方库和工具链。以下例子使用默认环境、本机 CMake 和 Ninja。
 
 ```sh
 cpx init
-cpx add curated/fmt --offline --registry-dir ../cpx-offline-registry.zip
-cpx venv --offline --registry-dir ../cpx-offline-registry.zip
+cpx add fmt
+cpx venv
 cpx exec -- cmake -S . -B build -G Ninja
-cmake --build build
+cpx exec -- cmake --build build
 ```
 
-CMake 工程可以用 `find_package(fmt CONFIG REQUIRED)`，并链接 `fmt::fmt`。编译器在 CMake 缓存中指向 `.cpx/env/bin/`，因此后续的 `cmake --build` 可以直接运行。Windows 也可选择 MinGW Makefiles。
+CMake 工程可以用 `find_package(fmt CONFIG REQUIRED)`，并链接 `fmt::fmt`。编译器在 CMake 缓存中指向环境的 `bin/`。为不同环境使用不同构建目录。通过 `cpx exec` 包裹整个外部构建，可以在执行期间锁定当前环境。Windows 也可选择 MinGW Makefiles。
 
 - `cpx venv` 默认创建 `.cpx/env`，按一个目标平台、构建配置和工作区成员投影依赖。用 `--include-self` 一并导出成员的库，用 `--no-dev` 排除测试依赖。
 - 环境会保存创建时的 `--prebuilt` 策略。`env repair` 和自动刷新沿用该策略。用 `sync` 显式指定新的 `--prebuilt` 策略并成功刷新环境后，环境会保存新策略。`sync --frozen` 刷新环境时也禁止联网和改写锁文件。
 - 在没有锁文件的工程中，用 `venv --features` 选择未登记的临时组合时，cpx 不创建锁文件。如果随后用 `cpx lock --no-sync-env` 生成锁文件，`cpx env info --json` 会显示 `stale` 为 `true`。运行 `cpx env repair` 可刷新环境。
-- `add`、`remove`、更新锁的 `lock` 和默认的 `sync` 会刷新已有工程环境。加 `--no-sync-env` 可跳过。用 `cpx env info` 查看状态，用 `cpx env repair --verify` 重建并完整校验工具链。
+- `add`、`remove`、改锁的 `lock` 和 `sync` 支持刷新已有工程环境。加 `--no-sync-env` 可跳过。锁变化后，用 `env info --env-name <名称>` 检查其他环境，按需分别修复。
 - `cpx exec -- <命令>` 只为一次调用设置变量。要进入子 Shell，运行 `cpx shell`。要激活当前 Shell，在 Bash/Zsh 运行 `source .cpx/env/activate`，在 PowerShell 运行 `. .\.cpx\env\activate.ps1`，完成后运行 `deactivate`。
-- 在工程外运行 `cpx venv ./lab` 可创建独立环境。激活后在工程外使用 `add`、`remove` 和 `lock` 管理它。临时依赖可用 `cpx exec --with curated/fmt -- pkg-config --modversion fmt`，并按需指定 `--registry-dir`。临时环境按预编译策略分别缓存。加 `--locked` 或 `--frozen` 时，需要已有匹配的缓存环境。
+- 在工程外运行 `cpx venv ./lab` 可创建独立环境。激活后在工程外使用 `add`、`remove` 和 `lock` 管理它。临时依赖可用 `cpx exec --with cpx/fmt -- pkg-config --modversion fmt`，并按需指定 `--registry-dir`。临时环境按预编译策略分别缓存。加 `--locked` 或 `--frozen` 时，需要已有匹配的缓存环境。
 - `cpx clean --env` 清理工程环境。默认的 `cpx clean` 保留环境。头文件同名且内容不同时，用 `--layout isolated` 保留各库独立的路径。
 
 默认的 `strict` 隔离清除宿主的头文件和库搜索变量。外部构建按环境的编译器、库和元数据工作。`cpx build`、`run` 和 `test` 继续使用 cpx 自己的工具调用和沙箱。
@@ -295,6 +401,16 @@ cpx compiler configure --release --json
 
 外部配置生成的 JSON 包含 `build_dir`，可将该目录传给 `cmake --build`。用 `cpx exec --env <environment> -- <程序路径>` 启动依赖环境中动态库的程序。
 
+## 迁移历史注册表
+
+旧项目使用 `curated` 时，先保存匹配的镜像、清单和锁。要切换到 `cpx`，请在工作区根目录用可读取目标源的配置预览。使用内置快照时，不要把只含 `curated` 的旧 ZIP 指定为本次目标来源。
+
+```sh
+cpx registry migrate --from curated --to cpx --offline --json
+```
+
+核对涉及的成员、来源、上游版本、配方修订和摘要。需要执行迁移时用相同参数追加 `--apply <预览摘要>`。任一输入变化都会使确认失效。预览允许填充缓存，只有应用时才提交清单与锁。无法保持已锁定的上游版本或无法安全迁移补丁时，命令会停止。迁移后逐个重建已受影响的环境，并执行冻结构建。
+
 ## 从 2.x 迁移到 3.0
 
 1. 备份原清单和锁文件。检查 `workspace.resolve-targets`、默认目标和各处的 `when` 条件，移除不再支持的目标及其专用配置。新模板默认使用 `x86_64-w64-windows-gnu` 和 `x86_64-unknown-linux-gnu`。Windows 的 `x86_64-pc-windows-msvc` 仍可显式选择。
@@ -318,6 +434,21 @@ cpx compiler configure --release --json
 | `cpx tree --registry [包名]` / `--verify` / `--publish` | `cpx registry list [包名]` / `verify` / `publish` |
 | `cpx clean --cache`、`cpx clean --purge-cache` | `cpx cache prune`、`cpx cache clean`（查看路径用 `cpx cache dir`） |
 | `cpx add --update <pkg>` | 直接运行 `cpx add <pkg>`（默认幂等） |
+
+## 从 0.7.0 迁移脚本
+
+旧脚本可直接改用当前命令。需要核对 1.0.0 当时的中间写法时，查看 `v1.0.0` 标签中的 README。
+
+| 0.7.0 脚本 | 当前命令 |
+| --- | --- |
+| `cpx init [目录]`、`cpx new [目录]` | `cpx init [目录]` |
+| `cpx why 包名`、`cpx resolve` | `cpx tree 包名`、`cpx lock` |
+| `cpx install`、`cpx sync` | `cpx sync`、`cpx sync --ide-only` |
+| `cpx export [目标] --output 目录` | `cpx export [目标] -o 目录` |
+| `cpx abi-explain 包名` | `cpx explain 包名` |
+| `cpx gc`、`cpx gc --purge-cache` | 先用 `cpx cache prune --dry-run` 或 `cpx cache clean --dry-run` 查看影响范围，核对后移除 `--dry-run` |
+
+脚本需要同时禁止联网和改锁时使用 `--frozen`。只要禁止改锁时用 `--locked`，缺少材料时仍可按配置联网获取。
 
 ## 编译条件与接口
 
@@ -472,7 +603,7 @@ includes = ["stb/stb_image.h"]
 
 ```toml
 [patches]
-"curated/zlib" = [{ path = "patches/fix.patch", sha256 = "<补丁文件的 SHA-256>" }]
+"cpx/zlib" = [{ path = "patches/fix.patch", sha256 = "<补丁文件的 SHA-256>" }]
 ```
 
 运行 `cpx tree zlib` 查看补丁顺序和源码树摘要。cpx 合并 overlay 并应用配方补丁后，再按数组顺序应用工作区补丁。补丁中的路径相对于源码根，每个 hunk 的行号和上下文都必须匹配。迁移工程时一并复制根清单引用的补丁文件。
@@ -708,7 +839,9 @@ target_link_libraries(my_app PRIVATE cpx::plainmath::plainmath)
 cpx metadata --format-version 1 --locked --offline --profile release
 ```
 
-输出 JSON，顶层的 `schema_version` 固定为 `1`。`workspace` 列出根目录及声明的成员。`graphs` 分开记录各根目标的主机、目标、配置、依赖和已启用特性。`packages` 含公开与私有头目录、宏、配对声明，以及预编译状态。存在已发布的构建视图或已选择的 SDK 时，目标会列出相应产物路径。
+格式 1 的 `schema_version` 固定为 `1`。`workspace` 列出根目录及声明的成员。`graphs` 分开记录各根目标的主机、目标、配置、依赖和已启用特性。`packages` 含公开与私有头目录、宏、配对声明，以及预编译状态。
+
+`cpx metadata --format-version 2 --env-name ci --frozen` 另列 `environment`。`state` 区分 `absent`、`materialized`、`different-selection` 和 `stale`。记录包含环境选择及其来源，已有环境还会给出代次和工具链身份。匹配时可以读取组件索引、构建标识和包收据路径。可执行目标的 `runtime` 说明运行器、ABI、申请的权限及已有描述文件路径。实际授权由启动时决定。
 
 ## Windows MSVC ABI 目标
 
@@ -912,6 +1045,20 @@ require-signature = true
 
 开启 `require-signature` 后，客户端要求受信签名通过验证。严格离线重放仍需要适用的信任配置和镜像内的验证材料。[签名协议](DESIGN.md#registry-signatures)
 
+### 撤回配方和本机禁用
+
+维护者可在本地稀疏源上执行 `cpx registry yank 'sqlite3@3.55.0#1' --registry-dir ./site --json`。已签名目录须追加 `--sign-key <私钥路径>`。预览返回 `plan_sha256`，用相同选项追加 `--apply <摘要>` 生效。需要恢复时加 `--undo` 重新预览并确认。撤回只排除新的选择，旧锁仍能引用历史证明。
+
+需要连已锁定的修订也拒绝时，将 `CPX_REVOCATIONS` 指向可信的本地 TOML 文件，使用绝对路径。以下是示例策略，包名仅用于说明语法。
+
+```toml
+format = 1
+[revoked]
+"company/example@1.0.0#2" = "内部公告 001，升级到修复版"
+```
+
+当前客户端核验配方及使用受管环境时会检查该清单。命中后返回完整性错误，维护者需显式更新依赖并重建。已交付的程序、旧版工具及绕过受管入口的进程不受本机策略追溯控制。
+
 ## 从源码重建发行文件
 
 本节供维护者制作发行文件。Python 和 Go 只用于制作阶段。以下命令从仓库根目录执行，使用 Python 3.11 或更高版本。在 Windows 的 PowerShell 中可将 `python3` 换为 `py -3`。引导脚本安装到项目私有目录，发行构建固定使用 Go 1.27.4。
@@ -923,13 +1070,25 @@ python3 scripts/bootstrap_go.py
 python3 scripts/fetch_posix.py linux-amd64
 python3 scripts/package.py --platform windows-amd64 --fetch-windows --prepare
 python3 scripts/make_registry.py --fetch
-python3 scripts/package.py
+python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk
 ```
 
-上游工具归档位于 `.bootstrap/`。上述命令读取 `internal/version/VERSION`，将两个单文件、离线 ZIP 和 `SHA256SUMS` 放在对应的 `dist/<软件版本>/`。可用 `--platform windows-amd64` 或 `--platform linux-amd64` 单独打包。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，在 Linux x86_64 上执行 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 可从同一份 Zig 源材料重建。
+上游工具归档位于 `.bootstrap/`。脚本读取 `internal/version/VERSION`，把两端的 `cpx`、`cpx-vm`、新旧来源的 ZIP、两份 SDK 归档和 `SHA256SUMS` 放在 `dist/<软件版本>/`。单平台可用 `--platform windows-amd64` 或 `--platform linux-amd64`。只制作原生工具时省略 `--fetch-wasi --with-wasi-sdk`。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，可用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 在 Linux x86_64 上重建。
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
 
-制作带公共源的发行文件时，同时向 `scripts/package.py` 传入 `--official-registry-url` 和 `--official-registry-key`。前者是 `cpx` 注册表的 HTTPS 根地址，后者是原始 32 字节 Ed25519 公钥的标准 Base64。内置源默认要求验签。
+默认打包会生成 `cpx-registry.zip` 并将同一快照嵌入两端管理器。`--no-bundled-registry` 可关闭快照。生产地址与独立信任根须通过 `--official-registry-url` 和 `--official-registry-key` 同时指定。前者为 HTTPS 根地址，后者为原始 32 字节 Ed25519 公钥的标准 Base64。生产模式要求验签，并关闭内置快照回退。
 
-常规 CI 在 Windows 和 Linux 上验证 Go 模块、运行 `go vet ./...`、构建 CLI，再创建工程并离线重放锁文件。发行 CI 在 Linux 隔离网络中验证批量添加依赖、原生构建和库导出，在 Windows 上用单文件创建 C17 工程、冻结构建、生成 IDE 文件和 SPDX、测试、运行并导出 SDK。本地 Go 测试使用 `go test -race -count=1 ./...`，竞态检测需要支持 cgo 的编译器。
+### 发行签名和回归验收
+
+使用与目标版本一致的可信源码验证发行文件。签名在独立受控的发行目录完成，私钥须放在目录外。接收者需要从独立渠道获得公钥。
+
+```sh
+go run ./scripts/releaseauth sign --dir "$DIST" --sign-key "$SIGNING_KEY"
+go run ./scripts/releaseauth verify --dir "$DIST" --public-key "$PUBLIC_KEY"
+go run ./scripts/releaseauth verify --dir "$DIST" --public-key "$PUBLIC_KEY" --file cpx-linux-amd64
+```
+
+签名覆盖软件版本和 `SHA256SUMS` 的精确内容，生成 `SHA256SUMS.sig`。整套校验逐项读取清单所列文件。单文件校验需要该文件和两份清单文件。已签名目录不能直接重新打包。
+
+Git 只保存 `release/verification.json` 中的版本、摘要、文件数和套件名。质量维护者在有完整本地测试材料的机器上运行 `python3 scripts/release_gate.py pack ../verification.zip --update-pin`。在干净检出运行 `python3 scripts/release_gate.py verify ../verification.zip`，可加 `--race` 启用竞态检测。CI 通过 `CPX_TEST_PACK_URL` 获取指定的 HTTPS 压缩包，地址中可用 `{sha256}`。缺少测试包、摘要错误、套件没有实际通过用例或出现失败都会阻止验收。

@@ -1,8 +1,49 @@
-# 精选离线注册表
+# cpx 注册表与离线配方
 
-## 包与构建范围
+## 默认源 cpx
 
-注册表名为 `curated`。各包的 `port.toml` 记录版本和配方修订。fmt 和 nlohmann-json 使用修订 4，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 3。这五个包均声明 CMake 和 pkg-config 导出名。3.0 套件从新修订开始维护，旧索引与配方保留在原版本中。旧工程的更新步骤见[迁移说明](../README.md#从-2x-迁移到-30)。
+开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。使用 `cpx search --target wasm32-wasip1` 可查支持可移植目标的版本。
+
+下表列出 18 个包的当前修订和常用导出名。三种原生组合均已用 C++20 应用验证，分别为 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏只标记经两端运行器验证的组合。CMake 和 pkg-config 列供原生项目使用。
+
+| 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
+| --- | --- | --- | --- | --- |
+| `asio` | 1.38.2 #1 | `asio::asio` | `asio` | — |
+| `cjson` | 1.7.19 #4 | `cJSON::cJSON` | `libcjson` | — |
+| `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
+| `doctest` | 2.5.3 #1 | `doctest::doctest` | `doctest` | — |
+| `eigen` | 5.0.1 #1 | `Eigen3::Eigen` | `eigen3` | — |
+| `fmt` | 12.2.0 #6 | `fmt::fmt` | `fmt` | 支持 |
+| `gtest` | 1.18.0 #1 | `GTest::gtest` | `gtest` | — |
+| `libpng` | 1.6.59 #1 | `PNG::PNG` | `libpng` | — |
+| `lz4` | 1.11.1 #1 | `LZ4::lz4_static` | `liblz4` | 支持 |
+| `nlohmann-json` | 3.12.0 #6 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
+| `pugixml` | 1.16.0 #1 | `pugixml::pugixml` | `pugixml` | 支持 |
+| `spdlog` | 1.17.0 #3 | `spdlog::spdlog` | `spdlog` | — |
+| `sqlite3` | 3.55.0 #1 | `SQLite::SQLite3` | `sqlite3` | — |
+| `tomlplusplus` | 3.5.1 #2 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
+| `utf8cpp` | 5.0.1 #1 | `utf8cpp::utf8cpp` | `utf8cpp` | — |
+| `xxhash` | 0.8.4 #1 | `xxHash::xxhash` | `libxxhash` | 支持 |
+| `zlib` | 1.4.0 #4 | `ZLIB::ZLIB` | `zlib` | — |
+| `zstd` | 1.5.7 #4 | `zstd::libzstd_static` | `libzstd` | — |
+
+- `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
+- `asio` 使用独立版。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 启用线程安全，关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
+- 在 Wasm 目标上，`fmt` 不编译 `os.cc`，公开 `FMT_USE_FCNTL=0` 和 `FMT_USE_EXCEPTIONS=0`。`pugixml` 和 `tomlplusplus` 也关闭异常。运行范围和权限见[可移植程序说明](../README.md#wasm-适用范围和权限)。
+
+### 重建默认源
+
+准备 Python 3.11 或以上版本和当前主机可运行的 cpx。以下命令在仓库根执行，`$CPX` 指向该程序。若原始归档已缓存，可省略 `--fetch`。
+
+```sh
+python3 scripts/make_registry.py --source cpx --cpx "$CPX" --fetch --output-dir ../site --bundle ../cpx-registry.zip
+```
+
+脚本用同一批文件生成静态稀疏站点和离线 ZIP。若目标目录已有不同内容，改用新目录。使用 `--sign-key` 可指定站点外的 Ed25519 私钥。验证时独立配置根公钥，详见[注册表签名](../README.md#使用-ed25519-签名)。运行 `scripts/package.py --fetch-registry` 也会制作开发版所需的默认快照。
+
+## 兼容源 curated
+
+`ports/curated/` 保存旧版 `cpx-offline-registry.zip` 的六份配方，供已有工程继续重放。切换来源见[迁移历史注册表](../README.md#迁移历史注册表)。fmt 和 nlohmann-json 使用修订 4，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 3。这五个包均声明 CMake 和 pkg-config 导出名。
 
 | 包 | 原生构建范围 | 许可证文件 |
 | --- | --- | --- |
@@ -16,7 +57,7 @@ spdlog 1.17.0 使用配方修订 2。配方保留上游 CMake 文件，使用外
 
 六份配方声明 Windows x64 和 Linux x86_64 原生目标，三元组列在 `port.toml`。原生驱动编译归档中的源码。cJSON 的探针生成私有 `cjson_config.h`。两个探针都通过时，小数点由 `localeconv()` 取得，否则使用 `.`。
 
-## 重建离线套件
+### 重建兼容源
 
 使用 Python 3.11 或更新版本，在项目根目录运行以下命令。构建脚本从各包的 `upstream.toml` 读取归档地址、固定摘要、文件清单和许可证位置。
 
@@ -32,9 +73,9 @@ python scripts/make_registry.py --fetch
 
 0.3.0 交付 ZIP 的外层 Deflate 使用 Python 3.14.4 随附的 zlib-ng 生成。在 Python 3.12.10 和 zlib 1.3.1 下重建，32 个成员各自的 SHA-256 和注册表快照摘要均相同，外层 ZIP 摘要不同。需要逐字节复制作好的 ZIP 时，使用相同的维护端压缩实现。
 
-## 更新配方
+## 维护配方
 
-升级时核对上游文件清单、线程开关、汇编和生成文件。更新 `upstream.toml` 中的标签、归档摘要和选入文件，再更新 `port.toml` 的版本或修订。生成器在摘要不匹配时报告实际摘要。对照上游内容确认变更后，用实际摘要更新源码树和镜像归档的固定值。
+默认源升级时，保留已经发布的配方与源码对象，二者仍须可按旧锁取回。在新修订中核对上游文件清单、线程开关、汇编和生成文件。更新 `upstream.toml` 中的标签、归档摘要和选入文件，再更新 `port.toml` 的版本或修订。生成器在摘要不匹配时报告实际摘要。先核对上游内容与改动，再更新源码树和镜像归档的固定值。
 
 配方补丁放在 `patches/<SHA-256>.patch`，按 `source.patches` 的顺序应用。补丁文件随配方进入镜像并单独核对摘要。`source.tree-sha256` 指补丁前的源码树，`source.patched-tree-sha256` 指应用全部配方补丁后的源码树。
 
