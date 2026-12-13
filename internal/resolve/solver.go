@@ -151,7 +151,8 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			}
 			continue
 		}
-		key, candidate := s.nextChoice(p, state)
+		keys := orderedPackages(state.requirements)
+		key, candidate := s.nextChoice(p, keys)
 		if candidate == nil {
 			if err := s.validateGraph(p.selected, state); err != nil {
 				var all []versionTerm
@@ -173,14 +174,46 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			continue
 		}
 		p.decide(key, candidate)
+		if candidate.local != nil && len(s.upgradePackages) == 0 {
+			s.decideForcedLocals(p, keys)
+		}
 	}
 }
 
-func (s *solver) nextChoice(p *pubgrub, state *solutionState) (packageKey, *choice) {
+// Propagation may have already fixed many sibling path dependencies to
+// a single rank. Selecting them cannot narrow any domain further. Keep a
+// separate trail entry for each choice so later conflicts can still undo
+// them, but derive their outgoing edges in one traversal. Never speculate
+// on a registry fetch, an alternate source, or an unsupported target.
+func (s *solver) decideForcedLocals(p *pubgrub, keys []packageKey) {
+	for _, key := range keys {
+		if p.selected[key] != nil {
+			continue
+		}
+		domain := p.remaining(key)
+		if len(domain) != 1 || domain[0].lo < 1 || domain[0].hi != domain[0].lo+1 {
+			continue
+		}
+		choices := s.catalog(key).choices
+		if domain[0].lo > len(choices) {
+			continue
+		}
+		candidate := choices[domain[0].lo-1]
+		if candidate.local == nil || candidate.snapshot != nil || candidate.direct != nil || candidate.manifest == nil {
+			continue
+		}
+		host, target := s.platform(key)
+		if supported(candidate.manifest, host, target, s.job.row.Conditions) {
+			p.decide(key, candidate)
+		}
+	}
+}
+
+func (s *solver) nextChoice(p *pubgrub, keys []packageKey) (packageKey, *choice) {
 	var next packageKey
 	var preferred *choice
 	least := 0
-	for _, key := range orderedPackages(state.requirements) {
+	for _, key := range keys {
 		if p.selected[key] != nil {
 			continue
 		}
