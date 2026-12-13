@@ -1,0 +1,11 @@
+release = "https://github.com/Cyan4973/xxHash/tree/v0.8.4"
+url = "https://codeload.github.com/Cyan4973/xxHash/tar.gz/refs/tags/v0.8.4"
+filename = "xxhash-0.8.4-source.tar.gz"
+sha256 = "5738270935e7c3d38a79b3adf7c9692566ce7895a25f67de43ad52ab504acd32"
+root = "xxHash-0.8.4"
+licenses = ["LICENSE"]
+include = ["xxhash.c", "xxhash.h", "xxh3.h"]
+
+[copies]
+"xxhash.h" = "include/xxhash.h"
+"xxh3.h" = "include/xxh3.h"

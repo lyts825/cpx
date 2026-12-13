@@ -2,6 +2,7 @@
 """Build immutable curated archives or a cpx sparse site and its identical offline ZIP."""
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 from urllib.request import Request, urlopen
 import zipfile
@@ -86,6 +88,15 @@ def select_files(data, config):
                 selected[path] = source.read()
             for pattern in matching:
                 patterns[pattern] = True
+    # Some projects distribute a public-domain notice in a header instead
+    # of a separate license file. Record a verbatim, bounded source prefix.
+    if notice := config.get("notice"):
+        name, lines = notice["name"], notice["lines"]
+        original = selected[notice["source"]].splitlines(keepends=True)
+        if (name not in license_files or name in selected or not 1 <= lines <= len(original)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", name)):
+            raise ValueError(f"invalid source notice {name}")
+        selected[name] = b"".join(original[:lines])
     missing = (license_files | copies.keys()) - selected.keys()
     missing.update(pattern for pattern, matched in patterns.items() if not matched)
     if missing:
@@ -94,6 +105,18 @@ def select_files(data, config):
         if destination in selected:
             raise ValueError(f"duplicate source archive path {destination}")
         selected[destination] = selected[source]
+    for prefix, destination in config.get("relocate", {}).items():
+        files = [k for k in selected if k.startswith(prefix + "/")]
+        if not files or any(k in license_files for k in files):
+            raise ValueError(f"invalid source subtree {prefix}")
+        for old in files:
+            new = destination + old[len(prefix):]
+            if new in selected:
+                raise ValueError(f"duplicate source archive path {new}")
+            selected[new] = selected.pop(old)
+    for path in selected:
+        if "\\" in path or ":" in path or any(p in ("", ".", "..") for p in path.split("/")):
+            raise ValueError(f"invalid destination in source archive {path}")
     return selected
 
 
@@ -225,12 +248,17 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
         site = work / "site"
         env = dict(os.environ, CPX_CACHE_DIR=str(work / "cache"))
         env.pop("CPX_REGISTRY_DIR", None)
+        env.pop("CPX_MIRROR", None)
+        env.pop("CPX_REGISTRY_CONFIG", None)
+        # Packaging must not depend on a developer's default registry or keyring.
+        env["APPDATA"] = env["XDG_CONFIG_HOME"] = str(work / "config")
 
         def run(*args):
-            subprocess.run([cpx, *args], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
+            return subprocess.run([cpx, *args], cwd=work, env=env, check=True, stdout=subprocess.PIPE).stdout
 
         history = sorted((ROOT / "ports/cpx-history").glob("*/*/port.toml"))
         current = sorted((ROOT / "ports").glob("*/port.toml"))
+        signer = None
         for recipe in history + current:
             entry, objects = package_port(recipe.parent, downloads, fetch)
             name = entry["name"]
@@ -245,8 +273,27 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
                 if path.startswith("ports/"):
                     atomic_write(work / path, data)
             signing = ["--sign-key", str(sign_key.resolve())] if sign_key else []
-            run("registry", "pack", port, "--source", archive, "--registry-name", "cpx",
-                "--registry-dir", site, *signing)
+            result = json.loads(run("registry", "pack", port, "--source", archive, "--registry-name", "cpx",
+                                    "--registry-dir", site, "--json", *signing))
+            if sign_key:
+                # Pin the identity reported by the local signing process.
+                # A public key from the site is usable only after it matches
+                # that identity, including on the first offline replay.
+                key_id = result.get("signing-key", "")
+                if not SHA256.fullmatch(key_id) or (signer and signer != key_id):
+                    raise ValueError("missing or inconsistent local signing identity")
+                if not signer:
+                    signer = key_id
+                    envelope = json.loads((site / "config.json").read_bytes())
+                    config = json.loads(base64.b64decode(envelope["payload"], validate=True))
+                    key = config["trusted-keys"][key_id]
+                    raw = base64.b64decode(key, validate=True)
+                    if len(raw) != 32 or sha256(raw) != signer:
+                        raise ValueError("local signer did not match the registry public key")
+                    trust = work / "registries.toml"
+                    trust.write_text('offline = true\n[registries.cpx]\nrequire-signature = true\n'
+                                     f'[registries.cpx.trusted-keys]\n"{key_id}" = "{key}"\n', encoding="utf-8")
+                    env["CPX_REGISTRY_CONFIG"] = str(trust)
         if not names:
             raise ValueError("no cpx ports found")
         # Explicit trust comes from the client, never from the downloaded mirror.
@@ -276,7 +323,17 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
                         atomic_write(staged / path, data)
                     if output_dir.exists():
                         output_dir.rmdir()
-                    staged.rename(output_dir)
+                    # Scanners can briefly retain a handle to the populated
+                    # Windows directory. Never retry into an occupied name.
+                    for attempt in range(9):
+                        try:
+                            staged.rename(output_dir)
+                            break
+                        except PermissionError as err:
+                            if (getattr(err, "winerror", None) not in (5, 32)
+                                    or attempt == 8 or output_dir.exists()):
+                                raise
+                            time.sleep(min(0.025 * 2**attempt, 0.4))
         atomic_write(bundle, packed)
     print(f"cpx: {len(names)} packages, SHA-256 {sha256(packed)}")
 

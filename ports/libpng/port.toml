@@ -1,0 +1,60 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "libpng"
+version = "1.6.59"
+revision = 1
+description = "PNG image decoding and encoding with zlib"
+license = "libpng-2.0"
+license-file = "LICENSE"
+repository = "https://github.com/pnggroup/libpng"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "09b91fd3d3d0f80adfbd2767396c1cfb4777c7d59f7acb82d768df36038bda35"
+tree-sha256 = "b6b3ac09c2a54866b8b4c132b53b1c6b74c5f895c2bd6f9b84944b6e496fff25"
+
+[build]
+driver = "native"
+
+[dependencies]
+zlib = { registry = "cpx", version = "=1.4.0", public = true }
+
+[[targets]]
+name = "libpng"
+kind = "staticlib"
+sources = [
+  "png.c",
+  "pngerror.c",
+  "pngget.c",
+  "pngmem.c",
+  "pngpread.c",
+  "pngread.c",
+  "pngrio.c",
+  "pngrtran.c",
+  "pngrutil.c",
+  "pngset.c",
+  "pngtrans.c",
+  "pngwio.c",
+  "pngwrite.c",
+  "pngwtran.c",
+  "pngwutil.c",
+]
+public-headers = ["include"]
+defines = ["PNG_INTEL_SSE_OPT=0"]
+dependencies = ["zlib"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["m"]
+
+[targets.export]
+cmake-package = "PNG"
+cmake-targets = ["PNG::PNG"]
+pkg-config = ["libpng"]

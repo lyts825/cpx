@@ -57,6 +57,9 @@ func summarizePort(port *model.Manifest) CatalogSummary {
 		Features:    append([]string{}, slices.Sorted(maps.Keys(port.Features))...),
 		Supports:    append([]map[string]string{}, port.Supports...),
 	}
+	if summary.License == "" && port.Port.LicenseFile != "" {
+		summary.License = "file: " + port.Port.LicenseFile
+	}
 	for _, artifact := range port.Artifacts {
 		summary.Artifacts = append(summary.Artifacts, CatalogArtifact{
 			When: artifact.When, ABI: artifact.ABIContract.ABI, CXXRuntime: artifact.ABIContract.CXXRuntime,

@@ -1,0 +1,42 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+]
+
+[port]
+name = "tomlplusplus"
+version = "3.5.1"
+revision = 2
+description = "TOML parser and serializer for C++17"
+license = "MIT"
+license-file = "LICENSE"
+repository = "https://github.com/marzer/tomlplusplus"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "0e81955699c841dd7ed4f95a06f48d08322db1b6def6d5de4059a746353162b5"
+tree-sha256 = "a04b27b165cdbad53cf53416db7f6659a2c811b90fc42b9b214d70cca7995d8d"
+patches = ["c92ed21a66f8c3298edc8b4c189e61d47553edd917b0e734392a04bede64d8e1"]
+patched-tree-sha256 = "d4413e665b6e5b3d609be4bf464842e927e803090e14049be9fea9f4a07aa044"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "tomlplusplus"
+kind = "header-only"
+public-headers = ["include"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+public-defines = ["TOML_EXCEPTIONS=0"]
+
+[targets.export]
+cmake-package = "tomlplusplus"
+cmake-targets = ["tomlplusplus::tomlplusplus"]
+pkg-config = ["tomlplusplus"]

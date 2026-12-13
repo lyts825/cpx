@@ -1,0 +1,45 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "sqlite3"
+version = "3.55.0"
+revision = 1
+description = "Embedded relational database with extension loading disabled"
+license = "Public domain"
+license-file = "LICENSE.sqlite3"
+repository = "https://www.sqlite.org/"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "eb1034a238c64b91f3c41e7b0805991846a7afbf968b8fc1ae2f2b38e9bb103c"
+tree-sha256 = "619a0bc07cda4096edecfe6eeda863096c68adfd20b72b379ed82755acc84805"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "sqlite3"
+kind = "staticlib"
+sources = ["sqlite3.c"]
+public-headers = ["include"]
+defines = ["SQLITE_THREADSAFE=1"]
+public-defines = ["SQLITE_OMIT_LOAD_EXTENSION=1"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread", "m"]
+
+[[targets.platform]]
+when = { os = "windows" }
+system-libraries = ["advapi32"]
+
+[targets.export]
+cmake-package = "SQLite3"
+cmake-targets = ["SQLite::SQLite3"]
+pkg-config = ["sqlite3"]

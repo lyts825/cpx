@@ -1,0 +1,35 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "eigen"
+version = "5.0.1"
+revision = 1
+description = "Header-only linear algebra and matrix operations"
+license = "MPL-2.0 and third-party terms in COPYING.README"
+license-file = "COPYING.MPL2"
+repository = "https://gitlab.com/libeigen/eigen"
+abi = "cxx"
+edition = "c++14"
+
+[source]
+kind = "archive"
+sha256 = "1db5d148f8cdfc511be27a90b105e0556308493555bedd6835cb60c64b38a64d"
+tree-sha256 = "7fb4a0e21c154ad791aeaa40380f339bccf774a475ed1ebbd3e80b32e4cfb1bf"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "eigen"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "Eigen3"
+cmake-targets = ["Eigen3::Eigen"]
+pkg-config = ["eigen3"]

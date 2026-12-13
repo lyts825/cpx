@@ -1,0 +1,11 @@
+release = "https://github.com/zeux/pugixml/tree/v1.16"
+url = "https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.16"
+filename = "pugixml-1.16.0-source.tar.gz"
+sha256 = "357bcab8877dc9943f355d3a72daba1b053238ba955f50fa81586afb65090219"
+root = "pugixml-1.16"
+licenses = ["LICENSE.md"]
+include = ["src/pugixml.cpp", "src/*.hpp"]
+
+[copies]
+"src/pugixml.hpp" = "include/pugixml.hpp"
+"src/pugiconfig.hpp" = "include/pugiconfig.hpp"

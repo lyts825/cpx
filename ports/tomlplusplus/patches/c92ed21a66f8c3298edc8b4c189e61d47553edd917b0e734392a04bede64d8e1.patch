@@ -1,0 +1,10 @@
+--- a/include/toml++/impl/preprocessor.hpp
++++ b/include/toml++/impl/preprocessor.hpp
+@@ -803,3 +803,2 @@
+ 	TOML_PRAGMA_CLANG(diagnostic push)                                                                                 \
+-	TOML_PRAGMA_CLANG(diagnostic ignored "-Weverything")                                                               \
+ 	static_assert(true)
+@@ -844,3 +843,2 @@
+ 	TOML_DISABLE_GCC_WARNING("-Wctor-dtor-privacy");                                                                   \
+-	TOML_DISABLE_GCC_WARNING("-Wdate-time");                                                                           \
+ 	TOML_DISABLE_GCC_WARNING("-Wdelete-non-virtual-dtor");                                                             \

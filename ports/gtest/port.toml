@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "gtest"
+version = "1.18.0"
+revision = 1
+description = "GoogleTest assertions and C++ test runner"
+license = "BSD-3-Clause"
+license-file = "LICENSE"
+repository = "https://github.com/google/googletest"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "3f5d936e769fb89b8fddf2d5c7d63c0e11c754e1589639c5f06db1c5f39f3a43"
+tree-sha256 = "d1fa889865135e766940c078f08141270757fe614442af3b239c7bbac8b5654b"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "gtest"
+kind = "staticlib"
+sources = ["googletest/src/gtest-all.cc"]
+public-headers = ["googletest/include"]
+includes = ["googletest"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[targets.export]
+cmake-package = "GTest"
+cmake-targets = ["GTest::gtest"]
+pkg-config = ["gtest"]
