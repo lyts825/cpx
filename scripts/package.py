@@ -624,6 +624,8 @@ def main():
         parser.error(f"expected {RELEASE_GO_VERSION} to match the release notices, found {version}")
     if not args.prepare:
         args.dist.mkdir(parents=True, exist_ok=True)
+        if (args.dist / "SHA256SUMS.sig").exists():
+            parser.error("refusing to replace a signed release, use a fresh --dist directory")
     args.cache.mkdir(parents=True, exist_ok=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix=".encoder-", dir=args.cache) as directory:

@@ -350,6 +350,8 @@ def main():
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
+    if ((args.bundle.parent if args.bundle else dist) / "SHA256SUMS.sig").exists():
+        parser.error("refusing to replace a signed release, use a fresh --bundle destination")
     if args.source == "cpx":
         if not args.cpx:
             parser.error("--source cpx requires --cpx PATH")

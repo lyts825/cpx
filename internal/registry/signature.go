@@ -68,7 +68,7 @@ func NewSignaturePolicy(required bool, threshold int, encoded map[string]string)
 
 func (s SignatureSubject) message(payload []byte) ([]byte, error) {
 	switch s.Kind {
-	case "config", "index", "port", "receipt":
+	case "config", "index", "port", "receipt", "release":
 	default:
 		return nil, fmt.Errorf("unsupported signature subject kind")
 	}
