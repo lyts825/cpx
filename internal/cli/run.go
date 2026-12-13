@@ -658,6 +658,9 @@ func initCommand(o options, out, errOut io.Writer) error {
 		if template.kind != "bin" {
 			next = "cpx test"
 		}
+		if template.portable {
+			next += " --env-name portable"
+		}
 		if inNewDir {
 			next = fmt.Sprintf("cd %s && %s", o.positional[0], next)
 		}

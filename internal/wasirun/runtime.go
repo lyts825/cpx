@@ -282,7 +282,7 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 		}
 		return &ExitError{Code: exit.ExitCode()}
 	}
-	if strings.HasPrefix(err.Error(), "WASI_") {
+	if strings.HasPrefix(err.Error(), "WASI_") || strings.HasPrefix(err.Error(), "TARGET_UNSUPPORTED:") {
 		return err
 	}
 	return fmt.Errorf("WASI_EXEC_FAILED: %w", err)

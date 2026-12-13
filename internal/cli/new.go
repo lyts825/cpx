@@ -112,6 +112,32 @@ func (t projectTemplate) workspaceHeader(member string) string {
 	return fmt.Sprintf("format = %d\n\n[workspace]\n%s%s", version, members, targets)
 }
 
+const threadedCMain = `#include "greeting.h"
+#include <pthread.h>
+#include <stdio.h>
+
+static void *add(void *arg) {
+    int *value = (int *)arg;
+    *value += 22;
+    return NULL;
+}
+
+int main(void) {
+    int answer = 20;
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, add, &answer) != 0) {
+        fputs("pthread_create failed\n", stderr);
+        return 1;
+    }
+    if (pthread_join(worker, NULL) != 0) {
+        fputs("pthread_join failed\n", stderr);
+        return 1;
+    }
+    printf("%s answer=%d\n", greeting(), answer);
+    return answer == 42 ? 0 : 1;
+}
+`
+
 func (t projectTemplate) files(name string) (string, []templateFile) {
 	var manifest strings.Builder
 	if t.workspace {
@@ -157,7 +183,11 @@ int main(void) {
 		signature, empty = "std::string_view greeting() noexcept", "greeting().empty()"
 		implementationPrefix = "inline constexpr "
 	}
-	if t.threads && t.kind == "bin" && !t.useC && model.CXXLevel(t.edition) >= 2011 {
+	threadedC := t.threads && t.kind == "bin" && t.useC
+	threadedCXX := t.threads && !t.useC && model.CXXLevel(t.edition) >= 2011
+	if threadedC {
+		main = threadedCMain
+	} else if threadedCXX && t.kind == "bin" {
 		main = `#include "greeting.hpp"
 #include <atomic>
 #include <iostream>
@@ -213,6 +243,14 @@ int main() {
 		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
 	}
 
+	if threadedC {
+		fmt.Fprintf(&manifest, `
+[[targets.platform]]
+when = { target = %q }
+system-libraries = ["winpthread"]
+`, platform.WindowsTarget)
+	}
+
 	testSource := "tests/smoke." + extension
 	fmt.Fprintf(&manifest, `
 [[targets]]
@@ -232,6 +270,18 @@ public-headers = ["include"]
 		mainSignature = "int main(void)"
 	}
 	smoke := fmt.Sprintf("%s%s {\n    return %s ? 1 : 0;\n}\n", include, mainSignature, empty)
+	if threadedCXX {
+		smoke = fmt.Sprintf(`#include "greeting.hpp"
+#include <thread>
+
+int main() {
+    bool empty = true;
+    std::thread worker([&] { empty = %s; });
+    worker.join();
+    return empty ? 1 : 0;
+}
+`, empty)
+	}
 	return manifest.String(), append(files, templateFile{"include/" + headerName, header}, templateFile{testSource, smoke})
 }
 

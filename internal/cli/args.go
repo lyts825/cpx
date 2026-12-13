@@ -32,7 +32,7 @@ var commands = []command{
 		description: "创建或初始化 C/C++ 工程、工作区或单文件脚本",
 		flags:       "lib c shared header-only workspace portable threads script edition quiet",
 		notes:       "省略目录时在当前目录初始化工程并保留已有文件；传入 --script 时创建带 // /// cpx 内联元数据的单文件脚本。",
-		examples:    "cpx init hello\ncpx init hello --portable\ncpx init workers --portable --threads\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
+		examples:    "cpx init hello\ncpx init hello --portable\ncpx init workers --threads\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
 	},
 	{
 		name: "add", group: "项目与依赖",
