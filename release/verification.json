@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "version": "3.0.0-dev.1",
+  "sha256": "0655dd6037847a82ef0d95a10d2a9e4c3905b0bb5c0854639df17be365a21992",
+  "files": 174,
+  "packages": [
+    "cpx/internal/actioncache",
+    "cpx/internal/build",
+    "cpx/internal/bundle",
+    "cpx/internal/cli",
+    "cpx/internal/env",
+    "cpx/internal/envshim",
+    "cpx/internal/model",
+    "cpx/internal/notices",
+    "cpx/internal/platform",
+    "cpx/internal/registry",
+    "cpx/internal/resolve",
+    "cpx/internal/sbom",
+    "cpx/internal/sdk",
+    "cpx/internal/sdkglue",
+    "cpx/internal/toolchain",
+    "cpx/internal/wasigen",
+    "cpx/internal/wasirun"
+  ]
+}
