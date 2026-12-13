@@ -93,7 +93,7 @@ jobs:
           & $cpx run --project $project --frozen
           $portable = Join-Path $env:RUNNER_TEMP 'portable-app'
           & $cpx init $portable --portable
-          & $cpx add fmt --project $portable
+          & $cpx add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $portable --offline
           $lock = Join-Path $portable 'cpx.lock'
           $digest = (Get-FileHash $lock).Hash
           & $cpx fetch --all-targets --project $portable --frozen
@@ -107,7 +107,7 @@ jobs:
           }
           $threaded = Join-Path $env:RUNNER_TEMP 'threaded-app'
           & $cpx init $threaded --threads
-          & $cpx lock --project $threaded --offline
+          & $cpx add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $threaded --offline
           $lock = Join-Path $threaded 'cpx.lock'
           $digest = (Get-FileHash $lock).Hash
           $options = @('--env-name', 'portable', '--project', $threaded, '--frozen')
@@ -175,7 +175,7 @@ jobs:
           cpx_offline init "$project/portable-app" --portable
           cd "$project/portable-app"
           portable=(--cache-dir "$project/cache" --env-name portable --frozen)
-          cpx_offline add fmt --cache-dir "$project/cache"
+          cpx_offline add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
           cp cpx.lock "$project/portable.lock"
           cpx_offline fetch --cache-dir "$project/cache" --all-targets --frozen
           cpx_offline env check --offline --cache-dir "$project/cache" --env-name portable
@@ -188,7 +188,7 @@ jobs:
           cmp cpx.lock "$project/portable.lock"
           cpx_offline init "$project/threaded-app" --threads
           cd "$project/threaded-app"
-          cpx_offline lock --cache-dir "$project/cache" --offline
+          cpx_offline add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
           cp cpx.lock "$project/threaded.lock"
           cpx_offline run "${portable[@]}" --max-threads 3
           cpx_offline test "${portable[@]}" --max-threads 3
