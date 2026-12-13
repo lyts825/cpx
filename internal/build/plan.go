@@ -25,6 +25,7 @@ type unit struct {
 	nodeID                              string
 	packageVersion, packageABI          string
 	packageRevision                     int
+	licenseFile                         string
 	cStandard, debugInfo                string
 	optimization, warnings              string
 	visibility, subsystem               string
@@ -122,7 +123,11 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 			}
 		} else if !licenseDirs[built.dir] {
 			licenseDirs[built.dir] = true
-			p.licenseFiles = append(p.licenseFiles, licenses(built.dir)...)
+			files, err := built.licenseSource().files()
+			if err != nil {
+				return nil, err
+			}
+			p.licenseFiles = append(p.licenseFiles, files...)
 		}
 	}
 	p.licenseFiles = unique(p.licenseFiles)
@@ -183,6 +188,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	u := &unit{
 		key: key, pkg: packageName(node), name: selected.Name, kind: selected.Kind, dir: dir,
 		nodeID:         id,
+		licenseFile:    cmp.Or(node.Manifest.Port.LicenseFile, node.Manifest.Package.LicenseFile),
 		sourcePatches:  node.SourcePatches,
 		wasi:           selected.WASI,
 		packageVersion: cmp.Or(node.Manifest.Port.Version, node.Manifest.Package.Version),
@@ -711,10 +717,18 @@ func newerStandard(current, required string) string {
 	return current
 }
 
-func licenses(dir string) []string {
+type licenseSource struct{ dir, declared string }
+
+func (u *unit) licenseSource() licenseSource { return licenseSource{u.dir, u.licenseFile} }
+
+func (source licenseSource) files() ([]string, error) {
+	dir := source.dir
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		if source.declared != "" {
+			return nil, err
+		}
+		return nil, nil
 	}
 	var paths []string
 	for _, entry := range entries {
@@ -724,7 +738,27 @@ func licenses(dir string) []string {
 			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
 	}
-	return paths
+	if source.declared != "" {
+		file := dir
+		if !filepath.IsLocal(filepath.FromSlash(source.declared)) {
+			return nil, fmt.Errorf("MANIFEST_INVALID: invalid license-file %q", source.declared)
+		}
+		parts := strings.Split(source.declared, "/")
+		for i, name := range parts {
+			file = filepath.Join(file, name)
+			info, err := os.Lstat(file)
+			if err != nil {
+				return nil, fmt.Errorf("license-file %s: %w", source.declared, err)
+			}
+			if i < len(parts)-1 && !info.IsDir() || i == len(parts)-1 && (!info.Mode().IsRegular() || info.Size() == 0) {
+				return nil, fmt.Errorf("MANIFEST_INVALID: expected a regular, non-empty license-file below the package root: %s", file)
+			}
+		}
+		if !slices.Contains(paths, file) {
+			paths = append(paths, file)
+		}
+	}
+	return paths, nil
 }
 
 func unique[T comparable](values []T) []T {

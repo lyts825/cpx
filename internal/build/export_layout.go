@@ -29,7 +29,7 @@ type exportSnapshot struct {
 	opt              Options
 	protected        []string
 	headerTrees      []exportHeaderTree
-	licenses         map[string][]string
+	licenses         map[licenseSource][]string
 	inputs           map[string]stagedProduct
 	installFiles     map[string]installCopy
 	inventory        *sbom.Inventory
@@ -110,7 +110,7 @@ type exportedOptions struct {
 }
 
 func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnapshot, error) {
-	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[string][]string),
+	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[licenseSource][]string),
 		installFiles: make(map[string]installCopy), trace: exportTrace{components: make(map[string]bool)}}
 	seenUnits := make(map[string]bool)
 	type packageSource struct{ name, version, directory string }
@@ -162,11 +162,15 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 				}
 				continue
 			}
-			if _, ok := s.licenses[u.dir]; !ok {
-				files := licenses(u.dir)
-				s.licenses[u.dir] = files
+			notices := u.licenseSource()
+			if _, ok := s.licenses[notices]; !ok {
+				files, err := notices.files()
+				if err != nil {
+					return nil, err
+				}
+				s.licenses[notices] = files
 				for _, input := range files {
-					if err := s.addInput(input, path.Join("share/licenses/packages", u.pkg, filepath.Base(input)), 0o644); err != nil {
+					if err := s.addInput(input, u.exportLicense(input), 0o644); err != nil {
 						return nil, err
 					}
 				}
@@ -516,8 +520,8 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	var notices []string
-	for _, input := range s.licenses[u.dir] {
-		notices = append(notices, path.Join("share/licenses/packages", u.pkg, filepath.Base(input)))
+	for _, input := range s.licenses[u.licenseSource()] {
+		notices = append(notices, u.exportLicense(input))
 	}
 	options := exportedOptions{CStandard: u.cStandard, CXXStandard: u.standard, DebugInfo: u.debugInfo,
 		Optimization: u.optimization, CPU: p.profile.CPU, Exceptions: u.exceptions, RTTI: u.rtti,
@@ -559,6 +563,11 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256, Modules: modules}, nil
 }
 
+func (u *unit) exportLicense(input string) string {
+	rel, _ := filepath.Rel(u.dir, input)
+	return path.Join("share/licenses/packages", u.pkg, filepath.ToSlash(rel))
+}
+
 func (s *exportSnapshot) checkSources(ctx context.Context) error {
 	for _, tree := range s.headerTrees {
 		count := 0
@@ -575,9 +584,13 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 			return fmt.Errorf("export header directory %q changed during the build", tree.directory)
 		}
 	}
-	for dir, files := range s.licenses {
-		if !slices.Equal(files, licenses(dir)) {
-			return fmt.Errorf("export licenses in %q changed during the build", dir)
+	for src, files := range s.licenses {
+		current, err := src.files()
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(files, current) {
+			return fmt.Errorf("export licenses in %q changed during the build", src.dir)
 		}
 	}
 	return nil

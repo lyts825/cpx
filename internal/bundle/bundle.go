@@ -527,13 +527,18 @@ func within(root, filename string) bool {
 }
 
 func projectLicensePath(root, license string) string {
-	tree := filepath.Dir(license)
-	identity := filepath.Dir(tree)
 	// Registry sources live at sources/<host OS>/<verified tree SHA-256>/tree.
-	if filepath.Base(tree) == "tree" && filepath.Base(filepath.Dir(filepath.Dir(identity))) == "sources" {
-		encoded := filepath.Base(identity)
-		if digest, err := hex.DecodeString(encoded); err == nil && len(digest) == sha256.Size {
-			return filepath.Join("registry", encoded, filepath.Base(license))
+	// An explicit license-file can reside under a nested directory.
+	for tree := filepath.Dir(license); tree != filepath.Dir(tree); tree = filepath.Dir(tree) {
+		identity := filepath.Dir(tree)
+		if filepath.Base(tree) == "tree" && filepath.Base(filepath.Dir(filepath.Dir(identity))) == "sources" {
+			encoded := filepath.Base(identity)
+			if digest, err := hex.DecodeString(encoded); err == nil && len(digest) == sha256.Size {
+				rel, err := filepath.Rel(tree, license)
+				if err == nil && filepath.IsLocal(rel) {
+					return filepath.Join("registry", encoded, rel)
+				}
+			}
 		}
 	}
 	if relative, err := filepath.Rel(root, license); err == nil && filepath.IsLocal(relative) {
