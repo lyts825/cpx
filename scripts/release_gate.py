@@ -24,7 +24,8 @@ VERSION = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip(
 MAX_BYTES = 32 << 20
 PATH = re.compile(r"internal/(?:[a-z][a-z0-9_]*/)+[a-zA-Z0-9_]+_test\.go")
 FIXTURES = {".qa/m5-wasi/generator.wasm", ".qa/m5-wasi/network.wasm",
-            ".qa/wasirun-threads/parallel.wasm", ".qa/wasirun-threads/probe.wasm"}
+            ".qa/wasirun-threads/blocked.wasm", ".qa/wasirun-threads/parallel.wasm",
+            ".qa/wasirun-threads/probe.wasm"}
 CORE = {"actioncache", "build", "bundle", "cli", "env", "model", "platform", "registry",
         "resolve", "sdk", "toolchain", "wasigen", "wasirun"}
 

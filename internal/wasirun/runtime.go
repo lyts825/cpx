@@ -235,12 +235,19 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 			return fmt.Errorf("WASI_RESOURCE_LIMIT: invalid or excessive arguments")
 		}
 	}
-	budget := &outputBudget{ctx: ctx, left: 16 << 20, cancel: func() { stop(nil) }}
+	var group *threadGroup
+	var files *processFiles
+	if actual.Threads != nil {
+		group = newThreadGroup(ctx, stop, opt.MaxThreads)
+		files = &group.files
+	}
+	budget := &outputBudget{ctx: ctx, files: files, left: 16 << 20, cancel: func() { stop(nil) }}
 	config := wazero.NewModuleConfig().WithArgs(argv...).WithName("").
 		WithRandSource(rand.Reader).WithSysNanotime().WithSysWalltime().WithNanosleep(func(ns int64) {
 		if ns <= 0 {
 			return
 		}
+		defer files.pause()()
 		timer := time.NewTimer(time.Duration(ns))
 		defer timer.Stop()
 		select {
@@ -249,7 +256,7 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 		}
 	})
 	if opt.Stdin != nil {
-		config = config.WithStdin(cancelReader{ctx, opt.Stdin})
+		config = config.WithStdin(cancelReader{ctx: ctx, in: opt.Stdin, files: files})
 	}
 	if opt.Stdout != nil {
 		config = config.WithStdout(limitedOutput{budget, opt.Stdout})
@@ -261,8 +268,8 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 	if err != nil {
 		return err
 	}
-	if actual.Threads != nil {
-		err = runThreads(ctx, stop, rt.Module(ABI), config, data, *actual.Threads, opt.MaxThreads, uint32(len(mod.ImportedFunctions())))
+	if group != nil {
+		err = group.run(rt.Module(ABI), config, data, *actual.Threads, uint32(len(mod.ImportedFunctions())))
 	} else {
 		_, err = rt.InstantiateModule(ctx, mod, config)
 	}
@@ -289,6 +296,7 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 }
 
 type outputBudget struct {
+	files  *processFiles
 	mu     sync.Mutex
 	ctx    context.Context
 	left   int
@@ -301,6 +309,7 @@ type limitedOutput struct {
 }
 
 func (w limitedOutput) Write(p []byte) (int, error) {
+	defer w.budget.files.pause()()
 	w.budget.mu.Lock()
 	defer w.budget.mu.Unlock()
 	if len(p) > w.budget.left {
@@ -347,11 +356,13 @@ func writeOutput(ctx context.Context, w io.Writer, p []byte) (int, error) {
 // Do not lend a guest-memory slice to a blocking host read. Canceling the
 // command must be possible even with an open pipe and no bytes available.
 type cancelReader struct {
-	ctx context.Context
-	in  io.Reader
+	files *processFiles
+	ctx   context.Context
+	in    io.Reader
 }
 
 func (r cancelReader) Read(p []byte) (int, error) {
+	defer r.files.pause()()
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}

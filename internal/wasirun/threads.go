@@ -38,6 +38,7 @@ type threadGroup struct {
 	next    atomic.Uint32
 	refused atomic.Bool
 	waits   waitRegistry
+	files   processFiles
 }
 
 // Guest atomic and non-atomic accesses must use the machine memory model.
@@ -57,13 +58,18 @@ func threadRuntime(ctx context.Context) (rt wazero.Runtime, err error) {
 	return wazero.NewRuntimeWithConfig(ctx, cfg.WithMemoryLimitPages(maxMemoryPages).WithCloseOnContextDone(true)), nil
 }
 
-func runThreads(ctx context.Context, stop context.CancelCauseFunc, wasi api.Module, config wazero.ModuleConfig, data []byte, req ThreadRequirements, limit int, imported uint32) error {
+func newThreadGroup(ctx context.Context, stop context.CancelCauseFunc, limit int) *threadGroup {
+	return &threadGroup{ctx: ctx, stop: stop, slots: make(chan struct{}, limit-1)}
+}
+
+func (g *threadGroup) run(wasi api.Module, config wazero.ModuleConfig, data []byte, req ThreadRequirements, imported uint32) error {
+	ctx := g.ctx
 	rt, err := threadRuntime(ctx)
 	if err != nil {
 		return err
 	}
 	defer rt.Close(context.Background())
-	g := &threadGroup{ctx: ctx, stop: stop, rt: rt, slots: make(chan struct{}, limit-1)}
+	g.rt = rt
 	// Reserve 1 for the initial thread. Guest TIDs must be positive and
 	// strictly less than 2^29, independent of the host's thread IDs.
 	g.next.Store(1)
@@ -93,14 +99,14 @@ func runThreads(ctx context.Context, stop context.CancelCauseFunc, wasi api.Modu
 	if err == nil {
 		err = sys.NewExitError(0)
 	}
-	stop(err)
+	g.stop(err)
 	g.workers.Wait()
 	close(done)
 	<-finished
 	err = context.Cause(ctx)
 	var exit *sys.ExitError
 	if g.refused.Load() && !errors.As(err, &exit) {
-		return fmt.Errorf("WASI_RESOURCE_LIMIT: thread limit %d reached: %w", limit, err)
+		return fmt.Errorf("WASI_RESOURCE_LIMIT: thread limit %d reached: %w", cap(g.slots)+1, err)
 	}
 	return err
 }
@@ -186,7 +192,6 @@ func (g *threadGroup) installImports(env, wasi api.Module) error {
 	builder := g.rt.NewHostModuleBuilder(ABI)
 	defs := wasi.ExportedFunctionDefinitions()
 	seen := map[string]bool{}
-	var files processFiles
 	for _, imp := range g.mod.ImportedFunctions() {
 		ns, name, _ := imp.Import()
 		if ns != ABI || seen[name] {
@@ -203,7 +208,7 @@ func (g *threadGroup) installImports(env, wasi api.Module) error {
 				panic(exit)
 			}
 			if usesFiles {
-				unlock := files.acquire(name, stack)
+				unlock := g.files.acquire(name, stack)
 				defer unlock()
 			}
 			if ctx.Err() != nil {
@@ -224,28 +229,66 @@ func (g *threadGroup) installImports(env, wasi api.Module) error {
 	return err
 }
 
-// Table changes need exclusive access. Ordinary I/O on independent
-// descriptors can proceed while a sibling is waiting on stdin or a clock.
-// Stripe locks by descriptor to keep guest-selected fd values bounded.
+// Protect the shared WASI descriptor table separately from file offsets.
+// Never wait for a descriptor while holding the table lock. A blocked read
+// retains its descriptor, but must let another thread open a different file.
 type processFiles struct {
 	table       sync.RWMutex
-	descriptors [64]sync.Mutex
+	descriptors [3 + 64]sync.Mutex
+}
+
+// Standard streams have dedicated locks. Bound the remaining lock count
+// independently of guest-supplied descriptor numbers.
+func (f *processFiles) stripe(fd uint32) uint32 {
+	if fd < 3 {
+		return fd
+	}
+	return 3 + (fd-3)%uint32(len(f.descriptors)-3)
 }
 
 func (f *processFiles) acquire(name string, stack []uint64) func() {
 	switch name {
-	case "path_open", "fd_close", "fd_renumber", "fd_fdstat_set_flags":
+	case "path_open":
 		f.table.Lock()
 		return f.table.Unlock
 	case "poll_oneoff":
 		f.table.RLock()
 		return f.table.RUnlock
-	default:
-		f.table.RLock()
-		fd := &f.descriptors[uint32(stack[0])%uint32(len(f.descriptors))]
-		fd.Lock()
-		return func() { fd.Unlock(); f.table.RUnlock() }
 	}
+	first := f.stripe(uint32(stack[0]))
+	last := first
+	if name == "fd_renumber" {
+		other := f.stripe(uint32(stack[1]))
+		first, last = min(first, other), max(first, other)
+	}
+	f.descriptors[first].Lock()
+	if last != first {
+		f.descriptors[last].Lock()
+	}
+	var table sync.Locker = f.table.RLocker()
+	switch name {
+	case "fd_close", "fd_renumber", "fd_fdstat_set_flags":
+		table = &f.table
+	}
+	table.Lock()
+	return func() {
+		table.Unlock()
+		if last != first {
+			f.descriptors[last].Unlock()
+		}
+		f.descriptors[first].Unlock()
+	}
+}
+
+// WASI calls the configured standard streams and clock only after resolving
+// descriptors, inside fd_read, fd_write or poll_oneoff. Release the read lock
+// for the blocking callback, then restore it before returning to WASI.
+func (f *processFiles) pause() func() {
+	if f == nil {
+		return func() {}
+	}
+	f.table.RUnlock()
+	return f.table.RLock
 }
 
 func appendBlock(out []byte, contents []byte) []byte {
