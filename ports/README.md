@@ -4,7 +4,7 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 29 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 25 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 33 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 29 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | `config` | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
 | `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
+| `csv-parser` | 5.9.1 #1 | `csv::csv` | `csv-parser` | 支持 |
 | `diag` | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
 | `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
@@ -27,13 +28,16 @@
 | `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | `project` | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
+| `qrcodegen` | 1.8.0 #1 | `qrcodegen::qrcodegen` | `qrcodegen` | 支持 |
 | `spdlog` | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
 | `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
+| `stb-image` | 2.34.0 #1 | `StbImage::stb_image` | `stb-image` | 支持 |
 | `store` | 0.1.0 #1 | `cpx_store::store` | `cpx-store` | 支持 |
 | `task` | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
 | `test` | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
 | `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
 | `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
+| `utf8proc` | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
 | `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
 | `zlib` | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
 | `zstd` | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
@@ -41,6 +45,33 @@
 - `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
 - `asio` 使用独立版。它和 `cli11` 当前仅提供原生配方。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 在原生目标上启用线程安全，所有目标都关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
 - 旧锁文件继续使用已锁定的配方修订。为已有工程增加 Wasm 目标时，执行 `cpx lock --offline` 并核对修订变化。若需要升级特定依赖，使用 `cpx lock --upgrade-package <包名> --offline`。迁移步骤见[多线程 Wasm](../README.md#多线程-wasm)。
+
+### 数据和图像处理
+
+在工程目录运行 `cpx add cpx/csv-parser cpx/utf8proc cpx/qrcodegen cpx/stb-image --offline`。也可只选需要的包。四个包都提供静态库。
+
+| 头文件 | 用法 |
+| --- | --- |
+| [`<csv.hpp>`](csv-parser/upstream.toml) | 需要 C++17 或更高版本。传入文件名或输入流，用 `csv::CSVReader::try_open` 打开。用 `csv::make_csv_writer` 创建写入器，调用 `try_write_row` 写一行 |
+| [`<utf8proc.h>`](utf8proc/upstream.toml) | `utf8proc_NFC` 将 UTF-8 文本规范化为 NFC。`utf8proc_NFKC_Casefold` 适合生成忽略大小写的检索键。检查返回指针，用 `free` 释放结果 |
+| [`<qrcodegen.h>`](qrcodegen/upstream.toml) | 调用 C 接口 `qrcodegen_encodeText` 或 `qrcodegen_encodeBinary` 生成矩阵。成功后用 `qrcodegen_getSize` 和 `qrcodegen_getModule` 逐格读取。需要 PNG 时可再添加 `cpx/libpng` |
+| [`<stb/stb_image.h>`](stb-image/upstream.toml) | 用 `stbi_load_from_memory` 解码内存中的 JPEG、BMP 等图像，用 `stbi_image_free` 释放像素。配方已生成实现，应用不要再次定义 `STB_IMAGE_IMPLEMENTATION` |
+
+下面的 C++17 函数读取 CSV 的第一条数据。文件首行须包含 `text` 列。每次读取后检查错误，空文件和缺列都返回 `false`。
+
+```cpp
+#include <csv.hpp>
+#include <string>
+
+bool first_text(const char* path, std::string& text) {
+    csv::CSVError error;
+    auto input = csv::CSVReader::try_open(path, error, csv::CSVFormat{});
+    csv::CSVRow row;
+    if (!input || !input->try_read_row(row, error)) return false;
+    auto field = row.try_field("text", error);
+    return !error && field.try_get(text);
+}
+```
 
 ### cpx 应用库
 
@@ -60,6 +91,8 @@
 | `zlib`、`zstd`、`lz4`、`xxhash` | 支持压缩、解压和散列。Zstd 仅在线程目标启用 `ZSTD_MULTITHREAD`，可设置 `ZSTD_c_nbWorkers`。工作线程计入运行器总额度 |
 | `libpng` | 通过底层 `png_read_*` 和 `png_write_*` 接口读写 PNG。未启用 `setjmp` 和简化的 `png_image_*` 接口。致命错误可能终止模块 |
 | `utf8cpp` | 支持 UTF-8、UTF-16 和 UTF-32 转换。无异常时，受检转换遇到非法输入会终止模块。先调用 `utf8::is_valid` 检查 UTF-8，或用 `utf8::replace_invalid` 替换无效序列 |
+| `csv-parser` | 两种 Wasm 目标都使用流式读取，关闭内存映射、后台线程和 SIMD。使用上面的 `try_*` 接口。读取宿主文件须声明并授予目录权限 |
+| `utf8proc`、`qrcodegen`、`stb-image` | 内存操作无需目录授权。用 `stbi_load` 读文件时需要目录读权限 |
 | `spdlog`、`fmt` | 支持控制台输出和授权目录内的日志文件。异步日志需要线程目标。`fmt` 不编译 `os.cc`，关闭 `FMT_USE_FCNTL` 和 `FMT_USE_EXCEPTIONS` |
 | `doctest`、`gtest` | 支持常规断言和测试运行。doctest 关闭异常和 POSIX 信号处理，请在主线程执行断言。GoogleTest 关闭异常、POSIX 正则和标准流重定向，未提供死亡测试。仅在线程目标启用 pthread |
 | `cjson`、`nlohmann-json`、`pugixml`、`tomlplusplus`、`eigen` | 提供 JSON、XML、TOML 处理和矩阵运算。按无异常模式检查解析返回值和错误状态 |
