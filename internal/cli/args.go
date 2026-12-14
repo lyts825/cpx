@@ -54,9 +54,9 @@ var commands = []command{
 		name: "lock", group: "项目与依赖",
 		usage:       "lock [选项]",
 		description: "生成、检查或升级工作区通用锁文件 cpx.lock",
-		flags:       "project cache-dir registry-dir check locked frozen offline fetch upgrade upgrade-package quiet json env no-sync-env",
+		flags:       "project cache-dir registry-dir check dry-run locked frozen offline fetch upgrade upgrade-package quiet json env no-sync-env",
 		notes:       "--check（或 --locked）仅校验锁文件是否最新而不改写磁盘；--frozen 跳过刷新检查。\n-U/--upgrade 升级全部依赖，-P/--upgrade-package <包名> 可重复指定定向升级的包。",
-		examples:    "cpx lock\ncpx lock --check\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
+		examples:    "cpx lock\ncpx lock --check\ncpx lock --dry-run --offline --json\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
 	},
 	{
 		name: "fetch", group: "项目与依赖", usage: "fetch [选项]",

@@ -484,6 +484,10 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		return writeDependencyResult(out, errOut, o, name, lock, report, err)
 	case "lock":
+		if o.values["dry-run"] != "" {
+			err := resolve.PreviewLock(root, opt)
+			return writeLockResult(out, errOut, o, lock, report, false, err)
+		}
 		checkOnly := o.values["check"] != "" || o.values["locked"] != "" || o.values["frozen"] != ""
 		err := resolve.Refresh(root, opt)
 		if !checkOnly {
@@ -675,6 +679,9 @@ func validateLockOptions(o options) error {
 	frozen := o.values["frozen"] != ""
 	upgrade := o.values["upgrade"] != ""
 	hasUpgradePkgs := len(o.upgradePackages) != 0
+	if o.values["dry-run"] != "" && (check || locked || frozen) {
+		return usageError("--dry-run 不能与 --check、--locked 或 --frozen 同时使用")
+	}
 	if check && frozen {
 		return usageError("--check 和 --frozen 不能同时使用")
 	}
@@ -1083,7 +1090,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return usageError("--bundle 需要一个可执行目标")
 		}
 	}
-	runner := productRunner{root: root, target: target, tools: tools, args: o.forward, grants: o.grants, maxThreads: o.maxThreads}
+	runner := productRunner{executable: executable, root: root, target: target, tools: tools, args: o.forward, grants: o.grants, maxThreads: o.maxThreads}
 	if name == "test" {
 		subject, err := runTests(ctx, runner, products, opt.Profile, started, o, out, errOut)
 		completedTestFailure = err != nil

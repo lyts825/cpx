@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 
 	"cpx/internal/build"
@@ -39,6 +40,7 @@ type dependencyResult struct {
 	Removed       []resolve.PackageSummary `json:"removed,omitempty"`
 	Updated       []resolve.PackageUpdate  `json:"updated,omitempty"`
 	LockChanged   bool                     `json:"lock_changed,omitempty"`
+	DryRun        bool                     `json:"dry_run,omitempty"`
 	DurationMs    int64                    `json:"duration_ms,omitempty"`
 }
 
@@ -71,6 +73,7 @@ func writeLockResult(out, errOut io.Writer, o options, path string, report resol
 	if o.values["json"] != "" {
 		return writeJSON(out, dependencyResult{
 			Command:       "lock",
+			DryRun:        o.values["dry-run"] != "",
 			Path:          path,
 			TotalPackages: report.TotalPackages,
 			Added:         report.Added,
@@ -82,6 +85,13 @@ func writeLockResult(out, errOut io.Writer, o options, path string, report resol
 	}
 	if o.showProgress() {
 		writeResolutionSummary(errOut, o.color, report, checkOnly)
+		if o.values["dry-run"] != "" {
+			if report.LockChanged {
+				fmt.Fprintln(errOut, "预演发现锁文件变更，未写入 cpx.lock")
+			} else {
+				fmt.Fprintln(errOut, "预演未发现锁文件变更")
+			}
+		}
 	}
 	return nil
 }

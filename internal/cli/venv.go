@@ -424,6 +424,9 @@ func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Op
 }
 
 func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o options, executable string, out, errOut io.Writer) error {
+	if o.values["dry-run"] != "" {
+		return usageError("lock --dry-run 仅支持工作区")
+	}
 	dest, err := filepath.Abs(dest)
 	if err != nil {
 		return err

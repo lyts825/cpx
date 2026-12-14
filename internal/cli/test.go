@@ -21,6 +21,7 @@ import (
 )
 
 type productRunner struct {
+	executable   string
 	grants       wasirun.Grants
 	maxThreads   int
 	root, target string
@@ -48,6 +49,11 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 	child.Dir, child.Stdin = dir, stdin
 	child.Stdout, child.Stderr = out, errOut
 	child.Env = bundle.RunEnvironment(child.Environ(), r.target)
+	// Host-side scripts can invoke the same cpx even when it is outside PATH.
+	// WASI applications receive only their explicitly granted environment.
+	if r.executable != "" {
+		child.Env = append(child.Env, "CPX_EXECUTABLE="+r.executable)
+	}
 	releasePaths, err := platform.PrepareProcessPaths(child, "")
 	if err != nil {
 		return path, time.Since(started), phase(nativeFailureCode(name), err)

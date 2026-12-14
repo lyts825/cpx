@@ -173,7 +173,11 @@ def read_patches(directory, source):
 
 def local_sources(directory, upstream):
     """Only the explicitly listed, tracked cpx headers enter a first-party archive."""
-    files = {"NOTICE": (ROOT / "ports/NOTICE").read_bytes()}
+    # Preserve the exact notice in the first five immutable archives.
+    notice = upstream.get("notice", "NOTICE")
+    if notice not in ("NOTICE", "NOTICE.library"):
+        raise ValueError(f"invalid local notice {notice!r}")
+    files = {"NOTICE": (ROOT / "ports" / notice).read_bytes()}
     for name in upstream["include"]:
         if (not re.fullmatch(r"include/cpx/[a-z_]+\.h(pp)?", name) or name in files):
             raise ValueError(f"invalid local header {name!r}")

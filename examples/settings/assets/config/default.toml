@@ -1,0 +1,5 @@
+[display]
+theme = "light"
+
+[server]
+port = 8080

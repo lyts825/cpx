@@ -1,0 +1,5 @@
+[display]
+theme = "dark"
+
+[server]
+port = 9000

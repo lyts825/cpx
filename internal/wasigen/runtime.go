@@ -18,7 +18,10 @@ import (
 )
 
 // PolicyVersion belongs in every WASI generation action key.
-const PolicyVersion = "cpx-wasi-preview1-v1/wazero-" + RuntimeVersion
+const PolicyVersion = "cpx-wasi-preview1-v2/wazero-" + RuntimeVersion
+
+// Keep the deterministic byte stream stable for existing generators.
+const randomDomain = "cpx-wasi-preview1-v1/wazero-" + RuntimeVersion
 
 const (
 	generatorFuel    = 10_000_000
@@ -85,7 +88,7 @@ func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[s
 	mounts := wazero.NewFSConfig().(sysfs.FSConfig).
 		WithSysFSMount(in, "/in").(sysfs.FSConfig).
 		WithSysFSMount(out, "/out")
-	random := rand.NewChaCha8(sha256.Sum256([]byte(PolicyVersion)))
+	random := rand.NewChaCha8(sha256.Sum256([]byte(randomDomain)))
 	guestConfig := wazero.NewModuleConfig().
 		WithName("").
 		WithStartFunctions().
@@ -165,7 +168,7 @@ func checkGeneratorModule(module wazero.CompiledModule) error {
 func permittedWASIFunction(name string) bool {
 	switch name {
 	case "args_get", "args_sizes_get", "environ_get", "environ_sizes_get",
-		"clock_res_get", "clock_time_get", "random_get", "proc_exit",
+		"clock_res_get", "clock_time_get", "random_get", "proc_exit", "poll_oneoff",
 		"fd_advise", "fd_close", "fd_datasync", "fd_fdstat_get", "fd_fdstat_set_flags",
 		"fd_fdstat_set_rights", "fd_filestat_get", "fd_filestat_set_size", "fd_pread",
 		"fd_prestat_dir_name", "fd_prestat_get", "fd_pwrite", "fd_read",

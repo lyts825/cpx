@@ -99,8 +99,9 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 }
 
 type metadataWorkspace struct {
-	Root    string   `json:"root"`
-	Members []string `json:"members"`
+	Root         string   `json:"root"`
+	Members      []string `json:"members"`
+	Environments []string `json:"environments,omitempty"`
 }
 
 type metadataGraph struct {
@@ -180,6 +181,7 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 	}
 	if o.values["format-version"] == "2" {
 		report.SchemaVersion = 2
+		report.Workspace.Environments = slices.Sorted(maps.Keys(manifest.Environments))
 		report.Environment, err = environmentMetadata(root, o)
 		if err != nil {
 			return err

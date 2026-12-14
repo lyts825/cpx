@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "store"
+version = "0.1.0"
+revision = 1
+description = "Typed SQLite settings in memory, managed files or immutable snapshots"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "937056884be170fa5e6a64925935bdb484603ff321e0bd51e97652f6e8a55612"
+tree-sha256 = "9e505c0dd6c7e2026f560bec31e4874d9dea5930359b3e5814ea8fbaf7eb5739"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+fs = { registry = "cpx", version = "=0.1.0", public = true }
+sqlite3 = { registry = "cpx", version = "=3.55.0", public = true }
+utf8cpp = { registry = "cpx", version = "=5.0.1", public = true }
+
+[[targets]]
+name = "store"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["fs", "sqlite3", "utf8cpp"]
+
+[targets.export]
+cmake-package = "cpx_store"
+cmake-targets = ["cpx_store::store"]
+pkg-config = ["cpx-store"]

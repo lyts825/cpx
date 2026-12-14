@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "gen"
+version = "0.1.0"
+revision = 1
+description = "Declared input and output files for cpx build generators"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "378aff539896487527b63b26be9c7ec62e2cfdb089ba2053b5b8948fce4ccb39"
+tree-sha256 = "1d4b0ab8ae1708e8550107e190add3df63efa03b3fd2e314b013e332bb8de3c1"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "gen"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_gen"
+cmake-targets = ["cpx_gen::gen"]
+pkg-config = ["cpx-gen"]

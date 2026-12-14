@@ -58,6 +58,7 @@ type Options struct {
 	GuardActivation   bool
 	forgetPreferences map[string]bool
 	allLockedTargets  bool
+	previewLock       bool
 }
 
 type resolved struct {
@@ -108,6 +109,13 @@ func Metadata(root string, opt Options) ([]model.Graph, error) {
 func Refresh(root string, opt Options) error {
 	_, err := run(root, opt, refreshProject, dependencyMutation{})
 	return err
+}
+
+// PreviewLock resolves the same matrix as Refresh without publishing a lock,
+// recovering a pending workspace transaction, or replacing cache references.
+func PreviewLock(root string, opt Options) error {
+	opt.previewLock = true
+	return Refresh(root, opt)
 }
 
 // Add solves the entire matrix against an edited manifest before publishing the
@@ -204,7 +212,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	pinned := opt.Locked || opt.Frozen
 	inspect := action == inspectProject || action == metadataProject
 	consume := action == buildProject || inspect
-	readOnly := pinned || inspect || mutation.migration != nil && mutation.migration.apply == ""
+	readOnly := pinned || inspect || opt.previewLock || mutation.migration != nil && mutation.migration.apply == ""
 	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
@@ -367,7 +375,19 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	lockChanged := false
 	lockSnapshot := beforeLock
-	if useLock {
+	if opt.previewLock {
+		body, err := marshalLock(fresh)
+		if err != nil {
+			return nil, err
+		}
+		if err := unchanged(root, beforeManifest, beforeLock); err != nil {
+			return nil, err
+		}
+		if err := confirmWorkspaceInputs(w, manifest, edit); err != nil {
+			return nil, err
+		}
+		lockChanged = !bytes.Equal(beforeLock, body)
+	} else if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
 			return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
 		}
