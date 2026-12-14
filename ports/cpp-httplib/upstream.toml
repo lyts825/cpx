@@ -1,0 +1,12 @@
+release = "https://github.com/yhirose/cpp-httplib/tree/v0.70.0"
+url = "https://codeload.github.com/yhirose/cpp-httplib/tar.gz/refs/tags/v0.70.0"
+filename = "cpp-httplib-0.70.0-source.tar.gz"
+sha256 = "8692d235059c79e96967688f172e9db0ae3a3aebceeeadbe8606f28418775a48"
+root = "cpp-httplib-0.70.0"
+licenses = ["LICENSE", "NOTICE.httplib"]
+include = ["httplib.h"]
+
+[notice]
+name = "NOTICE.httplib"
+source = "httplib.h"
+lines = 6

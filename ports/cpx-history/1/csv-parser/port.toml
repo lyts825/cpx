@@ -1,0 +1,48 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "csv-parser"
+version = "5.9.1"
+revision = 1
+description = "CSV reader and writer with typed fields and stream input"
+license = "MIT"
+license-file = "LICENSE"
+repository = "https://github.com/vincentlaucsb/csv-parser"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "aa4439320c1bfcd83677e78745d37c33a463bd62d022aeb875efebb35773d07f"
+tree-sha256 = "8a459f555b57ca5ac2303897fdf256b30ab3e753bc7014cb060d4019a796b27f"
+patches = ["fe8ef1d508e1d92a3e46c8167ae77e2403c4a982ba485f87bc21c236506c596e"]
+patched-tree-sha256 = "8f150399551a6a86d8a7b0dac99e81f3cee8f271b2b93b21f4e601c043afdc58"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "csv-parser"
+kind = "staticlib"
+sources = ["include/internal/*.cpp", "include/internal/parser/*.cpp"]
+public-headers = ["include"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+public-defines = ["CSV_ENABLE_THREADS=0", "CSV_NO_SIMD=1", "CLASSIFY_SCALAR_USE_STD_FLOAT_FROM_CHARS=0"]
+
+[targets.export]
+cmake-package = "csv"
+cmake-targets = ["csv::csv"]
+pkg-config = ["csv-parser"]

@@ -1,0 +1,44 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "libyaml"
+version = "0.2.7"
+revision = 1
+description = "YAML parser and emitter for C"
+license = "MIT"
+license-file = "License"
+repository = "https://github.com/yaml/libyaml"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "d2ae8b9d63327bc19b6ad81ca73d3fd8953b9e67699b500ebbff7616682e11ad"
+tree-sha256 = "bff6c18749a7d72417aebd508ebec7c6a64188e84f9866ce81f251e555da5e24"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "libyaml"
+kind = "staticlib"
+sources = ["src/*.c"]
+public-headers = ["include"]
+public-defines = ["YAML_DECLARE_STATIC"]
+defines = [
+  "YAML_VERSION_MAJOR=0",
+  "YAML_VERSION_MINOR=2",
+  "YAML_VERSION_PATCH=7",
+  'YAML_VERSION_STRING="0.2.7"',
+]
+
+[targets.export]
+cmake-package = "yaml"
+cmake-targets = ["yaml::yaml"]
+pkg-config = ["yaml-0.1"]

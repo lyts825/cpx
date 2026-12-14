@@ -1,0 +1,79 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "minizip-ng"
+version = "4.2.2"
+revision = 1
+description = "Read and write ZIP archives using STORE and DEFLATE with zlib"
+license = "Zlib"
+license-file = "LICENSE"
+repository = "https://github.com/zlib-ng/minizip-ng"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "fb072059b1c68b41bad8bea9c844d141e03fd551570aa80134c2d5c463d29d4e"
+tree-sha256 = "b97543842f532d25e249bc018aed3880412060571098a5a166531c7b7925b28c"
+patches = ["89d4333a794ed45ec3a9aa949ac4ab21596e5e530299704c9170ddaf00714674"]
+patched-tree-sha256 = "29439e12e32da1d1f912f3640f390cd716981d76a7484e159c1f880b2907890f"
+
+[build]
+driver = "native"
+
+[dependencies]
+zlib = { registry = "cpx", version = "=1.4.0", public = true }
+
+[[targets]]
+name = "minizip-ng"
+kind = "staticlib"
+sources = [
+  "mz_crypt.c",
+  "mz_os.c",
+  "mz_strm.c",
+  "mz_strm_buf.c",
+  "mz_strm_mem.c",
+  "mz_strm_split.c",
+  "mz_strm_zlib.c",
+  "mz_zip.c",
+  "mz_zip_rw.c",
+]
+defines = ["HAVE_ZLIB", "ZLIB_COMPAT", "MZ_ZIP_NO_CRYPTO", "MZ_ZIP_NO_ENCRYPTION"]
+dependencies = ["zlib"]
+
+[targets.public-header-map]
+"minizip-ng/mz.h" = "mz.h"
+"minizip-ng/mz_config.h" = "mz_config.h"
+"minizip-ng/mz_os.h" = "mz_os.h"
+"minizip-ng/mz_strm.h" = "mz_strm.h"
+"minizip-ng/mz_strm_buf.h" = "mz_strm_buf.h"
+"minizip-ng/mz_strm_mem.h" = "mz_strm_mem.h"
+"minizip-ng/mz_strm_os.h" = "mz_strm_os.h"
+"minizip-ng/mz_strm_split.h" = "mz_strm_split.h"
+"minizip-ng/mz_strm_zlib.h" = "mz_strm_zlib.h"
+"minizip-ng/mz_zip.h" = "mz_zip.h"
+"minizip-ng/mz_zip_rw.h" = "mz_zip_rw.h"
+
+[[targets.platform]]
+when = { os = "windows" }
+sources = ["mz_os_win32.c", "mz_strm_os_win32.c"]
+
+[[targets.platform]]
+when = { os = "linux" }
+defines = ["_POSIX_C_SOURCE=200809L", "_DEFAULT_SOURCE", "_LARGEFILE64_SOURCE"]
+sources = ["mz_os_posix.c", "mz_strm_os_posix.c"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+sources = ["mz_os_posix.c", "mz_strm_os_posix.c"]
+
+[targets.export]
+cmake-package = "minizip-ng"
+cmake-targets = ["MINIZIP::minizip-ng"]
+pkg-config = ["minizip-ng"]

@@ -1,0 +1,15 @@
+release = "https://github.com/vincentlaucsb/csv-parser/tree/v5.9.1"
+url = "https://codeload.github.com/vincentlaucsb/csv-parser/tar.gz/refs/tags/v5.9.1"
+filename = "csv-parser-5.9.1-source.tar.gz"
+sha256 = "87682e37a75d66f9493147a3ea7817c913868622e596b257781eab29c3f543f8"
+root = "csv-parser-5.9.1"
+licenses = ["LICENSE"]
+include = [
+  "include/csv.hpp",
+  "include/external/mio.hpp",
+  "include/external/classify_scalar.hpp",
+  "include/internal/*.hpp",
+  "include/internal/*/*.hpp",
+  "include/internal/*.cpp",
+  "include/internal/parser/*.cpp",
+]

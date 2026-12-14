@@ -1,0 +1,46 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "cpp-httplib"
+version = "0.70.0"
+revision = 1
+description = "Header-only HTTP/1.1 client and server without TLS"
+license = "MIT"
+license-file = "LICENSE"
+repository = "https://github.com/yhirose/cpp-httplib"
+abi = "cxx"
+edition = "c++11"
+
+[source]
+kind = "archive"
+sha256 = "98c659ec3266e63b8fb0a20875d2ab69348468ff87633650e2426c36b635891e"
+tree-sha256 = "2d3a1bd00fba14c87a4231ab6ebcaf18008bab1ed18b8d964305df639f709b6d"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "cpp-httplib"
+kind = "header-only"
+
+[targets.public-header-map]
+"httplib.h" = "httplib.h"
+
+[[targets.platform]]
+when = { os = "windows" }
+public-defines = ["_WIN32_WINNT=0x0A00"]
+system-libraries = ["ws2_32"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[targets.export]
+cmake-package = "httplib"
+cmake-targets = ["httplib::httplib"]
+pkg-config = ["cpp-httplib"]
