@@ -2,9 +2,9 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.4**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.5**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-[原生入门](#构建第一个工程) · [应用库示例](examples/wordcount/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+[原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 ## 构建第一个工程
 
@@ -35,15 +35,22 @@ cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件�
 
 ## 使用 cpx 应用库
 
-进入工程目录，按需安装 `cpx/app`、`cpx/fs`、`cpx/task` 和 `cpx/embed`。四个库随默认注册表提供，无需单独下载。下面的命令给原生工程添加四个库。
+进入工程目录，按需安装。下面的命令给应用添加配置读取、SQLite 存储和诊断输出。
 
 ```sh
-cpx add cpx/app cpx/fs cpx/task cpx/embed --offline
+cpx add cpx/config cpx/store cpx/diag --offline
 ```
 
-`app` 查询构建配置和依赖版本。`fs` 按目录名访问文件。`task` 在工作线程不可用时支持顺序执行。`embed` 按名称读取编译进程序的资源。C++ 接口要求 C++17，也可使用同名的 C 头文件。
+| 用途 | 库 | 从这里开始 |
+| --- | --- | --- |
+| 查询应用信息、访问目录、并行循环和读取内嵌资源 | `app`、`fs`、`task`、`embed` | [单词统计](examples/wordcount/README.md) |
+| 读取配置、保存设置、输出文本或 JSON 诊断 | `config`、`store`、`diag` | [设置管理](examples/settings/README.md) |
+| 从构建动作声明的输入生成头文件 | `gen` | [版本号生成器](examples/versiongen/README.md) |
+| 检查依赖路径、预览锁文件变化、打包和跨环境比对 | `project`、`test` | [宿主脚本接口](ports/LIBRARIES.md#宿主脚本) |
 
-[单词统计示例](examples/wordcount/README.md)用一份源码演示四个库。构建时，cpx 为程序或测试生成应用信息、Wasm 目录声明及资源索引。资源表 `[targets.assets]` 将数据嵌入程序，原有 `assets = [...]` 仍将文件复制到分发目录。
+C++ 接口要求 C++17。`app`、`fs`、`task`、`embed`、`diag` 和 `gen` 还提供同名 C 头文件。构建时，cpx 为程序或测试生成应用信息、Wasm 目录声明及资源索引。资源表 `[targets.assets]` 将数据嵌入程序，原有 `assets = [...]` 仍将文件复制到分发目录。
+
+`project` 和 `test` 只在宿主上运行。需要构建 Wasm 的项目可将这两个依赖写进单文件脚本，参见 [release.cpp](examples/settings/release.cpp)。应用本身只依赖适用于目标平台的库。
 
 ## 用同一份源码运行原生程序和 Wasm
 
@@ -214,11 +221,12 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 23 个原生包，其中 21 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。目前 `asio` 和 `cli11` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 30` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 29 个原生包，其中 25 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。`asio`、`cli11`、`project` 和 `test` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 30` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
 
 | 操作 | 核验范围 |
 | --- | --- |
 | `cpx lock --check --offline` | 检查清单与锁的一致性。源码可能尚未备齐 |
+| `cpx lock --dry-run --offline --json` | 解析整个工作区，报告待新增、移除或更新的依赖。保留现有锁文件和环境 |
 | `cpx fetch --locked` | 按锁取件，核验本机工具链，不编译、不改锁 |
 | `cpx fetch --all-targets --locked --json` | 为锁中全部组合准备依赖。`toolchains` 是已核验的本机工具链，`deferred_toolchains` 列出需在其他机器或显式目标下核验的行 |
 | `cpx env check --offline` | 核对当前选择的输入、工具链及已有环境，检查可静态判断的构建限制。动态探针仍须实际构建 |
@@ -930,7 +938,7 @@ cpx metadata --format-version 1 --locked --offline --profile release
 
 格式 1 的 `schema_version` 固定为 `1`。`workspace` 列出根目录及声明的成员。`graphs` 分开记录各根目标的主机、目标、配置、依赖和已启用特性。`packages` 含公开与私有头目录、宏、配对声明，以及预编译状态。
 
-`cpx metadata --format-version 2 --env-name ci --frozen` 另列 `environment`。`state` 区分 `absent`、`materialized`、`different-selection` 和 `stale`。记录包含环境选择及其来源，已有环境还会给出代次和工具链身份。匹配时可以读取组件索引、构建标识和包收据路径。可执行目标的 `runtime` 说明运行器、ABI、申请的权限及已有描述文件路径。实际授权由启动时决定。
+`cpx metadata --format-version 2 --env-name ci --frozen` 另列 `environment`。若清单声明了命名环境，`workspace.environments` 按名称排序列出它们。`state` 区分 `absent`、`materialized`、`different-selection` 和 `stale`。记录包含环境选择及其来源，已有环境还会给出代次和工具链身份。匹配时可以读取组件索引、构建标识和包收据路径。可执行目标的 `runtime` 说明运行器、ABI、申请的权限及已有描述文件路径。实际授权由启动时决定。
 
 ## Windows MSVC ABI 目标
 

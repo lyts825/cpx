@@ -1,5 +1,15 @@
 # 软件版本记录
 
+## 3.0.0-dev.5 应用设置、生成器和宿主脚本 · 2026-12-14
+
+从 `3.0.0-dev.4`（`e79dcf6`）升级。六个库、管理器改动、示例源码和验证输入对应 `d755284`，本地标签为 `v3.0.0-dev.5`。
+
+- 默认注册表新增 `config`、`store`、`diag`、`gen`、`project` 和 `test`，版本均为 `0.1.0 #1`。前四个库支持原生和两种 Wasm 目标，后两个库供宿主脚本使用。详见[接口指南](ports/LIBRARIES.md)。
+- [设置管理](examples/settings/README.md)演示分层配置、SQLite 事务、只读快照和 JSON 诊断。[版本号生成器](examples/versiongen/README.md)从构建声明的文件生成头文件。
+- `cpx lock --dry-run --offline --json` 预演工作区锁文件变化。格式 2 元数据增加可选的 `workspace.environments`。原生应用通过 `CPX_EXECUTABLE` 取得当前管理器路径。清单和锁文件格式保持不变。
+- WASI 生成器可加载 SDK 35 标准 I/O 引入的 `poll_oneoff` 符号。调用返回 `ENOSYS`，不等待宿主事件。生成动作的策略版本已更新，已有生成缓存将重新计算。
+- Windows 与 WSL Linux 通过本地构建、跨宿主运行、示例包冻结重建及 Go 竞态回归。旧工程按原锁重放，详细结果见[验收记录](PROJECT_STATUS.md)。尚未正式签名或对外发布。
+
 ## 3.0.0-dev.4 应用库与嵌入资源 · 2026-12-13
 
 从 `3.0.0-dev.3`（`7ae79ac`）升级。实现、示例源码和验证输入对应 `892605f`，本地标签为 `v3.0.0-dev.4`。
