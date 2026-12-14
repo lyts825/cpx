@@ -1,0 +1,7 @@
+release = "https://github.com/nothings/stb/tree/21866938dc8288aec83f31bb02e655a0d3847cd7"
+url = "https://codeload.github.com/nothings/stb/tar.gz/21866938dc8288aec83f31bb02e655a0d3847cd7"
+filename = "stb-image-21866938dc82-source.tar.gz"
+sha256 = "53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c"
+root = "stb-21866938dc8288aec83f31bb02e655a0d3847cd7"
+licenses = ["LICENSE"]
+include = ["stb_image.h"]

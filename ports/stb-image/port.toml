@@ -1,0 +1,47 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "stb-image"
+version = "2.34.0"
+revision = 1
+description = "Decode JPEG, PNG, BMP, GIF and HDR images from memory or files"
+license = "MIT OR Unlicense"
+license-file = "LICENSE"
+repository = "https://github.com/nothings/stb"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "9e59e58e4a4734ab8a1998e94a7e85776bd550bab3a640f07a953c1b59272d99"
+tree-sha256 = "001fdf0ef9a9be94ecd67aa763ef11bf48d266f4df6c20c5771a054007db0fce"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "stb-image"
+kind = "staticlib"
+[targets.public-header-map]
+"stb/stb_image.h" = "stb_image.h"
+
+[[targets.synthesize]]
+name = "stb_impl"
+language = "c"
+defines = ["STB_IMAGE_IMPLEMENTATION"]
+includes = ["stb/stb_image.h"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["m"]
+
+[targets.export]
+cmake-package = "StbImage"
+cmake-targets = ["StbImage::stb_image"]
+pkg-config = ["stb-image"]

@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "utf8proc"
+version = "2.12.0"
+revision = 1
+description = "Unicode normalization, case folding and grapheme boundaries"
+license = "MIT and Unicode data license in LICENSE.md"
+license-file = "LICENSE.md"
+repository = "https://github.com/JuliaStrings/utf8proc"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "95d4bb98cdb1629557b8ba7beef2464644b1c1280086f12a0101a882223d2b79"
+tree-sha256 = "5c48be07f83b8b0e545f58c413a3e56760e1367793ec1777e287b16c53f8cf2c"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "utf8proc"
+kind = "staticlib"
+sources = ["utf8proc.c"]
+public-defines = ["UTF8PROC_STATIC"]
+
+[targets.public-header-map]
+"utf8proc.h" = "utf8proc.h"
+
+[targets.export]
+cmake-package = "utf8proc"
+cmake-targets = ["utf8proc::utf8proc"]
+pkg-config = ["libutf8proc"]
