@@ -2,7 +2,7 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.8**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.9**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
 [原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
@@ -100,6 +100,28 @@ cpx-vm guide.wasm
 ```
 
 装有完整管理器时也可用 `cpx run ./guide.wasm -- 参数`。独立运行器保留模块的退出状态。通过 `cpx run` 运行的应用失败时，管理器返回 5，`--diagnostic-format json` 中的 `child_exit` 记录子程序状态。
+
+### 选择 Wasm 执行引擎
+
+`cpx-vm`、`cpx run` 和 `cpx test` 默认使用 `--engine auto`。原有命令可以直接运行。切换引擎无需更新锁文件、重新链接或修改 `.wasm.json`。
+
+| 模式 | 适用场景 |
+| --- | --- |
+| `auto` | 运行器根据代码段大小、参数、剩余时间和输入规模选择引擎。多线程模块始终使用编译器 |
+| `interpreter` | 单线程短任务，或宿主内存有限时。省去生成机器码的开销 |
+| `compiler` | 计算密集、批量处理或多线程任务。启动时生成机器码，编译阶段可能增加宿主 CPU 和内存用量 |
+
+在工程根目录可以分别运行前两条命令。拿到现成的 `guide.wasm` 后，在模块所在目录运行第三条命令。
+
+```sh
+cpx run --env-name portable --frozen --engine compiler
+cpx test --env-name portable --frozen --engine auto --jobs 3
+cpx-vm --engine interpreter guide.wasm
+```
+
+自动选择只做估算。对于需要读文件的单线程应用，运行器可能查看首个已授权只读目录中至多 8 个条目的属性。估算时不读取文件内容，不跟随符号链接，也不递归。目录中有无关大文件时，可以手动指定引擎。详见[选择规则](DESIGN.md#852-执行与退出)和[本机实测](PROJECT_STATUS.md)。
+
+编译器需要支持 SSE4.1 的 x86-64 处理器和可执行内存。编译器不可用时，单线程 `auto` 可在启动前回退到解释器。强制编译或运行多线程模块时会报告 `TARGET_UNSUPPORTED`。应用开始执行后，运行器不会切换引擎重试。`--inspect` 始终只校验模块。
 
 ### 多线程 Wasm
 
