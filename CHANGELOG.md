@@ -1,5 +1,14 @@
 # 软件版本记录
 
+## 3.0.0-dev.13 网络库与本机便笺 · 2026-12-15
+
+从 `3.0.0-dev.12`（`63532f2`）升级。实现提交为 `4d75f5c`，本地标签为 `v3.0.0-dev.13`。工程清单和锁文件格式不变。
+
+- [网络库](ports/NETWORK.md)新增 `ip`、`url`、`net`、`http` 和 `websocket`。原生程序可解析域名，收发 TCP 和 UDP 数据，访问 HTTP、HTTPS、WS 和 WSS。两种 Wasm 目标都能处理 IP、网段、URL 和表单。
+- [Mbed TLS 4.1.2](ports/mbedtls/upstream.toml) 随默认注册表提供。`http` 和 `websocket` 默认校验服务器证书和主机名。单独安装 `cpp-httplib` 时沿用原有配置。
+- Asio 1.38.2 修订 2 在 LLVM-MinGW 下启用线程支持。原锁可重放修订 1，已有工程可运行 `cpx lock --upgrade-package asio --offline` 更新。构建器和打包器现可识别 Windows 系统库 `mswsock.dll`。
+- [本机便笺](examples/netnote/README.md)已通过三种原生目标、双向交叉构建和 Windows、Linux 空缓存重建。[验证记录](PROJECT_STATUS.md)包含 WSL 导出离线镜像时的目录选择。
+
 ## 3.0.0-dev.12 个人版编译器与本机服务 · 2026-12-15
 
 从 `3.0.0-dev.11`（`50b593b`）升级。本地标签 `v3.0.0-dev.12`。沿用工程清单和锁文件格式，原有 `cpx run` 流程无需新增配置。

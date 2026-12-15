@@ -4,13 +4,13 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 44 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 39 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 50 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 41 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | `app` | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
 | `args` | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
-| `asio` | 1.38.2 #1 | `asio::asio` | `asio` | — |
+| `asio` | 1.38.2 #2 | `asio::asio` | `asio` | — |
 | `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | `codec` | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
@@ -30,10 +30,14 @@
 | `gen` | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
 | `glob` | 0.1.0 #1 | `cpx_glob::glob` | `cpx-glob` | 支持 |
 | `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
+| [`http`](NETWORK.md#请求-http-接口) | 0.1.0 #1 | `cpx_http::http` | `cpx-http` | — |
+| [`ip`](NETWORK.md#解析-ip-和网段) | 0.1.0 #1 | `cpx_ip::ip` | `cpx-ip` | 支持 |
 | `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
 | `libyaml` | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
 | `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
+| [`mbedtls`](NETWORK.md#https-和-wss-证书) | 4.1.2 #1 | `MbedTLS::mbedtls` | `mbedtls` | — |
 | `minizip-ng` | 4.2.2 #1 | `MINIZIP::minizip-ng` | `minizip-ng` | 支持 |
+| [`net`](NETWORK.md#tcpudp-和域名解析) | 0.1.0 #1 | `cpx_net::net` | `cpx-net` | — |
 | `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | `project` | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
@@ -47,8 +51,10 @@
 | `test` | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
 | `text` | 0.1.0 #1 | `cpx_text::text` | `cpx-text` | 支持 |
 | `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
+| [`url`](NETWORK.md#构造-url-和表单) | 0.1.0 #1 | `cpx_url::url` | `cpx-url` | 支持 |
 | `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
 | `utf8proc` | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
+| [`websocket`](NETWORK.md#收发-websocket-消息) | 0.1.0 #1 | `cpx_websocket::websocket` | `cpx-websocket` | — |
 | `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
 | `zlib` | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
 | `zstd` | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
@@ -103,13 +109,15 @@ bool first_text(const char* path, std::string& text) {
 #include <minizip-ng/mz_zip_rw.h>
 ```
 
-仅面向原生目标的工程可运行 `cpx add cpx/cpp-httplib --offline`。[`cpp-httplib`](cpp-httplib/upstream.toml) 提供 `<httplib.h>`，支持 HTTP/1.1 客户端和服务端。配方未启用 TLS。
+仅面向原生目标的工程可运行 `cpx add cpx/cpp-httplib --offline`。[`cpp-httplib`](cpp-httplib/upstream.toml) 提供 `<httplib.h>`，支持 HTTP/1.1 客户端和服务端。单独使用该配方时不启用 TLS。需要 HTTPS 或 WSS 客户端时，分别安装 [`cpx/http` 或 `cpx/websocket`](NETWORK.md)，两者都自动引入 Mbed TLS。
 
 Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时，建议将 `[package]` 下的 `edition` 设为 `"c++14"` 或更高版本。本次验证使用的 MSVC 标准库在 C++11 下无法单独编译 `<utility>`。Windows 上先包含 `<httplib.h>`，再包含 `<windows.h>`。配方设置 `_WIN32_WINNT=0x0A00` 并链接 Winsock。
 
 外部 CMake 工程用 `find_package(httplib CONFIG REQUIRED)`。使用 pkg-config 时运行 `cpx exec -- pkg-config --static --cflags --libs cpp-httplib` 取得系统库参数。在 Windows 上，外部编译器生成的程序可能依赖环境里的 `libc++.dll` 和 `libunwind.dll`。可在同一环境中运行 `cpx exec -- .\build\app.exe`。
 
 ### cpx 应用库
+
+[网络库](NETWORK.md)提供 IP 和网段解析、URL 编码、TCP、UDP、HTTP、HTTPS、WebSocket 和 WSS。运行[本机便笺示例](../examples/netnote/README.md)可试用原生网络接口。使用 `net` 时，Asio 随依赖安装。直接依赖 Asio 的旧工程可用 `cpx lock --upgrade-package asio --offline` 更新到修订 2，在 LLVM-MinGW 上启用线程支持。
 
 [`fault`](FAULT.md) 用 `outcome<T, E...>` 声明可能返回的错误域。运行 `cpx add cpx/fault --offline` 即可独立使用。需要转换 `result<T>` 或输出 JSON 时，分别添加 `core` 或 `diag`。见[结算示例](../examples/checkout/README.md)。
 
@@ -130,6 +138,7 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 | 包 | 可用功能和限制 |
 | --- | --- |
 | `fault` | 支持类型化错误、传播位置、恢复与 C 状态转换。没有原生异常捕获和原生调用栈接口 |
+| `ip`、`url` | 只处理地址、网段、查询参数和表单。没有名称解析和套接字接口 |
 | `sqlite3` | 支持内存库和磁盘事务。单线程目标使用 `SQLITE_THREADSAFE=0`，线程目标使用 `SQLITE_THREADSAFE=1`。临时表存入内存，关闭 WAL 和扩展加载 |
 | `zlib`、`zstd`、`lz4`、`xxhash` | 支持压缩、解压和散列。Zstd 仅在线程目标启用 `ZSTD_MULTITHREAD`，可设置 `ZSTD_c_nbWorkers`。工作线程计入运行器总额度 |
 | `libpng` | 通过底层 `png_read_*` 和 `png_write_*` 接口读写 PNG。未启用 `setjmp` 和简化的 `png_image_*` 接口。致命错误可能终止模块 |
