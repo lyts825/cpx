@@ -2,6 +2,12 @@
 /.bootstrap/
 /.qa/
 /.cpx/
+/examples/settings/.cpx/
+/examples/settings/store/
+/examples/settings/input/settings.db
+/examples/versiongen/.cpx/
+/examples/wordcount/.cpx/
+/examples/wordcount/out/report.txt
 /dist/
 /scripts/__pycache__/
 

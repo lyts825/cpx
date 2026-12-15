@@ -1,0 +1,8 @@
+--- a/include/internal/common.hpp
++++ b/include/internal/common.hpp
+@@ -143,4 +143,4 @@
+ #include <string_view>
+ #else
+-#include "../external/string_view.hpp"
++#error "The cpx build of csv-parser requires C++17 or later"
+ #endif

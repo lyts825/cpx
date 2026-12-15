@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "number"
+version = "0.1.0"
+revision = 1
+description = "Checked arithmetic, primes, modular arithmetic and exact combinatorics"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "912b451a15aec706c0a574d9ae3fc14e28f9c8da5f4400a56792a4fe92894038"
+tree-sha256 = "ed8067c85cc280c68f223c62d0a810650e1fe0bfeee68d752f9e30fe4e4275d0"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "number"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_number"
+cmake-targets = ["cpx_number::number"]
+pkg-config = ["cpx-number"]

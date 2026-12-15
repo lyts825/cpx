@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "date"
+version = "0.1.0"
+revision = 1
+description = "Gregorian calendar dates, week boundaries and checked day and month offsets"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "3f57246f110486656d178994995c47997046a2d0f0c50db4f73d3d02fc78b420"
+tree-sha256 = "91b81c6b910a18de1bbfe33b41a05a338abd4c512f4a697cfece4cbc26cdc120"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "date"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_date"
+cmake-targets = ["cpx_date::date"]
+pkg-config = ["cpx-date"]

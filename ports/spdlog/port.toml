@@ -2,13 +2,16 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
-  { target = "arm64-apple-macos" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "spdlog"
 version = "1.17.0"
-revision = 1
+revision = 4
+description = "Logging library using fmt"
 abi = "cxx"
 edition = "c++11"
 license = "MIT"
@@ -24,7 +27,7 @@ tree-sha256 = "198255d63adfde8dc29c05c8847004dce2dbd913a351a47ea2eb19a6d008aea6"
 driver = "native"
 
 [dependencies]
-fmt = { registry = "curated", version = "=12.2.0", public = true }
+fmt = { registry = "cpx", version = "=12.2.0", public = true }
 
 [[targets]]
 name = "spdlog"
@@ -49,3 +52,9 @@ public-defines = ["SPDLOG_SHARED_LIB"]
 [[targets.platform]]
 when = { os = "linux" }
 system-libraries = ["pthread"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["_WASI_EMULATED_GETPID"]
+public-defines = ["SPDLOG_NO_EXCEPTIONS"]
+system-libraries = ["wasi-emulated-getpid"]

@@ -1,0 +1,37 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "xxhash"
+version = "0.8.4"
+revision = 2
+description = "xxHash non-cryptographic hashing"
+license = "BSD-2-Clause"
+license-file = "LICENSE"
+repository = "https://github.com/Cyan4973/xxHash"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "2d88819cb9babc1bfac080fb8d305f12a5179bb657e950e0361887e108e008d4"
+tree-sha256 = "4a3f982774c8a5eb7a363dbd18c9c52d10eef6c407921b00b82c8bbbe67fc2fa"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "xxhash"
+kind = "staticlib"
+sources = ["xxhash.c"]
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "xxHash"
+cmake-targets = ["xxHash::xxhash"]
+pkg-config = ["libxxhash"]

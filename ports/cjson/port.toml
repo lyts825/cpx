@@ -2,13 +2,17 @@ format = 1
 supports = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
-  { target = "arm64-apple-macos" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
 ]
 
 [port]
 name = "cjson"
 version = "1.7.19"
-revision = 2
+revision = 5
+description = "JSON parser and encoder for C"
+license-file = "LICENSE"
 abi = "c"
 
 [source]

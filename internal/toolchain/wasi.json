@@ -1,0 +1,104 @@
+{
+  "version": "35",
+  "target": "wasm32-wasip1",
+  "compiler_target": "wasm32-wasip1",
+  "include": [
+    "lib/clang/23/include/",
+    "lib/clang/23/lib/wasm32-unknown-wasip1/",
+    "lib/clang/23/lib/wasm32-unknown-wasi/",
+    "share/wasi-sysroot/include/",
+    "share/wasi-sysroot/lib/wasm32-wasip1/"
+  ],
+  "licenses": {
+    "wasi-libc/LICENSE": {
+      "sha256": "2711a8b5a5cdfef0e639f96c1aca12ae23d7d64a02d0507f1bdf14d2b27bbc3a",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/LICENSE"
+    },
+    "wasi-libc/LICENSE-APACHE": {
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/LICENSE-APACHE"
+    },
+    "wasi-libc/LICENSE-APACHE-LLVM": {
+      "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/LICENSE-APACHE-LLVM"
+    },
+    "wasi-libc/LICENSE-MIT": {
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/LICENSE-MIT"
+    },
+    "wasi-libc/fts/musl-fts/COPYING": {
+      "sha256": "55af87e4017668f54467a3380e7ebbac5e672d8c763bfe95e6fc882a6fdc4046",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/fts/musl-fts/COPYING"
+    },
+    "wasi-libc/fts/musl-fts/NOTICE.wasi-libc.md": {
+      "sha256": "6aa429513e3e883111aceab81f80f9da38613b7f74c966393ff33470c93a9daa",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/fts/musl-fts/NOTICE.wasi-libc.md"
+    },
+    "wasi-libc/libc-bottom-half/cloudlibc/LICENSE": {
+      "sha256": "c8b789cf5a746611e6300a0cc7750dbf92b61912a709d04e639245f7290656d0",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/libc-bottom-half/cloudlibc/LICENSE"
+    },
+    "wasi-libc/libc-top-half/musl/COPYRIGHT": {
+      "sha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b",
+      "url": "https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac/libc-top-half/musl/COPYRIGHT"
+    },
+    "llvm-project/compiler-rt/LICENSE.TXT": {
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/5b10d2d74929eae78912771222c9855af97496f4/compiler-rt/LICENSE.TXT"
+    },
+    "llvm-project/libcxx/LICENSE.TXT": {
+      "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/5b10d2d74929eae78912771222c9855af97496f4/libcxx/LICENSE.TXT"
+    },
+    "llvm-project/libcxxabi/LICENSE.TXT": {
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/5b10d2d74929eae78912771222c9855af97496f4/libcxxabi/LICENSE.TXT"
+    },
+    "llvm-project/llvm/LICENSE.TXT": {
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/5b10d2d74929eae78912771222c9855af97496f4/llvm/LICENSE.TXT"
+    }
+  },
+  "hosts": {
+    "windows-amd64": {
+      "filename": "wasi-sdk-35.0-x86_64-windows.tar.gz",
+      "size": 674205817,
+      "sha256": "1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab",
+      "index_sha256": "8dd2529ab48cb51f1571abf417603e3ffa6e0dba58d6e9138ba72245dea5d8ec",
+      "count": 2304,
+      "tools": {
+        "bin/clang.exe": "bin/clang.exe",
+        "bin/wasm-ld.exe": "bin/wasm-ld.exe",
+        "bin/llvm-ar.exe": "bin/llvm-ar.exe",
+        "bin/libxml2.dll": "bin/libxml2.dll"
+      },
+      "threads_index_sha256": "3bc65bf45b4f7567d0762229fa1672b6d1444e4bea50212a2e71f1ae8e8e640d",
+      "threads_count": 2297
+    },
+    "linux-amd64": {
+      "filename": "wasi-sdk-35.0-x86_64-linux.tar.gz",
+      "size": 195366330,
+      "sha256": "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72",
+      "index_sha256": "55437e0028fc0f1714160552ab58b3912401190d4d0af698b3cc4e3220eb185b",
+      "count": 2307,
+      "tools": {
+        "bin/clang-23": "bin/clang",
+        "bin/lld": "bin/wasm-ld",
+        "lib/libxml2.so.16.1.2": "lib/libxml2.so.16",
+        "lib/libedit.so.0.0.76": "lib/libedit.so.0",
+        "bin/llvm-ar": "bin/llvm-ar",
+        "lib/libLLVM.so.23.1-wasi-sdk": "lib/libLLVM.so.23.1-wasi-sdk",
+        "lib/libclang-cpp.so.23.1-wasi-sdk": "lib/libclang-cpp.so.23.1-wasi-sdk"
+      },
+      "threads_index_sha256": "7a6ffdd1556cda69f23f9169a474074b58e0a12e40b5254ce39124e8b3cf37f0",
+      "threads_count": 2300
+    }
+  },
+  "threads_include": [
+    "lib/clang/23/include/",
+    "share/wasi-sysroot/include/",
+    "lib/clang/23/lib/wasm32-unknown-wasip1-threads/",
+    "lib/clang/23/lib/wasm32-unknown-wasi-threads/",
+    "share/wasi-sysroot/lib/wasm32-wasip1-threads/"
+  ]
+}

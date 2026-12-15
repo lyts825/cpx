@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"cpx/internal/platform"
 )
 
 var errNoProject = errors.New("未发现 cpx.toml")
@@ -133,11 +135,11 @@ func cacheDirectory(value string) (string, error) {
 		value = os.Getenv("CPX_CACHE_DIR")
 	}
 	if value == "" {
-		base, err := os.UserCacheDir()
+		base, err := platform.DefaultCacheDir()
 		if err != nil {
 			return "", fmt.Errorf("无法定位用户缓存，可用 --cache-dir 或 CPX_CACHE_DIR 指定目录: %w", err)
 		}
-		value = filepath.Join(base, "cpx")
+		value = base
 	}
 	return filepath.Abs(value)
 }

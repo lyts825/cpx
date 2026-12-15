@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"cpx/internal/platform"
@@ -19,7 +21,11 @@ import (
 
 func install(ctx context.Context, metadata *index, destination string, hasDest bool, progress func(InstallEvent)) error {
 	started := time.Now()
-	if err := authenticate(ctx, embeddedBundle, bundleSHA256, "archive", maxBundleSize); err != nil {
+	data, err := metadata.payload(ctx)
+	if err != nil {
+		return err
+	}
+	if err := authenticate(ctx, data, metadata.release.digest, "archive", maxBundleSize); err != nil {
 		return untrusted(ctx, err)
 	}
 	tree, err := readTree(ctx, metadata)
@@ -27,13 +33,17 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 		return untrusted(ctx, err)
 	}
 	if progress != nil {
+		if metadata.release.archive == "" || metadata.source.Location != "" {
+			emit := progress
+			progress = func(e InstallEvent) { e.External = true; emit(e) }
+		}
 		progress(InstallEvent{Target: metadata.Target, Flavor: metadata.Flavor, Total: len(tree.entries)})
 	}
 	work := destination + ".pending"
 	if err := platform.RemoveAll(work); err != nil {
 		return err
 	}
-	if err := os.Mkdir(work, 0o700); err != nil {
+	if err := platform.CreateReleaseDirectory(work); err != nil {
 		return err
 	}
 	defer platform.RemoveAll(work)
@@ -41,13 +51,13 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(extract(ctx, root, tree, metadata, progress), root.Close()); err != nil {
+	if err := errors.Join(extract(ctx, root, tree, metadata, data, progress), root.Close()); err != nil {
 		return untrusted(ctx, err)
 	}
-	if err := platform.WriteFile(filepath.Join(work, leaseName), []byte(bundleSHA256+"\n"), 0o600); err != nil {
+	if err := platform.WriteFile(filepath.Join(work, leaseName), []byte(metadata.release.digest+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := platform.WriteFile(filepath.Join(work, readyName), []byte(bundleSHA256+"\n"), 0o600); err != nil {
+	if err := platform.WriteFile(filepath.Join(work, readyName), []byte(metadata.release.digest+"\n"), 0o600); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -69,8 +79,8 @@ func untrusted(ctx context.Context, err error) error {
 	return fmt.Errorf("%w: %v", ErrUntrusted, err)
 }
 
-func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *index, progress func(InstallEvent)) error {
-	decoder, err := openZstd(embeddedBundle, maxExpandedSize, 2)
+func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *index, data string, progress func(InstallEvent)) error {
+	decoder, err := openZstd(data, maxExpandedSize, 2)
 	if err != nil {
 		return err
 	}
@@ -83,6 +93,39 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 	}
 	installer := materializer{root: root, buffer: make([]byte, 128<<10)}
 	defer installer.closeParent()
+	// Windows spends most of the install opening and closing thousands of
+	// small headers. Overlap that work with the single ordered archive reader.
+	// Keep large members streamed and the outstanding buffers bounded.
+	var queue chan installFile
+	var workers sync.WaitGroup
+	if runtime.GOOS == "windows" && len(tree.entries) >= 128 {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		n := min(8, runtime.GOMAXPROCS(0))
+		queue = make(chan installFile, 2*n)
+		for range n {
+			workers.Go(func() {
+				writer := materializer{root: root, buffer: make([]byte, 128<<10)}
+				defer writer.closeParent()
+				for item := range queue {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := writer.writeFile(bytes.NewReader(item.data), item.entry, critical[item.entry.Path]); err != nil {
+						cancel(fmt.Errorf("extract %q: %w", item.entry.Path, err))
+						return
+					}
+				}
+			})
+		}
+		defer func() {
+			if queue != nil {
+				close(queue)
+				workers.Wait()
+			}
+		}()
+	}
 	lastReport := time.Now()
 	for i, entry := range tree.entries {
 		header, err := archive.Next()
@@ -99,13 +142,31 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 				return err
 			}
 		case treeFile:
-			if err := installer.writeFile(archive, entry, critical[entry.Path]); err != nil {
+			if queue != nil && entry.Size <= 512<<10 {
+				data := make([]byte, entry.Size)
+				if _, err := io.ReadFull(archive, data); err != nil {
+					return fmt.Errorf("read %q: %w", entry.Path, err)
+				}
+				select {
+				case queue <- installFile{entry, data}:
+				case <-ctx.Done():
+					return context.Cause(ctx)
+				}
+			} else if err := installer.writeFile(archive, entry, critical[entry.Path]); err != nil {
 				return fmt.Errorf("extract %q: %w", entry.Path, err)
 			}
 		}
 		if progress != nil && (i+1)%200 == 0 && time.Since(lastReport) >= 150*time.Millisecond {
 			lastReport = time.Now()
 			progress(InstallEvent{Target: metadata.Target, Flavor: metadata.Flavor, Files: i + 1, Total: len(tree.entries)})
+		}
+	}
+	if queue != nil {
+		close(queue)
+		workers.Wait()
+		queue = nil
+		if err := context.Cause(ctx); err != nil {
+			return err
 		}
 	}
 	final := tree.entries[len(tree.entries)-1]
@@ -204,6 +265,11 @@ func checkTarEnd(archive *tar.Reader, stream *boundedStream, lastSize int64) err
 		}
 	}
 	return nil
+}
+
+type installFile struct {
+	entry member
+	data  []byte
 }
 
 type materializer struct {

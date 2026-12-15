@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "collections"
+version = "0.1.0"
+revision = 1
+description = "Minimum stack, aggregate queue, dynamic median and rollback disjoint sets"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "1fdd70fc5fc67e204034ad000ef8381d8ad5c3f66bffe4b47abe3e52668eb06b"
+tree-sha256 = "26aeb9ad2871b4a4a2b284ec164213bfae0301a640c1061f37f5c03e1ca9253c"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "collections"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_collections"
+cmake-targets = ["cpx_collections::collections"]
+pkg-config = ["cpx-collections"]

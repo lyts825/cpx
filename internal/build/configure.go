@@ -167,7 +167,7 @@ func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans [
 	if err != nil {
 		return err
 	}
-	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
+	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.SearchSnapshotFor(ctx),
 		scratch: scratch, cache: cache, outputs: new(sync.Map)}
 	tasks, _ := b.configureTasks(plans)
 	if err := runNativeTasks(ctx, tasks, opt.Jobs, opt.Progress); err != nil {

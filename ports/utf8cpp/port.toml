@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "utf8cpp"
+version = "5.0.1"
+revision = 2
+description = "UTF-8, UTF-16 and UTF-32 conversion and validation"
+license = "BSL-1.0"
+license-file = "LICENSE"
+repository = "https://github.com/nemtrif/utfcpp"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "770007da15241444633da6b59344eb36a30a09cd80522d435b07a96efd68014c"
+tree-sha256 = "04739e3e71842b364ed21f743ef9a9af4fe1f28548915c96cb063457f28e0ef9"
+patches = ["f4a855361ecf4640bbba54594647401d456fab5e92577ef2d2c8c4e2cc63117e"]
+patched-tree-sha256 = "01108b631d0d681a0b605ec2c0ea08980aebdd2c684c169a9541d828bd11b5fc"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "utf8cpp"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "utf8cpp"
+cmake-targets = ["utf8cpp::utf8cpp"]
+pkg-config = ["utf8cpp"]

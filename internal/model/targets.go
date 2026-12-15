@@ -66,6 +66,22 @@ func validateTargets(m *Manifest, port bool) error {
 }
 
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
+	if t.Embedded != nil {
+		if prebuilt || t.Kind != "bin" && t.Kind != "test" {
+			return fmt.Errorf("embedded assets require a bin or test target")
+		}
+		if err := t.Embedded.validate(); err != nil {
+			return err
+		}
+	}
+	if t.WASI != nil {
+		if t.Kind != "bin" && t.Kind != "test" {
+			return fmt.Errorf("wasi permissions require bin or test")
+		}
+		if err := t.WASI.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := ValidateTargetExport(t.Export); err != nil {
 		return err
 	}
@@ -229,7 +245,7 @@ func validateIncludesAndFlags(includes, defines, publicDefines, libraries []stri
 		return err
 	}
 	for i, library := range libraries {
-		if _, _, ok := platform.ParseSystemLibrary(library); !ok {
+		if _, ok := platform.ParseSystemLibrary(library); !ok {
 			return fmt.Errorf("system-libraries[%d]: invalid library name %q", i, library)
 		}
 	}

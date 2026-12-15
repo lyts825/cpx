@@ -1,0 +1,360 @@
+format = 2
+manifest-sha256 = '645e97611942d31130630373efa0ccf2e6fe0b03c5ed73d6761f5a092ad6b812'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = 'eb477f639f9574f6d7f31800e6e43bb62f481bf5cd5df8a495d6d525e71e1f4c'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/args@0.1.0#2'
+archive-sha256 = '3a3b61730753bbdf522e212bc77960369a81a9fa7e9982eff6eb082191ab3e3f'
+source-tree-sha256 = 'ac16487511a9420589c838ad8f4ba7d5999f87ea476b0ecfe2240e9059283fae'
+port-tree-sha256 = 'b72f37dfee79efa2b831a9614f131863d58a4bd0371e4d670c915d650e092469'
+port-archive-sha256 = '9ce490e1547691418d4944265bfb93df19fcb87ac9194ff472dffc3e013b9475'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/asio@1.38.2#2'
+archive-sha256 = '86b9b0b9c843ad845049d8cd06e9fe7ae1eaa8eeb3d066c905eddb667e11505a'
+source-tree-sha256 = '9197344fe800b9c2d901d1a9b0d5b1567215dd8032520a88bf5170fe04d7d851'
+port-tree-sha256 = '9b4017e4e9ff8d24a93581ed32dae02f59ef36be290b9bf1f8750d8722d6f8d8'
+port-archive-sha256 = 'a7217c04bdd7c4e7cd4ed8f7ae642471747834222ee1980c2177b2daddcfd01e'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/codec@0.1.0#1'
+archive-sha256 = '90badd0532c56405d933a5f68ec7aa2ae04b1ac292e196c0f27d52a16d012d1a'
+source-tree-sha256 = '8ec07fed176058e9eb82631aecaede09bfe014e0d6afe721f9160f493eb07918'
+port-tree-sha256 = '84300aa16fafeb7479e66df5451ad2da763c835fb452dada47fa9a038378fa2e'
+port-archive-sha256 = '43b191d0521789e4c5e5307d682579a9f88e1421f55aaadf151a8e1e7800c463'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/cpp-httplib@0.70.0#1'
+archive-sha256 = '98c659ec3266e63b8fb0a20875d2ab69348468ff87633650e2426c36b635891e'
+source-tree-sha256 = '2d3a1bd00fba14c87a4231ab6ebcaf18008bab1ed18b8d964305df639f709b6d'
+port-tree-sha256 = 'ae4d4437b6adf4e5751beb5ff0b4a6bf92481b5ce6262fcf17e2c31257ef5885'
+port-archive-sha256 = '2883f9071f5f3ae92bfdf66f74efff0081fc4532ac3d868c026d793ae5eac3b8'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/http@0.1.0#1'
+archive-sha256 = '124d13651b29219fe8ef10b85e0c80adc3d331b43d6303121566032c60d3471e'
+source-tree-sha256 = '71a833170a32b52ee05889cd6476d6a567cb8ed0f590217beb79974293c3aac2'
+port-tree-sha256 = '2a3a3e8be9d8c1c60ac320d0e240bb0247296321ea930fad11ca42483503bce9'
+port-archive-sha256 = '7ba5e954a33eaf1f849e7965f5489db8e1326aa919a482ebf32fecbcd57142a6'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/ip@0.1.0#1'
+archive-sha256 = '54f677c556b6268c0a4fb263c871dd75e002b992d8b6f4b8ef2759f6ebac9c43'
+source-tree-sha256 = '2e86e57dce5f2939fd9e5d8b3ba5462ae85c301ee12fe2c6d2832e1905642f07'
+port-tree-sha256 = '623277e748969e89ff350d8811eba66e12e48b250226dae71ce1516520087fc5'
+port-archive-sha256 = '6a098258f929371cec3804c6ef12a34941fb6fa5d9c0de778a9eea3f4848deed'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/mbedtls@4.1.2#1'
+archive-sha256 = '20873b62292bafdd079ea02ded5788d4c1579fa20f56a2d62ee829d13e18b58f'
+source-tree-sha256 = '8368b1da05a38b178f12e5dcb06cb2367ffdae30067015f5164956324edc71fd'
+port-tree-sha256 = '20346174c3e00522bdb1eb7f346827d09703ab0f53a1cbe210cc6a6da784302a'
+port-archive-sha256 = '849ce2298f327191b526ff76f55054eb483e097fa24fad95e4545db89763534d'
+patch-sha256 = ['e04be2fcf261a2c689da9f42021dd2af3a85af7d5301d5c0955d20f5cbaad537']
+effective-source-tree-sha256 = 'a459a399facaff1ef735fd22ce5c3b1acfd1a642aba68b7e11a079433707fb69'
+
+[[package]]
+id = 'cpx/net@0.1.0#1'
+archive-sha256 = 'c2c414a0afebe602a2e36f76971c55807050016148518d9e92aac6b53bec9d62'
+source-tree-sha256 = '88fdf43ef9606348f2008e5064d7f2ff487c2399d1fa492a619abd2caed9bde4'
+port-tree-sha256 = '5c4423003a5b5714c1fbff797c682102c6789c5377dc2eab1c1b348cc46a38e7'
+port-archive-sha256 = 'e03640a43f702dc83c9381ef75db62ae3543ea3434318ee27e2e9286b11a83e3'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/url@0.1.0#1'
+archive-sha256 = '63c196256aa906384b14801286bc176e5accde17bb7e4e0aaa6536154f162648'
+source-tree-sha256 = '187a31ce898ae4bf1b2d02f52e90b47f6c0bc47c8abb991c3a8af51e0d7605fb'
+port-tree-sha256 = '6378ad63dce1a722a3547913d37651fdc693500c16d6410ed17421cbb97b9fe2'
+port-archive-sha256 = '3d9a218a4471c4270dc12d27afb1eb3f8a5a2e800d4c50bde2e96fe92a015701'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/utf8cpp@5.0.1#2'
+archive-sha256 = '770007da15241444633da6b59344eb36a30a09cd80522d435b07a96efd68014c'
+source-tree-sha256 = '04739e3e71842b364ed21f743ef9a9af4fe1f28548915c96cb063457f28e0ef9'
+port-tree-sha256 = 'd8c234a61d119f0ee6b089fb6dc3e38bc3f6b46c2d863ebc8676ca987d96ff26'
+port-archive-sha256 = '254ff6d947bf310df6f3042b32c274e09ec144c402de22a718f00c65f86ebb59'
+patch-sha256 = ['f4a855361ecf4640bbba54594647401d456fab5e92577ef2d2c8c4e2cc63117e']
+effective-source-tree-sha256 = '01108b631d0d681a0b605ec2c0ea08980aebdd2c684c169a9541d828bd11b5fc'
+
+[[package]]
+id = 'cpx/websocket@0.1.0#1'
+archive-sha256 = '9f0b7913aa8b464d25d2079560a25dfcd767a5634b1b752a87fb0f8f8177ac8b'
+source-tree-sha256 = '427d1f2310605b52b6adac98282ac451ba21c2f22985b8507636d0055cac01d9'
+port-tree-sha256 = '6faf5df461b4a7eacae6edf402185dca0e9ddb7ad78ce225a4aafd44b17a02f9'
+port-archive-sha256 = 'bb78ec5b0be373fb11d221b65df7a108b877791570cd4c4c4bad1ae86769f816'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:netnote/netnote'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+
+[[solution.edge]]
+from = 'cpx/args@0.1.0#2'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/codec@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/http@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/http@0.1.0#1'
+to = 'cpx/cpp-httplib@0.70.0#1'
+name = 'cpp-httplib'
+context = 'target'
+public = true
+features = []
+request = '=0.70.0'
+
+[[solution.edge]]
+from = 'cpx/http@0.1.0#1'
+to = 'cpx/mbedtls@4.1.2#1'
+name = 'mbedtls'
+context = 'target'
+public = true
+features = []
+request = '=4.1.2'
+
+[[solution.edge]]
+from = 'cpx/http@0.1.0#1'
+to = 'cpx/url@0.1.0#1'
+name = 'url'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/ip@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/net@0.1.0#1'
+to = 'cpx/asio@1.38.2#2'
+name = 'asio'
+context = 'target'
+public = true
+features = []
+request = '=1.38.2'
+
+[[solution.edge]]
+from = 'cpx/net@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/net@0.1.0#1'
+to = 'cpx/ip@0.1.0#1'
+name = 'ip'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/url@0.1.0#1'
+to = 'cpx/codec@0.1.0#1'
+name = 'codec'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/url@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/url@0.1.0#1'
+to = 'cpx/ip@0.1.0#1'
+name = 'ip'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/websocket@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/websocket@0.1.0#1'
+to = 'cpx/http@0.1.0#1'
+name = 'http'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/websocket@0.1.0#1'
+to = 'cpx/url@0.1.0#1'
+name = 'url'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/websocket@0.1.0#1'
+to = 'cpx/utf8cpp@5.0.1#2'
+name = 'utf8cpp'
+context = 'target'
+public = true
+features = []
+request = '=5.0.1'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/args@0.1.0#2'
+name = 'args'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/cpp-httplib@0.70.0#1'
+name = 'cpp-httplib'
+context = 'target'
+public = false
+features = []
+request = '^0.70.0'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/http@0.1.0#1'
+name = 'http'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/net@0.1.0#1'
+name = 'net'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/url@0.1.0#1'
+name = 'url'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/utf8cpp@5.0.1#2'
+name = 'utf8cpp'
+context = 'target'
+public = false
+features = []
+request = '^5.0.1'
+
+[[solution.edge]]
+from = 'workspace:netnote'
+to = 'cpx/websocket@0.1.0#1'
+name = 'websocket'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:netnote/netnote'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = 'c6591c96e33eae65c348c353fe5a4473159fe3277ca480a061c919f79e047f64'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:netnote/netnote'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-pc-windows-msvc'
+root-features = []
+selector-sha256 = '04a52663ad36fb938dde4b496c05acf1b903e55a2004cbdc51741d6a87c1c48a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:netnote/netnote'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '7b6a12f68a938738d0eef13197b3c029744e19ac4bf7b3040a8a4f5ded542966'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:netnote/netnote'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

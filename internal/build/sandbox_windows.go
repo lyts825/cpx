@@ -18,27 +18,49 @@ import (
 
 	"cpx/internal/actioncache"
 	"cpx/internal/platform"
+	"cpx/internal/timings"
+	"cpx/internal/toolchain"
 )
 
 type nativeToolSandbox struct {
 	once    sync.Once
 	session *platform.WindowsToolSandbox
 	toolDir string
+	linked  bool
 	err     error
 }
 
-func (s *nativeToolSandbox) open(ctx context.Context, toolchain string) error {
+func (s *nativeToolSandbox) open(ctx context.Context, tools *toolchain.Tools) error {
 	s.once.Do(func() {
 		s.session, s.err = platform.OpenWindowsToolSandbox(ctx)
 		if s.err != nil {
 			return
 		}
 		s.toolDir = filepath.Join(s.session.Root, "tool")
+		if tools.LeasedRelease() && s.session.LinkReleaseTree(tools.Root) {
+			s.linked = true
+			return
+		}
 		if s.err = s.session.MkdirReadOnly(s.toolDir); s.err != nil {
 			return
 		}
-		if err := mirrorWindowsTree(ctx, toolchain, s.toolDir, nil, nil); err != nil {
-			s.err = fmt.Errorf("stage toolchain %s: %w", toolchain, err)
+		var skip func(string) bool
+		if tools.HostGNU() {
+			// A user MinGW installation may also contain unrelated packages,
+			// build trees and personal files. Only stage native tool directories.
+			skip = func(path string) bool {
+				if filepath.Dir(path) == tools.Root {
+					switch strings.ToLower(filepath.Base(path)) {
+					case "bin", "include", "lib", "lib64", "libexec", "x86_64-w64-mingw32", "x86_64-w64-windows-gnu":
+						return false
+					}
+					return true
+				}
+				return false
+			}
+		}
+		if err := mirrorWindowsTree(ctx, tools.Root, s.toolDir, skip, nil); err != nil {
+			s.err = fmt.Errorf("stage toolchain %s: %w", tools.Root, err)
 		}
 	})
 	return s.err
@@ -48,7 +70,12 @@ func (s *nativeToolSandbox) close() error {
 	if s.session == nil {
 		return nil
 	}
-	err := s.session.Close()
+	var err error
+	if s.linked {
+		err = platform.Remove(s.toolDir)
+		s.linked = false
+	}
+	err = errors.Join(err, s.session.Close())
 	if err == nil {
 		s.session = nil
 	}
@@ -87,8 +114,14 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 	if b.scratch == nil || b.opt.Tools.Root == "" {
 		return false, nil
 	}
+	staged := timings.Start(ctx, timings.Sandbox)
+	defer func() {
+		if staged != nil {
+			staged()
+		}
+	}()
 	sandbox := &b.scratch.sandbox
-	if err := sandbox.open(ctx, b.opt.Tools.Root); err != nil {
+	if err := sandbox.open(ctx, b.opt.Tools); err != nil {
 		return true, err
 	}
 	if !sandboxWithin(b.opt.Tools.Root, tool) {
@@ -119,7 +152,7 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 		return true, fmt.Errorf("stage native command arguments: %w", err)
 	}
 	mappedTool := call.drivePath(call.shadow(tool))
-	if !strings.EqualFold(tool, b.opt.Tools.AR) && !strings.EqualFold(tool, b.opt.Tools.Linker) {
+	if !b.opt.Tools.GCC() && !b.opt.Tools.CL() && !strings.EqualFold(tool, b.opt.Tools.AR) && !strings.EqualFold(tool, b.opt.Tools.Linker) {
 		overlay, err := call.overlay()
 		if err != nil {
 			return true, err
@@ -156,6 +189,8 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 	}
 	cmd.Env = call.environment(b.env)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	staged()
+	staged = nil
 	runErr := sandbox.session.Run(ctx, cmd)
 	if err := ctx.Err(); err != nil {
 		return true, errors.Join(runErr, err)
@@ -308,6 +343,10 @@ func (s *sandboxInvocation) arguments(args []string, archiver bool) ([]string, e
 			if arg != "-Xlinker" {
 				args[i], err = s.outputPath(arg, args[i-1] == "-MF")
 			}
+		case strings.HasPrefix(arg, "/Fo") && filepath.IsAbs(strings.TrimPrefix(arg, "/Fo")):
+			var mapped string
+			mapped, err = s.outputPath(strings.TrimPrefix(arg, "/Fo"), false)
+			args[i] = "/Fo" + mapped
 		case strings.HasPrefix(arg, "/out:") || strings.HasPrefix(arg, "/implib:"):
 			flag, name, _ := strings.Cut(arg, ":")
 			var mapped string

@@ -35,6 +35,9 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		commandHelp(out, sub, inv.Color, o.helpLong)
 		return nil
 	}
+	if sub.name == "use" {
+		return useEnvironment(o, out)
+	}
 	if sub.name == "hook" && len(o.positional) != 1 || sub.name != "hook" && len(o.positional) != 0 {
 		return usageError("用法 cpx %s", sub.usage)
 	}
@@ -57,20 +60,31 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		}
 		return nil
 	}
-	dest, err := locateEnv(o)
+	dest, err := locateEnv(&o)
 	if err != nil {
 		return err
 	}
+	if sub.name == "check" {
+		return checkEnvironment(ctx, dest, o, out)
+	}
 	if sub.name == "info" {
+		release, err := envshim.ReadLease(dest)
+		if err != nil {
+			return err
+		}
+		defer release()
 		info, err := env.Inspect(dest, toolchain.BundleDigest())
 		if err != nil {
 			return err
 		}
 		if info.Stale && o.showProgress() {
-			fmt.Fprintln(errOut, "warning[ENV_STALE]: 锁文件已变化，可运行 cpx env repair")
+			fmt.Fprintf(errOut, "warning[ENV_STALE]: %v，请运行 cpx env repair --verify\n", info.StaleReasons)
 		}
 		if o.values["json"] != "" {
 			return writeJSON(out, info)
+		}
+		if info.Generation != "" {
+			fmt.Fprintf(out, "名称 %s\n代次 %s\n索引 %s\n", info.Environment, info.Generation, info.IndexFile())
 		}
 		_, err = fmt.Fprintf(out, "环境 %s\n类型 %s\n目标 %s\n配置 %s\n成员 %s\n布局 %s / %s\n运行库 %s\n组件数 %d\n工具链 %s\n工程 %s\n",
 			dest, info.Kind, info.Target, info.Profile, info.Member, info.Layout, info.Isolation, info.CXXRuntime, info.Components, info.ToolchainStatus, info.ProjectStatus)
@@ -78,13 +92,25 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	}
 	m, err := envshim.LoadMetadata(dest)
 	if err != nil {
+		if sub.name == "repair" && o.selection != nil && o.values["env"] == "" && strings.HasPrefix(err.Error(), "ENV_NOT_FOUND:") {
+			// A named view can be reconstructed from its declaration if the
+			// whole derived directory was removed. Never infer a standalone
+			// environment from an arbitrary --env path.
+			if o.values["verify"] != "" {
+				o.values["verify-toolchain"] = "true"
+			}
+			return venvCommand(ctx, o, inv.Executable, out, errOut)
+		}
 		return err
 	}
 	if sub.name == "hook" {
+		if err := envshim.RequireCurrent(dest, m); err != nil {
+			return err
+		}
 		body, err := env.Activation(o.positional[0], dest, m)
 		return writeResult(out, body, err)
 	}
-	if old, bundled := m.Toolchain.Digest, toolchain.BundleDigest(); bundled != "" && old != bundled && o.values["upgrade-toolchain"] == "" {
+	if old, bundled := m.Toolchain.Digest, toolchain.DigestForTarget(m.Target); bundled != "" && old != bundled && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 当前发行文件无法复核环境的工具链 %s", old),
 			"使用原发行文件修复，或加 --upgrade-toolchain 切换到当前工具链")
 	}
@@ -102,7 +128,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	if err := refreshEnvironment(ctx, dest, m, opt, o, inv.Executable, errOut); err != nil {
 		return err
 	}
-	return writeEnvResult(dest, o, out, errOut)
+	return writeEnvResult(ctx, dest, o, out, errOut)
 }
 
 func envExecute(ctx context.Context, name string, o options, executable string, out, errOut io.Writer) (resultErr error) {
@@ -128,7 +154,7 @@ func envExecute(ctx context.Context, name string, o options, executable string, 
 		}
 		return launchEnv(ctx, name, dest, o.forward, out, errOut)
 	}
-	dest, err = locateEnv(o)
+	dest, err = locateEnv(&o)
 	if err != nil {
 		return err
 	}
@@ -136,6 +162,11 @@ func envExecute(ctx context.Context, name string, o options, executable string, 
 }
 
 func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, errOut io.Writer) (resultErr error) {
+	read, err := envshim.ReadLease(dest)
+	if err != nil {
+		return err
+	}
+	defer releaseAfter(&resultErr, read)
 	m, err := envshim.LoadMetadata(dest)
 	if err != nil {
 		return err
@@ -145,6 +176,9 @@ func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, 
 		return err
 	}
 	defer releaseAfter(&resultErr, release)
+	if err := envshim.RequireCurrent(dest, m); err != nil {
+		return err
+	}
 	if _, err := envshim.LoadInstallation(dest, m); err != nil {
 		return err
 	}

@@ -1,0 +1,73 @@
+format = 2
+manifest-sha256 = '1cb1dec1b420a2f580b81133de353d7da4f58148c47a7e76ed8215254046254d'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = 'bff9442e038e93caa172986a85db052597da8f4028467bcb89b637575a5a7f12'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/diag@0.1.0#1'
+archive-sha256 = 'd1bd67ec6211caff56dddb3f416216cb7458b7456946ca9691a69c08782740df'
+source-tree-sha256 = '83b031807bc04f09810f43eecddf4f710e94c3d216a466214258a050ede805ca'
+port-tree-sha256 = 'a63ad72b2b66b34b3a6799008c08fc628a5d1c346cba8d6b697a7f6c7bbc79b6'
+port-archive-sha256 = '53c4de07a62b658531e7970afa037659d50e891b8432c9f17901464d35e1fef4'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/gen@0.1.0#1'
+archive-sha256 = '378aff539896487527b63b26be9c7ec62e2cfdb089ba2053b5b8948fce4ccb39'
+source-tree-sha256 = '1d4b0ab8ae1708e8550107e190add3df63efa03b3fd2e314b013e332bb8de3c1'
+port-tree-sha256 = 'b3036a07f610982dd739a9f07df2184ae05ef0d34dbb8fe0cf9c1725bef3d344'
+port-archive-sha256 = '17287435dab3c9158c76806d56e03d5940b9a02de134de441375c4a70acc312a'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:versiongen/version'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/gen@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'workspace:versiongen'
+to = 'cpx/diag@0.1.0#1'
+name = 'diag'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:versiongen'
+to = 'cpx/gen@0.1.0#1'
+name = 'gen'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:versiongen/version'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1

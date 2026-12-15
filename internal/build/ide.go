@@ -17,6 +17,7 @@ import (
 	"cpx/internal/actioncache"
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/timings"
 )
 
 type compileCommand struct {
@@ -38,6 +39,7 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, gener
 }
 
 func syncIDEAnd(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs, activateView func() error) error {
+	defer timings.Start(ctx, timings.IDE)()
 	if err := makeBuildDirectory(work); err != nil {
 		return err
 	}
@@ -123,7 +125,7 @@ func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
 				}
 				tool, flags := compileLanguageFlags(opt, p, &header, source, language+"-header", true)
 				args := append([]string{tool}, flags...)
-				args = append(args, "-fsyntax-only", source)
+				args = append(args, syntaxOnlyFlag(opt.Tools), source)
 				key := strings.Join(append([]string{u.dir}, args...), "\x00")
 				if !seen[key] {
 					seen[key] = true
@@ -216,12 +218,21 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 	if probe.Language == "c++" {
 		source += "pp"
 	}
-	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
+	local := b.opt.Tools.CL() || b.opt.Tools.HostGNU()
+	text := probeSource(probe, marker)
+	if local {
+		text = localProbeSource(probe, marker)
+	}
+	if err := platform.WriteFile(source, []byte(text), 0o644); err != nil {
 		return nil, err
 	}
 	tool, flags := b.probeCompiler(p, u, probe.Language, true)
 	command := func(file, output, tool string, args []string) compileCommand {
 		return compileCommand{Directory: u.dir, File: file, Output: output, Arguments: append([]string{tool}, args...)}
+	}
+	if local && probe.Kind != "link" {
+		object := filepath.Join(dir, "probe.o")
+		return []compileCommand{command(source, object, tool, compileArguments(flags, source, object, ""))}, nil
 	}
 	switch probe.Kind {
 	case "header":
@@ -237,10 +248,9 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 			return nil, err
 		}
 		object, output := filepath.Join(dir, "probe.o"), filepath.Join(dir, "probe.exe")
-		args := append(slices.Clone(link.flags), "-o", output, object)
 		return []compileCommand{
 			command(source, object, tool, compileArguments(flags, source, object, "")),
-			command(object, output, link.tool, append(args, link.libraries...)),
+			command(object, output, link.tool, link.arguments(object, output)),
 		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported probe kind %q", probe.Kind)
@@ -284,7 +294,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				tool, flags := compileFlags(opt, p, u, source, true)
 				module := p.moduleSource(u, source)
 				refs := p.moduleReferences(module)
-				if canUsePCH(u, source, module) {
+				if !opt.Tools.HostGNU() && !opt.Tools.CL() && canUsePCH(u, source, module) {
 					command := idePCHCommand(opt, p, u, source, base)
 					if !pchCommands[command.Output] {
 						pchCommands[command.Output] = true
@@ -323,9 +333,6 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				libraries, _, err := systemLibraries(opt.Tools, systems)
 				if err != nil {
 					return nil, fmt.Errorf("link %s: %w", u.key, err)
-				}
-				if stub, _ := objcLinkRuntime(opt.Tools, u, systems); stub != "" {
-					libraries = append(libraries, stub)
 				}
 				tool, args = linkArguments(opt, p, u, u.output, u.importLibrary, linker, linkScript, linkInputs, libraries, false)
 			}

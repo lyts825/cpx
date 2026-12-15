@@ -39,6 +39,8 @@ func ExtractHint(err error, code string) string {
 		return "运行 `cpx env repair --verify` 复核工具链并重建环境"
 	case "ENV_BUSY":
 		return "关闭使用环境中编译器或 DLL 的进程后重试"
+	case "ENV_UNOWNED":
+		return "先备份并移出未登记文件，再刷新或清理环境"
 	case "ENV_MISMATCH":
 		return "使用 --clear 切换绑定，或选择新的环境目录"
 	case "ENV_HEADER_CONFLICT":
@@ -46,6 +48,9 @@ func ExtractHint(err error, code string) string {
 	case "LOCK_STALE":
 		return "运行 `cpx lock` 更新锁文件，或使用 `--frozen` 跳过锁刷新检查"
 	case "LOCK_SOLUTION_MISSING":
+		if strings.Contains(err.Error(), "environments.") {
+			return "在 workspace.resolve-targets 补充对应宿主、目标、特性和条件，然后运行 `cpx lock`"
+		}
 		return "运行 `cpx lock` 生成或更新当前平台的锁文件"
 	case "OFFLINE_OBJECT_MISSING":
 		return "联网环境可运行 `cpx sync --fetch` 补齐缺失对象，离线环境请提供 `--registry-dir <路径>`"
@@ -54,6 +59,9 @@ func ExtractHint(err error, code string) string {
 	case "WORKSPACE_TRANSACTION_PENDING":
 		return "运行 `cpx lock` 恢复上次中断的依赖事务"
 	case "TOOLCHAIN_MISSING":
+		if err != nil && strings.Contains(err.Error(), "CPX_WASI_SDK") {
+			return "将对应宿主的 WASI SDK 归档放在 cpx 旁，或用 CPX_WASI_SDK 指定归档文件"
+		}
 		return "请使用与当前操作系统和架构匹配的 cpx 发行可执行文件"
 	}
 	return ""

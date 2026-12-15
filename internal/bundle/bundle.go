@@ -25,7 +25,6 @@ type binaryInfo struct {
 	imports   []string
 	search    []string
 	identity  string
-	minimumOS string
 	glibc     string
 	signature bool
 }
@@ -36,7 +35,6 @@ type bundledFile struct {
 	Kind          string   `json:"kind,omitempty"`
 	Imports       []string `json:"imports,omitempty"`
 	SystemImports []string `json:"system_imports,omitempty"`
-	MinimumOS     string   `json:"minimum_os,omitempty"`
 	RequiredGLIBC string   `json:"required_glibc,omitempty"`
 	CodeSignature bool     `json:"code_signature_present,omitempty"`
 	source        string
@@ -105,7 +103,7 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 	if !validLeaf(name) || p == windows && (strings.EqualFold(name, "bundle.json") || strings.EqualFold(name, "sbom.spdx.json")) {
 		return "", nil, fmt.Errorf("bundle: invalid executable name %q", name)
 	}
-	if p != windows {
+	if p == linux {
 		name = path.Join("bin", name)
 	}
 	state := &closure{
@@ -165,10 +163,6 @@ func RunEnvironment(env []string, target string) []string {
 			case "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
 				continue
 			}
-		case darwin:
-			if strings.HasPrefix(key, "DYLD_") {
-				continue
-			}
 		}
 		result = append(result, entry)
 	}
@@ -179,14 +173,45 @@ func RunEnvironment(env []string, target string) []string {
 }
 
 func (c *closure) collect(root string, product build.Product, tools *toolchain.Tools) error {
+	// A local Linux toolchain may select the host's shared C++ runtime.
+	// Keep those imports explicit in the manifest, and never apply this
+	// exception to a release toolchain or an arbitrary host library.
+	system := c.target.isSystem
+	if c.target == linux && tools.HostGNU() {
+		system = func(name string) bool {
+			switch name {
+			case "libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1", "libunwind.so.1":
+				return true
+			}
+			return c.target.isSystem(name)
+		}
+	}
 	appInput := inputFile{path: product.Path, root: filepath.Dir(product.Path)}
-	if _, err := c.addBinary(c.manifest.Entry, appInput, true); err != nil {
+	if c.target == wasi {
+		if len(product.RuntimeFiles) != 0 || !strings.HasSuffix(c.manifest.Entry, ".wasm") {
+			return fmt.Errorf("TARGET_UNSUPPORTED: WASI bundle requires a command module without native libraries")
+		}
+		for _, suffix := range []string{"", ".json"} {
+			in := inputFile{path: product.Path + suffix, root: appInput.root}
+			name, err := in.regular()
+			if err != nil {
+				return err
+			}
+			file, err := newBundledFile(name)
+			if err != nil {
+				return err
+			}
+			file.Path = c.manifest.Entry + suffix
+			file.mode = 0644
+			c.files[c.target.key(file.Path)] = file
+		}
+	} else if _, err := c.addBinary(c.manifest.Entry, appInput, true); err != nil {
 		return err
 	}
 	for _, filename := range product.RuntimeFiles {
 		input := inputFile{path: filename, root: filepath.Dir(filename)}
 		base := filepath.Base(filename)
-		if !validLeaf(base) || c.target.isSystem(base) {
+		if !validLeaf(base) || system(base) {
 			return fmt.Errorf("declared runtime %q would occupy a reserved or invalid name", filename)
 		}
 		name := c.runtimePath(base)
@@ -197,7 +222,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 		c.indexProduct(base, input)
 		if file.info.identity != "" {
 			identity := path.Base(file.info.identity)
-			if !validLeaf(identity) || c.target.isSystem(identity) {
+			if !validLeaf(identity) || system(identity) {
 				return fmt.Errorf("runtime %s declares a reserved or invalid identity %q", filename, file.info.identity)
 			}
 			c.indexProduct(identity, input)
@@ -206,21 +231,23 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 	if err := c.indexRuntimes(tools); err != nil {
 		return err
 	}
-	app := c.files[c.target.key(c.manifest.Entry)]
 	for i := 0; i < len(c.pending); i++ {
 		file := c.pending[i]
 		if err := c.target.validateBaseline(file, tools.CompilerTarget); err != nil {
 			return err
 		}
-		if err := c.target.validateSearch(file, app); err != nil {
+		if err := c.target.validateSearch(file); err != nil {
 			return err
 		}
 		for _, dependency := range file.info.imports {
-			if c.target.isSystem(dependency) {
+			if system(dependency) {
+				if !c.target.isSystem(dependency) {
+					c.manifest.Status = "local-toolchain"
+				}
 				file.SystemImports = append(file.SystemImports, dependency)
 				continue
 			}
-			if err := c.resolve(dependency, file, app); err != nil {
+			if err := c.resolve(dependency, file); err != nil {
 				return fmt.Errorf("%s imports %q: %w", file.source, dependency, err)
 			}
 			file.Imports = append(file.Imports, dependency)
@@ -280,8 +307,8 @@ func (c *closure) indexRuntimes(tools *toolchain.Tools) error {
 	return nil
 }
 
-func (c *closure) resolve(dependency string, from, app *bundledFile) error {
-	name, layout, err := c.target.location(dependency, from, app)
+func (c *closure) resolve(dependency string, from *bundledFile) error {
+	name, layout, err := c.target.location(dependency, from)
 	if err != nil {
 		return err
 	}
@@ -335,7 +362,7 @@ func (c *closure) addBinary(name string, input inputFile, isApp bool) (*bundledF
 			return nil, fmt.Errorf("inspect %s: %w", filename, err)
 		}
 	}
-	file.MinimumOS, file.RequiredGLIBC, file.CodeSignature = file.info.minimumOS, file.info.glibc, file.info.signature
+	file.RequiredGLIBC, file.CodeSignature = file.info.glibc, file.info.signature
 	if isApp && c.target != windows {
 		file.mode = 0o755
 	}
@@ -516,13 +543,18 @@ func within(root, filename string) bool {
 }
 
 func projectLicensePath(root, license string) string {
-	tree := filepath.Dir(license)
-	identity := filepath.Dir(tree)
 	// Registry sources live at sources/<host OS>/<verified tree SHA-256>/tree.
-	if filepath.Base(tree) == "tree" && filepath.Base(filepath.Dir(filepath.Dir(identity))) == "sources" {
-		encoded := filepath.Base(identity)
-		if digest, err := hex.DecodeString(encoded); err == nil && len(digest) == sha256.Size {
-			return filepath.Join("registry", encoded, filepath.Base(license))
+	// An explicit license-file can reside under a nested directory.
+	for tree := filepath.Dir(license); tree != filepath.Dir(tree); tree = filepath.Dir(tree) {
+		identity := filepath.Dir(tree)
+		if filepath.Base(tree) == "tree" && filepath.Base(filepath.Dir(filepath.Dir(identity))) == "sources" {
+			encoded := filepath.Base(identity)
+			if digest, err := hex.DecodeString(encoded); err == nil && len(digest) == sha256.Size {
+				rel, err := filepath.Rel(tree, license)
+				if err == nil && filepath.IsLocal(rel) {
+					return filepath.Join("registry", encoded, rel)
+				}
+			}
 		}
 	}
 	if relative, err := filepath.Rel(root, license); err == nil && filepath.IsLocal(relative) {

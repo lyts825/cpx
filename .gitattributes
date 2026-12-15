@@ -2,8 +2,10 @@
 dist/cpx-* binary
 release/runtime/** binary
 release/licenses/** -text
-# Recipe patch digests cover the exact unified-diff bytes, including context prefixes.
-ports/**/patches/*.patch -text whitespace=-blank-at-eol
+# Preserve exact unified-diff bytes. Context lines prefix upstream tabs with a space.
+ports/**/patches/*.patch -text whitespace=-blank-at-eol,-space-before-tab
 # The pinned upstream LLVM license ends with an empty line included in its SHA-256.
 release/licenses/llvm-19.1.7/llvm/LICENSE.TXT whitespace=blank-at-eol,space-before-tab,-blank-at-eof
 internal/notices/THIRD_PARTY.txt -text
+# Preserve upstream notice bytes in the verified WASI SDK file index.
+internal/toolchain/wasi-licenses/** -text whitespace=-blank-at-eol,-blank-at-eof

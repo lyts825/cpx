@@ -99,7 +99,9 @@ func (s *ppSource) directive(tokens []ppToken, guards [][]ppToken) [][]ppToken {
 	case "if":
 		s.conditions = append(s.conditions, tokens[1:])
 		guards = append(guards, tokens[1:])
-	case "ifdef", "ifndef":
+	case "ifdef":
+		guards = append(guards, tokens)
+	case "ifndef":
 		guards = append(guards, nil)
 	case "elif", "elifdef", "elifndef", "else":
 		if len(guards) == 0 {

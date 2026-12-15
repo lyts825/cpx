@@ -19,6 +19,7 @@ import (
 
 type Catalog struct {
 	Registries []CatalogRegistry `json:"registries"`
+	Search     *SearchPage       `json:"search,omitempty"`
 }
 
 type CatalogRegistry struct {
@@ -55,6 +56,9 @@ func summarizePort(port *model.Manifest) CatalogSummary {
 		License:     port.Port.License,
 		Features:    append([]string{}, slices.Sorted(maps.Keys(port.Features))...),
 		Supports:    append([]map[string]string{}, port.Supports...),
+	}
+	if summary.License == "" && port.Port.LicenseFile != "" {
+		summary.License = "file: " + port.Port.LicenseFile
 	}
 	for _, artifact := range port.Artifacts {
 		summary.Artifacts = append(summary.Artifacts, CatalogArtifact{
@@ -158,6 +162,32 @@ func (s *Store) IndexCatalog(ctx context.Context, selector, query string) (Catal
 	return s.catalog(ctx, selector, strings.ToLower(query), false, true)
 }
 
+func (s *Store) catalogSources(registryName string, indexOnly bool) ([]string, error) {
+	var err error
+	if indexOnly && registryName == "" {
+		registryName, err = s.PreferredRegistry()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var names []string
+	if indexOnly && registryName != "" {
+		names = []string{registryName}
+	} else if !indexOnly && registryName == "" && s.local != "" {
+		local, err := s.localRegistryNames()
+		if err != nil {
+			return nil, err
+		}
+		names = slices.Sorted(maps.Keys(local))
+	} else if names, err = s.Names(); err != nil {
+		return nil, err
+	}
+	if indexOnly && len(names) == 0 {
+		return nil, fmt.Errorf("REGISTRY_UNCONFIGURED: no registry available, set --registry-dir or configure a default registry")
+	}
+	return names, nil
+}
+
 func (s *Store) catalog(ctx context.Context, selector, query string, verify, indexOnly bool) (Catalog, error) {
 	registryName, packageName := "", selector
 	if named, pkg, qualified := strings.Cut(selector, "/"); qualified {
@@ -168,23 +198,8 @@ func (s *Store) catalog(ctx context.Context, selector, query string, verify, ind
 	} else if selector != "" && !isRegistryName(selector) {
 		return Catalog{}, fmt.Errorf("USAGE: invalid registry package %q", selector)
 	}
-	var err error
-	if indexOnly && registryName == "" {
-		registryName, err = s.PreferredRegistry()
-		if err != nil {
-			return Catalog{}, err
-		}
-	}
-	var names []string
-	if indexOnly && registryName != "" {
-		names = []string{registryName}
-	} else if !indexOnly && registryName == "" && s.local != "" {
-		local, err := s.localRegistryNames()
-		if err != nil {
-			return Catalog{}, err
-		}
-		names = slices.Sorted(maps.Keys(local))
-	} else if names, err = s.Names(); err != nil {
+	names, err := s.catalogSources(registryName, indexOnly)
+	if err != nil {
 		return Catalog{}, err
 	}
 	report := Catalog{Registries: []CatalogRegistry{}}

@@ -1,27 +1,28 @@
 package model
 
 type Manifest struct {
-	Format             int                   `toml:"format"`
-	Project            *Project              `toml:"project,omitempty" json:"-"`
-	Package            Package               `toml:"package"`
-	Port               Port                  `toml:"port"`
-	Workspace          Workspace             `toml:"workspace"`
-	Targets            []Target              `toml:"targets"`
-	Dependencies       map[string]Dependency `toml:"dependencies"`
-	DevDependencies    map[string]Dependency `toml:"dev-dependencies" json:",omitempty"`
-	BuildDependencies  map[string]Dependency `toml:"build-dependencies"`
-	Overrides          map[string]Dependency `toml:"overrides"`
-	Patches            map[string][]Patch    `toml:"patches"`
-	Features           map[string][]string   `toml:"features"`
-	MutexFeatures      [][]string            `toml:"mutex-features"`
-	Profiles           map[string]Profile    `toml:"profiles"`
-	Source             Source                `toml:"source"`
-	Build              Build                 `toml:"build"`
-	Artifacts          []PrebuiltArtifact    `toml:"artifacts,omitempty" json:",omitempty"`
-	Supports           []map[string]string   `toml:"supports"`
-	PairedDependencies map[string]string     `toml:"paired-dependencies"`
-	Registries         map[string]Registry   `toml:"registries,omitempty" json:"-"`
-	Mirrors            map[string]string     `toml:"mirrors,omitempty" json:"-"`
+	Format             int                    `toml:"format"`
+	Environments       map[string]Environment `toml:"environments,omitempty" json:"-"`
+	Project            *Project               `toml:"project,omitempty" json:"-"`
+	Package            Package                `toml:"package"`
+	Port               Port                   `toml:"port"`
+	Workspace          Workspace              `toml:"workspace"`
+	Targets            []Target               `toml:"targets"`
+	Dependencies       map[string]Dependency  `toml:"dependencies"`
+	DevDependencies    map[string]Dependency  `toml:"dev-dependencies" json:",omitempty"`
+	BuildDependencies  map[string]Dependency  `toml:"build-dependencies"`
+	Overrides          map[string]Dependency  `toml:"overrides"`
+	Patches            map[string][]Patch     `toml:"patches"`
+	Features           map[string][]string    `toml:"features"`
+	MutexFeatures      [][]string             `toml:"mutex-features"`
+	Profiles           map[string]Profile     `toml:"profiles"`
+	Source             Source                 `toml:"source"`
+	Build              Build                  `toml:"build"`
+	Artifacts          []PrebuiltArtifact     `toml:"artifacts,omitempty" json:",omitempty"`
+	Supports           []map[string]string    `toml:"supports"`
+	PairedDependencies map[string]string      `toml:"paired-dependencies"`
+	Registries         map[string]Registry    `toml:"registries,omitempty" json:"-"`
+	Mirrors            map[string]string      `toml:"mirrors,omitempty" json:"-"`
 }
 
 const (
@@ -91,6 +92,7 @@ type ResolveTarget struct {
 }
 
 type Target struct {
+	WASI                  *WASIPermissions  `toml:"wasi,omitempty" json:",omitempty"`
 	Export                *TargetExport     `toml:"export,omitempty" json:",omitempty"`
 	ConsumerTest          bool              `toml:"consumer-test,omitempty" json:",omitempty"`
 	Name                  string            `toml:"name"`
@@ -122,6 +124,7 @@ type Target struct {
 	LocalDependencies     map[string]bool   `toml:"-"`
 	LocalWholeArchive     map[string]bool   `toml:"-"`
 	Assets                []Asset           `toml:"assets"`
+	Embedded              *EmbeddedAssets   `toml:"-" json:",omitempty"`
 	Platform              []Platform        `toml:"platform"`
 	CABI                  *CABIContract     `toml:"c-abi"`
 	Configure             []Configure       `toml:"configure" json:",omitempty"`

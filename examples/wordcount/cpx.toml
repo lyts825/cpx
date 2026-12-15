@@ -1,0 +1,53 @@
+format = 2
+
+[workspace]
+resolve-targets = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1-threads" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1-threads" },
+]
+
+[environments.default]
+profile = "debug"
+layout = "isolated"
+
+[environments.ci]
+extends = "default"
+profile = "release"
+
+[environments.portable]
+extends = "ci"
+target = "wasm32-wasip1"
+prebuilt = "never"
+
+[environments.parallel]
+extends = "ci"
+target = "wasm32-wasip1-threads"
+prebuilt = "never"
+
+[package]
+name = "wordcount"
+version = "0.1.0"
+edition = "c++17"
+
+[dependencies]
+app = { registry = "cpx", version = "^0.1.0" }
+fs = { registry = "cpx", version = "^0.1.0" }
+task = { registry = "cpx", version = "^0.1.0" }
+embed = { registry = "cpx", version = "^0.1.0" }
+
+[[targets]]
+name = "wordcount"
+kind = "bin"
+sources = ["src/main.cpp"]
+
+[targets.assets]
+files = ["assets/**/*"]
+compression = "zstd"
+
+[targets.wasi.optional]
+read = ["input"]
+write = ["out"]

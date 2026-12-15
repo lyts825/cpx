@@ -1,22 +1,4 @@
 {
-  "apple-apsl-1.1": {
-    "source": "https://github.com/apple-oss-distributions/Libcurses/blob/fc65992abf54a403bd2cd5aa1a0b24531b214f02/APPLE_LICENSE",
-    "files": [
-      {
-        "path": "apple-apsl-1.1/APPLE_LICENSE",
-        "sha256": "b7b332e2d6a493cb94f79fa49ac7daf38df43ea8e2fdcedf0567446b085d69b9"
-      }
-    ]
-  },
-  "apple-apsl-2.0": {
-    "source": "https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/APPLE_LICENSE",
-    "files": [
-      {
-        "path": "apple-apsl-2.0/APPLE_LICENSE",
-        "sha256": "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b"
-      }
-    ]
-  },
   "glibc-2.41": {
     "archive": "https://ftp.gnu.org/gnu/libc/glibc-2.41.tar.xz",
     "mirror": "https://mirrors.kernel.org/gnu/libc/glibc-2.41.tar.xz",

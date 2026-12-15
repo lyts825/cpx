@@ -10,9 +10,9 @@ import (
 )
 
 type Image struct {
-	Imports, Search            []string
-	Identity, MinimumOS, GLIBC string
-	Signature                  bool
+	Imports, Search []string
+	Identity, GLIBC string
+	Signature       bool
 }
 
 func Inspect(target, filename string, executable bool) (Image, error) {
@@ -21,8 +21,6 @@ func Inspect(target, filename string, executable bool) (Image, error) {
 		return inspectPE(filename, executable)
 	case platform.LinuxTarget:
 		return inspectELF(filename, executable)
-	case platform.MacOSTarget:
-		return inspectMachO(filename, executable)
 	default:
 		return Image{}, fmt.Errorf("unsupported binary target %q", target)
 	}
@@ -38,44 +36,28 @@ func SystemImport(target, name string) bool {
 			"libpthread.so.0", "libresolv.so.2", "librt.so.1", "libutil.so.1":
 			return true
 		}
-	case platform.MacOSTarget:
-		if platform.DarwinSystemFramework(name) {
-			return true
-		}
-		switch name {
-		case "/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib",
-			"/usr/lib/libicucore.A.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libobjc.A.dylib",
-			"/usr/lib/libresolv.9.dylib", "/usr/lib/libz.1.dylib":
-			return true
-		}
 	}
 	return false
 }
 
 func ValidateBaseline(target, compilerTarget, filename string, image Image) error {
-	var baseline, required, system string
-	var ok bool
-	switch target {
-	case platform.LinuxTarget:
-		_, baseline, ok = strings.Cut(compilerTarget, "-gnu.")
-		required, system = image.GLIBC, "glibc"
-	case platform.MacOSTarget:
-		_, baseline, ok = strings.Cut(compilerTarget, "-macos.")
-		required, system = image.MinimumOS, "macOS"
+	if target != platform.LinuxTarget || image.GLIBC == "" {
+		return nil
 	}
-	if !ok || required == "" {
+	_, baseline, ok := strings.Cut(compilerTarget, "-gnu.")
+	if !ok {
 		return nil
 	}
 	limit, err := parseVersion(baseline)
 	if err != nil {
 		return fmt.Errorf("invalid deployment baseline in compiler target %q: %w", compilerTarget, err)
 	}
-	actual, err := parseVersion(required)
+	actual, err := parseVersion(image.GLIBC)
 	if err != nil {
 		return err
 	}
 	if actual.newerThan(limit) {
-		return fmt.Errorf("%s requires %s %s above the deployment baseline %s", filename, system, required, baseline)
+		return fmt.Errorf("%s requires glibc %s above the deployment baseline %s", filename, image.GLIBC, baseline)
 	}
 	return nil
 }

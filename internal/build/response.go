@@ -25,6 +25,13 @@ func (b executor) responseArguments(tool string, args []string) ([]string, []str
 	prefix := []string{"--rsp-quoting=posix"}
 	quote := gnuResponseArgument
 	zigCompiler := false
+	if b.opt.Tools.GCC() || b.opt.Tools.HostGNU() && strings.EqualFold(tool, b.opt.Tools.AR) {
+		prefix = nil
+	}
+	if b.opt.Tools.CL() {
+		prefix = nil
+		quote = zigResponseArgument
+	}
 	if zigToolchain(b.opt.Tools) {
 		subcommand := args[0]
 		prefix = []string{subcommand}

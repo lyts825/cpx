@@ -1,0 +1,3 @@
+kind = "local"
+include = ["include/cpx/app.h", "include/cpx/app.hpp"]
+licenses = ["NOTICE"]

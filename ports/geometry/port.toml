@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "geometry"
+version = "0.1.0"
+revision = 1
+description = "Exact integer orientation, segment intersections, polygon queries and convex hulls"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "9ac142d12f4bedd7b698e9706e5968401730b395cf4fa2c0f11cbe9e2112e7b0"
+tree-sha256 = "9f77e8870ddb96399d824b988d1cd5682c5ad65b511294937c4047a5c52f7bfc"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "geometry"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_geometry"
+cmake-targets = ["cpx_geometry::geometry"]
+pkg-config = ["cpx-geometry"]

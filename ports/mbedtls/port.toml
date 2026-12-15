@@ -1,0 +1,63 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "mbedtls"
+version = "4.1.2"
+revision = 1
+description = "TLS and X.509 with the bundled TF-PSA-Crypto, built as one static library"
+license = "Apache-2.0 OR GPL-2.0-or-later"
+license-file = "LICENSE"
+repository = "https://github.com/Mbed-TLS/mbedtls"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "20873b62292bafdd079ea02ded5788d4c1579fa20f56a2d62ee829d13e18b58f"
+tree-sha256 = "8368b1da05a38b178f12e5dcb06cb2367ffdae30067015f5164956324edc71fd"
+patches = ["e04be2fcf261a2c689da9f42021dd2af3a85af7d5301d5c0955d20f5cbaad537"]
+patched-tree-sha256 = "a459a399facaff1ef735fd22ce5c3b1acfd1a642aba68b7e11a079433707fb69"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "mbedtls"
+kind = "staticlib"
+sources = [
+  "library/*.c", "tf-psa-crypto/core/*.c", "tf-psa-crypto/extras/*.c",
+  "tf-psa-crypto/platform/*.c", "tf-psa-crypto/utilities/*.c",
+  "tf-psa-crypto/drivers/builtin/src/*.c",
+  "tf-psa-crypto/drivers/everest/library/x25519.c",
+  "tf-psa-crypto/drivers/everest/library/Hacl_Curve25519_joined.c",
+  "tf-psa-crypto/drivers/p256-m/p256-m_driver_entrypoints.c",
+  "tf-psa-crypto/drivers/p256-m/p256-m/p256-m.c",
+]
+includes = [
+  "library", "tf-psa-crypto/core", "tf-psa-crypto/dispatch", "tf-psa-crypto/extras",
+  "tf-psa-crypto/platform", "tf-psa-crypto/utilities", "tf-psa-crypto/drivers/builtin/src",
+  "tf-psa-crypto/drivers/p256-m", "tf-psa-crypto/drivers/p256-m/p256-m",
+  "include/tf-psa-crypto/private/everest", "include/tf-psa-crypto/private/everest/kremlib",
+]
+public-headers = ["include"]
+public-defines = ["MBEDTLS_THREADING_C"]
+
+[[targets.platform]]
+when = { os = "windows" }
+public-defines = ["MBEDTLS_THREADING_WIN32", "_WIN32_WINNT=0x0A00"]
+system-libraries = ["ws2_32", "bcrypt"]
+
+[[targets.platform]]
+when = { os = "linux" }
+public-defines = ["MBEDTLS_THREADING_PTHREAD"]
+defines = ["_POSIX_C_SOURCE=200809L", "_DEFAULT_SOURCE"]
+system-libraries = ["pthread"]
+
+[targets.export]
+cmake-package = "MbedTLS"
+cmake-targets = ["MbedTLS::mbedtls"]
+pkg-config = ["mbedtls"]

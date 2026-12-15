@@ -1,0 +1,10 @@
+release = "https://github.com/nemtrif/utfcpp/tree/v5.0.1"
+url = "https://codeload.github.com/nemtrif/utfcpp/tar.gz/refs/tags/v5.0.1"
+filename = "utf8cpp-5.0.1-source.tar.gz"
+sha256 = "e9f2bf7fa5f6a0729cbdb9084658951a05016962c223924b956b1f0f1f607942"
+root = "utfcpp-5.0.1"
+licenses = ["LICENSE"]
+include = ["source/utf8.h", "source/utf8/*.h"]
+
+[relocate]
+"source" = "include"

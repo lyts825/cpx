@@ -9,7 +9,6 @@ import io
 import json
 import os
 import posixpath
-import re
 import shutil
 import stat
 import subprocess
@@ -22,6 +21,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from make_registry import build_site
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_GO_VERSION = "go1.27.4"
@@ -39,6 +40,10 @@ DERIVED_RUNTIME_SOURCE = "runtime/linux-amd64/libcpx-cxx.so"
 PLATFORMS = {
     "windows-amd64": ("x86_64-w64-windows-gnu", ""),
     "linux-amd64": ("x86_64-unknown-linux-gnu", "x86_64-linux-gnu.2.17"),
+}
+CROSS_TARGETS = {
+    "windows-amd64": PLATFORMS["linux-amd64"],
+    "linux-amd64": (PLATFORMS["windows-amd64"][0], "x86_64-windows-gnu"),
 }
 
 
@@ -115,8 +120,41 @@ def safe_path(name):
     )
 
 
+def cross_provenance(platform):
+    # Reuse the verified native host drivers and pin the other system's SDK.
+    base = json.loads((ROOT / "release/linux-amd64.json").read_text(encoding="utf-8"))
+    spec = json.loads((ROOT / "release/cross.json").read_text(encoding="utf-8"))
+    if spec["zig_version"] != base["version"]:
+        raise ValueError("Zig native and cross versions differ")
+    target = spec[platform]
+    base.update(platform=platform, cross=True, target=target["target"], compiler_target=target["compiler_target"])
+    base.pop("validation", None)
+    base["components"].pop("other_targets", None)
+    if platform == "windows-amd64":
+        host = json.loads((ROOT / "release/windows-amd64.json").read_text(encoding="utf-8"))
+        base["header_archive"], base["sysroot"] = base["archive"], target["sysroot"]
+        base["archive"], base["tools"] = host["archive"], host["tools"]
+        base["driver_source"] = host["source"]
+        base["components"]["llvm_driver"] = host["components"]["llvm"]
+        base["toolchain"] = "Clang + Zig glibc sysroot"
+        base["version"] = host["components"]["llvm"]["version"] + "+zig." + base["version"]
+        for role in ("cc", "cxx"):
+            base["tools"][role] = [arg for arg in base["tools"][role] if not arg.startswith("--target=")]
+        base["include"] = [name for name in host["include"] if name.startswith(("bin/", "lib/clang/23/include/"))
+                           and not name.endswith(".cfg")] + ["LICENSE.TXT"]
+        base["licenses"] += ["LICENSE.TXT", *[item["path"] for item in host["license_supplements"]]]
+        base["license_supplements"].extend(host["license_supplements"])
+        base.pop("exclude", None)
+    else:
+        base.pop("derived_runtime")
+        base["include"] = [s for s in base["include"] if not s.startswith(("lib/libc/glibc/", "lib/libc/include/"))]
+        base["include"].extend(["lib/libc/glibc/LICENSES", *target["sysroot"]])
+        base["components"]["mingw"] = {"paths": target["sysroot"], "license": "lib/libc/mingw/COPYING"}
+    return base
+
+
 def compiler_index(platform, provenance):
-    target, compiler_target = PLATFORMS[platform]
+    target, compiler_target = (CROSS_TARGETS if provenance.get("cross") else PLATFORMS)[platform]
     if provenance["platform"] != platform or provenance["target"] != target:
         raise ValueError("release manifest must describe the selected platform and target")
     if provenance["compiler_target"] != (compiler_target or target):
@@ -124,7 +162,7 @@ def compiler_index(platform, provenance):
     result = {
         "format": 2,
         "target": target,
-        "flavor": "zig" if compiler_target else "llvm-mingw",
+        "flavor": "clang-linux" if "header_archive" in provenance else "zig" if compiler_target else "llvm-mingw",
         "licenses": provenance["licenses"],
         "runtime_dirs": provenance.get("runtime_dirs", []),
         "source": provenance,
@@ -134,7 +172,9 @@ def compiler_index(platform, provenance):
         if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
             raise ValueError(f"release manifest tools.{role} must be a command array")
         name, *args = command
-        if compiler_target and role in ("cc", "cxx"):
+        if result["flavor"] == "clang-linux" and role in ("cc", "cxx"):
+            args.extend(["--target=" + target, "-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"])
+        elif compiler_target and role in ("cc", "cxx"):
             args.extend(["-target", compiler_target])
         result[role] = {"path": name, "args": args}
     return result
@@ -231,20 +271,6 @@ def regular_target(name, entries, prefix):
     raise ValueError(f"archive link has no regular file target {name!r}")
 
 
-def licensed_framework_stubs(platform, provenance, licenses):
-    declared = provenance.get("framework_stubs", [])
-    if not isinstance(declared, list) or (declared and platform != "darwin-arm64"):
-        raise ValueError("framework stubs require a macOS release manifest")
-    paths = set()
-    pattern = re.compile(r"lib/libc/darwin/System/Library/Frameworks/([A-Za-z][A-Za-z0-9_]*)\.framework/\1\.tbd")
-    for entry in declared:
-        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not pattern.fullmatch(entry["path"]) \
-            or entry.get("license") not in licenses or entry["path"] in paths:
-            raise ValueError("framework stubs require unique private SDK paths and declared release licenses")
-        paths.add(entry["path"])
-    return paths
-
-
 def payload_directories(entries, additional):
     directories = {name: entry.mode for name, entry in entries.items() if entry.kind == stat.S_IFDIR}
     for name in (*entries, *additional):
@@ -279,6 +305,38 @@ def emit_member(tar, tree, name, mode, kind, *, stream=None, size=0, target="", 
     return None
 
 
+def linux_sysroot(cache, provenance):
+    inputs = {}
+    for key in ("header_archive", "sysroot"):
+        pin = provenance[key]
+        if key == "sysroot":
+            if pin["source"] != "runtime/linux-amd64/cpx-linux-sysroot.tar":
+                raise ValueError("unexpected derived Linux runtime path")
+            source = ROOT / "release" / pin["source"]
+        else:
+            source = cache / pin["filename"]
+        if not source.is_file() or source.stat().st_size != pin["size"] or sha256(source) != pin["sha256"]:
+            raise ValueError(f"expected a verified {source} (see scripts/fetch_posix.py and scripts/prepare_linux_sysroot.py)")
+        with tarfile.open(source) as archive:
+            if key == "sysroot":
+                for entry in archive:
+                    if not entry.isfile() or not safe_path(entry.name) or "/" in entry.name:
+                        raise ValueError(f"invalid Linux runtime member {entry.name}")
+                    inputs["sysroot/lib/" + entry.name] = archive.extractfile(entry).read()
+                continue
+            include = ["lib/libcxx/include/", "lib/libcxxabi/include/", "lib/libunwind/include/",
+                       *[f"lib/libc/include/{part}/" for part in
+                         ("x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any")],
+                       *[name for name in provenance["licenses"] if not name.startswith("licenses/")]]
+            prefix, entries = source_entries(archive, {"include": include}, True)
+            for name, entry in entries.items():
+                if entry.kind != stat.S_IFDIR:
+                    regular = regular_target(name, entries, prefix)
+                    dest = name if name in provenance["licenses"] else "sysroot/" + name
+                    inputs[dest] = archive.extractfile(entries[regular].source).read()
+    return inputs
+
+
 def normalize_archive(upstream, workspace, platform, provenance, supplements, runtime, encoder):
     windows = platform.startswith("windows-")
     index = compiler_index(platform, provenance)
@@ -289,12 +347,17 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
         if not isinstance(licenses, list) or not licenses or any(not safe_path(name) for name in licenses):
             raise ValueError("release manifest licenses must contain relative file paths")
         tools = {index[role]["path"] for role in ("cc", "cxx", "ar")}
-        tools.update(licensed_framework_stubs(platform, provenance, licenses))
         if windows:
-            tools.add(provenance["tools"]["linker"][0])
+            if "linker" in provenance["tools"]:
+                tools.add(provenance["tools"]["linker"][0])
             tools.update(name for name in entries if name.lower().endswith((".exe", ".dll", ".cfg")))
         if any(name in entries or name not in licenses for name in supplements):
             raise ValueError("release license supplements must be unique entries listed in licenses")
+        if "header_archive" in provenance:
+            inputs = linux_sysroot(upstream.parent, provenance)
+            if inputs.keys() & (entries.keys() | supplements.keys()):
+                raise ValueError("Linux SDK member collides with a driver file")
+            supplements = {**supplements, **inputs}
         for name in sorted(tools | (set(licenses) - supplements.keys())):
             if not safe_path(name):
                 raise ValueError(f"invalid required archive file path {name!r}")
@@ -343,7 +406,12 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
                     if record is not None:
                         audited[name] = record
                 for name, data in sorted(supplements.items()):
-                    emit_member(tar, tree, name, 0o644, "file", stream=io.BytesIO(data), size=len(data))
+                    critical = posixpath.dirname(name) == "sysroot/lib"
+                    record = emit_member(tar, tree, name, 0o644, "file", stream=io.BytesIO(data),
+                                         size=len(data), critical=critical)
+                    if critical:
+                        audited[name] = record
+                        resolved[name] = name
                 if runtime:
                     with runtime.open("rb") as stream:
                         audited[DERIVED_RUNTIME_PATH] = emit_member(
@@ -358,6 +426,7 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
     with zstd_writer(workspace / TREE_NAME, encoder, metadata=True) as compressed:
         compressed.write(json.dumps({"format": 1, "entries": tree}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     index["tree_sha256"] = sha256(workspace / TREE_NAME)
+    index["archive_size"] = (workspace / PAYLOAD_NAME).stat().st_size
     index["critical_files"] = {
         name: audited[target] if name == target else dict(audited[target], resolved=target)
         for name, target in sorted(resolved.items())
@@ -366,8 +435,8 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
     (workspace / INDEX_NAME).write_bytes(data)
 
 
-def artifact_name(platform):
-    return f"cpx-{platform}" + (".exe" if platform.startswith("windows-") else "")
+def artifact_name(platform, program="cpx"):
+    return f"{program}-{platform}" + (".exe" if platform.startswith("windows-") else "")
 
 
 def publish(source, destination):
@@ -395,18 +464,41 @@ def license_supplements(provenance):
     return supplements
 
 
-def fetch_windows(archive, upstream):
+def fetch_archive(archive, upstream):
     print(f"Downloading {upstream.name}...", flush=True)
-    with tempfile.TemporaryDirectory(prefix=".download-windows-", dir=upstream.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix=".download-", dir=upstream.parent) as directory:
         download = Path(directory) / upstream.name
         subprocess.run(
             ["curl", "--fail", "--location", "--retry", "1", "--connect-timeout", "12",
-             "--max-time", "240", "--silent", "--show-error", "--output", str(download), archive["url"]],
+             "--max-time", "600", "--proto", "=https", "--silent", "--show-error",
+             "--output", str(download), archive["url"]],
             check=True,
         )
         if download.stat().st_size != archive["size"] or sha256(download) != archive["sha256"]:
-            raise ValueError(f"downloaded Windows archive failed verification: {archive['url']}")
+            raise ValueError(f"downloaded archive failed verification: {archive['url']}")
         os.replace(download, upstream)
+
+
+def wasi_release():
+    return json.loads((ROOT / "internal/toolchain/wasi.json").read_text(encoding="utf-8"))
+
+
+def prepare_wasi(platform, args):
+    spec = wasi_release()
+    pin = spec["hosts"][platform]
+    archive = args.cache / pin["filename"]
+    if not archive.exists() and args.fetch_wasi:
+        url = f'https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-{spec["version"]}/{archive.name}'
+        fetch_archive(dict(pin, url=url), archive)
+    if not archive.is_file() or archive.stat().st_size != pin["size"] or sha256(archive) != pin["sha256"]:
+        raise ValueError(f"missing or incorrect WASI SDK archive {archive} (see --fetch-wasi)")
+    if args.with_wasi_sdk and not args.prepare:
+        with tempfile.TemporaryDirectory(prefix=".wasi-", dir=args.dist) as work:
+            copy = Path(work) / archive.name
+            shutil.copyfile(archive, copy)
+            if sha256(copy) != pin["sha256"]:
+                raise ValueError(f"WASI SDK archive changed during copy: {archive}")
+            publish(copy, args.dist / archive.name)
 
 
 def prepared_digests(directory):
@@ -423,14 +515,17 @@ def prepared_digests(directory):
     return None
 
 
-def prepare_bundle(platform, cache, download_windows, encoder):
+def prepare_bundle(platform, cache, download_windows, encoder, *, cross=False):
     config = (ROOT / "release" / f"{platform}.json").read_bytes()
     provenance = json.loads(config.decode("utf-8-sig"))
+    if cross:
+        provenance = cross_provenance(platform)
+        config = json.dumps(provenance, sort_keys=True).encode("utf-8")
     supplements = license_supplements(provenance)
     runtime = None
     if "derived_runtime" in provenance:
         metadata = provenance["derived_runtime"]
-        if (platform != "linux-amd64" or metadata["path"] != DERIVED_RUNTIME_PATH
+        if (provenance["target"] != PLATFORMS["linux-amd64"][0] or metadata["path"] != DERIVED_RUNTIME_PATH
                 or metadata["source"] != DERIVED_RUNTIME_SOURCE):
             raise ValueError("the derived libcpx-cxx.so runtime is only supported on Linux")
         runtime = ROOT / "release" / DERIVED_RUNTIME_SOURCE
@@ -443,7 +538,7 @@ def prepare_bundle(platform, cache, download_windows, encoder):
     upstream = cache / filename
     if not upstream.is_file() and download_windows and platform == "windows-amd64":
         cache.mkdir(parents=True, exist_ok=True)
-        fetch_windows(archive, upstream)
+        fetch_archive(archive, upstream)
     if not upstream.is_file():
         raise ValueError(f"put the pinned upstream archive at {upstream} (source {archive['url']})")
     actual_digest = sha256(upstream)
@@ -455,7 +550,8 @@ def prepare_bundle(platform, cache, download_windows, encoder):
     identity = key.hexdigest()
     bundles = cache / "bundles"
     bundles.mkdir(parents=True, exist_ok=True)
-    destination = bundles / f"{platform}-{identity}"
+    kind = "cross-" if cross else ""
+    destination = bundles / f"{kind}{platform}-{identity}"
     digests = prepared_digests(destination)
     if digests is not None:
         return destination, digests
@@ -473,7 +569,12 @@ def prepare_bundle(platform, cache, download_windows, encoder):
     return destination, digests
 
 
-def package(platform, bundle, digests, encoder, args):
+def payload_name(platform, cross):
+    suffix = "-cross" if cross else ""
+    return f"cpx-toolchain-{platform}{suffix}.tar.zst"
+
+
+def package(platform, bundle, digests, encoder, args, cross=None):
     go_os, go_arch = platform.split("-")
     with tempfile.TemporaryDirectory(prefix=f"package-{platform}-", dir=args.cache) as directory:
         work = Path(directory)
@@ -492,7 +593,10 @@ def package(platform, bundle, digests, encoder, args):
             subprocess.run([str(encoder), "tree"], stdin=source, stdout=output, check=True)
         replacements = {str(virtual / name): str(bundle / name) for name in digests}
         replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
-        overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+        tags = ["cpx_bundle"]
+        if args.seed:
+            replacements[str(ROOT / "internal/registry/bundles/cpx-registry.zip")] = str(args.seed)
+            tags.append("cpx_registry")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
         link_flags = [
             "-s", "-w",
@@ -501,27 +605,63 @@ def package(platform, bundle, digests, encoder, args):
             "-X", f"cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
             "-X", f"cpx/internal/env.shimSHA256={sha256(packed_shim)}",
         ]
+        if cross:
+            directory, hashes = cross
+            tags.append("cpx_cross")
+            for name in (INDEX_NAME, TREE_NAME):
+                replacements[str(virtual / ("cross-" + name))] = str(directory / name)
+            for field, name in (("Bundle", PAYLOAD_NAME), ("Tree", TREE_NAME), ("Index", INDEX_NAME)):
+                link_flags.extend(["-X", f"cpx/internal/toolchain.cross{field}SHA256={hashes[name]}"])
         if args.official_registry_url:
             link_flags.extend([
                 "-X", f"cpx/internal/registry.officialRegistryURL={args.official_registry_url}",
                 "-X", f"cpx/internal/registry.officialRegistryKey={args.official_registry_key}",
             ])
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
-            artifact = Path(out) / artifact_name(platform)
+            def link(program):
+                artifact = Path(out) / artifact_name(platform, program)
+                overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+                subprocess.run(
+                    [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=" + ",".join(tags),
+                     f"-overlay={overlay}", "-ldflags=" + " ".join(link_flags),
+                     "-o", str(artifact), "./cmd/cpx"],
+                    cwd=ROOT, env=env, check=True,
+                )
+                artifact.chmod(0o755)
+                return artifact
+
+            artifact = link("cpx")
+            extras = []
+            if args.with_light:
+                empty = work / "empty.tar.zst"
+                empty.write_bytes(b"")
+                replacements[str(virtual / PAYLOAD_NAME)] = str(empty)
+                extras.append(link("cpx-light"))
+            for is_cross, source in ((False, (bundle, digests) if args.with_light else None), (True, cross)):
+                if source is None:
+                    continue
+                archive = Path(out) / payload_name(platform, is_cross)
+                shutil.copyfile(source[0] / PAYLOAD_NAME, archive)
+                if sha256(archive) != source[1][PAYLOAD_NAME]:
+                    raise ValueError(f"toolchain payload changed during packaging: {archive.name}")
+                extras.append(archive)
+            runner = Path(out) / artifact_name(platform, "cpx-vm")
             subprocess.run(
-                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=cpx_bundle",
-                 f"-overlay={overlay}", "-ldflags=" + " ".join(link_flags),
-                 "-o", str(artifact), "./cmd/cpx"],
+                [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                 "-ldflags=-s -w", "-o", str(runner), "./cmd/cpx-vm"],
                 cwd=ROOT, env=env, check=True,
             )
-            artifact.chmod(0o755)
+            runner.chmod(0o755)
+            for extra in extras:
+                publish(extra, args.dist / extra.name)
+            publish(runner, args.dist / runner.name)
             destination = args.dist / artifact.name
             publish(artifact, destination)
         print(f"Built {destination}", flush=True)
 
 
 def go_environment():
-    env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1", GOARM64="v8.0",
+    env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1",
                GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off")
     env.pop("GOOS", None)
     env.pop("GOARCH", None)
@@ -538,8 +678,12 @@ def build_encoder(go, work):
 
 
 def write_checksums(dist):
-    paths = [dist / artifact_name(platform) for platform in PLATFORMS]
+    paths = [dist / artifact_name(platform, program)
+             for platform in PLATFORMS for program in ("cpx", "cpx-light", "cpx-vm")]
+    paths.extend(dist / payload_name(platform, cross) for platform in PLATFORMS for cross in (False, True))
+    paths.extend(dist / pin["filename"] for pin in wasi_release()["hosts"].values())
     paths.append(dist / "cpx-offline-registry.zip")
+    paths.append(dist / "cpx-registry.zip")
     with tempfile.TemporaryDirectory(prefix=".checksums-", dir=dist) as directory:
         checksums = Path(directory) / "SHA256SUMS"
         with checksums.open("w", encoding="ascii", newline="\n") as stream:
@@ -556,6 +700,12 @@ def main():
     parser.add_argument("--go", help=f"path to the release toolchain {RELEASE_GO_VERSION} (.bootstrap/go or PATH)")
     parser.add_argument("--prepare", action="store_true", help="prepare the internal toolchain archives without linking")
     parser.add_argument("--fetch-windows", action="store_true", help="download the pinned Windows archive if missing")
+    parser.add_argument("--fetch-registry", action="store_true", help="download missing pinned package archives")
+    parser.add_argument("--fetch-wasi", action="store_true", help="cache and verify missing WASI SDK archives")
+    parser.add_argument("--with-wasi-sdk", action="store_true", help="copy verified WASI SDK archives next to cpx")
+    parser.add_argument("--with-light", action="store_true", help="also build the small CLI and its verified native payload")
+    parser.add_argument("--with-cross", action="store_true", help="pin and ship the cross driver and target sysroot per host")
+    parser.add_argument("--no-bundled-registry", action="store_true", help="build a CLI with no embedded package snapshot")
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
     parser.add_argument("--official-registry-url", help="official HTTPS base URL for the cpx registry")
     parser.add_argument("--official-registry-key", help="official raw Ed25519 public key encoded as standard base64")
@@ -596,25 +746,47 @@ def main():
         parser.error(f"expected {RELEASE_GO_VERSION} to match the release notices, found {version}")
     if not args.prepare:
         args.dist.mkdir(parents=True, exist_ok=True)
+        if (args.dist / "SHA256SUMS.sig").exists():
+            parser.error("refusing to replace a signed release, use a fresh --dist directory")
     args.cache.mkdir(parents=True, exist_ok=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix=".encoder-", dir=args.cache) as directory:
+        args.seed = None
         try:
             encoder = build_encoder(args.go, Path(directory))
+            # A release configured with an HTTPS trust root must never fallback to
+            # an unsigned seed. Both platform binaries embed the very same snapshot.
+            if not (args.prepare or args.official_registry_url or args.no_bundled_registry):
+                host = Path(directory) / ("cpx-host.exe" if os.name == "nt" else "cpx-host")
+                subprocess.run([args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                                "-o", str(host), "./cmd/cpx"], cwd=ROOT, env=go_environment(), check=True)
+                args.seed = Path(directory) / "cpx-registry.zip"
+                build_site(host, args.cache / "registry-downloads", args.fetch_registry, args.seed)
+                publish(args.seed, args.dist / args.seed.name)
+                args.seed = args.dist / args.seed.name
+        except (KeyError, ValueError, tarfile.TarError) as error:
+            parser.error(f"cannot build cpx registry: {error}")
         except (OSError, subprocess.CalledProcessError) as error:
-            parser.error(f"cannot build the offline release encoder: {error}. Populate the pinned Go module cache first")
+            parser.error(f"cannot prepare release tools or registry: {error}")
         for platform in dict.fromkeys(args.platform or PLATFORMS):
             try:
+                if args.fetch_wasi or args.with_wasi_sdk:
+                    prepare_wasi(platform, args)
                 bundle, digests = prepare_bundle(platform, args.cache, args.fetch_windows, encoder)
+                cross = (prepare_bundle(platform, args.cache, args.fetch_windows, encoder, cross=True)
+                         if args.with_cross else None)
                 if args.prepare:
                     print(bundle / PAYLOAD_NAME, flush=True)
+                    if cross:
+                        print(cross[0] / PAYLOAD_NAME, flush=True)
                 else:
-                    package(platform, bundle, digests, encoder, args)
-                    write_checksums(args.dist)
+                    package(platform, bundle, digests, encoder, args, cross)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError,
                     zipfile.BadZipFile) as error:
                 print(f"{platform}: {error}", file=sys.stderr)
                 failed = True
+        if not failed and not args.prepare:
+            write_checksums(args.dist)
     return int(failed)
 
 

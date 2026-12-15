@@ -1,0 +1,4 @@
+kind = "local"
+notice = "NOTICE.library"
+include = ["include/cpx/range.hpp"]
+licenses = ["NOTICE"]

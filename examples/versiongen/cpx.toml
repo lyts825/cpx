@@ -1,0 +1,21 @@
+format = 1
+
+[workspace]
+resolve-targets = [
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+]
+
+[package]
+name = "versiongen"
+version = "0.1.0"
+edition = "c++17"
+
+[dependencies]
+gen = { registry = "cpx", version = "^0.1.0" }
+diag = { registry = "cpx", version = "^0.1.0" }
+
+[[targets]]
+name = "version"
+kind = "bin"
+sources = ["src/main.cpp"]

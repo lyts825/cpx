@@ -185,9 +185,6 @@ func pcText(c envshim.Component, names map[string]string) string {
 	for _, lib := range i.SystemLibraries {
 		privateLibs = append(privateLibs, "-l"+lib)
 	}
-	for _, framework := range i.Frameworks {
-		privateLibs = append(privateLibs, "-framework", framework)
-	}
 	lib := ""
 	if file := cmp.Or(i.ImportLibrary, i.Library); file != "" {
 		lib = `"${prefix}/` + file + `"`

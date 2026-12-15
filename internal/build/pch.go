@@ -47,7 +47,7 @@ func resolvePCH(directory, name string) (string, error) {
 
 func pchLanguage(source string) string {
 	switch language := sourceLanguage(source); language {
-	case "c", "c++", "objective-c", "objective-c++":
+	case "c", "c++":
 		return language
 	}
 	return ""
@@ -56,6 +56,9 @@ func pchLanguage(source string) string {
 func pchTextualFlags(u *unit, source string, flags []string) []string {
 	if u.pch == "" || pchLanguage(source) == "" {
 		return flags
+	}
+	if clFlags(flags) {
+		return append(slices.Clone(flags), "/FI", u.pch)
 	}
 	return append(slices.Clone(flags), "-include", u.pch)
 }

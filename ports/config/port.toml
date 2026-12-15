@@ -1,0 +1,43 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "config"
+version = "0.1.0"
+revision = 1
+description = "Typed configuration from cpx assets, files, environment and arguments"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "9a2ec44565c3e6c84252cba76c899c06b6de2c2637be5698b14123e38d63f954"
+tree-sha256 = "b6e43a263375f814296572cf5a9f5090516e578ec7ea29bdfeffb36bdd8f0d6b"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+app = { registry = "cpx", version = "=0.1.0", public = true }
+embed = { registry = "cpx", version = "=0.1.0", public = true }
+fs = { registry = "cpx", version = "=0.1.0", public = true }
+tomlplusplus = { registry = "cpx", version = "=3.5.1", public = true }
+nlohmann-json = { registry = "cpx", version = "=3.12.0", public = true }
+
+[[targets]]
+name = "config"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["app", "embed", "fs", "tomlplusplus", "nlohmann-json"]
+
+[targets.export]
+cmake-package = "cpx_config"
+cmake-targets = ["cpx_config::config"]
+pkg-config = ["cpx-config"]

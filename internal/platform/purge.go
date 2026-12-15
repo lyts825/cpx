@@ -218,7 +218,8 @@ func cachePurgeEntry(root string, entry fs.DirEntry) (purgeEntry, error) {
 	path := filepath.Join(root, entry.Name())
 	if plainPurgeEntry(path) {
 		switch purgeEntryName(entry.Name()) {
-		case "actions", "action-cas", "discovery", "diagnostics", "leases", "registry", "toolchains", "tool-tmp", "zig":
+		case "actions", "action-cas", "discovery", "diagnostics", "leases", "registry", "toolchains", "tool-tmp", "zig",
+			"variants", "envs", "msvc-toolchains":
 			if entry.IsDir() {
 				return purgeEntry{name: entry.Name(), dir: true}, nil
 			}
@@ -255,8 +256,14 @@ func cacheNamespaceChild(namespace, name string, child fs.DirEntry) bool {
 	switch namespace {
 	case "actions":
 		return child.IsDir() && (name == "sha256" || name == "conflicts")
-	case "action-cas", "discovery":
+	case "action-cas", "discovery", "variants":
 		return child.IsDir() && name == "sha256"
+	case "envs":
+		if !child.IsDir() {
+			return child.Type().IsRegular() && (name == "registry.json" || name == "registry.lock")
+		}
+		key, found := strings.CutPrefix(name, "ephemeral-")
+		return found && isHexCacheID(key, 16)
 	case "diagnostics":
 		return child.IsDir() && (name == "actions" || name == "quarantine")
 	case "leases":
@@ -272,7 +279,7 @@ func cacheNamespaceChild(namespace, name string, child fs.DirEntry) bool {
 		id, temporary := strings.CutPrefix(name, ".cpx-write-")
 		return child.Type().IsRegular() && (name == "legacy-objects.json" || name == "legacy-inventory.lock" ||
 			temporary && id != "" && strings.Trim(id, "0123456789") == "")
-	case "toolchains":
+	case "toolchains", "msvc-toolchains":
 		id := strings.TrimSuffix(name, ".lock")
 		if id == name && child.IsDir() {
 			for _, suffix := range []string{".pending", ".previous", ".pruning"} {

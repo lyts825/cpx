@@ -1,0 +1,35 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "core"
+version = "0.1.0"
+revision = 1
+description = "Common result and error types for cpx libraries"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024"
+tree-sha256 = "cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "core"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "cpx_core"
+cmake-targets = ["cpx_core::core"]
+pkg-config = ["cpx-core"]

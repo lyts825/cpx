@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "grid"
+version = "0.1.0"
+revision = 1
+description = "Grid regions, multi-source distance maps and weighted A-star routes"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "489c378126c1484a8b7583fe3ff15097276c4c583ef0fcc8168932b6763d3d35"
+tree-sha256 = "c0e04263aee050a390c402732be5308ad9da1dc9649c60482e0bab11e5f623d4"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+ds = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "grid"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "ds"]
+
+[targets.export]
+cmake-package = "cpx_grid"
+cmake-targets = ["cpx_grid::grid"]
+pkg-config = ["cpx-grid"]

@@ -3,6 +3,7 @@ package resolve
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"cpx/internal/model"
+	"cpx/internal/platform"
 	"cpx/internal/registry"
 )
 
@@ -23,12 +25,16 @@ import (
 type BuildCommit func(activate func() error) error
 
 type Options struct {
-	Context           context.Context
-	Target            string
-	RegistryDir       string
-	CacheDir          string
-	Profile           string
-	Prebuilt          string
+	Context     context.Context
+	Target      string
+	RegistryDir string
+	CacheDir    string
+	Profile     string
+	Prebuilt    string
+	// LocalMSVC permits an unpinned local VS build of an otherwise native
+	// Windows project. Such a row is transient and never enters a shared lock.
+	LocalMSVC         bool
+	CrossCompile      bool
 	SourceFallbacks   map[string]bool
 	Locked            bool
 	Frozen            bool
@@ -40,15 +46,23 @@ type Options struct {
 	NoDefaultFeatures bool
 	Conditions        map[string]string
 	WorkspacePackage  string
-	Upgrade           bool
-	UpgradePackage    string
-	UpgradePackages   []string
-	Report            *ResolutionReport
-	HoldSource        func(release func() error)
+	// SelectTarget limits the build graphs and their materialized inputs.
+	// Creating a lock still resolves the complete workspace matrix.
+	SelectTarget    func(pkg, name, kind string) bool
+	Upgrade         bool
+	UpgradePackage  string
+	UpgradePackages []string
+	Report          *ResolutionReport
+	HoldSource      func(release func() error)
 	// DeferLockWrite lets native commands publish a newly solved lock after their
 	// work succeeds. The commit rechecks the workspace under its write lease.
-	DeferLockWrite    func(commit BuildCommit)
+	DeferLockWrite func(commit BuildCommit)
+	// GuardActivation also rechecks an unchanged or temporary resolution
+	// immediately before an external environment becomes visible.
+	GuardActivation   bool
 	forgetPreferences map[string]bool
+	allLockedTargets  bool
+	previewLock       bool
 }
 
 type resolved struct {
@@ -62,6 +76,7 @@ type projectAction int
 const (
 	buildProject projectAction = iota
 	inspectProject
+	metadataProject
 	refreshProject
 	addDependency
 	removeDependency
@@ -72,16 +87,39 @@ func Project(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, buildProject, dependencyMutation{})
 }
 
+// Fetch verifies the same inputs that building would use, without modifying
+// project files, invoking the compiler, or publishing an environment.
+func Fetch(root string, opt Options, all bool) ([]model.Graph, error) {
+	if all && (opt.Target != "" || opt.hasRowSelection() || opt.WorkspacePackage != "" || opt.SelectTarget != nil) {
+		return nil, fmt.Errorf("USAGE: --all-targets cannot be combined with a target, feature, condition or member selector")
+	}
+	opt.allLockedTargets = all
+	opt.Locked = !opt.Frozen
+	return Project(root, opt)
+}
+
 // Inspect resolves the active graphs without changing the project manifest or
 // lock file. It prepares sources in online mode or when explicitly fetching.
 func Inspect(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, inspectProject, dependencyMutation{})
 }
 
+// Metadata inspects the active graphs with the configured prebuilt selection policy.
+func Metadata(root string, opt Options) ([]model.Graph, error) {
+	return run(root, opt, metadataProject, dependencyMutation{})
+}
+
 // Refresh updates all declared solutions and prepares missing online objects.
 func Refresh(root string, opt Options) error {
 	_, err := run(root, opt, refreshProject, dependencyMutation{})
 	return err
+}
+
+// PreviewLock resolves the same matrix as Refresh without publishing a lock,
+// recovering a pending workspace transaction, or replacing cache references.
+func PreviewLock(root string, opt Options) error {
+	opt.previewLock = true
+	return Refresh(root, opt)
 }
 
 // Add solves the entire matrix against an edited manifest before publishing the
@@ -176,8 +214,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	pinned := opt.Locked || opt.Frozen
-	consume := action == buildProject || action == inspectProject
-	readOnly := pinned || action == inspectProject
+	inspect := action == inspectProject || action == metadataProject
+	consume := action == buildProject || inspect
+	readOnly := pinned || inspect || opt.previewLock || mutation.migration != nil && mutation.migration.apply == ""
 	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
 	if err != nil {
@@ -206,7 +245,12 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var edit *manifestEdit
-	if action == addDependency || action == removeDependency {
+	if m := mutation.migration; m != nil {
+		edit, err = m.edits(root, beforeManifest, beforeLock)
+		if err != nil {
+			return nil, err
+		}
+	} else if action == addDependency || action == removeDependency {
 		edit, err = editDependency(root, beforeManifest, rootManifest.Overrides, store, mutation, action)
 		if err != nil {
 			return nil, err
@@ -223,10 +267,23 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	}
 	jobs := w.jobs
 	temporary := false
-	if consume {
+	if opt.allLockedTargets {
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		jobs, err = offlineJobs(w, oldLock)
+		if err != nil {
+			return nil, err
+		}
+	} else if consume {
 		jobs, temporary, err = w.active(opt, allowTemporary)
 		if err != nil {
 			return nil, err
+		}
+		if action == buildProject && opt.SelectTarget != nil {
+			jobs = slices.DeleteFunc(jobs, func(j job) bool {
+				return !opt.SelectTarget(j.root.manifest.Package.Name, j.target.Name, j.target.Kind)
+			})
 		}
 	} else if opt.hasRowSelection() {
 		if _, _, err := w.active(opt, false); err != nil {
@@ -242,7 +299,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, lockErr
 	}
 	toResolve := w.jobs
-	if useLock || action == inspectProject || temporary {
+	if useLock || inspect || temporary {
 		toResolve = jobs
 	}
 	if edit != nil && len(edit.automatic) != 0 {
@@ -280,7 +337,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var graphs []model.Graph
-	prepareSources := action == buildProject || store.OnlineEnabled() && !opt.Offline || opt.Fetch
+	prepareSources := action == buildProject || mutation.migration != nil || store.OnlineEnabled() && !opt.Offline || opt.Fetch
 	if pinned && !prepareSources {
 		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind }) ||
 			slices.ContainsFunc(fresh.Packages, func(pin packageLock) bool { return pin.Kind == directKind })
@@ -289,8 +346,9 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if consume {
 		activeResults = activeResolutions(results, jobs)
 	}
-	if prepareSources || pinned {
-		if err := preparePrebuilt(activeResults, holdPatchSource, fresh, useLock && oldLock != nil, patches, opt, action == buildProject || action == inspectProject); err != nil {
+	if prepareSources || pinned || action == metadataProject {
+		selectNative := action == buildProject || action == metadataProject
+		if err := w.preparePrebuilt(activeResults, holdPatchSource, fresh, useLock && oldLock != nil, patches, opt, selectNative); err != nil {
 			return nil, err
 		}
 	}
@@ -301,8 +359,39 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if consume {
 		graphs = makeGraphs(activeResults, patches, sources, prepareSources, holdPatchSource != nil, fresh, useLock)
 	}
+	if m := mutation.migration; m != nil {
+		body, err := marshalLock(fresh)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.review(edit, beforeLock, body, oldLock, fresh); err != nil {
+			return nil, err
+		}
+		if m.apply == "" {
+			if err := unchanged(root, beforeManifest, beforeLock); err != nil {
+				return nil, err
+			}
+			if err := edit.checkUnchanged(root); err != nil {
+				return nil, err
+			}
+			return nil, confirmWorkspaceInputs(w, manifest, edit)
+		}
+	}
 	lockChanged := false
-	if useLock {
+	lockSnapshot := beforeLock
+	if opt.previewLock {
+		body, err := marshalLock(fresh)
+		if err != nil {
+			return nil, err
+		}
+		if err := unchanged(root, beforeManifest, beforeLock); err != nil {
+			return nil, err
+		}
+		if err := confirmWorkspaceInputs(w, manifest, edit); err != nil {
+			return nil, err
+		}
+		lockChanged = !bytes.Equal(beforeLock, body)
+	} else if useLock {
 		if err := store.RegisterWorkspaceReferences(root, oldLock.references(), nil); err != nil {
 			return nil, fmt.Errorf("CACHE_FAILED: register workspace lock: %w", err)
 		}
@@ -313,6 +402,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 				return nil, err
 			}
 			lockChanged = !bytes.Equal(beforeLock, body)
+			lockSnapshot = body
 			register := func() error {
 				if err := confirmDirectPorts(results); err != nil {
 					return err
@@ -354,12 +444,19 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			}
 		}
 	}
+	if opt.GuardActivation && action == buildProject && opt.DeferLockWrite != nil && (useLock || readOnly || temporary) {
+		opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, beforeLock, func() error { return confirmDirectPorts(results) }))
+	}
 	if opt.Report != nil {
 		reportLock := fresh
 		if useLock && oldLock != nil {
 			reportLock = oldLock
 		}
 		*opt.Report = buildResolutionReport(oldLock, reportLock, lockChanged, useLock, time.Since(started))
+		opt.Report.FetchAllowed = store.FetchAllowed()
+		if lockSnapshot != nil {
+			opt.Report.LockSHA256 = fmt.Sprintf("%x", sha256.Sum256(lockSnapshot))
+		}
 	}
 	if readOnly || temporary || replay && len(w.manifest.Patches) != 0 {
 		if err := unchanged(root, beforeManifest, beforeLock); err != nil {
@@ -394,11 +491,7 @@ func registryCacheDir(opt Options) (string, error) {
 		if supplied := os.Getenv("CPX_CACHE_DIR"); supplied != "" {
 			cache = supplied
 		} else {
-			root, err := os.UserCacheDir()
-			if err != nil {
-				return "", err
-			}
-			cache = filepath.Join(root, "cpx")
+			return platform.DefaultCacheDir()
 		}
 	}
 	return cache, nil
@@ -715,16 +808,20 @@ func materializeGraphSources(sources []*graphSource, holdSource func(func() erro
 		}
 		group.Wait()
 	}
+	var failures []error
 	for _, source := range sources {
 		if source.err != nil {
-			for _, opened := range sources {
-				if opened.release != nil {
-					_ = opened.release()
-				}
-			}
 			j := source.job
-			return fmt.Errorf("%s (host=%s target=%s): %s: %w", j.domain, j.row.Host, j.row.Target, source.path, source.err)
+			failures = append(failures, fmt.Errorf("%s (host=%s target=%s): %s: %w", j.domain, j.row.Host, j.row.Target, source.path, source.err))
 		}
+	}
+	if len(failures) > 0 {
+		for _, opened := range sources {
+			if opened.release != nil {
+				failures = append(failures, opened.release())
+			}
+		}
+		return errors.Join(failures...)
 	}
 	for _, source := range sources {
 		if source.release != nil {

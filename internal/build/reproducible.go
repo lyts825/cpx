@@ -25,7 +25,7 @@ func reproducibleELF(opt Options) bool {
 
 func (b executor) toolchainRoot() []actioncache.ImmutableRoot {
 	tools := b.opt.Tools
-	if tools.Root == "" {
+	if tools.Root == "" || tools.HostGNU() {
 		return nil
 	}
 	return []actioncache.ImmutableRoot{{Path: tools.Root, Digest: tools.ID, LogicalPath: actioncache.ToolchainPath}}
@@ -60,6 +60,9 @@ func (b executor) compileRoots(u *unit) []actioncache.ImmutableRoot {
 
 func (b executor) nativeCompileFlags(p *plan, u *unit, source string) (string, []string) {
 	tool, flags := compileFlags(b.opt, p, u, source, false)
+	if b.opt.Tools.CL() {
+		return tool, flags
+	}
 	maps := b.compilePathMaps(u)
 	if generated, ok := u.syntheticSources[source]; ok {
 		maps = append(maps, generated.root)
@@ -89,7 +92,11 @@ func (b executor) nativeCompileFlags(p *plan, u *unit, source string) (string, [
 			if rel != "." {
 				compDir += "/" + filepath.ToSlash(rel)
 			}
-			flags = append(flags, "-fdebug-compilation-dir="+compDir)
+			if b.opt.Tools.GCC() {
+				flags = append(flags, "-fdebug-prefix-map="+u.dir+"="+compDir)
+			} else {
+				flags = append(flags, "-fdebug-compilation-dir="+compDir)
+			}
 			break
 		}
 	}

@@ -66,7 +66,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="developer toolchain directory")
     cache = parser.parse_args().cache.resolve()
     machine = platform.machine().lower()
-    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    machine = {"x86_64": "amd64"}.get(machine, machine)
     host = (platform.system(), machine)
     if host not in HOSTS:
         parser.error(f"host {host[0]}/{host[1]} is unavailable; pass --go to scripts/package.py")

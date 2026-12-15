@@ -68,7 +68,7 @@ func (s *Store) stageOfflineArtifacts(ctx context.Context, stage string, artifac
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if selected.Recipe == nil || selected.Recipe.snapshot == nil || selected.Recipe.snapshot.store != s || selected.Variant == nil {
+		if !s.ownsOfflineRecipe(selected.Recipe) || selected.Variant == nil {
 			return fmt.Errorf("LOCK_INVALID: offline prebuilt artifact lacks its authenticated recipe")
 		}
 		recipe, variant := selected.Recipe, selected.Variant

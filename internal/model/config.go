@@ -1,26 +1,39 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"cpx/internal/platform"
 )
 
 const (
-	WindowsTarget = platform.WindowsTarget
-	MSVCTarget    = platform.MSVCTarget
-	LinuxTarget   = platform.LinuxTarget
-	MacOSTarget   = platform.MacOSTarget
+	WindowsTarget     = platform.WindowsTarget
+	MSVCTarget        = platform.MSVCTarget
+	LinuxTarget       = platform.LinuxTarget
+	WASITarget        = platform.WASITarget
+	WASIThreadsTarget = platform.WASIThreadsTarget
 )
 
 func HostTarget() string {
 	return platform.HostTarget()
 }
 
+func IsWASI(target string) bool { return platform.IsWASI(target) }
+
 func SupportedTarget(triple string) bool {
 	return OSForTarget(triple) != ""
+}
+
+func DefaultHostForTarget(target string) string {
+	if target == MSVCTarget {
+		return WindowsTarget
+	}
+	return target
 }
 
 func OSForTarget(triple string) string {
@@ -29,8 +42,8 @@ func OSForTarget(triple string) string {
 		return "windows"
 	case LinuxTarget:
 		return "linux"
-	case MacOSTarget:
-		return "macos"
+	case WASITarget, WASIThreadsTarget:
+		return "wasi"
 	default:
 		return ""
 	}
@@ -40,8 +53,8 @@ func ArchForTarget(triple string) string {
 	switch triple {
 	case WindowsTarget, MSVCTarget, LinuxTarget:
 		return "x86_64"
-	case MacOSTarget:
-		return "arm64"
+	case WASITarget, WASIThreadsTarget:
+		return "wasm32"
 	default:
 		return ""
 	}
@@ -229,4 +242,54 @@ func EffectiveProfile(name string, profiles map[string]Profile) (Profile, error)
 	}
 	p.Name = name
 	return p, nil
+}
+
+// EffectiveWorkspaceProfile gives a workspace profile precedence over a member profile.
+func EffectiveWorkspaceProfile(name string, workspace, member map[string]Profile) (Profile, error) {
+	name = cmp.Or(name, "debug")
+	if _, ok := workspace[name]; ok {
+		return EffectiveProfile(name, workspace)
+	}
+	return EffectiveProfile(name, member)
+}
+
+// PrivateDefines applies the profile to target and platform definitions.
+func (p Profile) PrivateDefines(private, public []string) []string {
+	defines := make([]string, 0, len(p.Defines)+len(private))
+	defines = append(defines, p.Defines...)
+	defines = append(defines, private...)
+	isNDEBUG := func(definition string) bool {
+		name, _, _ := strings.Cut(definition, "=")
+		return name == "NDEBUG"
+	}
+	if p.Assertions != nil && !*p.Assertions &&
+		!slices.ContainsFunc(defines, isNDEBUG) && !slices.ContainsFunc(public, isNDEBUG) {
+		defines = append(defines, "NDEBUG")
+	}
+	return defines
+}
+
+// TargetPlatformConditions supplies build defaults for conditional target settings.
+func TargetPlatformConditions(selected map[string]string, target Target, profile Profile) map[string]string {
+	_, hasProfile := selected["profile"]
+	_, hasLinkage := selected["linkage"]
+	if len(target.Platform) == 0 || hasProfile && hasLinkage {
+		return selected
+	}
+	conditions := make(map[string]string, len(selected)+2)
+	maps.Copy(conditions, selected)
+	if !hasProfile {
+		conditions["profile"] = cmp.Or(profile.Name, "debug")
+	}
+	if !hasLinkage {
+		linkage := cmp.Or(profile.Linkage, "static")
+		switch target.Kind {
+		case "staticlib":
+			linkage = "static"
+		case "sharedlib":
+			linkage = "shared"
+		}
+		conditions["linkage"] = linkage
+	}
+	return conditions
 }

@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "assignment"
+version = "0.1.0"
+revision = 1
+description = "Bipartite matching, minimum vertex covers and minimum-cost assignment"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "9a3b5043d5d4cc5b329121eec5265876494f2d417f1ac341f0e94483dcd8c41c"
+tree-sha256 = "7ad97396bce31d63a822524a268d88ce3a2d02810aa0d1827c3daaff283a77d6"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "assignment"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number"]
+
+[targets.export]
+cmake-package = "cpx_assignment"
+cmake-targets = ["cpx_assignment::assignment"]
+pkg-config = ["cpx-assignment"]

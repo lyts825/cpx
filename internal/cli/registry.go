@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cpx/internal/model"
@@ -46,6 +47,35 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		mirror = os.Getenv("CPX_REGISTRY_DIR")
 	}
 	switch sub.name {
+	case "yank":
+		if len(o.positional) != 1 || o.values["registry-dir"] == "" {
+			return usageError("用法  cpx %s", sub.usage)
+		}
+		plan, err := registry.Yank(ctx, registry.YankOptions{
+			RegistryDir: mirror, RegistryName: o.values["registry-name"], SignKey: o.values["sign-key"],
+			Revision: o.positional[0], Undo: o.values["undo"] != "", Apply: o.values["apply"],
+		})
+		if err != nil {
+			return err
+		}
+		if o.values["json"] != "" {
+			return writeJSON(out, plan)
+		}
+		if o.values["quiet"] != "" {
+			return nil
+		}
+		verb := "撤回"
+		if !plan.To {
+			verb = "恢复"
+		}
+		if plan.Applied {
+			_, err = fmt.Fprintf(out, "已确认%s %s，索引 SHA-256 %s\n", verb, plan.ID, plan.Index)
+		} else {
+			_, err = fmt.Fprintf(out, "预览%s %s，撤回标志 %t → %t\n索引 SHA-256 %s → %s\n确认时沿用相同参数并加 --apply %s\n", verb, plan.ID, plan.From, plan.To, plan.Previous, plan.Index, plan.Plan)
+		}
+		return err
+	case "migrate":
+		return migrateRegistry(ctx, o, out, errOut)
 	case "list":
 		if len(o.positional) > 1 {
 			return usageError("用法  cpx %s", sub.usage)
@@ -155,6 +185,20 @@ func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errO
 }
 
 func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {
+	page, limit := 1, 20
+	for _, v := range []struct {
+		name string
+		dest *int
+		max  int
+	}{{"page", &page, 1000000}, {"limit", &limit, 1000}} {
+		if raw := o.values[v.name]; raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > v.max {
+				return registry.Catalog{}, usageError("--%s 需要 1 到 %d 之间的整数", v.name, v.max)
+			}
+			*v.dest = n
+		}
+	}
 	project, err := registryQueryManifest(o.values["project"])
 	if err != nil {
 		return registry.Catalog{}, err
@@ -184,7 +228,7 @@ func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer
 	}
 	switch name {
 	case "search":
-		return store.IndexCatalog(ctx, "", selector)
+		return store.Search(ctx, o.values["registry-name"], selector, o.values["target"], page, limit)
 	case "info":
 		return store.IndexCatalog(ctx, selector, "")
 	}
@@ -204,7 +248,20 @@ func registryQueryManifest(requested string) (*model.Manifest, error) {
 
 func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool) error {
 	if len(report.Registries) == 0 {
-		_, err := fmt.Fprintln(out, "没有匹配的注册表包。")
+		message := "没有匹配的注册表包。"
+		if p := report.Search; p != nil {
+			switch p.Status {
+			case "empty":
+				message = "注册表目录为空。"
+			case "page-empty":
+				message = fmt.Sprintf("第 %d 页没有更多结果。", p.Page)
+			case "target-unsupported":
+				message = fmt.Sprintf("找到匹配的包，但索引中没有支持 %s 的版本。", p.Target)
+			case "coverage-unknown":
+				message = fmt.Sprintf("匹配的包缺少 %s 目标信息，请用 cpx info 核对配方。", p.Target)
+			}
+		}
+		_, err := fmt.Fprintln(out, message)
 		return err
 	}
 	var result strings.Builder
@@ -252,6 +309,14 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 		}
 		if verified {
 			fmt.Fprintf(&result, "  已校验当前快照及 %d 个历史快照\n", len(available.Snapshots))
+		}
+	}
+	if p := report.Search; p != nil {
+		if p.UnknownCoverage > 0 {
+			fmt.Fprintf(&result, "%d 个包未声明目标信息，已跳过。\n", p.UnknownCoverage)
+		}
+		if p.HasNext {
+			fmt.Fprintf(&result, "继续查看请使用 --page %d --limit %d\n", p.Page+1, p.Limit)
 		}
 	}
 	_, err := io.WriteString(out, result.String())

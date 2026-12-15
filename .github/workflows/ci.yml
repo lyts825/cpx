@@ -47,17 +47,41 @@ jobs:
           $project = Join-Path $env:RUNNER_TEMP 'cpx-smoke'
           $cache = Join-Path $env:RUNNER_TEMP 'cpx-cache'
           go build -o $cpx ./cmd/cpx
+          go build -o (Join-Path $env:RUNNER_TEMP 'cpx-vm.exe') ./cmd/cpx-vm
           & $cpx init $project
           & $cpx lock --project $project --cache-dir $cache
           & $cpx lock --check --offline --project $project --cache-dir $cache
           & $cpx tree --frozen --project $project --cache-dir $cache
-      - name: Test packaged Windows CLI on the target host
+      - name: Retrieve the pinned verification archive
+        shell: pwsh
+        env:
+          PACK_URL: ${{ vars.CPX_TEST_PACK_URL }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:PACK_URL -or ([Uri]$env:PACK_URL).Scheme -ne 'https') {
+            throw 'Regression gate unavailable. Configure CPX_TEST_PACK_URL for the archive pinned in release/verification.json.'
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'verification.zip'
+          $pin = Get-Content -Raw release/verification.json | ConvertFrom-Json
+          $uri = $env:PACK_URL.Replace('{sha256}', $pin.sha256)
+          curl --fail --silent --show-error --location --proto '=https' --max-filesize 33554432 --max-time 120 --output $file -- $uri
+      - name: Enforce actual regression counts on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python scripts/release_gate.py verify (Join-Path $env:RUNNER_TEMP 'verification.zip')
+      - name: Enforce actual regression counts with the race detector on Linux
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '1'
+        run: python3 scripts/release_gate.py verify "$RUNNER_TEMP/verification.zip" --race
+      - name: Test the packaged Windows CLI and SDK export
         if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package))
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $output = Join-Path $env:RUNNER_TEMP 'native-release'
-          python scripts/package.py --fetch-windows --platform windows-amd64 --dist $output
+          python scripts/fetch_posix.py linux-amd64
+          python scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --platform windows-amd64 --dist $output
           $cpx = Join-Path $output 'cpx-windows-amd64.exe'
           $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
           $project = Join-Path $env:RUNNER_TEMP 'native-app'
@@ -68,6 +92,44 @@ jobs:
           & ($bundle.products[0].path)
           & $cpx test --project $project --frozen --timeout 30s --json
           & $cpx run --project $project --frozen
+          $portable = Join-Path $env:RUNNER_TEMP 'portable-app'
+          & $cpx init $portable --portable
+          & $cpx add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $portable --offline
+          $lock = Join-Path $portable 'cpx.lock'
+          $digest = (Get-FileHash $lock).Hash
+          & $cpx fetch --all-targets --project $portable --frozen
+          & $cpx env check --offline --env-name portable --project $portable
+          & $cpx test --env-name portable --project $portable --frozen
+          $app = & $cpx build --env-name portable --project $portable --frozen --bundle --sbom --json | ConvertFrom-Json
+          $vm = Join-Path $output 'cpx-vm-windows-amd64.exe'
+          & $vm --inspect $app.products[0].path
+          if ((& $vm $app.products[0].path) -ne 'Hello from portable-app!' -or (Get-FileHash $lock).Hash -ne $digest) {
+            throw 'Portable replay failed or changed the lock'
+          }
+          $threaded = Join-Path $env:RUNNER_TEMP 'threaded-app'
+          & $cpx init $threaded --threads
+          & $cpx add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $threaded --offline
+          $lock = Join-Path $threaded 'cpx.lock'
+          $digest = (Get-FileHash $lock).Hash
+          $options = @('--env-name', 'portable', '--project', $threaded, '--frozen')
+          & $cpx run @options --max-threads 3
+          & $cpx test @options --max-threads 3
+          $app = & $cpx build @options --bundle --json | ConvertFrom-Json
+          $module = $app.products[0].path
+          $info = & $vm --inspect $module | ConvertFrom-Json
+          if ($info.target -ne 'wasm32-wasip1-threads' -or $info.threads.entry -ne 'wasi_thread_start' -or
+              (& $vm --max-threads 3 $module) -ne 'Hello from threaded-app! answer=42' -or
+              (Get-FileHash $lock).Hash -ne $digest) {
+            throw 'Threaded replay failed or changed the lock'
+          }
+          $library = Join-Path $env:RUNNER_TEMP 'native-library'
+          $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
+          & $cpx init $library --c --lib --edition c17
+          & $cpx lock --project $library
+          $prefix = & $cpx export --project $library --frozen -o $sdk
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'share/cpx/install.json') -PathType Leaf)) {
+            throw 'The packaged cpx SDK export did not create an installation manifest'
+          }
 
   package:
     name: Package release artifacts
@@ -96,7 +158,7 @@ jobs:
           mkdir -p "$output"
           python3 scripts/fetch_posix.py linux-amd64
           python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
-          python3 scripts/package.py --fetch-windows --dist "$output"
+          python3 scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --dist "$output"
           cd "$output"
           sha256sum -c SHA256SUMS
       - name: Run the packaged Linux binary with the offline registry
@@ -111,6 +173,33 @@ jobs:
               --clear-groups --no-new-privs /usr/bin/env -i PATH="$project/empty-bin" LANG=C.UTF-8 \
               "$output/cpx-linux-amd64" "$@"
           }
+          cpx_offline init "$project/portable-app" --portable
+          cd "$project/portable-app"
+          portable=(--cache-dir "$project/cache" --env-name portable --frozen)
+          cpx_offline add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
+          cp cpx.lock "$project/portable.lock"
+          cpx_offline fetch --cache-dir "$project/cache" --all-targets --frozen
+          cpx_offline env check --offline --cache-dir "$project/cache" --env-name portable
+          cpx_offline test "${portable[@]}"
+          cpx_offline build --bundle --sbom "${portable[@]}"
+          vm="$output/cpx-vm-linux-amd64"
+          module=".cpx/dist/wasm32-wasip1/release/portable-app/portable-app.wasm"
+          "$vm" --inspect "$module"
+          "$vm" "$module" | grep -Fx 'Hello from portable-app!'
+          cmp cpx.lock "$project/portable.lock"
+          cpx_offline init "$project/threaded-app" --threads
+          cd "$project/threaded-app"
+          cpx_offline add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
+          cp cpx.lock "$project/threaded.lock"
+          cpx_offline run "${portable[@]}" --max-threads 3
+          cpx_offline test "${portable[@]}" --max-threads 3
+          cpx_offline build --bundle "${portable[@]}"
+          module=".cpx/dist/wasm32-wasip1-threads/release/threaded-app/threaded-app.wasm"
+          "$vm" --inspect "$module" | python3 -c 'import json, sys
+          info = json.load(sys.stdin)
+          assert info["target"] == "wasm32-wasip1-threads" and info["threads"]["entry"] == "wasi_thread_start"'
+          "$vm" --max-threads 3 "$module" | grep -Fx 'Hello from threaded-app! answer=42'
+          cmp cpx.lock "$project/threaded.lock"
           cpx_offline init "$project/smoke"
           cd "$project/smoke"
           registry=(--cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
@@ -173,8 +262,13 @@ jobs:
           PY
       - name: Archive binaries with executable permissions
         run: |
-          tar -C "$RUNNER_TEMP/cpx-release" -cf "$RUNNER_TEMP/cpx-release.tar" \
-            cpx-linux-amd64 cpx-windows-amd64.exe cpx-offline-registry.zip SHA256SUMS
+          cd "$RUNNER_TEMP/cpx-release"
+          sha256sum -c SHA256SUMS
+          tar -cf "$RUNNER_TEMP/cpx-release.tar" \
+            cpx-linux-amd64 cpx-windows-amd64.exe cpx-vm-linux-amd64 cpx-vm-windows-amd64.exe \
+            cpx-light-linux-amd64 cpx-light-windows-amd64.exe cpx-toolchain-*.tar.zst \
+            cpx-offline-registry.zip cpx-registry.zip wasi-sdk-*-linux.tar.gz \
+            wasi-sdk-*-windows.tar.gz SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cpx-release

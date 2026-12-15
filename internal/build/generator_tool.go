@@ -193,22 +193,24 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 	consumerTarget := opt.Target
 	opt.Target, opt.Export, opt.DependenciesOnly, opt.SyncOnly = graph.Host, false, false, false
 	if opt.Tools == nil || opt.Tools.Target != graph.Host {
+		if err := toolchain.RequirePin(opt.Root, opt.CacheDir, graph.Host, nil); err != nil {
+			return nil, nil, err
+		}
 		tools, err := toolchain.OpenContext(ctx, opt.CacheDir, graph.Host, false)
 		if err != nil {
 			return nil, nil, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: open toolchain for build host %s: %w", graph.Host, err)
 		}
 		defer func() { resultErr = errors.Join(resultErr, tools.Close()) }()
+		if err := toolchain.RequirePin(opt.Root, opt.CacheDir, graph.Host, tools); err != nil {
+			return nil, nil, err
+		}
 		opt.Tools = tools.WithCompilerDefaults()
 	}
-	profiles := graph.Nodes[graph.Root].Manifest.Profiles
 	workspace, err := model.LoadManifest(opt.Root)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, ok := workspace.Profiles[opt.Profile]; ok {
-		profiles = workspace.Profiles
-	}
-	profile, err := model.EffectiveProfile(opt.Profile, profiles)
+	profile, err := model.EffectiveWorkspaceProfile(opt.Profile, workspace.Profiles, graph.Nodes[graph.Root].Manifest.Profiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -223,9 +225,6 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 		return nil, nil, err
 	}
 	if err := validatePrebuiltPlan(ctx, opt.Tools, plan); err != nil {
-		return nil, nil, err
-	}
-	if err := configureFrameworks(opt.Tools, plan); err != nil {
 		return nil, nil, err
 	}
 	return stageNativeGeneratorTool(ctx, opt, work, plan)
@@ -257,7 +256,7 @@ func stageNativeGeneratorTool(ctx context.Context, opt Options, work string, hos
 	if err != nil {
 		return nil, nil, err
 	}
-	b := executor{opt: opt, stage: stage.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
+	b := executor{opt: opt, stage: stage.path, env: env, snapshot: actioncache.SearchSnapshotFor(ctx),
 		scratch: stage, cache: cache, outputs: new(sync.Map)}
 	products := filepath.Join(stage.path, "p")
 	outputs, _, err := b.executePlans(ctx, plans, products)

@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "ip"
+version = "0.1.0"
+revision = 1
+description = "IPv4 and IPv6 addresses, numeric endpoints and CIDR membership"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "54f677c556b6268c0a4fb263c871dd75e002b992d8b6f4b8ef2759f6ebac9c43"
+tree-sha256 = "2e86e57dce5f2939fd9e5d8b3ba5462ae85c301ee12fe2c6d2832e1905642f07"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "ip"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_ip"
+cmake-targets = ["cpx_ip::ip"]
+pkg-config = ["cpx-ip"]

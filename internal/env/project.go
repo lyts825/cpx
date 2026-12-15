@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cpx/internal/envshim"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/toolchain"
 )
@@ -23,7 +24,7 @@ import (
 func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	tools = tools.WithCompilerDefaults()
 	r := envshim.Toolchain{Digest: tools.ID, Flavor: tools.Flavor, CompilerTarget: tools.CompilerTarget, CacheDir: cache}
-	if filepath.Clean(tools.Root) != filepath.Join(cache, "toolchains", tools.ID) {
+	if filepath.Clean(tools.Root) != filepath.Join(cache, "toolchains", tools.ID) && !(tools.Target == model.MSVCTarget && filepath.Clean(tools.Root) == filepath.Join(cache, "msvc-toolchains", tools.ID)) {
 		r.Root = tools.Root
 	}
 	relative := func(file string) string {
@@ -43,6 +44,8 @@ func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	r.CC, r.CXX, r.AR = record(tools.CC, tools.CCArgs), record(tools.CXX, tools.CXXArgs), record(tools.AR, tools.ARArgs)
 	if tools.Flavor == "zig" {
 		r.Linker = record(tools.CC, []string{"ld.lld"})
+	} else if tools.Linker != "" {
+		r.Linker = record(tools.Linker, nil)
 	} else {
 		r.Linker = envshim.Tool{Path: "bin/ld.lld.exe"}
 	}
@@ -54,7 +57,11 @@ func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 
 // Project completes and publishes an export staged under the transaction root.
 func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metadata, tools *toolchain.Tools,
-	executable string, state map[string][]byte) error {
+	executable string, state map[string][]byte, inputs map[string]model.ComponentEvidence, guard func(func() error) error) error {
+	m.Generation, m.FilesSHA256 = "", ""
+	if err := platform.WriteFile(filepath.Join(stage, ".cpx-stage"), []byte(filepath.Base(stage)), 0600); err != nil {
+		return err
+	}
 	if err := rewriteInstallation(stage, &m); err != nil {
 		return err
 	}
@@ -75,7 +82,10 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 	if err := addRuntime(stage, m, tools); err != nil {
 		return err
 	}
-	if err := installShims(stage, executable); err != nil {
+	if err := createGeneration(ctx, stage, &m, &installation, inputs); err != nil {
+		return err
+	}
+	if err := installShims(stage, executable, m.Toolchain.Flavor); err != nil {
 		return err
 	}
 	if err := writeBatchDeactivate(stage, m); err != nil {
@@ -98,14 +108,17 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 			return err
 		}
 	}
-	if err := tx.publish(ctx, stage, m, state); err != nil {
+	if err := writeInventory(ctx, stage, &m); err != nil {
+		return err
+	}
+	if err := tx.publish(ctx, stage, m, state, guard); err != nil {
 		return err
 	}
 	if m.Kind == "ephemeral" {
 		now := time.Now()
 		return os.Chtimes(filepath.Join(tx.Root, envshim.MetadataFile), now, now)
 	}
-	return Register(ctx, m.Toolchain.CacheDir, tx.Root, m)
+	return Register(ctx, m.Toolchain.CacheDir, tx.Root, m, installation.Components...)
 }
 
 func rewriteInstallation(stage string, m *envshim.Metadata) error {
@@ -113,7 +126,7 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	if present, err := exists(include); err != nil {
 		return err
 	} else if present {
-		if err := platform.Rename(include, filepath.Join(stage, "pkgs")); err != nil {
+		if err := platform.PublishNewDirectory(include, filepath.Join(stage, "pkgs")); err != nil {
 			return err
 		}
 	}
@@ -155,9 +168,13 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	if err := platform.WriteFile(filename, data, 0o644); err != nil {
 		return err
 	}
+	return nil
+}
+
+func rewriteReceipt(stage string, m *envshim.Metadata, mapping map[string]string) error {
 	// The SDK receipt is retained with the projected install identity.
 	file := filepath.Join(stage, "share", "cpx", "build-receipt.json")
-	data, err = os.ReadFile(file)
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
@@ -174,7 +191,11 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 		for _, header := range headers {
 			var name string
 			if json.Unmarshal(header["install_path"], &name) == nil && strings.HasPrefix(name, "include/") {
-				header["install_path"], _ = json.Marshal("pkgs/" + strings.TrimPrefix(name, "include/"))
+				projected := mapping["pkgs/"+strings.TrimPrefix(name, "include/")]
+				if projected == "" {
+					return fmt.Errorf("ENV_CORRUPT: missing generated header %q", name)
+				}
+				header["install_path"], _ = json.Marshal(projected)
 			}
 		}
 		receipt["generated_headers"], _ = json.Marshal(headers)

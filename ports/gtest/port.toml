@@ -1,0 +1,57 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "gtest"
+version = "1.18.0"
+revision = 2
+description = "GoogleTest assertions and C++ test runner"
+license = "BSD-3-Clause"
+license-file = "LICENSE"
+repository = "https://github.com/google/googletest"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "3f5d936e769fb89b8fddf2d5c7d63c0e11c754e1589639c5f06db1c5f39f3a43"
+tree-sha256 = "d1fa889865135e766940c078f08141270757fe614442af3b239c7bbac8b5654b"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "gtest"
+kind = "staticlib"
+sources = ["googletest/src/gtest-all.cc"]
+public-headers = ["googletest/include"]
+includes = ["googletest"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[targets.export]
+cmake-package = "GTest"
+cmake-targets = ["GTest::gtest"]
+pkg-config = ["gtest"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["_WASI_EMULATED_SIGNAL", "_WASI_EMULATED_GETPID"]
+public-defines = ["GTEST_HAS_EXCEPTIONS=0", "GTEST_HAS_POSIX_RE=0", "GTEST_HAS_STREAM_REDIRECTION=0"]
+system-libraries = ["wasi-emulated-signal", "wasi-emulated-getpid"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1" }
+public-defines = ["GTEST_HAS_PTHREAD=0"]
+
+[[targets.platform]]
+when = { target = "wasm32-wasip1-threads" }
+public-defines = ["GTEST_HAS_PTHREAD=1"]

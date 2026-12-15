@@ -21,6 +21,9 @@ func compileFlags(opt Options, p *plan, u *unit, source string, forIDE bool) (st
 
 func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage string, forIDE bool) (string, []string) {
 	language := strings.TrimSuffix(driverLanguage, "-header")
+	if opt.Tools.CL() {
+		return opt.Tools.CC, clCompileFlags(opt, p, u, source, language)
+	}
 	tool, prefix := opt.Tools.CC, opt.Tools.CCArgs
 	if cxxLanguage(language) {
 		tool, prefix = opt.Tools.CXX, opt.Tools.CXXArgs
@@ -31,11 +34,7 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 	if forIDE && zig {
 		tool, prefix = zigIDECommand(opt.Tools, language, optimization)
 		if p.profile.CPU != "" && p.profile.CPU != "baseline" {
-			archFlag := "-mcpu="
-			if model.ArchForTarget(opt.Tools.Target) == "x86_64" {
-				archFlag = "-march="
-			}
-			cpu = []string{archFlag + strings.ReplaceAll(p.profile.CPU, "_", "-")}
+			cpu = []string{"-march=" + strings.ReplaceAll(p.profile.CPU, "_", "-")}
 		}
 	}
 	flags := slices.Clone(prefix)
@@ -44,14 +43,17 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 		flags = append(flags, "-fms-runtime-lib="+msvcCompileRuntime(p.profile))
 	}
 	switch language {
-	case "c++", "objective-c++":
+	case "c++":
 		flags = append(flags, "-std="+u.standard)
 		flags = featureFlag(flags, "exceptions", u.exceptions)
 		flags = featureFlag(flags, "rtti", u.rtti)
 		if opt.Target == model.WindowsTarget && p.runtime == "static" {
-			flags = append(flags, "-static", "-Wno-unused-command-line-argument")
+			flags = append(flags, "-static")
+			if !opt.Tools.GCC() {
+				flags = append(flags, "-Wno-unused-command-line-argument")
+			}
 		}
-	case "c", "objective-c":
+	case "c":
 		if u.cStandard != "" {
 			flags = append(flags, "-std="+u.cStandard)
 		}
@@ -62,34 +64,28 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 	if language != "assembler" {
 		flags = append(flags, "-O"+optimization)
 	}
-	if language == "c" || cxxLanguage(language) || objcLanguage(language) {
+	if language == "c" || cxxLanguage(language) {
 		flags = append(flags, warningFlags(u.warnings, u.warningsAsErrors)...)
 		flags = append(flags, sanitizerFlags(opt.Tools, p.profile.Sanitize)...)
-		flags = append(flags, ltoFlags(p.profile.LTO)...)
+		flags = append(flags, driverLTO(opt.Tools, p.profile.LTO)...)
 		flags = featureFlag(flags, "function-sections", p.profile.GCSections)
 		flags = featureFlag(flags, "data-sections", p.profile.GCSections)
 		if u.visibility != "" {
 			flags = append(flags, "-fvisibility="+u.visibility)
 		}
 	}
-	if flag := debugFlag(u.debugInfo); flag != "" {
+	if opt.Tools.GCC() && u.debugInfo == "line-tables" {
+		flags = append(flags, "-g1")
+	} else if flag := debugFlag(u.debugInfo); flag != "" {
 		flags = append(flags, flag)
 	}
 	flags = append(flags, cpu...)
-	if language != "assembler" && model.OSForTarget(opt.Target) != "windows" {
+	if language != "assembler" && model.OSForTarget(opt.Target) == "linux" {
 		flags = append(flags, "-fPIC")
 	}
-	inputs := u.compilerInterface()
-	if generated, ok := u.syntheticSources[source]; ok {
+	inputs, synthetic := sourceInterface(u, source)
+	if synthetic {
 		flags = append(flags, "-iquote", u.dir)
-		for _, define := range generated.defines {
-			name, _, _ := strings.Cut(define, "=")
-			inputs.defines = slices.DeleteFunc(inputs.defines, func(existing string) bool {
-				macro, _, _ := strings.Cut(existing, "=")
-				return macro == name
-			})
-			inputs.defines = append(inputs.defines, define)
-		}
 	}
 	flags = inputs.includeFlags(flags)
 	if language != "assembler" {
@@ -105,8 +101,23 @@ func compileLanguageFlags(opt Options, p *plan, u *unit, source, driverLanguage 
 	if forIDE {
 		flags = append(flags, ideFlags(opt.Tools, language)...)
 	}
-	flags = append(flags, u.frameworkFlags...)
 	return tool, flags
+}
+
+func sourceInterface(u *unit, source string) (compilationInterface, bool) {
+	inputs := u.compilerInterface()
+	generated, synthetic := u.syntheticSources[source]
+	if synthetic {
+		for _, define := range generated.defines {
+			name, _, _ := strings.Cut(define, "=")
+			inputs.defines = slices.DeleteFunc(inputs.defines, func(existing string) bool {
+				macro, _, _ := strings.Cut(existing, "=")
+				return macro == name
+			})
+			inputs.defines = append(inputs.defines, define)
+		}
+	}
+	return inputs, synthetic
 }
 
 func featureFlag(flags []string, feature string, enabled *bool) []string {
@@ -171,6 +182,13 @@ func ltoFlags(mode string) []string {
 	}
 }
 
+func driverLTO(t *toolchain.Tools, mode string) []string {
+	if t.GCC() && mode == "full" {
+		return []string{"-flto"}
+	}
+	return ltoFlags(mode)
+}
+
 func debugFlag(level string) string {
 	switch level {
 	case "full":
@@ -188,7 +206,7 @@ func cpuFlags(tools *toolchain.Tools, cpu string) []string {
 	if cpu == "" || cpu == "baseline" {
 		return nil
 	}
-	if model.ArchForTarget(tools.Target) == "x86_64" && model.OSForTarget(tools.Target) == "windows" {
+	if model.OSForTarget(tools.Target) == "windows" || tools.HostGNU() {
 		return []string{"-march=" + cpu}
 	}
 	return []string{"-mcpu=" + cpu}
@@ -209,12 +227,13 @@ func outputNames(target string, u *unit) (main, importLib string) {
 				return filepath.Join("bin", u.name+".dll"), filepath.Join("lib", u.name+".lib")
 			}
 			return filepath.Join("bin", u.name+".dll"), filepath.Join("lib", "lib"+u.name+".dll.a")
-		case "macos":
-			return filepath.Join("lib", "lib"+u.name+".dylib"), ""
 		default:
 			return filepath.Join("lib", "lib"+u.name+".so"), ""
 		}
 	case "bin", "test":
+		if model.IsWASI(target) {
+			return filepath.Join("bin", u.name+".wasm"), ""
+		}
 		if system == "windows" {
 			return filepath.Join("bin", u.name+".exe"), ""
 		}
@@ -225,6 +244,30 @@ func outputNames(target string, u *unit) (main, importLib string) {
 }
 
 func selectRuntime(tools *toolchain.Tools, p *plan) error {
+	if tools.Local != nil {
+		if err := validateLocalPlan(tools, p); err != nil {
+			return err
+		}
+	}
+	if model.IsWASI(tools.Target) {
+		if p.profile.CPU != "" && p.profile.CPU != "baseline" || p.profile.CXXRuntime == "shared" || p.profile.CRT != "" ||
+			len(p.profile.Sanitize) > 0 || p.profile.LTO != "" && p.profile.LTO != "off" {
+			return fmt.Errorf("TARGET_UNSUPPORTED: %s requires the baseline CPU and static unsanitized runtime without LTO or a native CRT", tools.Target)
+		}
+		for _, u := range p.units {
+			if u.prebuilt != nil || u.kind == "sharedlib" || u.subsystem != "" || u.cABI != nil {
+				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires native binaries, shared libraries or system facilities unavailable on %s", u.key, tools.Target)
+			}
+			if _, _, err := systemLibraries(tools, u.systemLibraries); err != nil {
+				return fmt.Errorf("%s: %w", u.key, err)
+			}
+			if u.exceptions != nil && *u.exceptions || u.rtti != nil && *u.rtti {
+				return fmt.Errorf("TARGET_UNSUPPORTED: %s requires exceptions or RTTI on %s", u.key, tools.Target)
+			}
+			disabled := false
+			u.exceptions, u.rtti = &disabled, &disabled
+		}
+	}
 	if tools.Target == model.MSVCTarget {
 		return selectMSVCRuntime(p)
 	}
@@ -232,6 +275,9 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 		return fmt.Errorf("TARGET_UNSUPPORTED: crt requires %s", model.MSVCTarget)
 	}
 	system := model.OSForTarget(tools.Target)
+	if tools.Flavor == "clang-linux" && len(p.profile.Sanitize) != 0 {
+		return fmt.Errorf("TARGET_RESOURCE_MISSING: Linux cross sysroot has no sanitizer runtime")
+	}
 	if zigToolchain(tools) && slices.Contains(p.profile.Sanitize, "address") {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded Zig toolchain %s has no address sanitizer runtime for %s", tools.ID, tools.Target)
 	}
@@ -239,9 +285,6 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 		if _, ok := tools.VerifiedFile("x86_64-w64-mingw32/bin/" + windowsASanDLL); !ok {
 			return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded toolchain %s has no verified address sanitizer runtime for %s", tools.ID, tools.Target)
 		}
-	}
-	if zigToolchain(tools) && system == "macos" && (p.profile.LTO == "thin" || p.profile.LTO == "full") {
-		return fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: embedded Zig toolchain %s does not support %s LTO for %s", tools.ID, p.profile.LTO, tools.Target)
 	}
 	if p.profile.LTO == "thin" || p.profile.LTO == "full" {
 		for _, u := range p.units {
@@ -271,6 +314,9 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 	case "windows":
 		return nil
 	case "linux":
+		if tools.HostGNU() {
+			return nil
+		}
 		for _, dir := range tools.RuntimeDirs {
 			file := filepath.Join(dir, "libcpx-cxx.so")
 			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
@@ -303,15 +349,25 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 		}
 	}
 	flags = append(flags, sanitizerFlags(opt.Tools, p.profile.Sanitize)...)
-	flags = append(flags, ltoFlags(p.profile.LTO)...)
-	flags = append(flags, linkOptimizationFlags(p.profile, model.OSForTarget(opt.Target))...)
+	flags = append(flags, driverLTO(opt.Tools, p.profile.LTO)...)
+	flags = append(flags, linkOptimizationFlags(p.profile)...)
 	flags = append(flags, cpuFlags(opt.Tools, p.profile.CPU)...)
+	if opt.Tools.HostGNU() && !opt.Tools.GCC() {
+		flags = append(flags, "--ld-path="+opt.Tools.Linker)
+	}
 	if u.kind == "sharedlib" {
 		flags = append(flags, "-shared")
 	}
 	switch model.OSForTarget(opt.Target) {
+	case "wasi":
+		flags = append(flags, platform.WASILinkArgs(opt.Target)...)
+		if u.debugInfo == "none" {
+			flags = append(flags, "-Wl,--strip-all")
+		}
 	case "windows":
-		flags = append(flags, "-Wl,--no-insert-timestamp")
+		if !zigToolchain(opt.Tools) {
+			flags = append(flags, "-Wl,--no-insert-timestamp")
+		}
 		if p.runtime == "static" && useCXX {
 			flags = append(flags, "-static")
 		}
@@ -325,6 +381,12 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 			flags = append(flags, "-Wl,--subsystem,"+u.subsystem)
 		}
 	case "linux":
+		if opt.Tools.HostGNU() && p.runtime != "shared" {
+			flags = append(flags, "-static-libgcc")
+			if useCXX {
+				flags = append(flags, "-static-libstdc++")
+			}
+		}
 		if useCXX && p.runtimeLibrary != "" {
 			flags = append(flags, "-nostdlib++")
 		}
@@ -333,24 +395,14 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 		} else {
 			flags = append(flags, "-Wl,-rpath,$ORIGIN/../lib")
 		}
-	case "macos":
-		if u.kind == "sharedlib" {
-			flags = append(flags, "-Wl,-install_name,@rpath/"+filepath.Base(main), "-Wl,-rpath,@loader_path")
-		} else {
-			flags = append(flags, "-Wl,-rpath,@executable_path/../lib")
-		}
 	}
 	return tool, flags
 }
 
-func linkOptimizationFlags(profile model.Profile, system string) []string {
+func linkOptimizationFlags(profile model.Profile) []string {
 	var flags []string
 	if profile.GCSections != nil {
-		if system == "macos" {
-			if *profile.GCSections {
-				flags = append(flags, "-Wl,-dead_strip")
-			}
-		} else if *profile.GCSections {
+		if *profile.GCSections {
 			flags = append(flags, "-Wl,--gc-sections")
 		} else {
 			flags = append(flags, "-Wl,--no-gc-sections")
@@ -358,58 +410,38 @@ func linkOptimizationFlags(profile model.Profile, system string) []string {
 	}
 	switch profile.Strip {
 	case "debuginfo":
-		if system == "macos" {
-			flags = append(flags, "-Wl,-S")
-		} else {
-			flags = append(flags, "-Wl,--strip-debug")
-		}
+		flags = append(flags, "-Wl,--strip-debug")
 	case "symbols":
-		if system == "macos" {
-			flags = append(flags, "-Wl,-x,-S")
-		} else {
-			flags = append(flags, "-Wl,--strip-all")
-		}
+		flags = append(flags, "-Wl,--strip-all")
 	}
 	return flags
 }
 
-func appendWholeArchive(args []string, target, file string) []string {
-	if model.OSForTarget(target) == "macos" {
-		return append(args, "-Xlinker", "-force_load", "-Xlinker", file)
-	}
+func appendWholeArchive(args []string, file string) []string {
 	return append(args, "-Wl,--whole-archive", file, "-Wl,--no-whole-archive")
 }
 
 func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []string, err error) {
-	frameworkRootAdded := false
 	for _, value := range names {
-		name, framework, ok := platform.ParseSystemLibrary(value)
+		name, ok := platform.ParseSystemLibrary(value)
 		if !ok {
 			return nil, nil, fmt.Errorf("invalid target system library %q", value)
 		}
-		if framework {
-			stub, err := checkedFramework(tools, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !frameworkRootAdded {
-				flags = append(flags, frameworkRootFlags(tools)...)
-				frameworkRootAdded = true
-			}
-			flags = append(flags, "-framework", name)
-			files = append(files, stub)
+		if model.IsWASI(tools.Target) && !platform.WASISystemLibrary(tools.Target, name) {
+			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: system library %s is unavailable on %s", name, tools.Target)
+		}
+		if tools.Flavor == "clang-linux" && zigSystemLibrary(name) {
+			// The driver explicitly links the pinned versioned glibc stubs.
 			continue
 		}
-		if tools.Target == model.MacOSTarget && name == "objc" {
-			stub, err := objcRuntimeFile(tools)
-			if err != nil {
-				return nil, nil, err
+		if zigToolchain(tools) && tools.Target == model.WindowsTarget {
+			if !platform.WindowsSystemDLL(name + ".dll") {
+				return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is not a Windows system library", name)
 			}
-			flags = append(flags, stub)
-			files = append(files, stub)
+			flags = append(flags, "-l"+name)
 			continue
 		}
-		if zigToolchain(tools) && !zigSystemLibrary(tools.Target, name) {
+		if (zigToolchain(tools) || tools.Flavor == "clang-linux") && !zigSystemLibrary(name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is unavailable in the %s system library baseline", name, tools.Target)
 		}
 		if tools.Target == model.MSVCTarget {
@@ -420,7 +452,7 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 			flags, files = append(flags, file), append(files, file)
 			continue
 		}
-		if model.OSForTarget(tools.Target) == "windows" && tools.Root != "" && platform.WindowsSystemDLL(name+".dll") {
+		if model.OSForTarget(tools.Target) == "windows" && !tools.HostGNU() && tools.Root != "" && platform.WindowsSystemDLL(name+".dll") {
 			stub := filepath.Join("x86_64-w64-mingw32", "lib", "lib"+strings.ToLower(name)+".a")
 			root, err := os.OpenRoot(tools.Root)
 			if err != nil {
@@ -441,53 +473,7 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 	return flags, files, nil
 }
 
-func checkedFramework(tools *toolchain.Tools, name string) (string, error) {
-	stub, baseline := platform.DarwinFrameworkStub(name)
-	if model.OSForTarget(tools.Target) != "macos" || !baseline {
-		return "", fmt.Errorf("TARGET_UNSUPPORTED: framework %s is unavailable in the %s baseline", name, tools.Target)
-	}
-	file, ok := tools.VerifiedFile(stub)
-	if !ok {
-		return "", fmt.Errorf("TARGET_RESOURCE_MISSING: framework %s has no verified stub in the private %s SDK", name, tools.Target)
-	}
-	return file, nil
-}
-
-func frameworkRootFlags(tools *toolchain.Tools) []string {
-	sdk := filepath.Join(tools.Root, filepath.FromSlash(platform.DarwinSDKDirectory))
-	directory := filepath.Join(tools.Root, filepath.FromSlash(platform.DarwinFrameworkDirectory))
-	return []string{"-isysroot", sdk, "-F", directory}
-}
-
-func configureFrameworks(tools *toolchain.Tools, p *plan) error {
-	hasFrameworks := make(map[*unit]bool)
-	for _, u := range p.units {
-		for _, value := range u.systemLibraries {
-			name, framework, valid := platform.ParseSystemLibrary(value)
-			if !valid || !framework {
-				continue
-			}
-			if _, err := checkedFramework(tools, name); err != nil {
-				return fmt.Errorf("%s: %w", u.key, err)
-			}
-			hasFrameworks[u] = true
-		}
-	}
-	if len(hasFrameworks) == 0 {
-		return nil
-	}
-	for _, u := range p.units {
-		if hasFrameworks[u] || slices.ContainsFunc(u.linkInputs(), func(dependency *unit) bool { return hasFrameworks[dependency] }) {
-			u.frameworkFlags = frameworkRootFlags(tools)
-		}
-	}
-	return nil
-}
-
-func zigSystemLibrary(target, name string) bool {
-	if model.OSForTarget(target) == "macos" {
-		return slices.Contains([]string{"System", "c", "m", "pthread", "dl"}, name)
-	}
+func zigSystemLibrary(name string) bool {
 	return slices.Contains([]string{"c", "m", "pthread", "dl", "rt", "util", "resolv"}, name)
 }
 
@@ -497,6 +483,13 @@ func cleanEnvironment(opt Options) ([]string, error) {
 		return nil, err
 	}
 	toolDirs := unique([]string{filepath.Dir(opt.Tools.CC), filepath.Dir(opt.Tools.CXX), filepath.Dir(opt.Tools.AR)})
+	if opt.Tools.HostGNU() {
+		toolDirs = unique(append(toolDirs, filepath.Dir(opt.Tools.Linker)))
+		if model.OSForTarget(opt.Tools.Target) == "linux" {
+			// GCC invokes the assembler separately, even for a non-system GCC.
+			toolDirs = unique(append(toolDirs, "/usr/bin", "/bin"))
+		}
+	}
 	env := []string{"PATH=" + strings.Join(toolDirs, string(os.PathListSeparator)), "LANG=C", "LC_ALL=C", "SOURCE_DATE_EPOCH=0", "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
 	if model.OSForTarget(toolchain.HostTarget()) == "windows" {
 		for _, key := range []string{"SystemRoot", "SystemDrive", "WINDIR"} {
@@ -521,21 +514,9 @@ func zigToolchain(tools *toolchain.Tools) bool {
 	return tools.Flavor == "zig" || strings.EqualFold(strings.TrimSuffix(filepath.Base(tools.CC), ".exe"), "zig")
 }
 
-func zigClangTarget(tools *toolchain.Tools) string {
-	target := tools.Target
-	if model.OSForTarget(target) == "macos" {
-		target = "arm64-apple-macosx"
-		if deployment, ok := strings.CutPrefix(tools.CompilerTarget, "aarch64-macos."); ok {
-			version, _, _ := strings.Cut(deployment, "...")
-			target += version
-		}
-	}
-	return target
-}
-
 func zigIDECommand(tools *toolchain.Tools, language, optimization string) (string, []string) {
 	tool := "clang"
-	flags := []string{"--target=" + zigClangTarget(tools), "-nostdinc"}
+	flags := []string{"--target=" + tools.Target, "-nostdinc"}
 	if _, glibc, ok := strings.Cut(tools.CompilerTarget, "-gnu."); ok {
 		_, minor, _ := strings.Cut(glibc, ".")
 		minor, _, _ = strings.Cut(minor, ".")
@@ -564,7 +545,13 @@ func zigIDECommand(tools *toolchain.Tools, language, optimization string) (strin
 }
 
 func ideFlags(tools *toolchain.Tools, language string) []string {
+	if tools.HostGNU() {
+		return nil
+	}
 	root := tools.Root
+	if model.IsWASI(tools.Target) || tools.Flavor == "clang-linux" {
+		return nil
+	} // Driver arguments already provide the sysroot.
 	if zigToolchain(tools) {
 		lib := filepath.Join(root, "lib")
 		var include []string
@@ -573,14 +560,14 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 		}
 		include = append(include, filepath.Join(lib, "include"))
 		sys := filepath.Join(lib, "libc", "include")
-		if model.OSForTarget(tools.Target) == "macos" {
-			include = append(include, filepath.Join(sys, "any-macos-any"))
-		} else {
-			for _, dir := range []string{"x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any"} {
-				include = append(include, filepath.Join(sys, dir))
-			}
-			include = append(include, filepath.Join(lib, "libunwind", "include"))
+		dirs := []string{"x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any"}
+		if tools.Target == model.WindowsTarget {
+			dirs = []string{"x86-windows-gnu", "any-windows-any"}
 		}
+		for _, dir := range dirs {
+			include = append(include, filepath.Join(sys, dir))
+		}
+		include = append(include, filepath.Join(lib, "libunwind", "include"))
 		// Mirror Zig's header search order for the Clang driver.
 		return systemIncludes([]string{"-resource-dir", lib, "--sysroot=" + filepath.Join(lib, "libc")}, include)
 	}

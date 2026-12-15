@@ -1,0 +1,85 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+
+	"cpx/internal/model"
+	"cpx/internal/platform"
+	"cpx/internal/toolchain"
+)
+
+func writeCompilerPin(ctx context.Context, root, target string, pin *model.ToolchainPin) (resultErr error) {
+	work := filepath.Join(root, ".cpx", "compiler")
+	if err := makeCompilerDirectory(root, work); err != nil {
+		return err
+	}
+	release, err := platform.LeaseFile(ctx, filepath.Join(work, "pins.lock"), platform.ExclusiveLease)
+	if err != nil {
+		return err
+	}
+	defer releaseAfter(&resultErr, release)
+	pins, err := model.ReadToolchainPins(root)
+	if err != nil {
+		return err
+	}
+	current := pins.ForTarget(target)
+	if current == nil && pin == nil || current != nil && pin != nil && *current == *pin {
+		return nil
+	}
+	pins.Entries = slices.DeleteFunc(pins.Entries, func(p model.ToolchainPin) bool {
+		return p.Host == model.HostTarget() && p.Target == target
+	})
+	if pin != nil {
+		pins.Entries = append(pins.Entries, *pin)
+	}
+	path := filepath.Join(root, model.ToolchainFile)
+	if len(pins.Entries) == 0 {
+		return platform.Remove(path)
+	}
+	slices.SortFunc(pins.Entries, func(a, b model.ToolchainPin) int {
+		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Target, b.Target))
+	})
+	data, err := pins.Encode()
+	if err != nil {
+		return phase("CONFIG_INVALID", err)
+	}
+	return platform.WriteFile(path, data, 0644)
+}
+
+// Removing a pin must also work if the selected SDK has been removed.
+func unpinCompiler(ctx context.Context, root string, o options, out io.Writer) error {
+	target := o.values["target"]
+	if target == "" {
+		project, file, err := compilerBindingPath(root)
+		if err != nil {
+			return err
+		}
+		b, err := readCompilerBinding(project, file)
+		if err != nil {
+			return err
+		}
+		target = toolchain.HostTarget()
+		if b != nil {
+			target = b.Compiler.Target
+		}
+	}
+	if !model.SupportedTarget(target) {
+		return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
+	}
+	if err := writeCompilerPin(ctx, root, target, nil); err != nil {
+		return err
+	}
+	if o.values["json"] != "" {
+		return writeJSON(out, map[string]any{"operation": "unpin", "host": model.HostTarget(), "project": root, "target": target})
+	}
+	if o.values["quiet"] == "" {
+		_, err := fmt.Fprintln(out, "已解除工具链版本限制", model.HostTarget(), "->", target)
+		return err
+	}
+	return nil
+}

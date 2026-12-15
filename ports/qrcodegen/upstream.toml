@@ -1,0 +1,12 @@
+release = "https://github.com/nayuki/QR-Code-generator/tree/v1.8.0"
+url = "https://codeload.github.com/nayuki/QR-Code-generator/tar.gz/refs/tags/v1.8.0"
+filename = "qrcodegen-1.8.0-source.tar.gz"
+sha256 = "2ec0a4d33d6f521c942eeaf473d42d5fe139abcfa57d2beffe10c5cf7d34ae60"
+root = "QR-Code-generator-1.8.0"
+licenses = ["LICENSE"]
+include = ["c/qrcodegen.h", "c/qrcodegen.c"]
+
+[notice]
+name = "LICENSE"
+source = "c/qrcodegen.h"
+lines = 22

@@ -1,0 +1,278 @@
+format = 2
+manifest-sha256 = 'b17bd0d9f461807b17353aba1afab83aefdcb798eb8d275f4b6213f010b1be32'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = 'bff9442e038e93caa172986a85db052597da8f4028467bcb89b637575a5a7f12'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/app@0.1.0#1'
+archive-sha256 = '039155c63a9180e30ee96a90a87d7ea25776b0c7e2eca696a9cbe66d14cf8279'
+source-tree-sha256 = 'f3b3f332bbc6fe95677dcf32c066bfe006b1afc87bd47bd834852e81be3d35b7'
+port-tree-sha256 = '61af890902c3a42ad45e46e3b82db42a05b421d61458a3335990b12018d5200b'
+port-archive-sha256 = 'dfafd25fd578c5e4c52ea59c9877c1bff2d4651044dfc8b936ae0c0c83193b64'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/config@0.1.0#1'
+archive-sha256 = '9a2ec44565c3e6c84252cba76c899c06b6de2c2637be5698b14123e38d63f954'
+source-tree-sha256 = 'b6e43a263375f814296572cf5a9f5090516e578ec7ea29bdfeffb36bdd8f0d6b'
+port-tree-sha256 = 'eb33280ddde2942056d4b62019eddfe66cf51b78827f42dbad8468d51cab7844'
+port-archive-sha256 = '824c3b36bb151fd111a14872adfb54f0949f027fe7c2da75784d91435cb7ac90'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/diag@0.1.0#1'
+archive-sha256 = 'd1bd67ec6211caff56dddb3f416216cb7458b7456946ca9691a69c08782740df'
+source-tree-sha256 = '83b031807bc04f09810f43eecddf4f710e94c3d216a466214258a050ede805ca'
+port-tree-sha256 = 'a63ad72b2b66b34b3a6799008c08fc628a5d1c346cba8d6b697a7f6c7bbc79b6'
+port-archive-sha256 = '53c4de07a62b658531e7970afa037659d50e891b8432c9f17901464d35e1fef4'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/embed@0.1.0#1'
+archive-sha256 = 'c08c8c0e424fc487dc84a8c52c1b67421961af2c00f685a39999cecb5fd049bc'
+source-tree-sha256 = '2acea9829f3fe897af42bb83aa61debd9386f3d4661b16f223bd6f5bafc515a0'
+port-tree-sha256 = '19ba6e8b72d5d1335a130469ce47700f810214f1e55b9e1263849d0dd8f211b3'
+port-archive-sha256 = '2d01f148aa5ffd37e00b8d293ee8efdf02cdf9509a9f603ed5b309037e933389'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/fs@0.1.0#1'
+archive-sha256 = '490ea892d6ce97890906ae868af67923ac02868174259e8097e98fab371d1dec'
+source-tree-sha256 = '1853fd95bf2d14911f67db711017d43de127dd23c0106fec23751798e3a460f3'
+port-tree-sha256 = 'edeb821170cf0aa045ff90f96682333d388f6b1ec389bb1eb76913a8df50412a'
+port-archive-sha256 = '9033df2e0471ceada1d9f585bcbd49ea0b8a19b3bb2c5054fc8cfab52da3922d'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/nlohmann-json@3.12.0#7'
+archive-sha256 = '0c6d7380d8e8d3cff80026825989d3c3eee6b8091004bc256fb05ed1ff2cf793'
+source-tree-sha256 = '7071d873518a4eea9667e1b4628155af8350791123a1433b5fb2ae6ae88a9c33'
+port-tree-sha256 = '6567ddd940ba08a2d9c029b24814ad2749e8889b2065e133ba667eae3b1aa193'
+port-archive-sha256 = '10d6159c838f03f66ddb8a803926d8068acfc27b7d7a0effa93cbf96adbf9a37'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/sqlite3@3.55.0#2'
+archive-sha256 = 'eb1034a238c64b91f3c41e7b0805991846a7afbf968b8fc1ae2f2b38e9bb103c'
+source-tree-sha256 = '619a0bc07cda4096edecfe6eeda863096c68adfd20b72b379ed82755acc84805'
+port-tree-sha256 = '0769fe0815a23f39274f2dd6205298a80bae5b0419e39f3d1fdef03e49e42e77'
+port-archive-sha256 = '2a51f6dd76e1a8c97c19cb7d79f4b42d57ff3f184465e9f818570bd850ed74eb'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/store@0.1.0#1'
+archive-sha256 = '937056884be170fa5e6a64925935bdb484603ff321e0bd51e97652f6e8a55612'
+source-tree-sha256 = '9e505c0dd6c7e2026f560bec31e4874d9dea5930359b3e5814ea8fbaf7eb5739'
+port-tree-sha256 = 'cf40805e89127089e1fbe1db8af73a301648ff1fd0beb72c8f0f730cb7e62809'
+port-archive-sha256 = '41076b12eb62a82b6d1b4a5e04be0e61a4c1d5053997e55e2823a1cc4b5288dd'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/tomlplusplus@3.5.1#3'
+archive-sha256 = '0e81955699c841dd7ed4f95a06f48d08322db1b6def6d5de4059a746353162b5'
+source-tree-sha256 = 'a04b27b165cdbad53cf53416db7f6659a2c811b90fc42b9b214d70cca7995d8d'
+port-tree-sha256 = '87da2847bec94b5e5fd8a0a4e7c90ca2945ce7bef4fe4a0226b717a04c5bc590'
+port-archive-sha256 = 'df9e0d47ab5d0359bae9d7a07941fd4991d52c75cb4828a7c91a01c2ccd27c83'
+patch-sha256 = ['c92ed21a66f8c3298edc8b4c189e61d47553edd917b0e734392a04bede64d8e1']
+effective-source-tree-sha256 = 'd4413e665b6e5b3d609be4bf464842e927e803090e14049be9fea9f4a07aa044'
+
+[[package]]
+id = 'cpx/utf8cpp@5.0.1#2'
+archive-sha256 = '770007da15241444633da6b59344eb36a30a09cd80522d435b07a96efd68014c'
+source-tree-sha256 = '04739e3e71842b364ed21f743ef9a9af4fe1f28548915c96cb063457f28e0ef9'
+port-tree-sha256 = 'd8c234a61d119f0ee6b089fb6dc3e38bc3f6b46c2d863ebc8676ca987d96ff26'
+port-archive-sha256 = '254ff6d947bf310df6f3042b32c274e09ec144c402de22a718f00c65f86ebb59'
+patch-sha256 = ['f4a855361ecf4640bbba54594647401d456fab5e92577ef2d2c8c4e2cc63117e']
+effective-source-tree-sha256 = '01108b631d0d681a0b605ec2c0ea08980aebdd2c684c169a9541d828bd11b5fc'
+
+[[package]]
+id = 'cpx/zstd@1.5.7#5'
+archive-sha256 = '2d9dcffc2fc1e44ba51bc15d78a4372766b9b509de06df08730954cf925c63e0'
+source-tree-sha256 = '7db95db98759bec9e1128b7a0e8e3d7d48860544916eb6764fc08a6fbdb5b422'
+port-tree-sha256 = '2d9dda6fb6edc59c6cad746c168a7c18903912ac836867d55eeb6d8b15ef7093'
+port-archive-sha256 = 'f692da7d6265ace4a2203886d223b6e4266d1d8ff8a6ddf23b11a0cb726456c2'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/config@0.1.0#1'
+to = 'cpx/app@0.1.0#1'
+name = 'app'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/config@0.1.0#1'
+to = 'cpx/embed@0.1.0#1'
+name = 'embed'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/config@0.1.0#1'
+to = 'cpx/fs@0.1.0#1'
+name = 'fs'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/config@0.1.0#1'
+to = 'cpx/nlohmann-json@3.12.0#7'
+name = 'nlohmann-json'
+context = 'target'
+public = true
+features = []
+request = '=3.12.0'
+
+[[solution.edge]]
+from = 'cpx/config@0.1.0#1'
+to = 'cpx/tomlplusplus@3.5.1#3'
+name = 'tomlplusplus'
+context = 'target'
+public = true
+features = []
+request = '=3.5.1'
+
+[[solution.edge]]
+from = 'cpx/embed@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/embed@0.1.0#1'
+to = 'cpx/zstd@1.5.7#5'
+name = 'zstd'
+context = 'target'
+public = true
+features = []
+request = '=1.5.7'
+
+[[solution.edge]]
+from = 'cpx/fs@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/store@0.1.0#1'
+to = 'cpx/fs@0.1.0#1'
+name = 'fs'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/store@0.1.0#1'
+to = 'cpx/sqlite3@3.55.0#2'
+name = 'sqlite3'
+context = 'target'
+public = true
+features = []
+request = '=3.55.0'
+
+[[solution.edge]]
+from = 'cpx/store@0.1.0#1'
+to = 'cpx/utf8cpp@5.0.1#2'
+name = 'utf8cpp'
+context = 'target'
+public = true
+features = []
+request = '=5.0.1'
+
+[[solution.edge]]
+from = 'workspace:settings'
+to = 'cpx/config@0.1.0#1'
+name = 'config'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:settings'
+to = 'cpx/diag@0.1.0#1'
+name = 'diag'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:settings'
+to = 'cpx/store@0.1.0#1'
+name = 'store'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:settings/settings'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

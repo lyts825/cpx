@@ -1,0 +1,35 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "doctest"
+version = "2.5.3"
+revision = 1
+description = "Single-header C++ testing framework"
+license = "MIT"
+license-file = "LICENSE.txt"
+repository = "https://github.com/doctest/doctest"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "ab46574c3a4095969937d69bf17434479af19d14381efd16fcf1784ec8c8168a"
+tree-sha256 = "8ec424da71a5cf3884001a9f775271e1a47264fa15379720b14265cdc4470fbf"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "doctest"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "doctest"
+cmake-targets = ["doctest::doctest"]
+pkg-config = ["doctest"]

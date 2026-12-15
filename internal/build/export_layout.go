@@ -29,12 +29,13 @@ type exportSnapshot struct {
 	opt              Options
 	protected        []string
 	headerTrees      []exportHeaderTree
-	licenses         map[string][]string
+	licenses         map[licenseSource][]string
 	inputs           map[string]stagedProduct
 	installFiles     map[string]installCopy
 	inventory        *sbom.Inventory
 	trace            exportTrace
 	directComponents []string
+	crt              string
 	cxxRuntime       string
 }
 
@@ -77,12 +78,12 @@ type exportedComponent struct {
 
 // Keep the format 1 manifest's field names and serialization order.
 type exportedInterface struct {
-	Name, Kind, Library, ImportLibrary                string
-	IncludeDirs, Defines, SystemLibraries, Frameworks []string
-	Public, Private                                   []exportedDependency
-	CXX                                               bool
-	CXXStandard                                       int
-	CABI                                              bool `json:",omitempty"`
+	Name, Kind, Library, ImportLibrary    string
+	IncludeDirs, Defines, SystemLibraries []string
+	Public, Private                       []exportedDependency
+	CXX                                   bool
+	CXXStandard                           int
+	CABI                                  bool `json:",omitempty"`
 }
 
 type exportedDependency struct {
@@ -109,7 +110,7 @@ type exportedOptions struct {
 }
 
 func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnapshot, error) {
-	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[string][]string),
+	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[licenseSource][]string),
 		installFiles: make(map[string]installCopy), trace: exportTrace{components: make(map[string]bool)}}
 	seenUnits := make(map[string]bool)
 	type packageSource struct{ name, version, directory string }
@@ -161,11 +162,15 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 				}
 				continue
 			}
-			if _, ok := s.licenses[u.dir]; !ok {
-				files := licenses(u.dir)
-				s.licenses[u.dir] = files
+			notices := u.licenseSource()
+			if _, ok := s.licenses[notices]; !ok {
+				files, err := notices.files()
+				if err != nil {
+					return nil, err
+				}
+				s.licenses[notices] = files
 				for _, input := range files {
-					if err := s.addInput(input, path.Join("share/licenses/packages", u.pkg, filepath.Base(input)), 0o644); err != nil {
+					if err := s.addInput(input, u.exportLicense(input), 0o644); err != nil {
 						return nil, err
 					}
 				}
@@ -262,7 +267,7 @@ func (s *exportSnapshot) hasHeaders(dir string) bool {
 	return false
 }
 
-func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct, prepareStage func() error) ([]stagedProduct, error) {
+func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct) ([]stagedProduct, error) {
 	if err := s.checkSources(ctx); err != nil {
 		return nil, err
 	}
@@ -298,6 +303,12 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		}
 		if !s.opt.ExportExcludeRoot && library(p.root.kind) {
 			direct[p.root.pkg+"/"+p.root.name] = true
+		}
+		if p.profile.CRT != "" {
+			if s.crt != "" && s.crt != p.profile.CRT {
+				return nil, fmt.Errorf("RUNTIME_ABI_CONFLICT: mixed CRT settings %s and %s in one prefix", s.crt, p.profile.CRT)
+			}
+			s.crt = p.profile.CRT
 		}
 		if p.runtime == "shared" || p.runtime == "static" && s.cxxRuntime == "c-only" {
 			s.cxxRuntime = p.runtime
@@ -346,22 +357,6 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			component, err := s.component(p, u, filepath.ToSlash(name), filepath.ToSlash(implib), runtimeFiles)
 			if err != nil {
 				return nil, err
-			}
-			if u.objc && name != "" && !slices.Contains(component.Interface.SystemLibraries, "objc") {
-				if err := prepareStage(); err != nil {
-					return nil, err
-				}
-				relative, err := filepath.Rel(stage, u.output)
-				if err != nil {
-					return nil, err
-				}
-				required, err := exportObjCRuntime(ctx, native[filepath.ToSlash(relative)], u.kind)
-				if err != nil {
-					return nil, fmt.Errorf("inspect Objective-C runtime requirements for %s: %w", u.key, err)
-				}
-				if required {
-					component.Interface.SystemLibraries = append(component.Interface.SystemLibraries, "objc")
-				}
 			}
 			id := u.pkg + "/" + u.name
 			if previous, ok := components[id]; ok && !reflect.DeepEqual(previous, component) {
@@ -498,15 +493,11 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	for _, value := range unique(u.systemLibraries) {
-		name, framework, valid := platform.ParseSystemLibrary(value)
+		name, valid := platform.ParseSystemLibrary(value)
 		if !valid {
 			return exportedComponent{}, fmt.Errorf("invalid system library %q", value)
 		}
-		if framework {
-			target.Frameworks = append(target.Frameworks, name)
-		} else {
-			target.SystemLibraries = append(target.SystemLibraries, name)
-		}
+		target.SystemLibraries = append(target.SystemLibraries, name)
 	}
 	for _, dep := range u.dependencies {
 		dependency := exportedDependency{Package: dep.unit.pkg, Target: dep.unit.name, WholeArchive: dep.wholeArchive}
@@ -529,8 +520,8 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		}
 	}
 	var notices []string
-	for _, input := range s.licenses[u.dir] {
-		notices = append(notices, path.Join("share/licenses/packages", u.pkg, filepath.Base(input)))
+	for _, input := range s.licenses[u.licenseSource()] {
+		notices = append(notices, u.exportLicense(input))
 	}
 	options := exportedOptions{CStandard: u.cStandard, CXXStandard: u.standard, DebugInfo: u.debugInfo,
 		Optimization: u.optimization, CPU: p.profile.CPU, Exceptions: u.exceptions, RTTI: u.rtti,
@@ -572,6 +563,11 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256, Modules: modules}, nil
 }
 
+func (u *unit) exportLicense(input string) string {
+	rel, _ := filepath.Rel(u.dir, input)
+	return path.Join("share/licenses/packages", u.pkg, filepath.ToSlash(rel))
+}
+
 func (s *exportSnapshot) checkSources(ctx context.Context) error {
 	for _, tree := range s.headerTrees {
 		count := 0
@@ -588,9 +584,13 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 			return fmt.Errorf("export header directory %q changed during the build", tree.directory)
 		}
 	}
-	for dir, files := range s.licenses {
-		if !slices.Equal(files, licenses(dir)) {
-			return fmt.Errorf("export licenses in %q changed during the build", dir)
+	for src, files := range s.licenses {
+		current, err := src.files()
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(files, current) {
+			return fmt.Errorf("export licenses in %q changed during the build", src.dir)
 		}
 	}
 	return nil
@@ -598,7 +598,17 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 
 func (s *exportSnapshot) windowsRuntimeFiles(usesASan bool) ([]string, error) {
 	var files []string
-	for _, dir := range s.opt.Tools.RuntimeDirs {
+	dirs := s.opt.Tools.RuntimeDirs
+	if s.opt.Target == model.MSVCTarget && s.crt == "MDd" {
+		if !s.opt.CMakeBridge {
+			return nil, fmt.Errorf("TARGET_UNSUPPORTED: MDd is limited to local development environments")
+		}
+		dirs = s.opt.Tools.DebugRuntimeDirs
+		if len(dirs) == 0 {
+			return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: MSVC debug runtime is unavailable")
+		}
+	}
+	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return nil, err

@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "qrcodegen"
+version = "1.8.0"
+revision = 1
+description = "QR Code encoder for text and binary data"
+license = "MIT"
+license-file = "LICENSE"
+repository = "https://github.com/nayuki/QR-Code-generator"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "fe7d5468458ffbdb88f6792bed7f4ac54baff0e443beed881f095bb6a1fbfb8f"
+tree-sha256 = "8cee7a0c4040b089a0bc34041c4bf5fac6d21f27c87cce5d3abb0de2d28c633a"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "qrcodegen"
+kind = "staticlib"
+sources = ["c/qrcodegen.c"]
+
+[targets.public-header-map]
+"qrcodegen.h" = "c/qrcodegen.h"
+
+[targets.export]
+cmake-package = "qrcodegen"
+cmake-targets = ["qrcodegen::qrcodegen"]
+pkg-config = ["qrcodegen"]

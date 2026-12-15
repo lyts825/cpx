@@ -12,8 +12,9 @@ import (
 )
 
 type dependencyMutation struct {
-	specs []string
-	opt   DependencyOptions
+	migration *migrationRequest
+	specs     []string
+	opt       DependencyOptions
 }
 
 type manifestEdit struct {
@@ -21,9 +22,11 @@ type manifestEdit struct {
 	before, after []byte
 	automatic     map[string]bool
 	dev           bool
+	others        map[string]*manifestEdit
 }
 
-func declaredDependencyNames(dependencies map[string]model.Dependency) map[string]string {
+// DependencyNames maps case-folded dependency keys to their declared spelling.
+func DependencyNames(dependencies map[string]model.Dependency) map[string]string {
 	names := make(map[string]string, len(dependencies))
 	for name := range dependencies {
 		names[strings.ToLower(name)] = name
@@ -113,27 +116,40 @@ func selectManifest(root string, data []byte, packageName string) (*manifestEdit
 	return nil, fmt.Errorf("MANIFEST_INVALID: workspace package %q is not declared", packageName)
 }
 
+func (e *manifestEdit) find(path string) *manifestEdit {
+	if e == nil || e.path == path {
+		return e
+	}
+	return e.others[path]
+}
+
+func (e *manifestEdit) all() []*manifestEdit {
+	if e == nil {
+		return nil
+	}
+	items := []*manifestEdit{e}
+	for _, path := range sortedKeys(e.others) {
+		items = append(items, e.others[path])
+	}
+	return items
+}
+
 func (e *manifestEdit) rootData(before []byte) []byte {
-	if e != nil && e.path == "cpx.toml" {
-		return e.after
+	if first := e.find("cpx.toml"); first != nil {
+		return first.after
 	}
 	return before
 }
 
 func (e *manifestEdit) checkUnchanged(root string) error {
-	if e == nil || e.path == "cpx.toml" {
-		return nil
-	}
-	path, err := checkedEditPath(root, e.path)
-	if err != nil {
-		return err
-	}
-	data, err := readOptional(path)
-	if err != nil {
-		return err
-	}
-	if !equalContent(data, e.before) {
-		return errWorkspaceChanged
+	for _, m := range e.all() {
+		path, err := checkedEditPath(root, m.path)
+		if err != nil {
+			return err
+		}
+		if err := requireContent(path, m.before); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -169,7 +185,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 		}
 	}
 	replace := make(map[string]bool, len(e.automatic))
-	entries := make([]dependencyEntry, 0, len(e.automatic))
+	entries := make([]DependencyEntry, 0, len(e.automatic))
 	for _, name := range sortedKeys(e.automatic) {
 		value := group[name]
 		version := selected[name]
@@ -183,7 +199,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 		}
 		value.Version = fmt.Sprintf("^%d.%d.%d", version.Major(), version.Minor(), version.Patch())
 		replace[name] = true
-		entries = append(entries, dependencyEntry{name, value})
+		entries = append(entries, DependencyEntry{Name: name, Value: value})
 	}
 	field := dependencyTable(e.dev)
 	data, err := removeDependencyDeclarations(e.after, field, replace)

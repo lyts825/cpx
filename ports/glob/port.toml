@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "glob"
+version = "0.1.0"
+revision = 1
+description = "Match UTF-8 relative paths with *, ? and whole-component ** patterns"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "5b5d7f547d01cd7c6f4d9da835a0321ce36546329735ed75e4a2bdc34db44071"
+tree-sha256 = "75038bb39d0eaf769be3f462a51827ed9341284c23c3394fa971298b65e0a211"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+text = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "glob"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "text"]
+
+[targets.export]
+cmake-package = "cpx_glob"
+cmake-targets = ["cpx_glob::glob"]
+pkg-config = ["cpx-glob"]

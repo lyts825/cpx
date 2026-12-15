@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cpx/internal/envshim"
+	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/sdkglue"
 )
@@ -39,6 +40,16 @@ func cmakeToolchain(m envshim.Metadata) string {
 	if m.Isolation == "strict" {
 		b.WriteString("set(ENV{PKG_CONFIG_LIBDIR} \"${_cpx_env}/lib/pkgconfig\")\nunset(ENV{PKG_CONFIG_PATH})\n")
 	}
+	if m.Target == model.MSVCTarget {
+		b.WriteString("set(CMAKE_RC_COMPILER \"${_cpx_env}/bin/rc.exe\" CACHE FILEPATH \"cpx environment\")\nset(CMAKE_MT \"${_cpx_env}/bin/mt.exe\" CACHE FILEPATH \"cpx environment\")\n")
+		value := map[string]string{"MT": "MultiThreaded", "MD": "MultiThreadedDLL", "MDd": "MultiThreadedDebugDLL"}[m.CRT]
+		fmt.Fprintf(&b, "set(CMAKE_MSVC_RUNTIME_LIBRARY %q)\n", value)
+		b.WriteString("set(CMAKE_C_COMPILER_TARGET x86_64-pc-windows-msvc)\nset(CMAKE_CXX_COMPILER_TARGET x86_64-pc-windows-msvc)\n")
+	}
+	if model.IsWASI(m.Target) {
+		b.WriteString("set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_SYSTEM_PROCESSOR wasm32)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\nset(CMAKE_EXECUTABLE_SUFFIX_C .wasm)\nset(CMAKE_EXECUTABLE_SUFFIX_CXX .wasm)\n")
+		return b.String()
+	}
 	if runtime.GOOS != "windows" {
 		b.WriteString("list(APPEND CMAKE_BUILD_RPATH \"${_cpx_env}/lib\")\n")
 	}
@@ -50,7 +61,7 @@ func cmakeToolchain(m envshim.Metadata) string {
 	if runtime.GOOS == "linux" && m.CXXRuntime == "shared" {
 		b.WriteString("if(EXISTS \"${_cpx_env}/lib/libcpx-cxx.so\")\n  foreach(_type EXE SHARED)\n    string(APPEND CMAKE_${_type}_LINKER_FLAGS_INIT \" -nostdlib++ \\\"${_cpx_env}/lib/libcpx-cxx.so\\\"\")\n  endforeach()\nendif()\n")
 	}
-	if runtime.GOOS == "windows" && m.CXXRuntime == "static" {
+	if m.Target == model.WindowsTarget && m.CXXRuntime == "static" {
 		b.WriteString("string(APPEND CMAKE_CXX_FLAGS_INIT \" -static -Wno-unused-command-line-argument\")\nstring(APPEND CMAKE_EXE_LINKER_FLAGS_INIT \" -static\")\n")
 	}
 	fmt.Fprintf(&b, "string(TOLOWER \"${CMAKE_BUILD_TYPE}\" _cpx_type)\nif(_cpx_type AND NOT _cpx_type STREQUAL %q)\n  message(WARNING \"CMAKE_BUILD_TYPE 与 cpx 环境配置不同\")\nendif()\n", strings.ToLower(m.Profile))

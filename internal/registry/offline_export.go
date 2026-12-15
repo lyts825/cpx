@@ -214,6 +214,23 @@ func offlineDestinationExists(destination string) error {
 	return fmt.Errorf("offline export output %q already exists with different contents", destination)
 }
 
+// Bundled sparse snapshots belong to this store's lazily opened seed. Two
+// independent stores can share a cache without sharing authenticated recipes.
+func (s *Store) ownsOfflineRecipe(recipe *Recipe) bool {
+	if recipe == nil || recipe.snapshot == nil || recipe.snapshot.store == nil {
+		return false
+	}
+	snapshot := recipe.snapshot
+	if snapshot.store == s {
+		return true
+	}
+	if s.seed == nil || snapshot.Name != officialRegistryName || snapshot.Kind != SparseKind {
+		return false
+	}
+	seed, err := s.seed()
+	return err == nil && snapshot.store == seed
+}
+
 func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references []LockRegistryReference, recipes []*Recipe, directs []*DirectPackage) error {
 	indexes := make(map[string]*offlineIndex, len(references))
 	for _, reference := range references {
@@ -227,7 +244,7 @@ func (s *Store) stageOfflineMirror(ctx context.Context, stage string, references
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if recipe == nil || recipe.snapshot == nil || recipe.snapshot.store != s {
+		if !s.ownsOfflineRecipe(recipe) {
 			return fmt.Errorf("LOCK_INVALID: missing authenticated recipe for offline export")
 		}
 		snapshot := recipe.snapshot

@@ -1,0 +1,10 @@
+release = "https://github.com/DaveGamble/cJSON/releases/tag/v1.7.19"
+url = "https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19"
+filename = "cjson-1.7.19-source.tar.gz"
+sha256 = "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562"
+root = "cJSON-1.7.19"
+licenses = ["LICENSE"]
+include = ["cJSON.c", "cJSON.h"]
+
+[copies]
+"cJSON.h" = "include/cjson/cJSON.h"

@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "args"
+version = "0.1.0"
+revision = 1
+description = "Parse command-line flags, values, repeated options and positional arguments"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "762554e3cfeb8fd6f5c238a621b6a2a0e6fbdf25e0752574fe1a7a744c0f4880"
+tree-sha256 = "b7c142e4f57640169cb55cdecdeecfbcafe4bfc149aaa323973935741603a1ba"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "args"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_args"
+cmake-targets = ["cpx_args::args"]
+pkg-config = ["cpx-args"]

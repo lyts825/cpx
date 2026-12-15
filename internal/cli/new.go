@@ -19,9 +19,9 @@ var projectName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 type templateFile struct{ name, body string }
 
 type projectTemplate struct {
-	kind, edition   string
-	useC, workspace bool
-	script          bool
+	kind, edition             string
+	useC, workspace           bool
+	script, portable, threads bool
 }
 
 func newProjectTemplate(o options) (projectTemplate, error) {
@@ -30,14 +30,19 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 		useC:      o.values["c"] != "",
 		workspace: o.values["workspace"] != "",
 		script:    o.values["script"] != "",
+		portable:  o.values["portable"] != "" || o.values["threads"] != "",
+		threads:   o.values["threads"] != "",
 	}
 	if t.script && len(o.positional) == 1 {
 		if t.useC && !scriptUsesC(o.positional[0]) {
-			return t, usageError("--c 脚本需要 .c 或 .m 扩展名")
+			return t, usageError("--c 脚本需要 .c 扩展名")
 		}
 		t.useC = scriptUsesC(o.positional[0])
 	}
 	shared, headerOnly, lib := o.values["shared"] != "", o.values["header-only"] != "", o.values["lib"] != ""
+	if t.portable && (t.script || shared) {
+		return t, usageError("--portable 和 --threads 需要工程清单和静态链接，不能与 --script 或 --shared 同用")
+	}
 	if t.script && (shared || headerOnly || lib || t.workspace) {
 		return t, usageError("--script 不能与 --lib、--shared、--header-only 或 --workspace 一起使用")
 	}
@@ -71,11 +76,74 @@ const templateResolveTargets = `resolve-targets = [
 ]
 `
 
+const portableWorkspace = `resolve-targets = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+]
+
+[environments.default]
+profile = "debug"
+layout = "isolated"
+
+[environments.ci]
+extends = "default"
+profile = "release"
+
+[environments.portable]
+extends = "ci"
+target = "wasm32-wasip1"
+prebuilt = "never"
+`
+
+func (t projectTemplate) workspaceHeader(member string) string {
+	version, targets := 1, templateResolveTargets
+	if t.portable {
+		version, targets = 2, portableWorkspace
+		if t.threads {
+			targets = strings.ReplaceAll(targets, model.WASITarget, model.WASIThreadsTarget)
+		}
+	}
+	var members string
+	if member != "" {
+		members = fmt.Sprintf("members = [%q]\n", member)
+	}
+	return fmt.Sprintf("format = %d\n\n[workspace]\n%s%s", version, members, targets)
+}
+
+const threadedCMain = `#include "greeting.h"
+#include <pthread.h>
+#include <stdio.h>
+
+static void *add(void *arg) {
+    int *value = (int *)arg;
+    *value += 22;
+    return NULL;
+}
+
+int main(void) {
+    int answer = 20;
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, add, &answer) != 0) {
+        fputs("pthread_create failed\n", stderr);
+        return 1;
+    }
+    if (pthread_join(worker, NULL) != 0) {
+        fputs("pthread_join failed\n", stderr);
+        return 1;
+    }
+    printf("%s answer=%d\n", greeting(), answer);
+    return answer == 42 ? 0 : 1;
+}
+`
+
 func (t projectTemplate) files(name string) (string, []templateFile) {
 	var manifest strings.Builder
-	manifest.WriteString("format = 1\n")
-	if !t.workspace {
-		manifest.WriteString("\n[workspace]\n" + templateResolveTargets)
+	if t.workspace {
+		manifest.WriteString("format = 1\n")
+	} else {
+		manifest.WriteString(t.workspaceHeader(""))
 	}
 	fmt.Fprintf(&manifest, `
 [package]
@@ -114,6 +182,27 @@ int main(void) {
 		header += "#include <string_view>\n"
 		signature, empty = "std::string_view greeting() noexcept", "greeting().empty()"
 		implementationPrefix = "inline constexpr "
+	}
+	threadedC := t.threads && t.kind == "bin" && t.useC
+	threadedCXX := t.threads && !t.useC && model.CXXLevel(t.edition) >= 2011
+	if threadedC {
+		main = threadedCMain
+	} else if threadedCXX && t.kind == "bin" {
+		main = `#include "greeting.hpp"
+#include <atomic>
+#include <iostream>
+#include <thread>
+
+int main() {
+    std::atomic<int> answer{0};
+    std::thread first([&] { answer.fetch_add(20); });
+    std::thread second([&] { answer.fetch_add(22); });
+    first.join();
+    second.join();
+    std::cout << greeting() << " answer=" << answer.load() << '\n';
+    return answer.load() == 42 ? 0 : 1;
+}
+`
 	}
 	headerName := "greeting.hpp"
 	if t.useC {
@@ -154,6 +243,14 @@ int main(void) {
 		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
 	}
 
+	if threadedC {
+		fmt.Fprintf(&manifest, `
+[[targets.platform]]
+when = { target = %q }
+system-libraries = ["winpthread"]
+`, platform.WindowsTarget)
+	}
+
 	testSource := "tests/smoke." + extension
 	fmt.Fprintf(&manifest, `
 [[targets]]
@@ -173,6 +270,18 @@ public-headers = ["include"]
 		mainSignature = "int main(void)"
 	}
 	smoke := fmt.Sprintf("%s%s {\n    return %s ? 1 : 0;\n}\n", include, mainSignature, empty)
+	if threadedCXX {
+		smoke = fmt.Sprintf(`#include "greeting.hpp"
+#include <thread>
+
+int main() {
+    bool empty = true;
+    std::thread worker([&] { empty = %s; });
+    worker.join();
+    return empty ? 1 : 0;
+}
+`, empty)
+	}
 	return manifest.String(), append(files, templateFile{"include/" + headerName, header}, templateFile{testSource, smoke})
 }
 
@@ -294,7 +403,7 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 		packageDir = filepath.Join(dest, member)
 		directories = append(directories, packageDir)
 		files = append(files, templateFile{"cpx.toml", manifest})
-		manifest = fmt.Sprintf("format = 1\n\n[workspace]\nmembers = [%q]\n%s", member, templateResolveTargets)
+		manifest = template.workspaceHeader(member)
 	}
 	files = append(files, templateFile{".gitignore", ".cpx/\n"})
 

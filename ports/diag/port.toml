@@ -1,0 +1,35 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "diag"
+version = "0.1.0"
+revision = 1
+description = "Structured text and JSON diagnostics for cpx applications"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "d1bd67ec6211caff56dddb3f416216cb7458b7456946ca9691a69c08782740df"
+tree-sha256 = "83b031807bc04f09810f43eecddf4f710e94c3d216a466214258a050ede805ca"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "diag"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "cpx_diag"
+cmake-targets = ["cpx_diag::diag"]
+pkg-config = ["cpx-diag"]

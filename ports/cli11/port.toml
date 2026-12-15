@@ -1,0 +1,35 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "cli11"
+version = "2.7.2"
+revision = 1
+description = "Command line parsing for C++"
+license = "BSD-3-Clause"
+license-file = "LICENSE"
+repository = "https://github.com/CLIUtils/CLI11"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "d9c14c29a752fdd6c2410e47b32f63bf9e9c2ef76b8130a04e4d66cd88a83a1b"
+tree-sha256 = "9245365c63a02dcf1166252e5009d78e714647d492c2564a06bca0b10536b185"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "cli11"
+kind = "header-only"
+public-headers = ["include"]
+
+[targets.export]
+cmake-package = "CLI11"
+cmake-targets = ["CLI11::CLI11"]
+pkg-config = ["CLI11"]

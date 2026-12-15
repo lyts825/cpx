@@ -1,0 +1,6 @@
+Read a text file
+Count words on each line
+Print the total
+Read a text file
+Count words on each line
+Print the total

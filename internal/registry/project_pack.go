@@ -76,7 +76,7 @@ func StageConsumerTest(ctx context.Context, source, dest string, target model.Ta
 	}
 	defer root.Close()
 	return copyProjectFiles(ctx, root, dest, target.Sources, target.Exclude, func(name string) bool {
-		return slices.Contains([]string{".c", ".cc", ".cpp", ".cxx", ".c++", ".C", ".m", ".mm"}, path.Ext(name))
+		return slices.Contains([]string{".c", ".cc", ".cpp", ".cxx", ".c++", ".C"}, path.Ext(name))
 	})
 }
 

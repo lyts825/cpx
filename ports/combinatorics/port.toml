@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "combinatorics"
+version = "0.1.0"
+revision = 1
+description = "Combination and permutation enumeration, ranking and unranking"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "239b8ff9316c12e65f0ab73220177ea535261dd206c318fc433b1666b2096c22"
+tree-sha256 = "d4a3f36b8c1120d9f63a787191a84940b31ec31ad08593a94acd356aae988e41"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "combinatorics"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number"]
+
+[targets.export]
+cmake-package = "cpx_combinatorics"
+cmake-targets = ["cpx_combinatorics::combinatorics"]
+pkg-config = ["cpx-combinatorics"]

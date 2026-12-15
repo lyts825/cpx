@@ -1,0 +1,81 @@
+--- a/include/internal/common.hpp
++++ b/include/internal/common.hpp
+@@ -30,5 +30,5 @@
+ #include <type_traits>
+ 
+-#if defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+ #undef CSV_ENABLE_THREADS
+ #define CSV_ENABLE_THREADS 0
+--- a/include/internal/csv_reader.cpp
++++ b/include/internal/csv_reader.cpp
+@@ -7,5 +7,5 @@
+ namespace csv {
+     void CSVReader::open_file(csv::string_view filename, const CSVFormat& format) {
+-#if defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+         owned_stream.reset(new std::ifstream(std::string(filename), std::ios::binary));
+         if (!*owned_stream) {
+--- a/include/internal/parser/driver.cpp
++++ b/include/internal/parser/driver.cpp
+@@ -8,5 +8,5 @@
+     namespace internals {
+         namespace parser {
+-#if defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+         // Opens the file and delegates to the template overload to avoid duplicating the read/resize logic.
+         std::string get_csv_head_stream(csv::string_view filename, CSVError& error) {
+@@ -21,5 +21,5 @@
+ #endif
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+         std::pair<std::string, size_t> get_csv_head_mmap(
+             csv::string_view filename, CSVError& failure, size_t budget) {
+@@ -47,5 +47,5 @@
+ 
+         std::string get_csv_head(csv::string_view filename, CSVError& error) {
+-#if defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+             return get_csv_head_stream(filename, error);
+ #else
+--- a/include/internal/parser/driver.hpp
++++ b/include/internal/parser/driver.hpp
+@@ -17,5 +17,5 @@
+ #include <vector>
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+ #include "../../external/mio.hpp"
+ #endif
+@@ -88,10 +88,10 @@
+         }
+ 
+-#if defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+         /** Open a file-backed source and read the first 500KB through the stream path. */
+         std::string get_csv_head_stream(csv::string_view filename, CSVError& error);
+ #endif
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+         /** Read the format preview and obtain the total size for the mmap adapter. */
+         std::pair<std::string, size_t> get_csv_head_mmap(csv::string_view filename, CSVError& error,
+--- a/include/internal/parser/mmap.cpp
++++ b/include/internal/parser/mmap.cpp
+@@ -2,5 +2,5 @@
+ #include "orchestrator.hpp"
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+ namespace csv {
+     namespace internals {
+--- a/include/internal/parser/mmap.hpp
++++ b/include/internal/parser/mmap.hpp
+@@ -3,5 +3,5 @@
+ #include "driver.hpp"
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+ namespace csv {
+     namespace internals {

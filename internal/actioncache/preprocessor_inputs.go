@@ -13,12 +13,13 @@ import (
 )
 
 type ppProof struct {
-	action    Action
-	macros    map[string][]ppMacro
-	sensitive map[string]bool
-	command   map[string]bool
-	budget    *int
-	record    func(localTraversal)
+	objectStack []string
+	action      Action
+	macros      map[string][]ppMacro
+	sensitive   map[string]bool
+	command     map[string]bool
+	budget      *int
+	record      func(localTraversal)
 }
 
 const maxPPProofSteps = 1 << 22
@@ -99,7 +100,7 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 	for i, s := range sources {
 		path := reads[i].path.physical
 		for _, include := range s.includes {
-			if slices.ContainsFunc(include.guards, p.alwaysFalse) {
+			if slices.ContainsFunc(include.guards, p.alwaysFalse) || p.inactivePlugin(include) {
 				continue
 			}
 			if err := p.verifyHeader(path, include.operand, include.next, false, 0); err != nil {
@@ -119,6 +120,31 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 	return nil
 }
 
+// Only accept a paired defined(HEADER) / #include HEADER. The driver
+// must prove absence, and no source may supply a header name. An empty
+// marker definition cannot form the sole operand of a valid #include.
+func (p ppProof) inactivePlugin(include ppInclude) bool {
+	if len(include.operand) != 1 || p.action.UndefinedByDriver == nil {
+		return false
+	}
+	name := include.operand[0].text
+	if !ppName(name) || ppPredefinedName(name) || p.command[name] {
+		return false
+	}
+	for _, m := range p.macros[name] {
+		if m.opaque || m.function || len(m.body) != 0 {
+			return false
+		}
+	}
+	for _, guard := range include.guards {
+		if len(guard) == 2 && (guard[0].text == "ifdef" || guard[0].text == "defined") && guard[1].text == name ||
+			len(guard) == 4 && guard[0].text == "defined" && guard[1].text == "(" && guard[2].text == name && guard[3].text == ")" {
+			return p.action.UndefinedByDriver(name)
+		}
+	}
+	return false
+}
+
 func describePPTokens(tokens []ppToken) string {
 	var text strings.Builder
 	for i, token := range tokens {
@@ -134,7 +160,7 @@ func describePPTokens(tokens []ppToken) string {
 	return text.String()
 }
 
-func readPPSource(read dependencyRead) (ppSource, error) {
+func readPPSource(read dependencyRead, cache *HeaderCache) (ppSource, error) {
 	data := read.data
 	if read.path.immutableKey != "" {
 		var err error
@@ -143,7 +169,7 @@ func readPPSource(read dependencyRead) (ppSource, error) {
 			return ppSource{}, dependencyError(read.path.physical, err)
 		}
 	}
-	return scanPreprocessor(string(data)), nil
+	return cache.scan(data), nil
 }
 
 type ppRead struct {
@@ -156,7 +182,7 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 	sources := make([]ppSource, len(reads))
 	if snapshot == nil {
 		for i, read := range reads {
-			source, err := readPPSource(read)
+			source, err := readPPSource(read, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -195,7 +221,7 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 					item := pending[i]
 					result := results[item.index]
 					snapshot.ppSlots <- struct{}{}
-					result.source, result.err = readPPSource(reads[item.index])
+					result.source, result.err = readPPSource(reads[item.index], snapshot.headers)
 					<-snapshot.ppSlots
 					if result.err != nil {
 						snapshot.preprocessor.CompareAndDelete(item.key, result)
@@ -423,6 +449,17 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 			return p.unprovedHeader(path)
 		}
 		for _, m := range p.macros[name] {
+			// The replacement of an object-like macro cannot expand that
+			// same macro again during rescanning. A union of definitions
+			// from several stdint.h files can otherwise form a cycle.
+			// Check each alternative and any caller-supplied argument list.
+			nested := p
+			if !m.function && (len(tail) == 0 || tail[0].text != "(") {
+				if slices.Contains(p.objectStack, name) {
+					continue
+				}
+				nested.objectStack = append(p.objectStack, name)
+			}
 			bodies, remaining, applies, ok := p.expandPPMacro(m, tail, depth)
 			if !applies {
 				continue
@@ -448,7 +485,7 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 					}
 					body = append(append([]ppToken(nil), body...), remaining[:end]...)
 				}
-				if err := p.verifyCondition(path, body, depth+1, true); err != nil {
+				if err := nested.verifyCondition(path, body, depth+1, true); err != nil {
 					return err
 				}
 			}
@@ -623,6 +660,7 @@ func trackedHeader(a Action, including, spelling string, quoted, next bool, reco
 		return false
 	}
 	spelling = strings.ReplaceAll(spelling, "\\", "/")
+	a.noteManagementLookup(spelling)
 	if strings.HasPrefix(spelling, "/") || len(spelling) >= 2 && spelling[1] == ':' {
 		return false
 	}

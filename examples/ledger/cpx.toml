@@ -1,0 +1,52 @@
+format = 2
+
+[workspace]
+resolve-targets = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1-threads" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1-threads" },
+]
+
+[environments.default]
+profile = "debug"
+layout = "isolated"
+
+[environments.ci]
+extends = "default"
+profile = "release"
+
+[environments.portable]
+extends = "ci"
+target = "wasm32-wasip1"
+prebuilt = "never"
+
+[environments.parallel]
+extends = "ci"
+target = "wasm32-wasip1-threads"
+prebuilt = "never"
+
+[package]
+name = "ledger"
+version = "0.1.0"
+edition = "c++20"
+
+[dependencies]
+zstd = { registry = "cpx", version = "^1.5.7" }
+sqlite3 = { registry = "cpx", version = "^3.55.0" }
+utf8cpp = { registry = "cpx", version = "^5.0.1" }
+fmt = { registry = "cpx", version = "^12.2.0" }
+nlohmann-json = { registry = "cpx", version = "^3.12.0" }
+xxhash = { registry = "cpx", version = "^0.8.4" }
+
+[[targets]]
+name = "ledger"
+kind = "bin"
+sources = ["src/main.cpp"]
+
+[targets.wasi.optional]
+manage = ["store"]
+read = ["input"]
+write = ["out"]

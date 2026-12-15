@@ -41,9 +41,13 @@ var ErrUntrusted = errors.New("ARTIFACT_UNTRUSTED")
 // Tools exposes paths and arguments for a private toolchain. Close releases the
 // shared lease when the caller has finished using the tools and runtime files.
 type Tools struct {
+	// Local identifies the host installation selected explicitly by the user.
+	// Visual Studio tools run from the same verified snapshot as the MSVC target.
+	Local                    *Candidate
 	CC, CXX, AR, Linker      string
 	CCArgs, CXXArgs, ARArgs  []string
 	Target, ID, Root, Flavor string
+	Version                  string
 	CompilerTarget           string
 	ClangResourceDir         string
 	RuntimeDirs              []string
@@ -51,6 +55,21 @@ type Tools struct {
 	LicenseFiles             []string
 	verifiedFiles            map[string]criticalFile
 	release                  func() error
+}
+
+// HostGNU drivers read mutable host headers and libraries outside the
+// authenticated cpx distribution. Do not treat the installation as immutable.
+func (tools *Tools) HostGNU() bool {
+	return tools.Local != nil && tools.Target != platform.MSVCTarget
+}
+
+func (tools *Tools) GCC() bool { return tools.Flavor == "gcc" }
+func (tools *Tools) CL() bool  { return tools.Flavor == "msvc-cl" }
+
+// LeasedRelease identifies a verified distribution held under a read lease.
+func (tools *Tools) LeasedRelease() bool {
+	return tools.Local == nil && tools.release != nil && tools.verifiedFiles != nil &&
+		tools.ID != "" && tools.ID == DigestForTarget(tools.Target)
 }
 
 // VerifiedFile returns an installed file certified by the embedded release
@@ -69,6 +88,37 @@ func (tools *Tools) Close() error {
 		return nil
 	}
 	return tools.release()
+}
+
+// DriverDefaults returns the options needed by external build systems which
+// use a single clang driver to compile and link, including the selected CRT.
+// Native cpx compilation and its explicit linker actions remain separate.
+func (tools *Tools) DriverDefaults(crt string) *Tools {
+	if tools.Target != platform.MSVCTarget {
+		return tools.WithCompilerDefaults()
+	}
+	clone := *tools
+	runtime := "static"
+	switch crt {
+	case "MD":
+		runtime = "dll"
+	case "MDd":
+		runtime = "dll_dbg"
+	}
+	flags := []string{"-fms-runtime-lib=" + runtime, "-fuse-ld=lld", "-Wno-unused-command-line-argument", "-Xlinker", "/Brepro", "-Xlinker", "/defaultlib:kernel32.lib"}
+	for _, dir := range []string{"vc/lib", "sdk/lib/ucrt", "sdk/lib/um"} {
+		flags = append(flags, "-Xlinker", "/libpath:"+filepath.Join(tools.Root, filepath.FromSlash(dir)))
+	}
+	clone.CCArgs = slices.Concat(tools.CCArgs, flags)
+	clone.CXXArgs = slices.Concat([]string{"--driver-mode=g++"}, tools.CXXArgs, flags)
+	switch crt {
+	case "MDd":
+		clone.RuntimeDirs = tools.DebugRuntimeDirs
+	case "MD":
+	default:
+		clone.RuntimeDirs = nil
+	}
+	return &clone
 }
 
 // WithCompilerDefaults supplies the driver options required to invoke the
@@ -127,6 +177,9 @@ func (file criticalFile) target(name string) string {
 }
 
 type index struct {
+	release       distribution
+	source        Source
+	ArchiveSize   int64                   `json:"archive_size"`
 	Format        int                     `json:"format"`
 	Target        string                  `json:"target"`
 	Flavor        string                  `json:"flavor"`
@@ -138,8 +191,8 @@ type index struct {
 	TreeSHA256    string                  `json:"tree_sha256"`
 	CriticalFiles map[string]criticalFile `json:"critical_files"`
 	Source        struct {
-		CompilerTarget   string `json:"compiler_target"`
-		MinimumHostMacOS string `json:"minimum_host_macos"`
+		Version        string `json:"version"`
+		CompilerTarget string `json:"compiler_target"`
 	} `json:"source"`
 }
 
@@ -154,10 +207,11 @@ func Open(cacheDir, target string) (*Tools, error) {
 	return OpenContext(context.Background(), cacheDir, target, false)
 }
 
-// InstallEvent reports progress during first-run extraction of the embedded toolchain.
+// InstallEvent reports extraction of an embedded or separately supplied SDK.
 type InstallEvent struct {
 	Target   string
 	Flavor   string
+	External bool
 	Done     bool
 	Files    int
 	Total    int
@@ -174,6 +228,10 @@ func OpenContext(ctx context.Context, cacheDir, target string, verifyFull bool) 
 // OpenContextWithProgress is like OpenContext and invokes progress when
 // unpacking the embedded toolchain into the cache for the first time.
 func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verifyFull bool, progress func(InstallEvent)) (*Tools, error) {
+	return OpenFrom(ctx, cacheDir, target, verifyFull, Source{}, progress)
+}
+
+func OpenFrom(ctx context.Context, cacheDir, target string, verifyFull bool, source Source, progress func(InstallEvent)) (*Tools, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -187,10 +245,13 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 	if target == platform.MSVCTarget {
 		return openMSVC(ctx, cacheDir)
 	}
-	if target != host {
+	if platform.IsWASI(target) {
+		return OpenWASI(ctx, cacheDir, target, source.Fetch, progress)
+	}
+	if target != host && !SupportsCross(target) {
 		return nil, fmt.Errorf("toolchain target %q is unavailable on %s", target, host)
 	}
-	if embeddedBundle == "" && embeddedIndex == "" && embeddedTree == "" {
+	if target == host && embeddedBundle == "" && embeddedIndex == "" && embeddedTree == "" {
 		return nil, errors.New("this cpx build has no embedded C/C++ toolchain. Use the cpx release executable for your platform")
 	}
 	metadata, err := readIndex(target)
@@ -210,7 +271,8 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("create toolchain cache: %w", err)
 	}
-	root := filepath.Join(base, bundleSHA256)
+	metadata.source = source
+	root := filepath.Join(base, metadata.release.digest)
 	lockPath := root + ".lock"
 	retryDelay := 10 * time.Millisecond
 	for {
@@ -218,7 +280,7 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 		if err != nil {
 			return nil, fmt.Errorf("lock toolchain for reading: %w", err)
 		}
-		if !published(root, bundleSHA256) {
+		if !published(root, metadata.release.digest) {
 			if err := release(); err != nil {
 				return nil, err
 			}
@@ -252,7 +314,7 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %v. Remove the damaged toolchain directory %s to reinstall", ErrUntrusted, err, root)
+			return nil, fmt.Errorf("%w: %v. Run cpx compiler repair --target %s to reinstall %s", ErrUntrusted, err, target, root)
 		}
 		tools := metadata.tools(root)
 		if metadata.Flavor == "llvm-mingw" && tools.ClangResourceDir == "" {
@@ -268,43 +330,45 @@ func ensureInstalled(ctx context.Context, root string, metadata *index, progress
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if published(root, bundleSHA256) {
+	id := metadata.release.digest
+	if published(root, id) {
 		return nil
 	}
 	hasDest, err := platform.RecoverDirectory(root, root+".previous")
 	if err != nil {
-		return fmt.Errorf("recover toolchain %s: %w", bundleSHA256, err)
+		return fmt.Errorf("recover toolchain %s: %w", id, err)
 	}
-	if hasDest && published(root, bundleSHA256) {
+	if hasDest && published(root, id) {
 		return nil
 	}
 	if err := install(ctx, metadata, root, hasDest, progress); err != nil {
-		return fmt.Errorf("install toolchain %s: %w", bundleSHA256, err)
+		return fmt.Errorf("install toolchain %s: %w", id, err)
 	}
 	return nil
 }
 
 func readIndex(target string) (*index, error) {
-	if !validDigest(bundleSHA256) || !validDigest(indexSHA256) || !validDigest(treeSHA256) || len(embeddedIndex) > maxIndexSize {
+	dist := distributionFor(target)
+	if !validDigest(dist.digest) || !validDigest(dist.indexDigest) || !validDigest(dist.treeDigest) || len(dist.index) > maxIndexSize {
 		return nil, errors.New("invalid embedded toolchain identifiers")
 	}
-	checksum := sha256.Sum256([]byte(embeddedIndex))
-	if hex.EncodeToString(checksum[:]) != indexSHA256 {
+	checksum := sha256.Sum256([]byte(dist.index))
+	if hex.EncodeToString(checksum[:]) != dist.indexDigest {
 		return nil, errors.New("embedded toolchain index SHA-256 does not match the release")
 	}
-	var metadata index
-	if err := json.Unmarshal([]byte(embeddedIndex), &metadata); err != nil {
+	metadata := index{release: dist}
+	if err := json.Unmarshal([]byte(dist.index), &metadata); err != nil {
 		return nil, fmt.Errorf("parse embedded toolchain index: %w", err)
 	}
 	if metadata.Format != 2 || metadata.Target != target ||
-		(metadata.Flavor != "llvm-mingw" && metadata.Flavor != "zig") || len(metadata.Licenses) == 0 {
+		(metadata.Flavor != "llvm-mingw" && metadata.Flavor != "zig" && metadata.Flavor != "clang-linux") || len(metadata.Licenses) == 0 {
 		return nil, errors.New("embedded toolchain index does not describe the requested platform")
 	}
-	if metadata.TreeSHA256 != treeSHA256 {
+	if metadata.TreeSHA256 != dist.treeDigest {
 		return nil, errors.New("toolchain tree SHA-256 does not match the release index")
 	}
 	names := []string{metadata.CC.Path, metadata.CXX.Path, metadata.AR.Path}
-	if metadata.Flavor == "llvm-mingw" {
+	if metadata.Flavor == "llvm-mingw" || metadata.Flavor == "clang-linux" {
 		names = append(names, "bin/ld.lld.exe")
 	}
 	for _, name := range names {
@@ -351,7 +415,8 @@ func validDigest(value string) bool {
 
 func (metadata *index) tools(root string) *Tools {
 	tools := &Tools{
-		Root: root, ID: bundleSHA256, Target: metadata.Target, Flavor: metadata.Flavor,
+		Root: root, ID: metadata.release.digest, Target: metadata.Target, Flavor: metadata.Flavor,
+		Version:        metadata.Source.Version,
 		CompilerTarget: metadata.Source.CompilerTarget,
 		verifiedFiles:  metadata.CriticalFiles,
 		CC:             filepath.Join(root, filepath.FromSlash(metadata.CC.Path)), CCArgs: metadata.CC.Args,
@@ -363,6 +428,9 @@ func (metadata *index) tools(root string) *Tools {
 	}
 	for _, license := range metadata.Licenses {
 		tools.LicenseFiles = append(tools.LicenseFiles, filepath.Join(root, filepath.FromSlash(license)))
+	}
+	if tools.Flavor == "clang-linux" {
+		tools.linuxDriverDefaults()
 	}
 	return tools.WithCompilerDefaults()
 }

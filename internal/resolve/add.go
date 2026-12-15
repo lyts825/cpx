@@ -3,6 +3,7 @@ package resolve
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ type DependencyOptions struct {
 	Package, Path    string
 	Public, Optional bool
 	Features         []string
+	When             map[string]string
 	Dev, Update      bool
 }
 
@@ -78,34 +80,72 @@ func addManifestDependencies(data []byte, store *registry.Store, specs []string,
 	return result, err
 }
 
-type dependencyEntry struct {
-	name  string
-	value model.Dependency
+// DependencyEntry is a dependency declaration before registry and version inference.
+type DependencyEntry struct {
+	Name      string
+	Value     model.Dependency
+	automatic bool
 }
 
-func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions, overrides map[string]model.Dependency) ([]byte, map[string]bool, error) {
+// PrepareDependencyEdits applies the same name, constraint and source rules to
+// project manifests and inline script declarations without changing either.
+func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, opt DependencyOptions) ([]DependencyEntry, error) {
+	if err := model.ValidateWhen(opt.When); err != nil {
+		return nil, fmt.Errorf("USAGE: --when: %w", err)
+	}
 	if opt.Dev && opt.Public {
-		return nil, nil, fmt.Errorf("USAGE: --dev dependencies are private")
+		return nil, fmt.Errorf("USAGE: --dev dependencies are private")
 	}
 	for _, feature := range opt.Features {
 		if !model.ValidName(feature) {
-			return nil, nil, fmt.Errorf("USAGE: invalid dependency feature %q", feature)
+			return nil, fmt.Errorf("USAGE: invalid dependency feature %q", feature)
 		}
 	}
-	dependencies := make([]dependencySpec, 0, len(specs))
+	declared := DependencyNames(group)
+	entries := make([]DependencyEntry, 0, len(specs))
 	requested := make(map[string]bool, len(specs))
 	for _, spec := range specs {
-		dep, err := parseDependencySpec(spec, opt.Path)
+		dependency, err := parseDependencySpec(spec, opt.Path)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		name := strings.ToLower(dep.name)
-		if requested[name] {
-			return nil, nil, fmt.Errorf("USAGE: dependency %q is requested more than once", dep.name)
+		key := strings.ToLower(dependency.name)
+		if requested[key] {
+			return nil, fmt.Errorf("USAGE: dependency %q is requested more than once", dependency.name)
 		}
-		requested[name] = true
-		dependencies = append(dependencies, dep)
+		requested[key] = true
+		name := dependency.name
+		value := model.Dependency{Registry: dependency.source, Version: dependency.version, Path: opt.Path}
+		existing := declared[key]
+		if opt.Update && existing == "" {
+			return nil, fmt.Errorf("MANIFEST_INVALID: dependency %q is not declared in [%s]", name, dependencyTable(opt.Dev))
+		}
+		if existing != "" {
+			name = existing
+			value, err = updateDependency(group[name], dependency, opt)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if opt.Features != nil {
+			value.Features = opt.Features
+		}
+		if len(opt.When) != 0 {
+			merged := make(map[string]string)
+			maps.Copy(merged, value.When)
+			maps.Copy(merged, opt.When)
+			value.When = merged
+		}
+		value.Public = value.Public || opt.Public
+		value.Optional = value.Optional || opt.Optional
+		entries = append(entries, DependencyEntry{
+			Name: name, Value: value, automatic: existing == "" && value.Path == "" && !dependency.versioned,
+		})
 	}
+	return entries, nil
+}
+
+func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions, overrides map[string]model.Dependency) ([]byte, map[string]bool, error) {
 	m, err := model.ParseManifest(data)
 	if err != nil {
 		return nil, nil, err
@@ -115,45 +155,32 @@ func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, op
 	}
 	group := dependencyGroup(m, opt.Dev)
 	field := dependencyTable(opt.Dev)
-	declared := declaredDependencyNames(group)
+	entries, err := PrepareDependencyEdits(group, specs, opt)
+	if err != nil {
+		return nil, nil, err
+	}
 	replace := make(map[string]bool)
 	automatic := make(map[string]bool)
-	entries := make([]dependencyEntry, 0, len(dependencies))
 	var fallbackSource string
-	for _, dependency := range dependencies {
-		name := dependency.name
-		value := model.Dependency{Registry: dependency.source, Version: dependency.version, Path: opt.Path}
-		existing := declared[strings.ToLower(name)]
-		if opt.Update && existing == "" {
-			return nil, nil, fmt.Errorf("MANIFEST_INVALID: dependency %q is not declared in [%s]", name, field)
-		}
-		if existing != "" {
-			name = existing
+	for i := range entries {
+		name, value := entries[i].Name, &entries[i].Value
+		if _, exists := group[name]; exists {
 			replace[name] = true
-			value, err = updateDependency(group[name], dependency, opt)
-			if err != nil {
-				return nil, nil, err
-			}
+			continue
 		}
 		override := overrides[name]
-		if existing == "" && value.Registry == "" && value.Path == "" && override.Registry == "" && override.Path == "" {
+		if value.Registry == "" && value.Path == "" && override.Registry == "" && override.Path == "" {
 			if fallbackSource == "" {
-				fallbackSource, err = defaultSource(store)
+				fallbackSource, err = store.DefaultSource()
 				if err != nil {
 					return nil, nil, err
 				}
 			}
 			value.Registry = fallbackSource
 		}
-		if existing == "" && value.Path == "" && !dependency.versioned {
+		if entries[i].automatic {
 			automatic[name] = true
 		}
-		if opt.Features != nil {
-			value.Features = opt.Features
-		}
-		value.Public = value.Public || opt.Public
-		value.Optional = value.Optional || opt.Optional
-		entries = append(entries, dependencyEntry{name, value})
 	}
 	if len(replace) != 0 {
 		data, err = removeDependencyDeclarations(data, field, replace)
@@ -180,6 +207,9 @@ func updateDependency(value model.Dependency, requested dependencySpec, opt Depe
 		value.URL, value.SHA256, value.Port = "", "", ""
 	}
 	if requested.versioned {
+		if value.Prefix != "" {
+			return value, fmt.Errorf("USAGE: dependency %q uses an SDK prefix and cannot specify a version", requested.name)
+		}
 		value.Version = requested.version
 	}
 	return value, nil
@@ -278,11 +308,12 @@ func lineEndOffset(data []byte, offset int) int {
 	return len(data)
 }
 
-func formatInlineDependencyLine(dep dependencyEntry, nl string) string {
-	return formatTOMLKey(dep.name) + " = { " + strings.Join(dependencyFields(dep.value), ", ") + " }" + nl
+// FormatDependency emits a TOML assignment for a project or script dependency.
+func FormatDependency(name string, value model.Dependency) string {
+	return formatTOMLKey(name) + " = { " + strings.Join(dependencyFields(value), ", ") + " }"
 }
 
-func insertManifestDependencies(data []byte, field string, dependencies []dependencyEntry) ([]byte, error) {
+func insertManifestDependencies(data []byte, field string, dependencies []DependencyEntry) ([]byte, error) {
 	nl := manifestNewline(data)
 	var parser unstable.Parser
 	parser.Reset(data)
@@ -318,8 +349,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []depend
 					at := int(table.Raw.Offset) + 1
 					entries := make([]string, 0, len(dependencies))
 					for _, dependency := range dependencies {
-						entry := strings.Join(dependencyFields(dependency.value), ", ")
-						entries = append(entries, formatTOMLKey(dependency.name)+" = { "+entry+" }")
+						entries = append(entries, FormatDependency(dependency.Name, dependency.Value))
 					}
 					insert := " " + strings.Join(entries, ", ")
 					if table.Child() != nil {
@@ -351,7 +381,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []depend
 			insertion.WriteString(nl)
 		}
 		for _, dependency := range dependencies {
-			insertion.WriteString(formatInlineDependencyLine(dependency, nl))
+			insertion.WriteString(FormatDependency(dependency.Name, dependency.Value) + nl)
 		}
 		out := make([]byte, 0, len(data)+insertion.Len())
 		out = append(out, data[:tableInsertAt]...)
@@ -365,7 +395,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []depend
 			insertion.WriteString(nl)
 		}
 		for _, dependency := range dependencies {
-			insertion.WriteString(field + "." + formatInlineDependencyLine(dependency, nl))
+			insertion.WriteString(field + "." + FormatDependency(dependency.Name, dependency.Value) + nl)
 		}
 		out := make([]byte, 0, len(data)+insertion.Len())
 		out = append(out, data[:dottedInsertAt]...)
@@ -383,7 +413,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []depend
 	}
 	result.WriteString("[" + field + "]" + nl)
 	for _, dependency := range dependencies {
-		result.WriteString(formatInlineDependencyLine(dependency, nl))
+		result.WriteString(FormatDependency(dependency.Name, dependency.Value) + nl)
 	}
 	return result.Bytes(), nil
 }

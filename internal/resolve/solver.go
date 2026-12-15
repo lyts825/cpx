@@ -66,6 +66,7 @@ type solutionState struct {
 	requirements map[packageKey][]requirement
 	edges        map[packageKey][]requirement
 	features     map[packageKey][]string
+	targets      map[packageKey]map[string]bool
 	artifacts    map[packageKey]*model.PrebuiltArtifact
 	prebuilt     map[packageKey]*model.PrebuiltPackage
 	paths        map[packageKey]string
@@ -105,6 +106,14 @@ func (e graphConflict) Error() string { return e.err.Error() }
 
 func (s *solver) solve() (map[packageKey]*choice, *solutionState, error) {
 	root := packageKey{"target", s.job.root.manifest.Package.Name}
+	// An executable-only project cannot provide a library. Keep its workspace
+	// identity distinct from a same-named dependency (e.g. app -> cpx/app).
+	// Library providers still share one key per name and context.
+	if !slices.ContainsFunc(s.job.root.manifest.Targets, func(t model.Target) bool {
+		return model.LibraryTarget(t.Kind)
+	}) {
+		root.name = s.job.root.id
+	}
 	s.constraints = make(map[string]*semver.Constraints)
 	s.versions = make(map[string]*semver.Version)
 	s.catalogs = make(map[packageKey]*candidateCatalog)
@@ -150,7 +159,8 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			}
 			continue
 		}
-		key, candidate := s.nextChoice(p, state)
+		keys := orderedPackages(state.requirements)
+		key, candidate := s.nextChoice(p, keys)
 		if candidate == nil {
 			if err := s.validateGraph(p.selected, state); err != nil {
 				var all []versionTerm
@@ -172,14 +182,46 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			continue
 		}
 		p.decide(key, candidate)
+		if candidate.local != nil && len(s.upgradePackages) == 0 {
+			s.decideForcedLocals(p, keys)
+		}
 	}
 }
 
-func (s *solver) nextChoice(p *pubgrub, state *solutionState) (packageKey, *choice) {
+// Propagation may have already fixed many sibling path dependencies to
+// a single rank. Selecting them cannot narrow any domain further. Keep a
+// separate trail entry for each choice so later conflicts can still undo
+// them, but derive their outgoing edges in one traversal. Never speculate
+// on a registry fetch, an alternate source, or an unsupported target.
+func (s *solver) decideForcedLocals(p *pubgrub, keys []packageKey) {
+	for _, key := range keys {
+		if p.selected[key] != nil {
+			continue
+		}
+		domain := p.remaining(key)
+		if len(domain) != 1 || domain[0].lo < 1 || domain[0].hi != domain[0].lo+1 {
+			continue
+		}
+		choices := s.catalog(key).choices
+		if domain[0].lo > len(choices) {
+			continue
+		}
+		candidate := choices[domain[0].lo-1]
+		if candidate.local == nil || candidate.snapshot != nil || candidate.direct != nil || candidate.manifest == nil {
+			continue
+		}
+		host, target := s.platform(key)
+		if supported(candidate.manifest, host, target, s.job.row.Conditions) {
+			p.decide(key, candidate)
+		}
+	}
+}
+
+func (s *solver) nextChoice(p *pubgrub, keys []packageKey) (packageKey, *choice) {
 	var next packageKey
 	var preferred *choice
 	least := 0
-	for _, key := range orderedPackages(state.requirements) {
+	for _, key := range keys {
 		if p.selected[key] != nil {
 			continue
 		}
@@ -360,7 +402,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 			}
 		} else {
 			if s.defaultRegistry == "" {
-				s.defaultRegistry, err = defaultSource(s.store)
+				s.defaultRegistry, err = s.store.DefaultSource()
 			}
 			source = s.defaultRegistry
 		}
@@ -389,26 +431,6 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 		features: unique(append(slices.Clone(dep.Features), features...)), components: dep.Components,
 		override: override, path: path,
 	}, nil
-}
-
-func defaultSource(store *registry.Store) (string, error) {
-	if name, err := store.PreferredRegistry(); name != "" || err != nil {
-		return name, err
-	}
-	names, err := store.Names()
-	if err != nil {
-		return "", err
-	}
-	if len(names) == 1 {
-		return names[0], nil
-	}
-	if slices.Contains(names, "default") {
-		return "default", nil
-	}
-	if len(names) == 0 {
-		return "", fmt.Errorf("OFFLINE_OBJECT_MISSING: no local registry is available; set --registry-dir")
-	}
-	return "", fmt.Errorf("SOURCE_CONFLICT: choose an explicit registry from %s", strings.Join(names, ", "))
 }
 
 func versionDisplay(version string) string {

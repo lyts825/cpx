@@ -1,4 +1,4 @@
-//go:build darwin || linux || dragonfly || freebsd || illumos || netbsd || openbsd
+//go:build linux || dragonfly || freebsd || illumos || netbsd || openbsd
 
 package platform
 

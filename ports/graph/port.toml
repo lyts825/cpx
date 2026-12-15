@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "graph"
+version = "0.1.0"
+revision = 1
+description = "Graph traversal, shortest paths, connectivity, spanning forests and maximum flow"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "744b3687a7f59a99ca00e9fdf42f3c462b5f25c7b6c4335c740da73bfc6e5101"
+tree-sha256 = "63853405e8c452f235909e6d4f8f5def98d5ac679bb2590aef29fd297e4f388d"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+ds = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "graph"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "ds", "number"]
+
+[targets.export]
+cmake-package = "cpx_graph"
+cmake-targets = ["cpx_graph::graph"]
+pkg-config = ["cpx-graph"]

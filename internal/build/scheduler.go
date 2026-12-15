@@ -100,7 +100,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 				module := p.moduleSource(u, source)
 				refs := p.moduleReferences(module)
 				var pch *nativePCH
-				if canUsePCH(u, source, module) {
+				if !b.opt.Tools.HostGNU() && !b.opt.Tools.CL() && canUsePCH(u, source, module) {
 					var created bool
 					pch, created = b.pchTask(p, u, source, tool, flags, configure, pchByConfig)
 					if created {

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"cpx/internal/model"
+	"cpx/internal/platform"
 )
 
 const MetadataFile = "cpx-env.json"
@@ -39,6 +40,14 @@ type Toolchain struct {
 }
 
 type Metadata struct {
+	Generation        string            `json:"generation,omitempty"`
+	FilesSHA256       string            `json:"files_sha256,omitempty"`
+	Environment       string            `json:"environment,omitempty"`
+	WorkspaceSHA256   string            `json:"workspace_sha256,omitempty"`
+	EnvironmentSHA256 string            `json:"environment_sha256,omitempty"`
+	Origins           map[string]string `json:"origins,omitempty"`
+	FeaturesSelected  bool              `json:"features_selected,omitempty"`
+	AutoPrompt        bool              `json:"auto_prompt,omitempty"`
 	Format            int               `json:"format"`
 	Kind              string            `json:"kind"`
 	Version           string            `json:"cpx_version"`
@@ -46,6 +55,7 @@ type Metadata struct {
 	Member            string            `json:"member"`
 	Target            string            `json:"target"`
 	Profile           string            `json:"profile"`
+	Prebuilt          string            `json:"prebuilt,omitempty"`
 	Features          []string          `json:"features"`
 	AllFeatures       bool              `json:"all_features"`
 	NoDefaultFeatures bool              `json:"no_default_features"`
@@ -55,6 +65,7 @@ type Metadata struct {
 	Toolchain         Toolchain         `json:"toolchain"`
 	LockSHA256        string            `json:"lock_sha256"`
 	InstallSHA256     string            `json:"install_sha256"`
+	CRT               string            `json:"crt,omitempty"`
 	CXXRuntime        string            `json:"cxx_runtime"`
 	Isolation         string            `json:"isolation"`
 	Layout            string            `json:"layout"`
@@ -71,27 +82,61 @@ type Edge struct {
 func (e Edge) ID() string { return e.Package + "/" + e.Target }
 
 type Interface struct {
-	Name, Kind, Library, ImportLibrary                string
-	IncludeDirs, Defines, SystemLibraries, Frameworks []string
-	Public, Private                                   []Edge
-	CXXStandard                                       int
+	Name, Kind, Library, ImportLibrary    string
+	IncludeDirs, Defines, SystemLibraries []string
+	Public, Private                       []Edge
+	CXXStandard                           int
+	CXX                                   bool
+	CABI                                  bool `json:",omitempty"`
 }
 
 type Component struct {
-	Export    *model.TargetExport `json:"export,omitempty"`
-	Package   string              `json:"package"`
-	Version   string              `json:"version"`
-	Interface Interface           `json:"interface"`
+	BuildID         string                 `json:"build_id,omitempty"`
+	ArtifactDigest  string                 `json:"artifact_sha256,omitempty"`
+	Receipt         string                 `json:"receipt,omitempty"`
+	Origin          string                 `json:"source_id,omitempty"`
+	Revision        int                    `json:"revision,omitempty"`
+	Features        []string               `json:"features,omitempty"`
+	ABI             string                 `json:"abi,omitempty"`
+	BinaryABI       *model.BinaryABI       `json:"binary_abi,omitempty"`
+	Runtime         string                 `json:"cxx_runtime,omitempty"`
+	RuntimeFiles    []string               `json:"runtime_files,omitempty"`
+	Licenses        []string               `json:"licenses,omitempty"`
+	CompilerOptions json.RawMessage        `json:"compiler_options,omitempty"`
+	DefaultExport   *bool                  `json:"default_export,omitempty"`
+	ProfileSHA      string                 `json:"profile_settings_sha256,omitempty"`
+	Modules         []model.PrebuiltModule `json:"modules,omitempty"`
+	Export          *model.TargetExport    `json:"export,omitempty"`
+	Package         string                 `json:"package"`
+	Version         string                 `json:"version"`
+	Interface       Interface              `json:"interface"`
 }
 
 func (c Component) ID() string { return c.Package + "/" + c.Interface.Name }
 
 type Installation struct {
-	Format     int         `json:"format"`
-	Components []Component `json:"components"`
+	Generation     string      `json:"generation,omitempty"`
+	Target         string      `json:"target,omitempty"`
+	Profile        string      `json:"profile,omitempty"`
+	Toolchain      string      `json:"toolchain,omitempty"`
+	CompilerTarget string      `json:"compiler_target,omitempty"`
+	Format         int         `json:"format"`
+	Components     []Component `json:"components"`
 }
 
 func Digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func isDigest(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 64 && err == nil && value == strings.ToLower(value)
+}
+
+func (m Metadata) IndexFile() string {
+	if m.Generation == "" {
+		return InstallFile
+	}
+	return path.Join("generations", m.Generation[:20], "components.json")
+}
 
 func relative(name string) bool {
 	return name != "." && filepath.IsLocal(filepath.FromSlash(name)) &&
@@ -112,8 +157,12 @@ func LoadMetadata(root string) (Metadata, error) {
 	}
 	_, digestErr := hex.DecodeString(m.Toolchain.Digest)
 	if m.Format != 1 || !slices.Contains([]string{"project", "standalone", "ephemeral"}, m.Kind) ||
+		(m.Generation != "" || m.FilesSHA256 != "") && (!isDigest(m.Generation) || !isDigest(m.FilesSHA256)) ||
+		m.WorkspaceSHA256 != "" && (m.Kind != "project" || !isDigest(m.WorkspaceSHA256)) ||
+		m.Environment != "" && (m.Kind != "project" || !model.ValidEnvironmentName(m.Environment) || len(m.EnvironmentSHA256) != 64) ||
 		!slices.Contains([]string{"strict", "inherit"}, m.Isolation) ||
 		!slices.Contains([]string{"flat", "isolated"}, m.Layout) ||
+		!slices.Contains([]string{"", "auto", "never", "only"}, m.Prebuilt) ||
 		m.Target == "" || m.Profile == "" || digestErr != nil || len(m.Toolchain.Digest) != 64 ||
 		m.Toolchain.Root != "" && !filepath.IsAbs(m.Toolchain.Root) ||
 		m.ProjectRoot != "" && filepath.IsAbs(m.ProjectRoot) {
@@ -129,14 +178,17 @@ func LoadMetadata(root string) (Metadata, error) {
 
 func LoadInstallation(root string, m Metadata) (Installation, error) {
 	var install Installation
-	data, err := readLimit(filepath.Join(root, InstallFile), 32<<20)
+	if m.Generation != "" && !isDigest(m.Generation) {
+		return install, fmt.Errorf("ENV_CORRUPT: invalid generation")
+	}
+	data, err := readLimit(filepath.Join(root, filepath.FromSlash(m.IndexFile())), 32<<20)
 	if err != nil {
 		return install, fmt.Errorf("ENV_CORRUPT: %w", err)
 	}
 	if Digest(data) != m.InstallSHA256 {
 		return install, fmt.Errorf("ENV_CORRUPT: 安装清单摘要与环境记录不符")
 	}
-	if err := json.Unmarshal(data, &install); err != nil || install.Format != 1 {
+	if err := json.Unmarshal(data, &install); err != nil || install.Format != 1 || install.Generation != m.Generation {
 		return install, fmt.Errorf("ENV_CORRUPT: 安装清单格式无效 (%v)", err)
 	}
 	components := Index(install)
@@ -145,13 +197,21 @@ func LoadInstallation(root string, m Metadata) (Installation, error) {
 	}
 	for _, c := range install.Components {
 		i := c.Interface
+		prefix := ""
+		if m.Generation != "" {
+			if !isDigest(c.BuildID) || !isDigest(c.ArtifactDigest) || !relative(c.Receipt) || !strings.HasPrefix(c.Receipt, path.Dir(m.IndexFile())+"/pkgs/") ||
+				!strings.HasSuffix(c.Receipt, "/"+c.BuildID[:20]+"/receipt.json") {
+				return install, fmt.Errorf("ENV_CORRUPT: 组件收据无效 %s", c.ID())
+			}
+			prefix = path.Dir(c.Receipt) + "/"
+		}
 		for _, dir := range i.IncludeDirs {
-			if !relative(dir) || !strings.HasPrefix(dir, "pkgs/") {
+			if !relative(dir) || prefix == "" && !strings.HasPrefix(dir, "pkgs/") || prefix != "" && !strings.HasPrefix(dir, prefix+"include/") {
 				return install, fmt.Errorf("ENV_CORRUPT: 头文件目录 %q 无效", dir)
 			}
 		}
 		for _, file := range []string{i.Library, i.ImportLibrary} {
-			if file != "" && (!relative(file) || !(strings.HasPrefix(file, "lib/") || strings.HasPrefix(file, "bin/"))) {
+			if file != "" && (!relative(file) || !(strings.HasPrefix(file, prefix+"lib/") || strings.HasPrefix(file, prefix+"bin/"))) {
 				return install, fmt.Errorf("ENV_CORRUPT: 库路径 %q 无效", file)
 			}
 		}
@@ -196,13 +256,19 @@ func (m Metadata) CacheDir() string {
 	if m.Toolchain.CacheDir != "" {
 		return m.Toolchain.CacheDir
 	}
-	dir, _ := os.UserCacheDir()
-	return filepath.Join(dir, "cpx")
+	dir, err := platform.DefaultCacheDir()
+	if err != nil {
+		return "cpx"
+	}
+	return dir
 }
 
 func (m Metadata) ToolRoot() string {
 	if m.Toolchain.Root != "" {
 		return m.Toolchain.Root
+	}
+	if m.Target == model.MSVCTarget {
+		return filepath.Join(m.CacheDir(), "msvc-toolchains", m.Toolchain.Digest)
 	}
 	return filepath.Join(m.CacheDir(), "toolchains", m.Toolchain.Digest)
 }

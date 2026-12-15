@@ -1,0 +1,10 @@
+release = "https://github.com/doctest/doctest/tree/v2.5.3"
+url = "https://codeload.github.com/doctest/doctest/tar.gz/refs/tags/v2.5.3"
+filename = "doctest-2.5.3-source.tar.gz"
+sha256 = "174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331"
+root = "doctest-2.5.3"
+licenses = ["LICENSE.txt"]
+include = ["doctest/doctest.h"]
+
+[relocate]
+"doctest" = "include/doctest"

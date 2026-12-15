@@ -12,6 +12,36 @@ func (opt Options) hasRowSelection() bool {
 	return opt.Features != nil || opt.AllFeatures || opt.NoDefaultFeatures || len(opt.Conditions) != 0
 }
 
+// Validate declarations before writing a lock, including environments for a
+// different host. A native environment without a fixed target follows its host.
+func (w *workspace) checkEnvironmentRows() error {
+	for _, name := range sortedKeys(w.manifest.Environments) {
+		e, _, err := w.manifest.Environment(name)
+		if err != nil {
+			return err
+		}
+		target := e.Target
+		if target == "" {
+			target = w.manifest.Workspace.DefaultTarget
+		}
+		opt := Options{Features: e.Features, Conditions: e.Conditions, NoDefaultFeatures: e.NoDefaultFeatures != nil && *e.NoDefaultFeatures}
+		checked := map[string]bool{}
+		for _, r := range w.rows {
+			if checked[r.Host] || target != "" && r.Target != target || target == "" && r.Host != r.Target {
+				continue
+			}
+			checked[r.Host] = true
+			if _, err := w.selectRow(r.Host, r.Target, opt); err != nil {
+				return fmt.Errorf("environments.%s: %w", name, err)
+			}
+		}
+		if len(checked) == 0 {
+			return fmt.Errorf("LOCK_SOLUTION_MISSING: environments.%s: no matching workspace.resolve-targets row for %q", name, target)
+		}
+	}
+	return nil
+}
+
 func (opt Options) validateRowSelection() error {
 	if opt.WorkspacePackage != "" && !model.ValidName(opt.WorkspacePackage) {
 		return fmt.Errorf("USAGE: invalid workspace package name %q", opt.WorkspacePackage)

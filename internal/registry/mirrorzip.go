@@ -93,6 +93,10 @@ func importMirrorZIP(cache, file string) (string, error) {
 	if !info.Mode().IsRegular() || size == 0 || size > mirrorZIPMaxInput {
 		return "", fmt.Errorf("expected a regular ZIP file of 1 to %d bytes", int64(mirrorZIPMaxInput))
 	}
+	return importMirrorReader(cache, source, size)
+}
+
+func importMirrorReader(cache string, source io.ReaderAt, size int64) (string, error) {
 	input := &mirrorZIPReader{source: source, budget: mirrorZIPMaxIndex, bounded: true, capture: true}
 	reader, err := openMirrorIndex(input, size)
 	if err != nil {
@@ -124,7 +128,7 @@ func importMirrorZIP(cache, file string) (string, error) {
 	return publishMirror(cache, digest, layout, members, manifestData)
 }
 
-func importLegacyMirror(cache string, source *os.File, size int64) (string, error) {
+func importLegacyMirror(cache string, source io.ReaderAt, size int64) (string, error) {
 	snapshot, err := os.CreateTemp("", "cpx-registry-*.zip")
 	if err != nil {
 		return "", err
@@ -353,9 +357,33 @@ func readMirrorManifest(file *zip.File, layout tree) ([]byte, error) {
 func validMirrorPath(name string, dir bool) bool {
 	parts := strings.Split(name, "/")
 	if len(parts) == 1 {
-		return dir && (name == "archives" || name == "ports" || name == "registries" || name == "proofs")
+		return !dir && name == "config.json" || dir && (name == "archives" || name == "ports" || name == "registries" || name == "proofs" || name == "index")
+	}
+	if (parts[0] == "ports" || parts[0] == "archives") && parts[1] == "sha256" {
+		switch len(parts) {
+		case 2:
+			return dir
+		case 3:
+			return dir && len(parts[2]) == 2 && strings.Trim(parts[2], "0123456789abcdef") == ""
+		case 4:
+			if parts[0] == "archives" {
+				return !dir && validDigest(parts[3]) && sparseArchivePath(parts[3]) == name
+			}
+			digest, ok := strings.CutSuffix(parts[3], ".tar.zst")
+			return !dir && ok && validDigest(digest) && sparsePortPath(digest) == name
+		}
+		return false
 	}
 	switch parts[0] {
+	case "index":
+		if len(parts) == 2 {
+			return dir && len(parts[1]) <= 2 && strings.ToLower(parts[1]) == parts[1]
+		}
+		if len(parts) != 3 || dir {
+			return false
+		}
+		pkg, ok := strings.CutSuffix(parts[2], ".json")
+		return ok && isRegistryName(pkg) && sparseIndexPath(pkg) == name
 	case "archives":
 		if dir || len(parts) != 2 {
 			return false

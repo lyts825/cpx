@@ -146,7 +146,6 @@ func (b executor) cABICompilerArgs(u *unit, producer bool) []string {
 	if zigToolchain(b.opt.Tools) {
 		args = append(args, "-fno-sanitize=all")
 	}
-	args = append(args, u.frameworkFlags...)
 	inputs := cABIPublicInterface(u)
 	if producer {
 		inputs = u.compilerInterface()
@@ -188,7 +187,7 @@ func (b executor) readCABIHeader(ctx context.Context, u *unit, witness string, p
 		if err := b.command(ctx, u.dir, b.opt.Tools.CC, append(args, "-E", "-o", preprocessed, witness)); err != nil {
 			return cABIHeaderError(ctx, u, err)
 		}
-		args = append([]string{"clang", "--target=" + zigClangTarget(b.opt.Tools), "-x", "cpp-output", "-std=c17",
+		args = append([]string{"clang", "--target=" + b.opt.Tools.Target, "-x", "cpp-output", "-std=c17",
 			"-pedantic-errors", "-Wno-gnu-line-marker", "-Werror=strict-prototypes"}, ast...)
 		witness = preprocessed
 	} else {

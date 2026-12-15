@@ -65,7 +65,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q is duplicated", path)
 		}
 		var m *model.Manifest
-		if edit != nil && edit.path == relative(root, filepath.Join(dir, "cpx.toml")) {
+		if edit := edit.find(relative(root, filepath.Join(dir, "cpx.toml"))); edit != nil {
 			m, err = model.ParseManifest(edit.after)
 		} else {
 			m, err = model.LoadManifest(dir)
@@ -75,6 +75,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		}
 		if m.Package.Name == "" {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q must have a named package", path)
+		}
+		if m.Environments != nil {
+			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [environments]; declare them in the workspace root", path)
 		}
 		if len(m.Patches) != 0 {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q declares [patches]; declare them in the workspace root", path)
@@ -116,7 +119,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 	rowKeys := make(map[string]bool)
 	for i, row := range w.rows {
 		if row.Host == "" {
-			row.Host = row.Target
+			row.Host = model.DefaultHostForTarget(row.Target)
 		}
 		if row.RootFeatures != nil {
 			row.RootFeatures = unique(row.RootFeatures)
@@ -149,6 +152,9 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 			return nil, err
 		}
 		w.jobs = append(w.jobs, jobs...)
+	}
+	if err := w.checkEnvironmentRows(); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(w.jobs, func(a, b job) int {
 		if order := strings.Compare(a.domain, b.domain); order != 0 {
@@ -351,6 +357,30 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 		}
 	}
 	selected, temporary, err := w.activeRow(host, target, opt, allowTemporary)
+	if err != nil && opt.CrossCompile && host != target &&
+		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
+		if opt.Locked || opt.Frozen {
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 host = %q, target = %q 后运行 cpx lock）", err, host, target)
+		}
+		// Use the target's feature row with the actual build host. This
+		// transient solution must never overwrite a declared native lock.
+		if native, _, nativeErr := w.activeRow(target, target, opt, allowTemporary); nativeErr == nil {
+			selected, temporary, err = native, true, nil
+			selected.Host = host
+		}
+	}
+	if err != nil && opt.LocalMSVC && host == model.WindowsTarget && target == model.MSVCTarget &&
+		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
+		if opt.Locked || opt.Frozen {
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 %s 后运行 cpx lock，或使用 --compiler default）", err, target)
+		}
+		// Preserve the native feature selection but resolve the MSVC ABI
+		// separately. A temporary row never rewrites a project's lock.
+		if native, _, nativeErr := w.activeRow(host, host, opt, allowTemporary); nativeErr == nil {
+			selected, temporary, err = native, true, nil
+			selected.Target = target
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}

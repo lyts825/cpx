@@ -1,0 +1,46 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "http"
+version = "0.1.0"
+revision = 1
+description = "HTTP and HTTPS client for bounded requests, headers and form submissions"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "124d13651b29219fe8ef10b85e0c80adc3d331b43d6303121566032c60d3471e"
+tree-sha256 = "71a833170a32b52ee05889cd6476d6a567cb8ed0f590217beb79974293c3aac2"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+url = { registry = "cpx", version = "=0.1.0", public = true }
+cpp-httplib = { registry = "cpx", version = "=0.70.0", public = true }
+mbedtls = { registry = "cpx", version = "=4.1.2", public = true }
+
+[[targets]]
+name = "http"
+kind = "header-only"
+public-headers = ["include"]
+public-defines = ["CPPHTTPLIB_MBEDTLS_SUPPORT"]
+dependencies = ["core", "url", "cpp-httplib", "mbedtls"]
+
+[[targets.platform]]
+when = { os = "windows" }
+public-defines = ["WIN32_LEAN_AND_MEAN", "NOMINMAX"]
+system-libraries = ["crypt32"]
+
+[targets.export]
+cmake-package = "cpx_http"
+cmake-targets = ["cpx_http::http"]
+pkg-config = ["cpx-http"]

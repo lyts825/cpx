@@ -1,0 +1,44 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "lz4"
+version = "1.11.1"
+revision = 2
+description = "Fast LZ4 block and frame compression"
+license = "BSD-2-Clause"
+license-file = "lib/LICENSE"
+repository = "https://github.com/lz4/lz4"
+abi = "c"
+
+[source]
+kind = "archive"
+sha256 = "fedb9c647c99e95825828588c5befc570257385115514f139acf6e9cd4465ac9"
+tree-sha256 = "3c5c7282923be4d21c1501181f7e71fd743406a6f6ecc511d9af6f5c22a8aadf"
+
+[build]
+driver = "native"
+
+[[targets]]
+name = "lz4"
+kind = "staticlib"
+sources = [
+  "lib/lz4.c",
+  "lib/lz4frame.c",
+  "lib/lz4hc.c",
+  "lib/lz4file.c",
+  "lib/xxhash.c",
+]
+public-headers = ["include"]
+defines = ["XXH_NAMESPACE=LZ4_"]
+
+[targets.export]
+cmake-package = "lz4"
+cmake-targets = ["LZ4::lz4_static"]
+pkg-config = ["liblz4"]

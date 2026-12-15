@@ -28,10 +28,12 @@ type Store struct {
 	local           string
 	ctx             context.Context
 	config          Config
+	revocations     model.Revocations
 	policy          FetchPolicy
 	transport       ObjectTransport
 	metadataMu      sync.Mutex
 	sparseSnapshots map[string]*Snapshot
+	seed            func() (*Store, error)
 }
 
 type Snapshot struct {
@@ -92,7 +94,11 @@ func Open(cacheDir, registryDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{cache: filepath.Join(cache, "registry"), ctx: context.Background()}
+	policy, err := model.LoadRevocations()
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{cache: filepath.Join(cache, "registry"), ctx: context.Background(), revocations: policy}
 	if err := store.initializeLegacy(); err != nil {
 		return nil, fmt.Errorf("CACHE_FAILED: initialize registry inventory: %w", err)
 	}
@@ -132,6 +138,9 @@ func isRegistryName(name string) bool {
 
 func (s *Store) Names() ([]string, error) {
 	names := make(map[string]bool)
+	if s.seed != nil {
+		names[officialRegistryName] = true
+	}
 	for name := range s.config.Registries {
 		names[name] = true
 	}
@@ -176,6 +185,28 @@ func (s *Store) PreferredRegistry() (string, error) {
 	return cmp.Or(s.config.defaultRegistry, s.config.builtInRegistry), nil
 }
 
+// DefaultSource resolves an unqualified dependency, including the legacy
+// single-registry and "default" fallbacks when there is no preference.
+func (s *Store) DefaultSource() (string, error) {
+	if name, err := s.PreferredRegistry(); name != "" || err != nil {
+		return name, err
+	}
+	names, err := s.Names()
+	if err != nil {
+		return "", err
+	}
+	if len(names) == 1 {
+		return names[0], nil
+	}
+	if slices.Contains(names, "default") {
+		return "default", nil
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("OFFLINE_OBJECT_MISSING: no local registry is available; set --registry-dir")
+	}
+	return "", fmt.Errorf("SOURCE_CONFLICT: choose an explicit registry from %s", strings.Join(names, ", "))
+}
+
 func (s *Store) localRegistryNames() (map[string]bool, error) {
 	if s.local == "" {
 		return nil, nil
@@ -212,6 +243,13 @@ func (s *Store) localRegistryNames() (map[string]bool, error) {
 // Snapshot loads a current registry snapshot or the exact historical offline
 // index digest. Use LockedSparseSnapshot to replay a sparse lock.
 func (s *Store) Snapshot(name, expected string) (*Snapshot, error) {
+	if name == officialRegistryName && s.seed != nil && expected == "" {
+		seed, err := s.seed()
+		if err != nil {
+			return nil, err
+		}
+		return seed.Snapshot(name, expected)
+	}
 	if !isRegistryName(name) || expected != "" && !validDigest(expected) {
 		return nil, fmt.Errorf("invalid registry snapshot identity %q SHA-256 %q", name, expected)
 	}
@@ -365,6 +403,11 @@ func (s *Snapshot) Versions(name string) []Version {
 
 func (s *Snapshot) Recipe(version Version) (*Recipe, error) {
 	id := version.id(s.Name)
+	if s.store != nil {
+		if err := s.store.revocations.Check(id); err != nil {
+			return nil, err
+		}
+	}
 	found := false
 	for _, candidate := range s.Versions(version.Name) {
 		if candidate == version {

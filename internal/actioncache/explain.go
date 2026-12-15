@@ -145,7 +145,7 @@ func legacyConfiguration(candidate diagnosticAction) diagnosticConfiguration {
 		tool = tool[:i]
 		if i := strings.LastIndexByte(tool, '/'); i >= 0 {
 			switch target := tool[i+1:]; target {
-			case platform.WindowsTarget, platform.LinuxTarget, platform.MacOSTarget:
+			case platform.WindowsTarget, platform.LinuxTarget:
 				return diagnosticConfiguration{Target: target}
 			}
 		}

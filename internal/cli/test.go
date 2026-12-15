@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,12 +18,19 @@ import (
 	"cpx/internal/bundle"
 	"cpx/internal/platform"
 	"cpx/internal/toolchain"
+	"cpx/internal/wasirun"
 )
 
 type productRunner struct {
-	root, target string
-	tools        *toolchain.Tools
-	args         []string
+	executable      string
+	grants          wasirun.Grants
+	maxThreads      int
+	engine          wasirun.Engine
+	prepared        *wasirun.PreparedModules
+	compilerWorkers int
+	root, target    string
+	tools           *toolchain.Tools
+	args            []string
 }
 
 func (r productRunner) execute(ctx context.Context, name string, p build.Product, dir string, stdin io.Reader, timeout time.Duration, out, errOut io.Writer) (path string, elapsed time.Duration, resultErr error) {
@@ -37,10 +45,24 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 		defer cancel()
 	}
 	started := time.Now()
+	if platform.IsWASI(r.target) {
+		err := wasirun.Run(ctx, path, wasirun.Options{
+			Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut,
+			Grants: r.grants, Timeout: timeout, MaxThreads: r.maxThreads,
+			PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true,
+			Engine: r.engine, Prepared: r.prepared, CompilerWorkers: r.compilerWorkers,
+		})
+		return path, time.Since(started), err
+	}
 	child := exec.CommandContext(ctx, path, r.args...)
 	child.Dir, child.Stdin = dir, stdin
 	child.Stdout, child.Stderr = out, errOut
 	child.Env = bundle.RunEnvironment(child.Environ(), r.target)
+	// Host-side scripts can invoke the same cpx even when it is outside PATH.
+	// WASI applications receive only their explicitly granted environment.
+	if r.executable != "" {
+		child.Env = append(child.Env, "CPX_EXECUTABLE="+r.executable)
+	}
 	releasePaths, err := platform.PrepareProcessPaths(child, "")
 	if err != nil {
 		return path, time.Since(started), phase(nativeFailureCode(name), err)
@@ -72,14 +94,16 @@ type testResult struct {
 }
 
 type testReport struct {
-	Command  string       `json:"command"`
-	Target   string       `json:"target"`
-	Profile  string       `json:"profile"`
-	Passed   int          `json:"passed"`
-	Failed   int          `json:"failed"`
-	Skipped  int          `json:"skipped"`
-	Duration int64        `json:"duration_ms"`
-	Tests    []testResult `json:"tests"`
+	Compiler        *toolchain.Candidate `json:"compiler,omitempty"`
+	ToolchainDigest string               `json:"toolchain_digest,omitempty"`
+	Command         string               `json:"command"`
+	Target          string               `json:"target"`
+	Profile         string               `json:"profile"`
+	Passed          int                  `json:"passed"`
+	Failed          int                  `json:"failed"`
+	Skipped         int                  `json:"skipped"`
+	Duration        int64                `json:"duration_ms"`
+	Tests           []testResult         `json:"tests"`
 }
 
 func runTests(ctx context.Context, runner productRunner, products []build.Product, profile string, started time.Time, o options, out, errOut io.Writer) (string, error) {
@@ -91,12 +115,18 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 		return strings.Compare(a.Name, b.Name)
 	})
 	report := testReport{Command: "test", Target: runner.target, Profile: profile, Tests: make([]testResult, len(ordered))}
+	if runner.tools != nil && runner.tools.Local != nil {
+		report.Compiler, report.ToolchainDigest = runner.tools.Local, runner.tools.ID
+	}
 	for i, product := range ordered {
 		report.Tests[i] = testResult{Package: product.Package, Name: product.Name, Path: product.Path, Status: "skipped"}
 	}
 	noRun := o.values["no-run"] != ""
 	if !noRun {
 		workers := min(len(ordered), max(1, o.jobs))
+		if workers > 1 && platform.IsWASI(runner.target) {
+			runner.compilerWorkers = max(1, runtime.GOMAXPROCS(0)/workers)
+		}
 		var stdin io.Reader
 		// Timed tests need their own process group on Unix. A controlling
 		// terminal's input would otherwise keep them in the caller's group.
@@ -168,6 +198,11 @@ func runTest(ctx context.Context, runner productRunner, product build.Product, s
 	result.Status, result.Error = "failed", err.Error()
 	result.TimedOut = errors.Is(err, context.DeadlineExceeded)
 	var child *exec.ExitError
+	var guest *wasirun.ExitError
+	if errors.As(err, &guest) {
+		code := int(guest.Code)
+		result.ExitCode = &code
+	}
 	if errors.As(err, &child) {
 		code := child.ExitCode()
 		result.ExitCode = &code

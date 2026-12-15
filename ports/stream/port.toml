@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "stream"
+version = "0.1.0"
+revision = 1
+description = "Bloom filters, Count-Min sketches and bounded heavy-hitter summaries"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "4af20228caac4023159cf6b43febafe787ed10b83c5d7594d43ddfd60e967370"
+tree-sha256 = "c6ce4df94418a87704975cf26867e24d3a4d31a567a61b42304cf5194fb71e31"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+bits = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "stream"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "bits"]
+
+[targets.export]
+cmake-package = "cpx_stream"
+cmake-targets = ["cpx_stream::stream"]
+pkg-config = ["cpx-stream"]

@@ -22,6 +22,12 @@ func GC(cacheDir, workspace string, dry bool, maxAge time.Duration) (string, err
 
 // GCContext waits for an exclusive cache lease or reuses one held by the caller.
 func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge time.Duration) (summary string, resultErr error) {
+	return GCWithVariants(ctx, cacheDir, workspace, dry, maxAge, nil)
+}
+
+// GCWithVariants protects the active environments before walking action
+// mappings. A nil pin set means that the caller has no registry snapshot.
+func GCWithVariants(ctx context.Context, cacheDir, workspace string, dry bool, maxAge time.Duration, pinned map[string]bool) (summary string, resultErr error) {
 	if maxAge < 0 {
 		return "", errors.New("action cache GC age cannot be negative")
 	}
@@ -45,6 +51,27 @@ func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge
 
 	before := time.Now().Add(-maxAge)
 	objects := make(map[string]bool)
+	var variants []string
+	err = s.walkVariants(ctx, func(v Variant, fields variantFields, d fs.DirEntry) error {
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if pinned != nil && !pinned[v.BuildID] && !refs.unreadable && info.ModTime().Before(before) {
+			variants = append(variants, s.variantPath(v.BuildID))
+			return nil
+		}
+		for _, file := range v.Files {
+			objects[digestPrefix+file.SHA256] = true
+		}
+		for _, action := range fields.Evidence.Actions {
+			refs.actions[action.Key] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
 	var mappingPaths []string
 	for _, group := range []struct {
 		name string
@@ -125,7 +152,7 @@ func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge
 		var warnings []string
 		quarantined, warnings = s.quarantineDiagnostics(refs.corrupt)
 		refs.warnings = append(refs.warnings, warnings...)
-		for _, paths := range [][]string{refs.stale, mappingPaths, objectPaths, lockPaths} {
+		for _, paths := range [][]string{refs.stale, variants, mappingPaths, objectPaths, lockPaths} {
 			for _, path := range paths {
 				if err := platform.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return "", fmt.Errorf("collect action cache %s: %w", path, err)
@@ -134,6 +161,9 @@ func GCContext(ctx context.Context, cacheDir, workspace string, dry bool, maxAge
 		}
 	}
 	var report strings.Builder
+	if len(variants) > 0 {
+		fmt.Fprintf(&report, "%s %d 条无引用的组件变体索引。\n", verb, len(variants))
+	}
 	fmt.Fprintf(&report, "%s %d 条无引用的动作缓存映射及 %d 个内容对象（%d 字节）。\n", verb, len(mappingPaths), len(objectPaths), objectBytes)
 	fmt.Fprintf(&report, "%s %d 条失效工作区诊断记录及 %d 个空闲动作锁。\n", verb, len(refs.stale), len(lockPaths))
 	fmt.Fprint(&report, "保留仍存在的工作区引用")

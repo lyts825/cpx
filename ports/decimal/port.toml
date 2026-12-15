@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "decimal"
+version = "0.1.0"
+revision = 1
+description = "Checked fixed-point decimals with explicit rounding for parsing and division"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "02314b918f1115c5287a67a01129e0940520064437c2fbf504fc59e41c888476"
+tree-sha256 = "d359f0f0710b2d8eb1afd5f45bd385d3659f186413bdfdc92fe82d7d9b646741"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "decimal"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_decimal"
+cmake-targets = ["cpx_decimal::decimal"]
+pkg-config = ["cpx-decimal"]

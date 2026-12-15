@@ -51,6 +51,9 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 	if err != nil {
 		return err
 	}
+	if err := envshim.RequireCurrent(capture.Environment, env); err != nil {
+		return err
+	}
 	if _, err := envshim.LoadInstallation(capture.Environment, env); err != nil {
 		return err
 	}

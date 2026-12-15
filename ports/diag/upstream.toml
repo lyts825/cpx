@@ -1,0 +1,4 @@
+kind = "local"
+notice = "NOTICE.library"
+include = ["include/cpx/diag.h", "include/cpx/diag.hpp"]
+licenses = ["NOTICE"]

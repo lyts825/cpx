@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	maxHostWork       = 1 << 20
-	maxHostIOVecs     = 1024
-	maxHostBuffer     = maxFileBytes
-	maxHostDirBuffer  = 1 << 20
-	maxHostPath       = 4096
-	wasiErrnoTooBig   = 1
-	wasiErrnoFault    = 21
-	wasiErrnoIntr     = 27
+	maxHostWork      = 1 << 20
+	maxHostIOVecs    = 1024
+	maxHostBuffer    = maxFileBytes
+	maxHostDirBuffer = 1 << 20
+	maxHostPath      = 4096
+	wasiErrnoTooBig  = 1
+	wasiErrnoFault   = 21
+	wasiErrnoIntr    = 27
+	wasiErrnoNosys   = 52
 )
 
 // instantiateGeneratorWASI publishes only the admitted preview1 functions.
@@ -52,6 +53,13 @@ func instantiateGeneratorWASI(ctx context.Context, runtime wazero.Runtime, quota
 				if len(results) != 0 {
 					stack[0] = errno
 				}
+				return
+			}
+			// SDK 35 links poll_oneoff from the stdio lock fallback even
+			// for single-threaded programs. Accept the import, but never
+			// wait on host time or descriptors in a metered generator.
+			if name == "poll_oneoff" {
+				stack[0] = wasiErrnoNosys
 				return
 			}
 			implementation.Call(ctx, guest, stack)

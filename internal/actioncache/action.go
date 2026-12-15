@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"cpx/internal/platform"
+	"cpx/internal/timings"
 )
 
 // Input describes a file that a native command reads. LogicalPath identifies a
@@ -82,12 +83,16 @@ type Action struct {
 	// PrepareStage optionally initializes a caller-owned staging directory
 	// before the action first needs physical inputs or outputs.
 	PrepareStage func() error
-	Scan         func(context.Context, string) error
-	Execute      func(context.Context, []string, string) error
-	paths        []pathMapping
-	inputState   *inputValidation
-	session      *Session
-	materialized bool
+	// UndefinedByDriver confirms absence in the compiler's built-in and
+	// command-line macros for these exact language, target and profile flags.
+	// A nil callback or inconclusive result cannot justify a skipped include.
+	UndefinedByDriver func(string) bool
+	Scan              func(context.Context, string) error
+	Execute           func(context.Context, []string, string) error
+	paths             []pathMapping
+	inputState        *inputValidation
+	session           *Session
+	materialized      bool
 }
 
 type Result struct {
@@ -277,7 +282,9 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	readDone := timings.Start(ctx, timings.CacheRead)
 	before, err := readBase(a, fresh)
+	readDone()
 	if errors.Is(err, errUntracked) {
 		return executeUncached(ctx, a, staged, false, err.Error())
 	}
@@ -295,13 +302,16 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	result := Result{Reason: "verified action unavailable", declaredKey: preliminary}
 	current := evidence{Base: before}
 	if a.Scan != nil {
+		readDone = timings.Start(ctx, timings.CacheRead)
 		current.Reads = s.discovered(preliminary)
-		if current.Reads == nil || !filesMatch(a, current.Reads) {
+		reuse := current.Reads != nil && filesMatch(a, current.Reads)
+		readDone()
+		if !reuse {
 			result.Scanned = true
 			if err := a.prepareExecution(ctx, staged); err != nil {
 				return result, err
 			}
-			if err := a.Scan(ctx, staged.scan); err != nil {
+			if err := timings.Command(ctx, timings.Scan, func(ctx context.Context) error { return a.Scan(ctx, staged.scan) }); err != nil {
 				if ctx.Err() != nil {
 					return result, ctx.Err()
 				}
@@ -326,6 +336,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	if s.conflicted(result.Key) {
 		return executeUncached(ctx, a, staged, result.Scanned, errConflictingOutputs.Error())
 	}
+	readDone = timings.Start(ctx, timings.CacheRead)
 	manifest, hit := s.matchOutputs(result.Key, a.Outputs)
 	if hit && a.DeferOutputs {
 		hit = s.verifyOutputs(manifest)
@@ -335,6 +346,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		}
 		hit = s.restore(manifest, staged.outputs)
 	}
+	readDone()
 	if hit {
 		if err := verifyInputs(a, preliminary, current.Reads); err != nil {
 			return result, err
@@ -351,6 +363,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		result.Reason = "verified action restored"
 		a.attachArtifacts(&result, manifest)
 		a.attachVerifier(&result, preliminary, current.Reads)
+		defer timings.Start(ctx, timings.CacheWrite)()
 		return result, s.finish(a, preliminary, result, current)
 	}
 	// Revalidate after waiting for the lock and before invoking the compiler.
@@ -367,7 +380,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	if a.Scan != nil {
 		depfile = staged.depfile
 	}
-	if err := a.Execute(ctx, staged.outputs, depfile); err != nil {
+	if err := a.execute(ctx, staged.outputs, depfile); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -396,6 +409,7 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 			return result, fmt.Errorf("%w: scan and compiler dependency lists differ", errChanged)
 		}
 	}
+	defer timings.Start(ctx, timings.CacheWrite)()
 	manifest, err = s.publish(result.Key, staged.outputs)
 	if !a.RequireTracked && errors.Is(err, errConflictingOutputs) {
 		uncached := Result{Scanned: result.Scanned, Reason: err.Error()}
@@ -421,6 +435,14 @@ func (a Action) attachVerifier(result *Result, preliminary string, reads []fileI
 		result.Verify = func() error { return verifyInputs(a, preliminary, reads) }
 	}
 }
+func (a Action) execute(ctx context.Context, outputs []string, depfile string) error {
+	phase := timings.Compile
+	if a.Kind == "link" || a.Kind == "archive" {
+		phase = timings.Link
+	}
+	return timings.Command(ctx, phase, func(ctx context.Context) error { return a.Execute(ctx, outputs, depfile) })
+}
+
 func executeUncached(ctx context.Context, a Action, staged *actionStage, scanned bool, reason string) (Result, error) {
 	result := Result{Reason: reason, Scanned: scanned}
 	if a.RequireTracked {
@@ -436,7 +458,7 @@ func executeUncached(ctx context.Context, a Action, staged *actionStage, scanned
 	if a.Scan != nil && !a.OmitUncachedDepfile {
 		depfile = staged.depfile
 	}
-	if err := a.Execute(ctx, staged.outputs, depfile); err != nil {
+	if err := a.execute(ctx, staged.outputs, depfile); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {

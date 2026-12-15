@@ -1,0 +1,16 @@
+release = "https://www.sqlite.org/releaselog/3_55_0.html"
+url = "https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz"
+filename = "sqlite3-3.55.0-source.tar.gz"
+sha256 = "1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8"
+root = "sqlite-autoconf-3550000"
+licenses = ["LICENSE.sqlite3"]
+include = ["sqlite3.c", "sqlite3.h", "sqlite3ext.h"]
+
+[copies]
+"sqlite3.h" = "include/sqlite3.h"
+"sqlite3ext.h" = "include/sqlite3ext.h"
+
+[notice]
+"name" = "LICENSE.sqlite3"
+"source" = "sqlite3.h"
+"lines" = 11

@@ -1,0 +1,44 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "asio"
+version = "1.38.2"
+revision = 1
+description = "Standalone asynchronous I/O and networking for C++"
+license = "BSL-1.0"
+license-file = "LICENSE_1_0.txt"
+repository = "https://github.com/chriskohlhoff/asio"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "86b9b0b9c843ad845049d8cd06e9fe7ae1eaa8eeb3d066c905eddb667e11505a"
+tree-sha256 = "9197344fe800b9c2d901d1a9b0d5b1567215dd8032520a88bf5170fe04d7d851"
+
+[build]
+driver = "header-only"
+
+[[targets]]
+name = "asio"
+kind = "header-only"
+public-headers = ["include"]
+public-defines = ["ASIO_STANDALONE", "ASIO_NO_DEFAULT_LINKED_LIBS"]
+
+[[targets.platform]]
+when = { os = "windows" }
+system-libraries = ["ws2_32", "mswsock"]
+
+[[targets.platform]]
+when = { os = "linux" }
+system-libraries = ["pthread"]
+
+[targets.export]
+cmake-package = "asio"
+cmake-targets = ["asio::asio"]
+pkg-config = ["asio"]

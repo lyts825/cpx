@@ -15,6 +15,7 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 		requirements: make(map[packageKey][]requirement),
 		edges:        make(map[packageKey][]requirement),
 		features:     make(map[packageKey][]string),
+		targets:      make(map[packageKey]map[string]bool),
 		paths:        map[packageKey]string{root: s.job.domain},
 	}
 	queue := []packageKey{root}
@@ -60,6 +61,7 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 				// A later edge can enable a feature needed by a selected component.
 				// Do not include this package's prerequisites until a root applies.
 				state.edges[key] = nil
+				delete(state.targets, key)
 				continue
 			}
 		}
@@ -67,7 +69,8 @@ func (s *solver) derive(selected map[packageKey]*choice, root packageKey) (*solu
 		if key == root && s.job.target.Kind == "test" {
 			development = current.manifest.DevDependencies
 		}
-		visible := visibleDependencies(current.manifest, targets, key == root, host, target, s.job.row.Conditions, features)
+		visible, reachable := visibleDependencies(current.manifest, targets, key == root, host, target, s.job.row.Conditions, features)
+		state.targets[key] = reachable
 		_, explicitFeature := s.job.row.Conditions["feature"]
 		featureVisibility := !explicitFeature && featureDependentVisibility(current.manifest, s.job.row.Conditions["profile"])
 		componentVisibility := key != root && componentDependentVisibility(current.manifest, key.context)
@@ -255,7 +258,9 @@ func potentialTarget(when map[string]string, host, target string, conditions map
 	return model.MatchesConditions(when, host, target, conditions)
 }
 
-func visibleDependencies(m *model.Manifest, initial []model.Target, root bool, host, target string, conditions map[string]string, features []string) map[string]bool {
+// Return both external dependencies and the local targets reached from the
+// selected components, including transitive dependencies within the package.
+func visibleDependencies(m *model.Manifest, initial []model.Target, root bool, host, target string, conditions map[string]string, features []string) (map[string]bool, map[string]bool) {
 	visible := make(map[string]bool)
 	libs := make(map[string]model.Target)
 	for _, t := range m.Targets {
@@ -298,7 +303,7 @@ func visibleDependencies(m *model.Manifest, initial []model.Target, root bool, h
 			}
 		}
 	}
-	return visible
+	return visible, visited
 }
 
 func checkCycles(state *solutionState) error {

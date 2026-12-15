@@ -44,6 +44,7 @@ func OpenWithConfig(ctx context.Context, cacheDir, registryDir string, config Co
 		policy = FetchPolicy{}
 	}
 	store.ctx, store.config, store.policy = ctx, config, policy
+	store.enableBundledRegistry()
 	if len(config.Registries) > 0 && (policy.Fetch || policy.Refresh) {
 		options := config.TransportOptions()
 		options.Progress = progress
@@ -60,6 +61,10 @@ func OpenWithConfig(ctx context.Context, cacheDir, registryDir string, config Co
 func (s *Store) OnlineEnabled() bool {
 	return s.transport != nil
 }
+
+// FetchAllowed reports the effective policy for downloading inputs outside
+// the registry, including when dependencies come from an embedded mirror.
+func (s *Store) FetchAllowed() bool { return s.policy.Fetch }
 
 type sparseConfigDocument struct {
 	Format             int               `json:"format"`
@@ -97,6 +102,13 @@ func (s *Store) LockedSparseSnapshot(name, expected string, locked []Version) (*
 // LockedSparseSnapshotWithProofs authenticates only the exact metadata pinned
 // in the lock. A missing proof never causes a request for a mutable endpoint.
 func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked []Version) (*Snapshot, error) {
+	if pin.Name == officialRegistryName && s.seed != nil {
+		seed, err := s.seed()
+		if err != nil {
+			return nil, err
+		}
+		return seed.LockedSparseSnapshotWithProofs(pin, locked)
+	}
 	if !isRegistryName(pin.Name) || !validDigest(pin.SHA256) {
 		return nil, fmt.Errorf("LOCK_INVALID: invalid sparse registry identity %q SHA-256 %q", pin.Name, pin.SHA256)
 	}

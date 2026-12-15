@@ -7,7 +7,25 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"cpx/internal/platform"
 )
+
+func driverLinks(user []string) bool {
+	if len(user) == 1 && user[0] == "-v" {
+		return false
+	}
+	for _, arg := range user {
+		switch arg {
+		case "-c", "-E", "-S", "-M", "-MM", "-fsyntax-only", "--version", "-###", "-dumpmachine":
+			return false
+		}
+		if strings.HasPrefix(arg, "-print-") {
+			return false
+		}
+	}
+	return true
+}
 
 func DependencyFlags(root string, m Metadata, installation Installation, cxx bool, user []string) (compile, link []string, err error) {
 	index := Index(installation)
@@ -32,44 +50,40 @@ func DependencyFlags(root string, m Metadata, installation Installation, cxx boo
 	if cxx && standard != 0 && !slices.ContainsFunc(user, func(s string) bool { return strings.HasPrefix(s, "-std=") }) {
 		compile = append(compile, "-std=c++"+strconv.Itoa(standard%100))
 	}
-	if strings.Contains(m.Target, "windows") && m.CXXRuntime == "static" && !slices.Contains(user, "-shared") {
+	if m.Toolchain.Flavor != "msvc" && strings.Contains(m.Target, "windows") && m.CXXRuntime == "static" && !slices.Contains(user, "-shared") {
 		compile = append(compile, "-static", "-Wno-unused-command-line-argument")
 	}
-	for _, arg := range user {
-		switch arg {
-		case "-c", "-E", "-S", "-M", "-MM", "-fsyntax-only", "--version", "-v", "-###", "-dumpmachine":
-			return compile, nil, nil
-		}
-		if strings.HasPrefix(arg, "-print-") {
-			return compile, nil, nil
-		}
+	if !driverLinks(user) {
+		return compile, nil, nil
 	}
 	order, whole, err := linkOrder(index, m.DirectComponents)
 	if err != nil {
 		return nil, nil, err
 	}
 	linux := strings.Contains(m.Target, "linux")
-	darwin := strings.Contains(m.Target, "macos")
 	shared := m.CXXRuntime == "shared"
 	for _, id := range order {
 		i := index[id].Interface
 		shared = shared || i.Kind == "sharedlib"
 		if file := cmp.Or(i.ImportLibrary, i.Library); file != "" {
 			name := filepath.Join(root, filepath.FromSlash(file))
-			switch {
-			case !whole[id]:
+			if !whole[id] {
 				link = append(link, name)
-			case darwin:
-				link = append(link, "-Xlinker", "-force_load", "-Xlinker", name)
-			default:
+			} else if m.Toolchain.Flavor == "msvc" {
+				link = append(link, "-Xlinker", "/wholearchive:"+name)
+			} else {
 				link = append(link, "-Wl,--whole-archive", name, "-Wl,--no-whole-archive")
 			}
 		}
 		for _, lib := range i.SystemLibraries {
-			link = append(link, "-l"+lib)
-		}
-		for _, framework := range i.Frameworks {
-			link = append(link, "-framework", framework)
+			if platform.IsWASI(m.Target) && !platform.WASISystemLibrary(m.Target, lib) {
+				return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: system library %s is unavailable on %s", lib, m.Target)
+			}
+			if m.Toolchain.Flavor == "msvc" {
+				link = append(link, "-Xlinker", "/defaultlib:"+lib+".lib")
+			} else {
+				link = append(link, "-l"+lib)
+			}
 		}
 	}
 	if linux && shared {

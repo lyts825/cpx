@@ -31,8 +31,14 @@ func ValidName(name string) bool {
 }
 
 func validate(m *Manifest, port bool) error {
-	if m.Format != 1 {
-		return fmt.Errorf("unsupported format %d (expected 1)", m.Format)
+	if m.Format != 1 && (port || m.Format != 2) {
+		return fmt.Errorf("unsupported format %d (projects support 1 and 2, ports support 1)", m.Format)
+	}
+	if m.Environments != nil && m.Format != 2 {
+		return fmt.Errorf("[environments] requires project format = 2")
+	}
+	if err := m.validateEnvironments(); err != nil {
+		return err
 	}
 	if port {
 		if err := validatePort(m); err != nil {
@@ -272,10 +278,13 @@ func validateWorkspace(w Workspace) error {
 		if !SupportedTarget(row.Target) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].target %q", i, row.Target)
 		}
-		if row.Host == "" {
-			row.Host = row.Target
+		if IsWASI(row.Target) && row.Host != WindowsTarget && row.Host != LinuxTarget {
+			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d] requires an explicit Windows or Linux host for %s", i, row.Target)
 		}
-		if !SupportedTarget(row.Host) {
+		if row.Host == "" {
+			row.Host = DefaultHostForTarget(row.Target)
+		}
+		if !SupportedTarget(row.Host) || IsWASI(row.Host) {
 			return fmt.Errorf("TARGET_UNSUPPORTED: workspace.resolve-targets[%d].host %q", i, row.Host)
 		}
 		if err := validateNames(row.RootFeatures); err != nil {
@@ -306,6 +315,11 @@ func ValidateMatrixConditions(conditions map[string]string) error {
 	return validateConditions(conditions, true)
 }
 
+// ValidateWhen validates a dependency predicate, including platform selectors.
+func ValidateWhen(conditions map[string]string) error {
+	return validateConditions(conditions, false)
+}
+
 func validateConditions(conditions map[string]string, matrix bool) error {
 	for _, key := range sortedKeys(conditions) {
 		value := conditions[key]
@@ -317,15 +331,15 @@ func validateConditions(conditions map[string]string, matrix bool) error {
 		}
 		switch key {
 		case "arch":
-			if value != "x86_64" && value != "arm64" {
+			if value != "x86_64" && value != "wasm32" {
 				return fmt.Errorf("unsupported architecture condition %q", value)
 			}
 		case "host", "target":
-			if !SupportedTarget(value) {
+			if !SupportedTarget(value) || key == "host" && IsWASI(value) {
 				return fmt.Errorf("TARGET_UNSUPPORTED: %s condition %q", key, value)
 			}
 		case "os":
-			if value != "windows" && value != "linux" && value != "macos" {
+			if value != "windows" && value != "linux" && value != "wasi" {
 				return fmt.Errorf("unsupported OS condition %q", value)
 			}
 		}

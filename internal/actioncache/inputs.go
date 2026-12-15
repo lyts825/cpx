@@ -23,10 +23,11 @@ type treeEntry struct {
 }
 
 type treeState struct {
-	Digest   string
-	Resolved string
-	Links    []treeLink
-	Err      error
+	Management string
+	Digest     string
+	Resolved   string
+	Links      []treeLink
+	Err        error
 }
 
 type treeLink struct {
@@ -48,6 +49,7 @@ type rootSnapshot struct {
 // SearchSnapshot shares directory name lists within one build. Rechecks can
 // share a read that begins after each caller reaches its verification boundary.
 type SearchSnapshot struct {
+	headers      *HeaderCache
 	mu           sync.Mutex
 	trees        map[string]*rootSnapshot
 	preprocessor sync.Map
@@ -58,11 +60,13 @@ type SearchSnapshot struct {
 
 // inputValidation is local to one prepared action, including its retries.
 type inputValidation struct {
-	bound      map[string]dependencyPath
-	proven     []fileInput
-	traversals []localTraversal
-	excluded   []string
-	dirs       map[string]headerDirectory
+	managementNames  string
+	managementLookup bool
+	bound            map[string]dependencyPath
+	proven           []fileInput
+	traversals       []localTraversal
+	excluded         []string
+	dirs             map[string]headerDirectory
 }
 
 type dependencyPath struct {
@@ -225,20 +229,29 @@ func readBase(a Action, fresh bool) (baseKey, error) {
 				return base, err
 			}
 		}
+		var names []rootInput
 		for _, root := range a.SearchRoots {
-			digest, err := rootDigest(a, root, fresh)
+			digest, management, err := rootDigest(a, root, fresh)
 			if err != nil {
 				return base, err
 			}
+			if management != "" {
+				names = append(names, rootInput{Path: a.logicalPath(root), Digest: management})
+			}
 			base.SearchRoots = append(base.SearchRoots, rootInput{Path: a.logicalPath(root), Digest: digest})
 		}
+		a.inputState.managementNames = fingerprint("workspace-metadata/v1", names)
 	}
 	return base, nil
 }
 
-func rootDigest(a Action, root string, fresh bool) (string, error) {
+func rootDigest(a Action, root string, fresh bool) (string, string, error) {
+	validate := func(state treeState) (string, string, error) {
+		digest, err := validateTree(a, root, state)
+		return digest, state.Management, err
+	}
 	if a.Snapshot == nil || immutable(a, root) {
-		return validateTree(a, root, readTree(a, root))
+		return validate(readTree(a, root))
 	}
 	key := fingerprint("directory-view/v1", struct {
 		Workspace string
@@ -247,7 +260,7 @@ func rootDigest(a Action, root string, fresh bool) (string, error) {
 		Immutable []ImmutableRoot
 	}{a.Workspace, a.CacheDir, root, a.ImmutableRoots})
 	state := a.Snapshot.read(key, fresh, func() treeState { return readTree(a, root) })
-	return validateTree(a, root, state)
+	return validate(state)
 }
 
 func (s *SearchSnapshot) read(key string, fresh bool, inspect func() treeState) treeState {
@@ -323,8 +336,27 @@ func validateTree(a Action, root string, state treeState) (string, error) {
 	return state.Digest, nil
 }
 
+// These ordinary workspace files are not usually compiler inputs. Keep a
+// separate name digest so a macro, include or existence query can opt its
+// translation unit back into tracking them, even when a file is absent.
+func managementFile(name string) bool {
+	switch strings.ToLower(name) {
+	case "cpx.lock", "cpx.toml", "cpx-toolchain.toml", ".gitignore", ".gitattributes", ".editorconfig", "readme.md", "changelog.md", "project_status.md", "design.md", "agents.md":
+		return true
+	}
+	return false
+}
+
+func (a Action) noteManagementLookup(name string) {
+	if a.inputState != nil && !a.inputState.managementLookup &&
+		(managementFile(filepath.Base(name)) || runtime.GOOS == "windows" && strings.Contains(name, "~")) {
+		a.inputState.managementLookup = true
+	}
+}
+
 func readTree(a Action, root string) treeState {
 	var entries []treeEntry
+	var management []string
 	if err := verifyDepfilePath(root); err != nil {
 		return treeState{Err: err}
 	}
@@ -365,6 +397,10 @@ func readTree(a Action, root string) treeState {
 		case item.IsDir():
 			entry.Type = "directory"
 		case item.Type().IsRegular():
+			if managementFile(item.Name()) && pathID(filepath.Dir(path)) == pathID(a.Workspace) {
+				management = append(management, entry.Name)
+				return nil
+			}
 			entry.Type = "file"
 		case item.Type()&os.ModeSymlink != 0 || (runtime.GOOS == "windows" && item.Type()&os.ModeIrregular != 0):
 			entry.Type = "link"
@@ -401,7 +437,10 @@ func readTree(a Action, root string) treeState {
 	if state.Resolved != "" {
 		logicalResolved = a.logicalPath(state.Resolved)
 	}
-	state.Digest = fingerprint("directory-entries/v2", struct {
+	if len(management) != 0 {
+		state.Management = fingerprint("management-entries/v1", management)
+	}
+	state.Digest = fingerprint("directory-entries/v3", struct {
 		Resolved string
 		Entries  []treeEntry
 	}{logicalResolved, entries})
@@ -440,6 +479,7 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 			// Probe sources and search directories use absolute paths. Clang
 			// emits a relative name for an unresolved lookup with -MG.
 			// Search directory snapshots authenticate its absence.
+			a.noteManagementLookup(path)
 			continue
 		}
 		path = actionPath(a.Directory, path)
@@ -473,6 +513,9 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 	if err := verifyDependencySpellings(a, files, reads); err != nil {
 		return nil, err
 	}
+	if a.inputState != nil && a.inputState.managementLookup {
+		files = append(files, fileInput{Path: "@workspace-metadata", Kind: "lookup", Digest: a.inputState.managementNames})
+	}
 	return files, nil
 }
 
@@ -496,6 +539,7 @@ func bindDependency(a Action, path, logical string) dependencyPath {
 
 func dependency(a Action, binding dependencyPath) (fileInput, []byte, error) {
 	path := binding.physical
+	a.noteManagementLookup(path)
 	result := fileInput{Path: binding.logical, Kind: "header"}
 	if binding.immutableKey != "" {
 		result.Kind, result.Digest = "immutable", "verified-tree"
@@ -567,6 +611,14 @@ func filesMatch(a Action, prior []fileInput) bool {
 	if len(prior) == 0 {
 		return true
 	}
+	trackedNames := prior[len(prior)-1].Kind == "lookup"
+	if trackedNames {
+		last := prior[len(prior)-1]
+		if last.Path != "@workspace-metadata" || a.inputState == nil || last.Digest != a.inputState.managementNames || len(prior) == 1 {
+			return false
+		}
+		prior = prior[:len(prior)-1]
+	}
 	var reads []dependencyRead
 	reuseProof := a.inputState != nil && slices.Equal(a.inputState.proven, prior)
 	if !reuseProof {
@@ -592,7 +644,8 @@ func filesMatch(a Action, prior []fileInput) bool {
 			reads = append(reads, dependencyRead{path: binding, data: data})
 		}
 	}
-	return verifyDependencySpellings(a, prior, reads) == nil
+	return verifyDependencySpellings(a, prior, reads) == nil &&
+		(a.inputState == nil || !a.inputState.managementLookup || trackedNames)
 }
 
 // parseDepfile reads GCC/Clang make syntax with a single -MT target. It accepts

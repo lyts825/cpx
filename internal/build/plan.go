@@ -25,18 +25,21 @@ type unit struct {
 	nodeID                              string
 	packageVersion, packageABI          string
 	packageRevision                     int
+	licenseFile                         string
 	cStandard, debugInfo                string
 	optimization, warnings              string
 	visibility, subsystem               string
 	platformLinkage                     string
 	exceptions, rtti, warningsAsErrors  *bool
 	sourceTreeSHA256                    string
+	sourcePatches                       *model.SourcePatches
+	wasi                                *model.WASIPermissions
+	linkKey                             string
 	publicStandard                      string
 	sources, includes, defines          []string
 	assets                              []model.Asset
 	publicIncludes, publicDefines       []string
 	systemLibraries                     []string
-	frameworkFlags                      []string
 	features, compileFeatures           []string
 	linkFeatures                        []string
 	dependencies                        []dependency
@@ -53,7 +56,6 @@ type unit struct {
 	mappedHeaders                       actioncache.ImmutableRoot
 	syntheticSources                    map[string]syntheticSource
 	cxx                                 bool
-	objc                                bool
 	output, importLibrary               string
 	prebuilt                            *prebuiltUnit
 	runtimeFiles                        []string
@@ -75,14 +77,13 @@ type plan struct {
 }
 
 type planner struct {
-	graph              model.Graph
-	target             string
-	profile            model.Profile
-	platformConditions map[string]string
-	dependenciesOnly   bool
-	units              map[string]*unit
-	active             map[string]bool
-	order              []*unit
+	graph            model.Graph
+	target           string
+	profile          model.Profile
+	dependenciesOnly bool
+	units            map[string]*unit
+	active           map[string]bool
+	order            []*unit
 }
 
 func planGraph(graph model.Graph, target string, profile model.Profile, dependenciesOnly bool) (*plan, error) {
@@ -91,11 +92,6 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		return nil, fmt.Errorf("missing build root %q", graph.Root)
 	}
 	planner := planner{graph: graph, target: target, profile: profile, dependenciesOnly: dependenciesOnly, units: map[string]*unit{}, active: map[string]bool{}}
-	planner.platformConditions = make(map[string]string, len(graph.Conditions)+1)
-	maps.Copy(planner.platformConditions, graph.Conditions)
-	if _, declared := graph.Conditions["profile"]; !declared {
-		planner.platformConditions["profile"] = cmp.Or(profile.Name, "debug")
-	}
 	rootTarget := planner.findTarget(root, graph.TargetName)
 	if rootTarget == nil {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s/%s has no matching target for %s", packageName(root), graph.TargetName, target)
@@ -105,6 +101,11 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		return nil, err
 	}
 	p := &plan{graph: graph, root: unit, units: planner.order, profile: profile}
+	if !dependenciesOnly && (unit.kind == "bin" || unit.kind == "test") {
+		if err := p.bindApplication(rootTarget, target); err != nil {
+			return nil, err
+		}
+	}
 	shared := false
 	sharedOutputs := map[string]string{}
 	licenseDirs := map[string]bool{}
@@ -113,7 +114,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 		if built.kind == "sharedlib" {
 			shared = shared || !built.cABIBoundary()
 			name := built.name
-			if model.OSForTarget(target) == "windows" || model.OSForTarget(target) == "macos" {
+			if model.OSForTarget(target) == "windows" {
 				name = strings.ToLower(name)
 			}
 			if previous, exists := sharedOutputs[name]; exists {
@@ -127,7 +128,11 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 			}
 		} else if !licenseDirs[built.dir] {
 			licenseDirs[built.dir] = true
-			p.licenseFiles = append(p.licenseFiles, licenses(built.dir)...)
+			files, err := built.licenseSource().files()
+			if err != nil {
+				return nil, err
+			}
+			p.licenseFiles = append(p.licenseFiles, files...)
 		}
 	}
 	p.licenseFiles = unique(p.licenseFiles)
@@ -188,6 +193,9 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	u := &unit{
 		key: key, pkg: packageName(node), name: selected.Name, kind: selected.Kind, dir: dir,
 		nodeID:         id,
+		licenseFile:    cmp.Or(node.Manifest.Port.LicenseFile, node.Manifest.Package.LicenseFile),
+		sourcePatches:  node.SourcePatches,
+		wasi:           selected.WASI,
 		packageVersion: cmp.Or(node.Manifest.Port.Version, node.Manifest.Package.Version),
 		packageABI:     cmp.Or(node.Manifest.Port.ABI, node.Manifest.Package.ABI), packageRevision: node.Manifest.Port.Revision,
 		cStandard:        cmp.Or(selected.CStandard, b.profile.CStandard),
@@ -230,19 +238,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	localWhole := make(map[string]bool, len(selected.LocalWholeArchive))
 	maps.Copy(localWhole, selected.LocalWholeArchive)
 	buildOnlyDeps := make(map[string]string)
-	conditions := b.platformConditions
-	_, legacyLinkage := conditions["linkage"]
-	if !legacyLinkage && slices.ContainsFunc(selected.Platform, func(row model.Platform) bool { return row.When["linkage"] != "" }) {
-		conditions = maps.Clone(conditions)
-		linkage := cmp.Or(b.profile.Linkage, "static")
-		switch u.kind {
-		case "staticlib":
-			linkage = "static"
-		case "sharedlib":
-			linkage = "shared"
-		}
-		conditions["linkage"] = linkage
-	}
+	conditions := model.TargetPlatformConditions(b.graph.Conditions, *selected, b.profile)
+	_, legacyLinkage := b.graph.Conditions["linkage"]
 	for _, platform := range selected.Platform {
 		if model.MatchesFeatureConditions(platform.When, b.graph.Host, b.target, conditions, node.Features) {
 			selectedSources = append(selectedSources, platform.Sources...)
@@ -274,11 +271,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			}
 		}
 	}
-	u.defines = append(slices.Clone(b.profile.Defines), u.defines...)
-	if b.profile.Assertions != nil && !*b.profile.Assertions &&
-		!slices.ContainsFunc(u.defines, isNDEBUG) && !slices.ContainsFunc(u.publicDefines, isNDEBUG) {
-		u.defines = append(u.defines, "NDEBUG")
-	}
+	u.defines = b.profile.PrivateDefines(u.defines, u.publicDefines)
 	allowDev := id == b.graph.Root && selected.Kind == "test"
 	if node.Prebuilt != nil && node.Prebuilt.LocalPrefix {
 		u.dependencies, err = b.localPrebuiltDependencies(node.Prebuilt, u.pkg, u.name)
@@ -351,10 +344,6 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			}
 			generatedSources = true
 			language := sourceLanguage(output)
-			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
-				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s generated source %q requires Darwin Objective-C support", key, output)
-			}
-			u.objc = u.objc || objcLanguage(language)
 			u.cxx = u.cxx || cxxLanguage(language)
 			requiresModules = requiresModules || moduleExtension(output)
 		}
@@ -366,10 +355,6 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		}
 		for _, source := range u.sources {
 			language := sourceLanguage(source)
-			if objcLanguage(language) && model.OSForTarget(b.target) != "macos" {
-				return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s source %q requires Darwin Objective-C support (%s)", key, progressSource(u.dir, source), language)
-			}
-			u.objc = u.objc || objcLanguage(language)
 			u.cxx = u.cxx || cxxLanguage(language)
 			requiresModules = requiresModules || moduleExtension(source)
 		}
@@ -525,11 +510,6 @@ func (u *unit) setFeatureInputs(packageID string, features []string) {
 	slices.Sort(u.linkFeatures)
 	u.compileFeatures = slices.Compact(u.compileFeatures)
 	u.linkFeatures = slices.Compact(u.linkFeatures)
-}
-
-func isNDEBUG(definition string) bool {
-	name, _, _ := strings.Cut(definition, "=")
-	return name == "NDEBUG"
 }
 
 type compilationInterface struct {
@@ -742,10 +722,18 @@ func newerStandard(current, required string) string {
 	return current
 }
 
-func licenses(dir string) []string {
+type licenseSource struct{ dir, declared string }
+
+func (u *unit) licenseSource() licenseSource { return licenseSource{u.dir, u.licenseFile} }
+
+func (source licenseSource) files() ([]string, error) {
+	dir := source.dir
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		if source.declared != "" {
+			return nil, err
+		}
+		return nil, nil
 	}
 	var paths []string
 	for _, entry := range entries {
@@ -755,7 +743,27 @@ func licenses(dir string) []string {
 			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
 	}
-	return paths
+	if source.declared != "" {
+		file := dir
+		if !filepath.IsLocal(filepath.FromSlash(source.declared)) {
+			return nil, fmt.Errorf("MANIFEST_INVALID: invalid license-file %q", source.declared)
+		}
+		parts := strings.Split(source.declared, "/")
+		for i, name := range parts {
+			file = filepath.Join(file, name)
+			info, err := os.Lstat(file)
+			if err != nil {
+				return nil, fmt.Errorf("license-file %s: %w", source.declared, err)
+			}
+			if i < len(parts)-1 && !info.IsDir() || i == len(parts)-1 && (!info.Mode().IsRegular() || info.Size() == 0) {
+				return nil, fmt.Errorf("MANIFEST_INVALID: expected a regular, non-empty license-file below the package root: %s", file)
+			}
+		}
+		if !slices.Contains(paths, file) {
+			paths = append(paths, file)
+		}
+	}
+	return paths, nil
 }
 
 func unique[T comparable](values []T) []T {

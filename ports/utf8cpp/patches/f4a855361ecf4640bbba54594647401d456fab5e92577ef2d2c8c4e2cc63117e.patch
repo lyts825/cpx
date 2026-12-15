@@ -1,0 +1,158 @@
+--- a/include/utf8/checked.h
++++ b/include/utf8/checked.h
+@@ -31,6 +31,15 @@
+ #include "core.h"
+ #include <stdexcept>
+ 
++// Keep checked conversions fail-fast on WASI without exception handling.
++// Call utf8::is_valid or utf8::replace_invalid before converting untrusted input.
++#if defined(__wasi__) && !defined(__cpp_exceptions)
++#  include <cstdlib>
++#  define UTF8CPP_RAISE(error) ::std::abort()
++#else
++#  define UTF8CPP_RAISE(error) throw error
++#endif
++
+ namespace utf8
+ {
+     // Base for the exceptions that may be thrown from the library
+@@ -74,7 +83,7 @@
+     octet_iterator append(utfchar32_t cp, octet_iterator result)
+     {
+         if (!utf8::internal::is_code_point_valid(cp))
+-            throw invalid_code_point(cp);
++            UTF8CPP_RAISE(invalid_code_point(cp));
+ 
+         return internal::append(cp, result);
+     }
+@@ -88,7 +97,7 @@
+     word_iterator append16(utfchar32_t cp, word_iterator result)
+     {
+         if (!utf8::internal::is_code_point_valid(cp))
+-            throw invalid_code_point(cp);
++            UTF8CPP_RAISE(invalid_code_point(cp));
+ 
+         return internal::append16(cp, result);
+     }
+@@ -194,13 +203,13 @@
+             case internal::UTF8_OK :
+                 break;
+             case internal::NOT_ENOUGH_ROOM :
+-                throw not_enough_room();
++                UTF8CPP_RAISE(not_enough_room());
+             case internal::INVALID_LEAD :
+             case internal::INCOMPLETE_SEQUENCE :
+             case internal::OVERLONG_SEQUENCE :
+-                throw invalid_utf8(static_cast<utfchar8_t>(*it));
++                UTF8CPP_RAISE(invalid_utf8(static_cast<utfchar8_t>(*it)));
+             case internal::INVALID_CODE_POINT :
+-                throw invalid_code_point(cp);
++                UTF8CPP_RAISE(invalid_code_point(cp));
+         }
+         return cp;
+     }
+@@ -211,9 +220,9 @@
+         utfchar32_t cp = 0;
+         internal::utf_error err_code = utf8::internal::validate_next16(it, end, cp);
+         if (err_code == internal::NOT_ENOUGH_ROOM)
+-            throw not_enough_room();
++            UTF8CPP_RAISE(not_enough_room());
+         else if (err_code != internal::UTF8_OK)
+-            throw invalid_utf16(static_cast<utfchar16_t>(*it));
++            UTF8CPP_RAISE(invalid_utf16(static_cast<utfchar16_t>(*it)));
+         return cp;
+     }
+ 
+@@ -234,13 +243,13 @@
+     {
+         // can't do much if it == start
+         if (it == start)
+-            throw not_enough_room();
++            UTF8CPP_RAISE(not_enough_room());
+ 
+         octet_iterator end = it;
+         // Go back until we hit either a lead octet or start
+         while (utf8::internal::is_trail(*(--it)))
+             if (it == start)
+-                throw invalid_utf8(*it); // error - no lead byte in the sequence
++                UTF8CPP_RAISE(invalid_utf8(*it)); // error - no lead byte in the sequence
+         return utf8::peek_next(it, end);
+     }
+ 
+@@ -249,12 +258,12 @@
+     {
+         // can't do much if it == start
+         if (it == start)
+-            throw not_enough_room();
++            UTF8CPP_RAISE(not_enough_room());
+ 
+         word_iterator end = it;
+         while (utf8::internal::is_trail_surrogate(static_cast<utfchar32_t>(*(--it))))
+             if (it == start)
+-                throw invalid_utf16(*it);
++                UTF8CPP_RAISE(invalid_utf16(*it));
+         return utf8::peek_next16(it, end);
+     }
+ 
+@@ -318,15 +327,15 @@
+                     if (utf8::internal::is_trail_surrogate(trail_surrogate))
+                         cp = (cp << 10) + trail_surrogate + internal::SURROGATE_OFFSET;
+                     else
+-                        throw invalid_utf16(static_cast<utfchar16_t>(trail_surrogate));
++                        UTF8CPP_RAISE(invalid_utf16(static_cast<utfchar16_t>(trail_surrogate)));
+                 }
+                 else
+-                    throw invalid_utf16(static_cast<utfchar16_t>(cp));
++                    UTF8CPP_RAISE(invalid_utf16(static_cast<utfchar16_t>(cp)));
+ 
+             }
+             // Lone trail surrogate
+             else if (utf8::internal::is_trail_surrogate(cp))
+-                throw invalid_utf16(static_cast<utfchar16_t>(cp));
++                UTF8CPP_RAISE(invalid_utf16(static_cast<utfchar16_t>(cp)));
+ 
+             result = utf8::append(cp, result);
+         }
+@@ -385,7 +394,7 @@
+                it(octet_it), range_start(rangestart), range_end(rangeend)
+       {
+           if (it < range_start || it > range_end)
+-              throw std::out_of_range("Invalid utf-8 iterator position");
++              UTF8CPP_RAISE(std::out_of_range("Invalid utf-8 iterator position"));
+       }
+       // the default "big three" are OK
+       octet_iterator base () const { return it; }
+@@ -397,7 +406,7 @@
+       bool operator == (const iterator& rhs) const
+       {
+           if (range_start != rhs.range_start || range_end != rhs.range_end)
+-              throw std::logic_error("Comparing utf-8 iterators defined with different ranges");
++              UTF8CPP_RAISE(std::logic_error("Comparing utf-8 iterators defined with different ranges"));
+           return (it == rhs.it);
+       }
+       bool operator != (const iterator& rhs) const
+@@ -446,7 +455,7 @@
+                it(word_it), range_start(rangestart), range_end(rangeend)
+       {
+           if (it < range_start || it > range_end)
+-              throw std::out_of_range("Invalid utf-16 iterator position");
++              UTF8CPP_RAISE(std::out_of_range("Invalid utf-16 iterator position"));
+       }
+       // the default "big three" are OK
+       word_iterator base () const { return it; }
+@@ -458,7 +467,7 @@
+       bool operator == (const iterator16& rhs) const
+       {
+           if (range_start != rhs.range_start || range_end != rhs.range_end)
+-              throw std::logic_error("Comparing utf-16 iterators defined with different ranges");
++              UTF8CPP_RAISE(std::logic_error("Comparing utf-16 iterators defined with different ranges"));
+           return (it == rhs.it);
+       }
+       bool operator != (const iterator16& rhs) const
+@@ -498,4 +507,6 @@
+ #include "cpp11.h"
+ #endif // C++ 11 or later
+ 
++#undef UTF8CPP_RAISE
++
+ #endif //header guard

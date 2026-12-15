@@ -66,7 +66,7 @@ func (b executor) runAction(ctx context.Context, action actioncache.Action) (act
 	result, err := b.cache.Run(ctx, action)
 	if err == nil {
 		if b.export != nil {
-			b.export.recordAction(action, b.stage)
+			b.export.recordAction(action, b.stage, result.Key)
 		}
 		for i, artifact := range result.Artifacts {
 			if artifact != nil {
@@ -114,6 +114,12 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		physical = nativePCHFlags(u, flags, pch.input.Path)
 	}
 	a := b.action(tool, "compile", sourceName, p, u, compileArguments(logical, source, logicalOutput, ""))
+	if b.opt.Tools.HostGNU() || b.opt.Tools.CL() {
+		// System include paths and the native CL driver cannot certify a
+		// Clang depfile. Preserve object content tracking for downstream jobs.
+		a.UncachedReason = "native compiler inputs are not covered by a verified dependency manifest"
+		a.OmitUncachedDepfile = true
+	}
 	a.Inputs = append([]actioncache.Input{{Path: source, Kind: "source"}}, modules.inputs...)
 	if pch != nil {
 		a.StagingRoot = b.stage
@@ -157,6 +163,9 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		}
 		a.Inputs[0].ExpectedSHA256 = digest
 	}
+	if !assembly && pch == nil && len(modules.actual) == 0 {
+		a.UndefinedByDriver = b.undefinedMacroProbe(ctx, u.dir, tool, textual)
+	}
 	if language != "assembler" {
 		a.Scan = func(ctx context.Context, dep string) error {
 			return b.scanCompileInputs(ctx, u.dir, tool, textual, source, dep, preprocessedAssembly)
@@ -198,6 +207,9 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 
 func compileArguments(flags []string, source, output, dep string) []string {
 	args := slices.Clone(flags)
+	if clFlags(flags) {
+		return append(args, "/c", "/Fo"+output, source)
+	}
 	if dep != "" {
 		args = append(args, "-MD", "-MF", dep, "-MT", "cpx-target")
 	}
@@ -249,6 +261,9 @@ func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actio
 }
 
 func archiveArguments(opt Options, output string, objects []actioncache.Input, logical bool) []string {
+	if opt.Tools.CL() {
+		return addInputs([]string{"/nologo", "/out:" + output}, objects, logical)
+	}
 	return addInputs(append(slices.Clone(opt.Tools.ARArgs), "rcsD", output), objects, logical)
 }
 
@@ -302,12 +317,16 @@ func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script
 			file = input.LogicalPath
 		}
 		if input.wholeArchive {
-			args = appendWholeArchive(args, opt.Target, file)
+			args = appendWholeArchive(args, file)
 		} else {
 			args = append(args, file)
 		}
 	}
-	return tool, append(args, libraries...)
+	args = append(args, libraries...)
+	if opt.Tools.Flavor == "clang-linux" {
+		args = append(args, opt.Tools.LinuxLinkInputs(u.kind == "sharedlib", p.useCXX && !u.cABIBoundary() && p.runtimeLibrary == "")...)
+	}
+	return tool, args
 }
 
 func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
@@ -326,11 +345,6 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if err != nil {
 		return false, fmt.Errorf("link %s: %w", u.key, err)
 	}
-	objcStub, objcError := objcLinkRuntime(b.opt.Tools, u, system)
-	if objcStub != "" {
-		libraries = append(libraries, objcStub)
-		libraryFiles = append(libraryFiles, objcStub)
-	}
 	main := b.logical(p, u, filepath.Base(u.output))
 	var importLib string
 	if u.importLibrary != "" {
@@ -344,6 +358,9 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	}
 	tool, canonical := linkArguments(b.opt, p, u, main, importLib, linker, script, inputs, libraries, true)
 	a := b.action(tool, "link", u.name, p, u, canonical)
+	if b.opt.Tools.HostGNU() {
+		a.UncachedReason = "local linker uses mutable host libraries"
+	}
 	for _, input := range inputs {
 		a.Inputs = append(a.Inputs, input.Input)
 	}
@@ -377,9 +394,6 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 		}
 		_, args := linkArguments(b.opt, p, u, outputs[0], importLib, linker, scriptPath, inputs, libraries, false)
 		if err := b.command(ctx, u.dir, tool, args); err != nil {
-			if objcError != nil && ctx.Err() == nil && objcUnresolved(err) {
-				return fmt.Errorf("%w: %w", objcError, err)
-			}
 			return err
 		}
 		if u.cABI != nil {
@@ -391,6 +405,7 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	if err != nil {
 		return false, fmt.Errorf("link %s: %w", u.key, err)
 	}
+	u.linkKey = result.Key
 	return result.Hit, nil
 }
 

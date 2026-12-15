@@ -1,0 +1,7 @@
+release = "https://github.com/yaml/libyaml/tree/0.2.7"
+url = "https://codeload.github.com/yaml/libyaml/tar.gz/refs/tags/0.2.7"
+filename = "libyaml-0.2.7-source.tar.gz"
+sha256 = "7f76964485c67dc4e1537fdfd4ad5c8772bcef501c5451b617e43f831034994e"
+root = "libyaml-0.2.7"
+licenses = ["License"]
+include = ["include/yaml.h", "src/yaml_private.h", "src/*.c"]

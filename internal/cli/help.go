@@ -12,10 +12,15 @@ type optionSpec struct {
 }
 
 var optionSpecs = map[string]optionSpec{
+	"compiler":            {value: "SELECTOR", description: "本次选择 auto、gcc、clang、clang-msvc、msvc、候选编号或绝对路径，default 忽略绑定"},
 	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
 	"generator":           {value: "NAME", description: "为 cmake-external 模式选择生成器，默认优先 Ninja"},
 	"cmake-define":        {short: 'D', value: "KEY=VALUE", description: "为 cpx 原生读取 CMake 工程设置变量，可重复指定"},
 	"env":                 {value: "DIR", description: "选择虚拟环境目录"},
+	"env-name":            {value: "NAME", description: "选择工作区清单声明的命名环境"},
+	"name":                {value: "NAME", description: "按工作区环境名称创建或刷新，等同 --env-name"},
+	"threads":             {description: "生成 wasm32-wasip1-threads 多线程工程，自动启用 --portable"},
+	"portable":            {description: "使用格式 2，声明原生环境和 wasm32-wasip1 的 portable 环境"},
 	"no-dev":              {description: "排除测试目标及其开发依赖"},
 	"include-self":        {description: "构建并导出当前成员自己的库"},
 	"layout":              {value: "flat|isolated", description: "选择头文件布局，默认 flat"},
@@ -40,15 +45,17 @@ var optionSpecs = map[string]optionSpec{
 	"profile":             {short: 'p', value: "PROFILE", description: "选择构建配置，例如 debug 或 release"},
 	"features":            {value: "NAME[,NAME...]", description: "启用逗号分隔的工作区根特性"},
 	"all-features":        {description: "启用所选工作区根包声明的全部特性"},
+	"all-targets":         {description: "覆盖锁中全部目标、成员和特性组合"},
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
+	"when":                {value: "KEY=VALUE", description: "写入依赖条件，如 --when os=linux。可重复指定不同的键，已有条件按键更新"},
 	"check":               {description: "校验现有 cpx.lock 是否与清单匹配而不修改文件"},
 	"locked":              {description: "要求现有 cpx.lock 完整匹配清单且不改写锁文件"},
 	"frozen":              {description: "离线使用现有 cpx.lock，跳过刷新检查（与 --fetch 互斥）"},
 	"offline":             {description: "严格离线模式，禁止一切网络请求"},
 	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
 	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
-	"verify-toolchain":    {description: "按完整树清单复核内置工具链载荷"},
+	"verify-toolchain":    {description: "按清单复核发行工具链，或重新试编译已绑定的本机工具链"},
 	"allow-native-tools":  {description: "允许经过隔离校验的工作区原生生成器运行"},
 	"verbose":             {short: 'v', description: "显示详细构建动作和缓存命中"},
 	"quiet":               {short: 'q', description: "隐藏常规状态、进度和耗时摘要"},
@@ -63,25 +70,39 @@ var optionSpecs = map[string]optionSpec{
 	"upgrade":             {short: 'U', description: "根据当前注册表索引升级全部依赖版本与修订"},
 	"upgrade-package":     {short: 'P', value: "PACKAGE", description: "只升级指定依赖包，可重复指定"},
 	"no-ide":              {description: "跳过自动维护 .cpx/ide/compile_commands.json"},
+	"timings":             {description: "显示各阶段累计耗时，配合 --json 输出 timings_ms"},
+	"daemon":              {description: "将构建交给已启动的本机常驻服务"},
 	"ide-only":            {description: "仅生成/刷新 IDE 编译数据库与调试路径映射"},
 	"output":              {short: 'o', value: "DIR", description: "指定导出库 SDK 安装前缀的目标目录"},
 	"cmake":               {description: "随 SDK 导出供外部 CMake 工程使用的 cpxConfig.cmake"},
 	"offline-mirror":      {value: "PATH", description: "按现有锁文件导出可离线重放的注册表目录或 ZIP"},
-	"registry-name":       {value: "NAME", description: "设定稀疏注册表名称。已有目录沿用原名，新目录默认为 local"},
+	"from":                {value: "NAME", description: "迁移前的逻辑注册表名称，默认 curated"},
+	"to":                  {value: "NAME", description: "迁移后的逻辑注册表名称，默认 cpx"},
+	"apply":               {value: "SHA256", description: "按预览摘要确认，输入或拟写入内容改变即停止"},
+	"undo":                {description: "恢复已撤回的修订，使其可用于新求解"},
+	"registry-name":       {value: "NAME", description: "选择注册表名称。打包时已有目录沿用原名，新目录默认为 local"},
+	"page":                {value: "N", description: "按包名分页，页码从 1 开始"},
+	"limit":               {value: "N", description: "每页返回的包名数，默认 20，最多 1000"},
 	"artifacts-dir":       {value: "DIR", description: "指定本地预编译归档目录，归档以 SHA-256 命名"},
 	"sign-key":            {value: "PEM", description: "用 PKCS#8 PEM 格式的 Ed25519 私钥签名注册表"},
 	"bundle":              {description: "生成包含非系统运行库和资源的独立应用分发目录"},
 	"sbom":                {description: "在 --bundle 或 SDK 导出物中生成 SPDX 2.3 JSON 物料清单"},
 	"json":                {description: "将结构化结果以 JSON 写入标准输出，关闭进度输出"},
 	"from-cmake":          {description: "在严格环境中采集作者侧 CMake 安装产物"},
-	"format-version":      {value: "N", description: "选择 metadata JSON 格式版本（当前支持 1）"},
+	"format-version":      {value: "N", description: "选择 metadata JSON 格式，版本 2 还列出环境、组件和运行权限"},
 	"depth":               {short: 'd', value: "N", description: "限制依赖树最大展开深度（0 仅显示根）"},
 	"invert":              {description: "反转依赖树，展示每个包的反向依赖链路"},
 	"recipe":              {value: "DIR", description: "指定包含 port.toml 的配方目录"},
 	"source":              {value: "PATH", description: "指定本地源码目录或上游归档"},
 	"fail-fast":           {description: "首个测试失败后停止派发其余测试"},
 	"no-run":              {description: "仅构建所选测试目标而不执行"},
-	"timeout":             {value: "DURATION", description: "每个测试进程的最长运行时间，例如 30s 或 5m"},
+	"engine":              {value: "MODE", description: "选择 WASI 执行引擎，默认 auto，可指定 interpreter 或 compiler。多线程目标要求 compiler"},
+	"max-threads":         {value: "N", description: "每个 WASI 应用最多同时运行的线程数，含主线程，默认 16，范围 1 至 64"},
+	"timeout":             {value: "DURATION", description: "每个测试或 WASI 应用的最长运行时间，例如 30s 或 5m"},
+	"allow-env":           {value: "NAME", description: "授权 WASI 应用读取已声明的环境变量，可重复"},
+	"allow-dir":           {value: "SLOT=DIR", description: "将目录只读映射至 WASI 应用的 /SLOT，可重复"},
+	"allow-write-dir":     {value: "SLOT=DIR", description: "允许 WASI 应用读写 /SLOT 下的文件，不含重命名和删除，可重复"},
+	"allow-manage-dir":    {value: "SLOT=DIR", description: "允许 WASI 应用读写、重命名和删除 /SLOT 下的文件及空目录，可重复"},
 	"dist":                {description: "只清理当前工程的 .cpx/dist 分发目录"},
 	"dry-run":             {description: "预演操作并报告结果"},
 	"max-age":             {value: "DURATION", description: "指定缓存回收时限，默认 30d"},
@@ -178,8 +199,12 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
+	case (cmdName == "prepare" || cmdName == "repair") && key == "source":
+		return "指定工具链归档、本地目录或 HTTPS 镜像根地址，联网需要 --fetch"
 	case cmdName == "clean" && key == "env":
-		return "删除当前工程的 .cpx/env 虚拟环境"
+		return "删除选中的项目环境，可用 --env-name 指定名称"
+	case cmdName == "variants" && key == "verify":
+		return "按变体收据复核缓存对象的摘要"
 	case cmdName == "configure" && key == "offline":
 		return "禁止 cpx 依赖解析联网，外部 CMake 配置由工程控制"
 	case (cmdName == "build" || cmdName == "run") && key == "cmake":

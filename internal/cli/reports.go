@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 
 	"cpx/internal/build"
 	"cpx/internal/resolve"
+	"cpx/internal/toolchain"
 )
 
 func writeJSON(out io.Writer, value any) error {
@@ -13,15 +15,18 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
-	Compatibility []compatibilityRecord `json:"compatibility,omitempty"`
-	Command       string                `json:"command"`
-	Mode          string                `json:"mode"`
-	Target        string                `json:"target,omitempty"`
-	Profile       string                `json:"profile,omitempty"`
-	Path          string                `json:"path,omitempty"`
-	Message       string                `json:"message,omitempty"`
-	DurationMs    int64                 `json:"duration_ms,omitempty"`
-	Products      []buildProductResult  `json:"products"`
+	Timings         map[string]float64    `json:"timings_ms,omitempty"`
+	Compiler        *toolchain.Candidate  `json:"compiler,omitempty"`
+	ToolchainDigest string                `json:"toolchain_digest,omitempty"`
+	Compatibility   []compatibilityRecord `json:"compatibility,omitempty"`
+	Command         string                `json:"command"`
+	Mode            string                `json:"mode"`
+	Target          string                `json:"target,omitempty"`
+	Profile         string                `json:"profile,omitempty"`
+	Path            string                `json:"path,omitempty"`
+	Message         string                `json:"message,omitempty"`
+	DurationMs      int64                 `json:"duration_ms,omitempty"`
+	Products        []buildProductResult  `json:"products"`
 }
 
 type buildProductResult struct {
@@ -39,6 +44,7 @@ type dependencyResult struct {
 	Removed       []resolve.PackageSummary `json:"removed,omitempty"`
 	Updated       []resolve.PackageUpdate  `json:"updated,omitempty"`
 	LockChanged   bool                     `json:"lock_changed,omitempty"`
+	DryRun        bool                     `json:"dry_run,omitempty"`
 	DurationMs    int64                    `json:"duration_ms,omitempty"`
 }
 
@@ -71,6 +77,7 @@ func writeLockResult(out, errOut io.Writer, o options, path string, report resol
 	if o.values["json"] != "" {
 		return writeJSON(out, dependencyResult{
 			Command:       "lock",
+			DryRun:        o.values["dry-run"] != "",
 			Path:          path,
 			TotalPackages: report.TotalPackages,
 			Added:         report.Added,
@@ -82,6 +89,13 @@ func writeLockResult(out, errOut io.Writer, o options, path string, report resol
 	}
 	if o.showProgress() {
 		writeResolutionSummary(errOut, o.color, report, checkOnly)
+		if o.values["dry-run"] != "" {
+			if report.LockChanged {
+				fmt.Fprintln(errOut, "预演发现锁文件变更，未写入 cpx.lock")
+			} else {
+				fmt.Fprintln(errOut, "预演未发现锁文件变更")
+			}
+		}
 	}
 	return nil
 }

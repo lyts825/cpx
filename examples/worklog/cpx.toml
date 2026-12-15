@@ -1,0 +1,53 @@
+format = 2
+
+[workspace]
+resolve-targets = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { host = "x86_64-w64-windows-gnu", target = "x86_64-pc-windows-msvc" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1" },
+  { host = "x86_64-w64-windows-gnu", target = "wasm32-wasip1-threads" },
+  { host = "x86_64-unknown-linux-gnu", target = "wasm32-wasip1-threads" },
+]
+
+[environments.default]
+profile = "debug"
+
+[environments.ci]
+profile = "release"
+
+[environments.portable]
+extends = "ci"
+target = "wasm32-wasip1"
+prebuilt = "never"
+
+[environments.parallel]
+extends = "ci"
+target = "wasm32-wasip1-threads"
+prebuilt = "never"
+
+[package]
+name = "worklog"
+version = "0.1.0"
+edition = "c++17"
+
+[dependencies]
+args = { registry = "cpx", version = "^0.1.0" }
+codec = { registry = "cpx", version = "^0.1.0" }
+date = { registry = "cpx", version = "^0.1.0" }
+decimal = { registry = "cpx", version = "^0.1.0" }
+diag = { registry = "cpx", version = "^0.1.0" }
+fs = { registry = "cpx", version = "^0.1.0" }
+glob = { registry = "cpx", version = "^0.1.0" }
+table = { registry = "cpx", version = "^0.1.0" }
+text = { registry = "cpx", version = "^0.1.0" }
+
+[[targets]]
+name = "worklog"
+kind = "bin"
+sources = ["src/main.cpp"]
+
+[targets.wasi.optional]
+read = ["input"]
+manage = ["out"]
