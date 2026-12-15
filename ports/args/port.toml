@@ -10,7 +10,7 @@ supports = [
 [port]
 name = "args"
 version = "0.1.0"
-revision = 1
+revision = 2
 description = "Parse command-line flags, values, repeated options and positional arguments"
 license-file = "NOTICE"
 abi = "cxx"
@@ -18,8 +18,8 @@ edition = "c++17"
 
 [source]
 kind = "archive"
-sha256 = "762554e3cfeb8fd6f5c238a621b6a2a0e6fbdf25e0752574fe1a7a744c0f4880"
-tree-sha256 = "b7c142e4f57640169cb55cdecdeecfbcafe4bfc149aaa323973935741603a1ba"
+sha256 = "3a3b61730753bbdf522e212bc77960369a81a9fa7e9982eff6eb082191ab3e3f"
+tree-sha256 = "ac16487511a9420589c838ad8f4ba7d5999f87ea476b0ecfe2240e9059283fae"
 
 [build]
 driver = "header-only"
@@ -32,6 +32,10 @@ name = "args"
 kind = "header-only"
 public-headers = ["include"]
 dependencies = ["core"]
+
+[[targets.platform]]
+when = { os = "windows" }
+system-libraries = ["shell32"]
 
 [targets.export]
 cmake-package = "cpx_args"

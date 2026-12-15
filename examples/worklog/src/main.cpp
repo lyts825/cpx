@@ -1,4 +1,4 @@
-#include <cpx/args.hpp>
+#include <cpx/process_args.hpp>
 #include <cpx/codec.hpp>
 #include <cpx/date.hpp>
 #include <cpx/decimal.hpp>
@@ -34,7 +34,7 @@ static int fail(const char* code, const std::string& message) {
 int main(int argc, char** argv) {
     using cpx::args::kind;
     cpx::args::issue issue;
-    auto args = cpx::args::parse(argc, argv, {
+    auto args = cpx::args::parse_main(argc, argv, {
         {"help", 'h'}, {"week", 'w', kind::value}, {"match", 'm', kind::many},
         {"format", 'f', kind::value}, {"input", 'i', kind::value}, {"base64", 'b'}, {"save", 's'}
     }, &issue);

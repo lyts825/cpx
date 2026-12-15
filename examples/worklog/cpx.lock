@@ -7,11 +7,11 @@ snapshot-sha256 = '0be0ce188666bfcc992ba69597f1849c65cc98d50df3e1db426f5cc7a83c1
 kind = 'sparse'
 
 [[package]]
-id = 'cpx/args@0.1.0#1'
-archive-sha256 = '762554e3cfeb8fd6f5c238a621b6a2a0e6fbdf25e0752574fe1a7a744c0f4880'
-source-tree-sha256 = 'b7c142e4f57640169cb55cdecdeecfbcafe4bfc149aaa323973935741603a1ba'
-port-tree-sha256 = '8b40c0030ac8469a934a7096a8bb1bbbc55483e879baa787c5df31311395c26c'
-port-archive-sha256 = '7804b66178f1e0bea5dbc1c908bc0cd6546cd1350e6f467d994343da56041120'
+id = 'cpx/args@0.1.0#2'
+archive-sha256 = '3a3b61730753bbdf522e212bc77960369a81a9fa7e9982eff6eb082191ab3e3f'
+source-tree-sha256 = 'ac16487511a9420589c838ad8f4ba7d5999f87ea476b0ecfe2240e9059283fae'
+port-tree-sha256 = 'b72f37dfee79efa2b831a9614f131863d58a4bd0371e4d670c915d650e092469'
+port-archive-sha256 = '9ce490e1547691418d4944265bfb93df19fcb87ac9194ff472dffc3e013b9475'
 patch-sha256 = []
 
 [[package]]
@@ -102,7 +102,7 @@ root-features = []
 selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
 
 [[solution.edge]]
-from = 'cpx/args@0.1.0#1'
+from = 'cpx/args@0.1.0#2'
 to = 'cpx/core@0.1.0#1'
 name = 'core'
 context = 'target'
@@ -202,7 +202,7 @@ request = '=2.12.0'
 
 [[solution.edge]]
 from = 'workspace:worklog'
-to = 'cpx/args@0.1.0#1'
+to = 'cpx/args@0.1.0#2'
 name = 'args'
 context = 'target'
 public = false
