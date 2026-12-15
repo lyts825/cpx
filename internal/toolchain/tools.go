@@ -41,6 +41,9 @@ var ErrUntrusted = errors.New("ARTIFACT_UNTRUSTED")
 // Tools exposes paths and arguments for a private toolchain. Close releases the
 // shared lease when the caller has finished using the tools and runtime files.
 type Tools struct {
+	// Local identifies the host installation selected explicitly by the user.
+	// Visual Studio tools run from the same verified snapshot as the MSVC target.
+	Local                    *Candidate
 	CC, CXX, AR, Linker      string
 	CCArgs, CXXArgs, ARArgs  []string
 	Target, ID, Root, Flavor string
@@ -52,6 +55,15 @@ type Tools struct {
 	verifiedFiles            map[string]criticalFile
 	release                  func() error
 }
+
+// HostGNU drivers read mutable host headers and libraries outside the
+// authenticated cpx distribution. Do not treat the installation as immutable.
+func (tools *Tools) HostGNU() bool {
+	return tools.Local != nil && tools.Target != platform.MSVCTarget
+}
+
+func (tools *Tools) GCC() bool { return tools.Flavor == "gcc" }
+func (tools *Tools) CL() bool  { return tools.Flavor == "msvc-cl" }
 
 // VerifiedFile returns an installed file certified by the embedded release
 // index and already verified during Open. A file added to the cache locally

@@ -61,7 +61,7 @@ func loadCMakeGraphs(ctx context.Context, root string, o options, opt resolve.Op
 	if !model.SupportedTarget(opt.Target) {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() {
+	if opt.Target != toolchain.HostTarget() && !opt.LocalMSVC {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	return cmakeproject.Load(ctx, root, opt.Target, opt.Profile, o.cmakeDefinitions)
@@ -72,15 +72,21 @@ func buildCMakeProject(ctx context.Context, name, root, executable string, o opt
 	if err != nil {
 		return err
 	}
-	o.cmakeGraphs, err = loadCMakeGraphs(ctx, root, o, opt)
-	if err != nil {
-		return err
-	}
 	ctx, release, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
 	if err != nil {
 		return phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
+	if err := o.selectLocalCompiler(ctx, root, &opt, errOut); err != nil {
+		return err
+	}
+	if o.checkedCompiler != nil {
+		defer releaseAfter(&resultErr, o.checkedCompiler.Close)
+	}
+	o.cmakeGraphs, err = loadCMakeGraphs(ctx, root, o, opt)
+	if err != nil {
+		return err
+	}
 	opt.Context = ctx
 	mode := ""
 	if o.values["bundle"] != "" {

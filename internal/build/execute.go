@@ -114,6 +114,12 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		physical = nativePCHFlags(u, flags, pch.input.Path)
 	}
 	a := b.action(tool, "compile", sourceName, p, u, compileArguments(logical, source, logicalOutput, ""))
+	if b.opt.Tools.HostGNU() || b.opt.Tools.CL() {
+		// System include paths and the native CL driver cannot certify a
+		// Clang depfile. Preserve object content tracking for downstream jobs.
+		a.UncachedReason = "native compiler inputs are not covered by a verified dependency manifest"
+		a.OmitUncachedDepfile = true
+	}
 	a.Inputs = append([]actioncache.Input{{Path: source, Kind: "source"}}, modules.inputs...)
 	if pch != nil {
 		a.StagingRoot = b.stage
@@ -201,6 +207,9 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 
 func compileArguments(flags []string, source, output, dep string) []string {
 	args := slices.Clone(flags)
+	if clFlags(flags) {
+		return append(args, "/c", "/Fo"+output, source)
+	}
 	if dep != "" {
 		args = append(args, "-MD", "-MF", dep, "-MT", "cpx-target")
 	}
@@ -252,6 +261,9 @@ func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actio
 }
 
 func archiveArguments(opt Options, output string, objects []actioncache.Input, logical bool) []string {
+	if opt.Tools.CL() {
+		return addInputs([]string{"/nologo", "/out:" + output}, objects, logical)
+	}
 	return addInputs(append(slices.Clone(opt.Tools.ARArgs), "rcsD", output), objects, logical)
 }
 
@@ -342,6 +354,9 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	}
 	tool, canonical := linkArguments(b.opt, p, u, main, importLib, linker, script, inputs, libraries, true)
 	a := b.action(tool, "link", u.name, p, u, canonical)
+	if b.opt.Tools.HostGNU() {
+		a.UncachedReason = "local linker uses mutable host libraries"
+	}
 	for _, input := range inputs {
 		a.Inputs = append(a.Inputs, input.Input)
 	}

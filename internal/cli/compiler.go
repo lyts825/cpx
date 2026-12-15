@@ -17,21 +17,22 @@ import (
 )
 
 type compilerResult struct {
-	Mode            string   `json:"mode"`
-	Project         string   `json:"project"`
-	Target          string   `json:"target"`
-	Profile         string   `json:"profile"`
-	Toolchain       string   `json:"toolchain"`
-	ToolchainDigest string   `json:"toolchain_digest"`
-	CC              string   `json:"cc"`
-	CXX             string   `json:"cxx"`
-	CCArgs          []string `json:"cc_args,omitempty"`
-	CXXArgs         []string `json:"cxx_args,omitempty"`
-	Environment     string   `json:"environment,omitempty"`
-	ToolchainFile   string   `json:"cmake_toolchain_file,omitempty"`
-	Generator       string   `json:"generator,omitempty"`
-	BuildDir        string   `json:"build_dir,omitempty"`
-	CompileCommands string   `json:"compile_commands,omitempty"`
+	Compiler        *toolchain.Candidate `json:"compiler,omitempty"`
+	Mode            string               `json:"mode"`
+	Project         string               `json:"project"`
+	Target          string               `json:"target"`
+	Profile         string               `json:"profile"`
+	Toolchain       string               `json:"toolchain"`
+	ToolchainDigest string               `json:"toolchain_digest"`
+	CC              string               `json:"cc"`
+	CXX             string               `json:"cxx"`
+	CCArgs          []string             `json:"cc_args,omitempty"`
+	CXXArgs         []string             `json:"cxx_args,omitempty"`
+	Environment     string               `json:"environment,omitempty"`
+	ToolchainFile   string               `json:"cmake_toolchain_file,omitempty"`
+	Generator       string               `json:"generator,omitempty"`
+	BuildDir        string               `json:"build_dir,omitempty"`
+	CompileCommands string               `json:"compile_commands,omitempty"`
 }
 
 func compilerCommand(ctx context.Context, cmd command, args []string, inv Invocation, out, errOut io.Writer) error {
@@ -51,6 +52,9 @@ func compilerCommand(ctx context.Context, cmd command, args []string, inv Invoca
 	if o.help {
 		commandHelp(out, sub, inv.Color, o.helpLong)
 		return nil
+	}
+	if sub.name != "configure" {
+		return localCompilerCommand(ctx, sub.name, o, out, errOut)
 	}
 	if len(o.positional) != 0 {
 		return usageError("用法 cpx %s", sub.usage)
@@ -106,6 +110,21 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 			return err
 		}
 	}
+	ctx, release, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
+	if err != nil {
+		return phase("CACHE_FAILED", err)
+	}
+	defer releaseAfter(&resultErr, release)
+	if mode == model.BuildSystemCPX || mode == model.BuildSystemCMakeNative {
+		if err := o.selectLocalCompiler(ctx, source, &opt, errOut); err != nil {
+			return err
+		}
+		if o.checkedCompiler != nil {
+			defer releaseAfter(&resultErr, o.checkedCompiler.Close)
+		}
+	} else if s := o.values["compiler"]; s != "" && s != "default" && s != "bundled" {
+		return usageError("本机编译器可用于 cpx 或 cmake-native 工程，外部环境使用默认工具链")
+	}
 	if mode == model.BuildSystemCMakeNative {
 		root = source
 		o.cmakeGraphs, err = loadCMakeGraphs(ctx, source, o, opt)
@@ -113,29 +132,29 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 			return err
 		}
 	}
-	ctx, release, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
-	if err != nil {
-		return phase("CACHE_FAILED", err)
-	}
-	defer releaseAfter(&resultErr, release)
 	opt.Context, opt.Progress = ctx, o.downloadProgress(errOut)
-	tools, err := toolchain.OpenContextWithProgress(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
-	if err != nil {
-		if errors.Is(err, toolchain.ErrUntrusted) {
-			return phase("ARTIFACT_UNTRUSTED", err)
+	tools := o.checkedCompiler
+	if tools == nil {
+		tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		if err != nil {
+			if errors.Is(err, toolchain.ErrUntrusted) {
+				return phase("ARTIFACT_UNTRUSTED", err)
+			}
+			return phase("TOOLCHAIN_MISSING", err)
 		}
-		return phase("TOOLCHAIN_MISSING", err)
+		defer releaseAfter(&resultErr, tools.Close)
 	}
-	defer releaseAfter(&resultErr, tools.Close)
-	if o.showProgress() {
-		fmt.Fprintf(errOut, "检查 %s 工具链的 C/C++ 编译和链接（%s）\n", tools.Flavor, opt.Target)
-	}
-	if err := build.CheckCompiler(ctx, opt.CacheDir, tools); err != nil {
-		return phase("COMPILER_CHECK_FAILED", err)
+	if !o.compilerProbed {
+		if o.showProgress() {
+			fmt.Fprintf(errOut, "检查 %s 工具链的 C/C++ 编译和链接（%s）\n", tools.Flavor, opt.Target)
+		}
+		if err := build.CheckCompiler(ctx, opt.CacheDir, tools); err != nil {
+			return phase("COMPILER_CHECK_FAILED", err)
+		}
 	}
 	delete(o.values, "verify-toolchain") // The probe already checked the requested tree.
 	o.checkedCompiler = tools
-	result := compilerResult{Mode: mode, Project: source, Target: opt.Target, Profile: opt.Profile,
+	result := compilerResult{Compiler: tools.Local, Mode: mode, Project: source, Target: opt.Target, Profile: opt.Profile,
 		Toolchain: tools.Flavor, ToolchainDigest: tools.ID, CC: tools.CC, CXX: tools.CXX}
 	if mode == model.BuildSystemCMakeNative {
 		result.Mode = "cmake" // Keep the established result spelling.

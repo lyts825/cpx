@@ -571,6 +571,10 @@ func runScriptCommand(ctx context.Context, scriptArg string, forwarded []string,
 
 	opt.Context, opt.Progress = ctx, o.downloadProgress(errOut)
 	o.positional, o.forward, o.releaseScript = nil, forwarded, releaseScript
+	o.compilerRoot = filepath.Dir(absScript)
+	if project, _, e := projectContext(o.compilerRoot); e == nil {
+		o.compilerRoot = project
+	}
 	return buildCommand(ctx, "run", "", scriptWorkDir, executable, o, opt, nil, out, errOut)
 }
 

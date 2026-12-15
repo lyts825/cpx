@@ -357,6 +357,18 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 		}
 	}
 	selected, temporary, err := w.activeRow(host, target, opt, allowTemporary)
+	if err != nil && opt.LocalMSVC && host == model.WindowsTarget && target == model.MSVCTarget &&
+		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
+		if opt.Locked || opt.Frozen {
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 %s 后运行 cpx lock，或使用 --compiler default）", err, target)
+		}
+		// Preserve the native feature selection but resolve the MSVC ABI
+		// separately. A temporary row never rewrites a project's lock.
+		if native, _, nativeErr := w.activeRow(host, host, opt, allowTemporary); nativeErr == nil {
+			selected, temporary, err = native, true, nil
+			selected.Target = target
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}

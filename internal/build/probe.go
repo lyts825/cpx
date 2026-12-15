@@ -46,7 +46,14 @@ func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) 
 	}
 	// The probe itself lives in the native stage. Preserve the package-local
 	// quoted lookup it would have had as a package translation unit.
+	if b.opt.Tools.CL() {
+		return tool, append(flags, "/I", u.dir)
+	}
 	flags = append(flags, "-iquote", u.dir)
+	if b.opt.Tools.HostGNU() {
+		// Read constant results from ordinary native objects, never LTO IR.
+		return tool, append(flags, "-fno-lto", "-fdiagnostics-color=never")
+	}
 	flags = append(flags, "-fno-color-diagnostics", "-fno-caret-diagnostics", "-ferror-limit=0")
 	if !zigToolchain(b.opt.Tools) {
 		// Windows Clang's private resource directories are exhaustive.
@@ -184,6 +191,9 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		source += "pp"
 	}
 	marker := "cpx_probe_header_" + probeKey(config, probe)
+	if b.opt.Tools.CL() || b.opt.Tools.HostGNU() {
+		return b.runLocalProbe(ctx, p, u, config, probe, root, source, marker)
+	}
 	static := staticProbe(probe.Kind)
 	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
 		return "", false, err

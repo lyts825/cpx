@@ -57,6 +57,9 @@ func pchTextualFlags(u *unit, source string, flags []string) []string {
 	if u.pch == "" || pchLanguage(source) == "" {
 		return flags
 	}
+	if clFlags(flags) {
+		return append(slices.Clone(flags), "/FI", u.pch)
+	}
 	return append(slices.Clone(flags), "-include", u.pch)
 }
 

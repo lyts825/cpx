@@ -65,18 +65,37 @@ func hashMSVCTree(ctx context.Context, inputs []msvcInput, root string) error {
 	return context.Cause(ctx)
 }
 
-func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
+type studioInstallation struct {
+	studio, vc, llvm string
+	compiler         Candidate
+}
+
+func localToolDirs() []string {
+	var dirs []string
+	for _, base := range []string{os.Getenv("SystemDrive") + "\\", os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
+		if !filepath.IsAbs(base) {
+			continue
+		}
+		for _, sub := range []string{"msys64/ucrt64", "msys64/clang64", "msys64/mingw64", "mingw64", "llvm-mingw", "w64devkit", "LLVM"} {
+			dirs = append(dirs, filepath.Join(base, sub, "bin"))
+		}
+	}
+	return dirs
+}
+
+func studioInstallations(ctx context.Context) ([]studioInstallation, error) {
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX86, 0)
 	if err != nil {
 		return nil, err
 	}
 	vswhere := filepath.Join(programFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe")
 	cmd := exec.CommandContext(ctx, vswhere, "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-utf8", "-property", "installationPath")
+	cmd.Dir = filepath.Dir(vswhere)
 	data, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Visual Studio C++ tools discovery: %w", err)
 	}
-	var vc, llvm, studio string
+	var clang, cl []studioInstallation
 	for _, path := range strings.Split(string(data), "\n") {
 		path = strings.TrimSpace(path)
 		if !filepath.IsAbs(path) {
@@ -84,16 +103,65 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		}
 		compiler := filepath.Join(path, "VC", "Tools", "Llvm", "x64")
 		tools := newestMSVCVersion(filepath.Join(path, "VC", "Tools", "MSVC"), "include", "vector")
-		if tools != "" && msvcFile(filepath.Join(compiler, "bin", "clang.exe")) &&
-			msvcFile(filepath.Join(compiler, "bin", "lld-link.exe")) && msvcFile(filepath.Join(compiler, "bin", "llvm-ar.exe")) {
-			studio, llvm = path, compiler
-			vc = filepath.Join(path, "VC", "Tools", "MSVC", tools)
-			break
+		if tools == "" {
+			continue
 		}
+		vc := filepath.Join(path, "VC", "Tools", "MSVC", tools)
+		add := func(out *[]studioInstallation, family, bin, cc, ar, ld string) {
+			c := Candidate{Family: family, Target: platform.MSVCTarget, CC: filepath.Join(bin, cc), CXX: filepath.Join(bin, cc),
+				AR: filepath.Join(bin, ar), Linker: filepath.Join(bin, ld)}
+			if msvcFile(c.CC) && msvcFile(c.AR) && msvcFile(c.Linker) {
+				*out = append(*out, studioInstallation{path, vc, compiler, c})
+			}
+		}
+		add(&clang, "clang-msvc", filepath.Join(compiler, "bin"), "clang.exe", "llvm-ar.exe", "lld-link.exe")
+		add(&cl, "msvc", filepath.Join(vc, "bin", "Hostx64", "x64"), "cl.exe", "lib.exe", "link.exe")
 	}
-	if vc == "" {
-		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Visual Studio C++ x64 tools and LLVM toolset are required")
+	return append(clang, cl...), nil
+}
+
+func studioCandidates(ctx context.Context) []Candidate {
+	all, _ := studioInstallations(ctx)
+	var result []Candidate
+	for _, s := range all {
+		result = append(result, s.compiler)
 	}
+	return result
+}
+
+func openMSVC(ctx context.Context, cache string) (*Tools, error) {
+	return openStudio(ctx, cache, Candidate{})
+}
+
+func openStudio(ctx context.Context, cache string, selected Candidate) (_ *Tools, resultErr error) {
+	all, err := studioInstallations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idx := slices.IndexFunc(all, func(s studioInstallation) bool {
+		if selected.ID == "" {
+			return s.compiler.Family == "clang-msvc"
+		}
+		s.compiler.ID = selected.ID
+		return s.compiler == selected
+	})
+	var set studioInstallation
+	if idx >= 0 {
+		set = all[idx]
+	} else if selected.Family == "clang-msvc" && len(all) != 0 {
+		bin := filepath.Dir(selected.CC)
+		c, ok := standaloneLLVM(bin)
+		c.ID = selected.ID
+		if !ok || c != selected || hasMinGWHeaders(filepath.Dir(bin)) {
+			return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: LLVM 安装已变化 %s", bin)
+		}
+		set = all[0]
+		set.llvm, set.compiler = filepath.Dir(bin), c
+	} else {
+		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: 未找到匹配的 Visual Studio x64 工具集，默认 MSVC 目标需要 LLVM")
+	}
+	vc, llvm, studio := set.vc, set.llvm, set.studio
+	nativeCL := set.compiler.Family == "msvc"
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows Kits\Installed Roots`, registry.QUERY_VALUE|registry.WOW64_32KEY)
 	if err != nil {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Windows SDK: %w", err)
@@ -110,7 +178,7 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: complete x64 Windows SDK required")
 	}
 	resource := newestMSVCVersion(filepath.Join(llvm, "lib", "clang"), "include", "stddef.h")
-	if resource == "" {
+	if !nativeCL && resource == "" {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Clang resource headers are missing")
 	}
 	var inputs []msvcInput
@@ -134,9 +202,9 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 			return nil
 		})
 	}
-	llvmBin := filepath.Join(llvm, "bin")
-	for _, name := range []string{"clang.exe", "lld-link.exe", "llvm-ar.exe"} {
-		if err := add(filepath.Join(llvmBin, name), filepath.Join("bin", name)); err != nil {
+	compilerBin := filepath.Dir(set.compiler.CC)
+	for _, file := range []string{set.compiler.CC, set.compiler.AR, set.compiler.Linker} {
+		if err := add(file, filepath.Join("bin", filepath.Base(file))); err != nil {
 			return nil, err
 		}
 	}
@@ -154,21 +222,25 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 			return nil, err
 		}
 	}
-	entries, err := os.ReadDir(llvmBin)
+	entries, err := os.ReadDir(compilerBin)
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.HasSuffix(strings.ToLower(entry.Name()), ".dll") {
-			if err := add(filepath.Join(llvmBin, entry.Name()), filepath.Join("bin", entry.Name())); err != nil {
+		name := entry.Name()
+		localized := nativeCL && entry.IsDir() && len(name) == 4 && strings.Trim(name, "0123456789") == ""
+		if localized || entry.Type().IsRegular() && (strings.HasSuffix(strings.ToLower(name), ".dll") || nativeCL && name == "cvtres.exe") {
+			if err := add(filepath.Join(compilerBin, name), filepath.Join("bin", name)); err != nil {
 				return nil, err
 			}
 		}
 	}
 	trees := [][2]string{
-		{filepath.Join(llvm, "lib", "clang", resource, "include"), "clang/include"},
 		{filepath.Join(vc, "include"), "vc/include"},
 		{filepath.Join(vc, "lib", "x64"), "vc/lib"},
+	}
+	if !nativeCL {
+		trees = append(trees, [2]string{filepath.Join(llvm, "lib", "clang", resource, "include"), "clang/include"})
 	}
 	for _, name := range []string{"ucrt", "shared", "um"} {
 		trees = append(trees, [2]string{filepath.Join(kits, "Include", sdk, name), "sdk/include/" + name})
@@ -332,6 +404,13 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 		CompilerTarget: platform.MSVCTarget, RuntimeDirs: []string{filepath.Join(root, "redist")},
 		CC: filepath.Join(root, "bin", "clang.exe"), CXX: filepath.Join(root, "bin", "clang.exe"),
 		AR: filepath.Join(root, "bin", "llvm-ar.exe"), Linker: filepath.Join(root, "bin", "lld-link.exe")}
+	if nativeCL {
+		config.Flavor = "msvc-cl"
+		config.CC = filepath.Join(root, "bin", "cl.exe")
+		config.CXX = config.CC
+		config.AR = filepath.Join(root, "bin", "lib.exe")
+		config.Linker = filepath.Join(root, "bin", "link.exe")
+	}
 	config.verifiedFiles = make(map[string]criticalFile)
 	for _, item := range inputs {
 		if !strings.HasPrefix(item.destination, "redist/") && !strings.HasPrefix(item.destination, "debug-runtime/") {
@@ -348,8 +427,16 @@ func openMSVC(ctx context.Context, cache string) (_ *Tools, resultErr error) {
 	}
 	config.CCArgs = []string{"--target=" + platform.MSVCTarget, "-nostdinc", "-fms-compatibility-version=19." + strings.Split(filepath.Base(vc), ".")[1],
 		"-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"}
+	includeFlag := "-isystem"
+	if nativeCL {
+		config.CCArgs = []string{"/nologo", "/utf-8", "/X", "/Zc:__cplusplus", "/permissive-"}
+		includeFlag = "/I"
+	}
 	for _, include := range []string{"clang/include", "vc/include", "sdk/include/ucrt", "sdk/include/shared", "sdk/include/um"} {
-		config.CCArgs = append(config.CCArgs, "-isystem", filepath.Join(root, filepath.FromSlash(include)))
+		if nativeCL && include == "clang/include" {
+			continue
+		}
+		config.CCArgs = append(config.CCArgs, includeFlag, filepath.Join(root, filepath.FromSlash(include)))
 	}
 	config.CXXArgs = slices.Clone(config.CCArgs)
 	for _, file := range licenses {

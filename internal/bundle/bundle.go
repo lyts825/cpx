@@ -173,6 +173,19 @@ func RunEnvironment(env []string, target string) []string {
 }
 
 func (c *closure) collect(root string, product build.Product, tools *toolchain.Tools) error {
+	// A local Linux toolchain may select the host's shared C++ runtime.
+	// Keep those imports explicit in the manifest, and never apply this
+	// exception to a release toolchain or an arbitrary host library.
+	system := c.target.isSystem
+	if c.target == linux && tools.HostGNU() {
+		system = func(name string) bool {
+			switch name {
+			case "libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1", "libunwind.so.1":
+				return true
+			}
+			return c.target.isSystem(name)
+		}
+	}
 	appInput := inputFile{path: product.Path, root: filepath.Dir(product.Path)}
 	if c.target == wasi {
 		if len(product.RuntimeFiles) != 0 || !strings.HasSuffix(c.manifest.Entry, ".wasm") {
@@ -198,7 +211,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 	for _, filename := range product.RuntimeFiles {
 		input := inputFile{path: filename, root: filepath.Dir(filename)}
 		base := filepath.Base(filename)
-		if !validLeaf(base) || c.target.isSystem(base) {
+		if !validLeaf(base) || system(base) {
 			return fmt.Errorf("declared runtime %q would occupy a reserved or invalid name", filename)
 		}
 		name := c.runtimePath(base)
@@ -209,7 +222,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 		c.indexProduct(base, input)
 		if file.info.identity != "" {
 			identity := path.Base(file.info.identity)
-			if !validLeaf(identity) || c.target.isSystem(identity) {
+			if !validLeaf(identity) || system(identity) {
 				return fmt.Errorf("runtime %s declares a reserved or invalid identity %q", filename, file.info.identity)
 			}
 			c.indexProduct(identity, input)
@@ -227,7 +240,10 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 			return err
 		}
 		for _, dependency := range file.info.imports {
-			if c.target.isSystem(dependency) {
+			if system(dependency) {
+				if !c.target.isSystem(dependency) {
+					c.manifest.Status = "local-toolchain"
+				}
 				file.SystemImports = append(file.SystemImports, dependency)
 				continue
 			}

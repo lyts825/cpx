@@ -123,7 +123,7 @@ func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
 				}
 				tool, flags := compileLanguageFlags(opt, p, &header, source, language+"-header", true)
 				args := append([]string{tool}, flags...)
-				args = append(args, "-fsyntax-only", source)
+				args = append(args, syntaxOnlyFlag(opt.Tools), source)
 				key := strings.Join(append([]string{u.dir}, args...), "\x00")
 				if !seen[key] {
 					seen[key] = true
@@ -216,12 +216,21 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 	if probe.Language == "c++" {
 		source += "pp"
 	}
-	if err := platform.WriteFile(source, []byte(probeSource(probe, marker)), 0o644); err != nil {
+	local := b.opt.Tools.CL() || b.opt.Tools.HostGNU()
+	text := probeSource(probe, marker)
+	if local {
+		text = localProbeSource(probe, marker)
+	}
+	if err := platform.WriteFile(source, []byte(text), 0o644); err != nil {
 		return nil, err
 	}
 	tool, flags := b.probeCompiler(p, u, probe.Language, true)
 	command := func(file, output, tool string, args []string) compileCommand {
 		return compileCommand{Directory: u.dir, File: file, Output: output, Arguments: append([]string{tool}, args...)}
+	}
+	if local && probe.Kind != "link" {
+		object := filepath.Join(dir, "probe.o")
+		return []compileCommand{command(source, object, tool, compileArguments(flags, source, object, ""))}, nil
 	}
 	switch probe.Kind {
 	case "header":
@@ -283,7 +292,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				tool, flags := compileFlags(opt, p, u, source, true)
 				module := p.moduleSource(u, source)
 				refs := p.moduleReferences(module)
-				if canUsePCH(u, source, module) {
+				if !opt.Tools.HostGNU() && !opt.Tools.CL() && canUsePCH(u, source, module) {
 					command := idePCHCommand(opt, p, u, source, base)
 					if !pchCommands[command.Output] {
 						pchCommands[command.Output] = true

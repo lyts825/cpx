@@ -69,7 +69,7 @@ var commands = []command{
 		name: "sync", group: "项目与依赖",
 		usage:       "sync [目标] [选项]",
 		description: "同步依赖构建产物并更新 IDE 编译数据库（compile_commands.json）",
-		flags:       buildFlags + " no-ide ide-only json no-sync-env",
+		flags:       buildFlags + " compiler no-ide ide-only json no-sync-env",
 		notes:       "默认准备全部适用目标的依赖并同步 .cpx/ide/compile_commands.json 与 debug-maps.json。\n使用 --ide-only 仅刷新编译数据库，使用 --no-ide 仅构建依赖。",
 		examples:    "cpx sync\ncpx sync --locked\ncpx sync --ide-only\ncpx sync 'app/*' --release",
 	},
@@ -77,7 +77,7 @@ var commands = []command{
 		name: "run", group: "构建与运行",
 		usage:       "run [目标|脚本文件] [选项] [-- 参数...]\n      cpx run <应用.wasm> [选项] [-- 参数...]",
 		description: "构建并运行工程目标，或直接运行 C/C++ 文件和 WASI 应用",
-		flags:       buildFlags + " with script edition no-ide cmake cmake-define timeout engine max-threads allow-dir allow-write-dir allow-manage-dir allow-env",
+		flags:       buildFlags + " compiler with script edition no-ide cmake cmake-define timeout engine max-threads allow-dir allow-write-dir allow-manage-dir allow-env",
 		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
 		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with fmt hello.cpp -- arg1\ncpx run --env-name portable\ncpx run ./demo.wasm -- arg1",
 	},
@@ -85,7 +85,7 @@ var commands = []command{
 		name: "test", group: "构建与运行",
 		usage:       "test [目标] [选项] [-- 参数...]",
 		description: "构建并运行选中的测试目标，按目标汇总结果",
-		flags:       buildFlags + " fail-fast no-run timeout engine max-threads no-ide json allow-dir allow-write-dir allow-manage-dir allow-env",
+		flags:       buildFlags + " compiler fail-fast no-run timeout engine max-threads no-ide json allow-dir allow-write-dir allow-manage-dir allow-env",
 		notes:       "在多包工作区可用 '包名/*' 选择该成员的所有测试目标。",
 		examples:    "cpx test\ncpx test app-test --locked\ncpx test --jobs 4 --timeout 30s --json",
 	},
@@ -93,7 +93,7 @@ var commands = []command{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
-		flags:       buildFlags + " bundle sbom no-ide json cmake cmake-define",
+		flags:       buildFlags + " compiler bundle sbom no-ide json cmake cmake-define",
 		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
 		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
 	},
@@ -116,7 +116,7 @@ var commands = []command{
 		name: "export", group: "构建与运行",
 		usage:       "export [目标] -o <目录> [选项]\n      cpx export --offline-mirror <目录或ZIP> [选项]",
 		description: "导出库 SDK 安装前缀（含可选 CMake 桥接与 SBOM）或离线注册表镜像",
-		flags:       buildFlags + " output cmake sbom offline-mirror from-cmake cmake-define generator json",
+		flags:       buildFlags + " compiler output cmake sbom offline-mirror from-cmake cmake-define generator json",
 		notes:       "导出 SDK 使用 -o/--output <目录>；导出当前锁文件的离线镜像使用 --offline-mirror <目录或ZIP>（两者互斥）。",
 		examples:    "cpx export -o ../sdk\ncpx export lib -o ../sdk --cmake --sbom --locked\ncpx export lib -o ../sdk --from-cmake -DBUILD_TESTING=OFF\ncpx export --offline-mirror ../hello-offline.zip",
 	},
@@ -275,14 +275,19 @@ var commands = []command{
 		examples:    "cpx exec -- cmake -S . -B build -G Ninja\ncpx exec --with curated/fmt -- pkg-config --libs fmt",
 	},
 	{
-		name: "compiler", group: "工具", usage: "compiler configure [选项]",
-		description: "自动检测工程，检查并配置内置 C/C++ 编译器",
-		examples:    "cpx compiler configure",
+		name: "compiler", group: "工具", usage: "compiler <list|bind|info|unbind|configure> [选项]",
+		description: "搜索和绑定本机 C/C++ 编译器，检查工具链并配置工程",
+		examples:    "cpx compiler list\ncpx compiler bind\ncpx compiler configure\ncpx compiler unbind",
 		subcommands: []command{
+			{name: "list", usage: "compiler list [选项]", description: "列出本机 C/C++ 编译器组合，不运行候选编译器", flags: "project target json"},
+			{name: "info", usage: "compiler info [选项]", description: "查看当前工程的本机编译器绑定", flags: "project json"},
+			{name: "bind", usage: "compiler bind [auto|类型|编号|编译器绝对路径] [选项]", description: "搜索并试编译，成功后为本机当前工程保存绑定", flags: "project target cache-dir quiet json",
+				notes: "默认按搜索顺序尝试兼容组合，可用 compiler list 查看编号。类型包括 gcc、clang、clang-msvc 和 msvc。\n绑定保存在当前用户配置目录。请只选择可信的本机安装。", examples: "cpx compiler bind\ncpx compiler bind gcc\ncpx compiler bind msvc"},
+			{name: "unbind", usage: "compiler unbind [选项]", description: "解除当前工程的本机编译器绑定，恢复默认选择", flags: "project json"},
 			{
 				name: "configure", usage: "compiler configure [选项]",
 				description: "验证 C/C++ 编译和链接，自动配置 cpx、CMake 或独立环境",
-				flags:       buildFlags + " mode generator cmake-define json",
+				flags:       buildFlags + " compiler mode generator cmake-define json",
 				notes: "优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，其他目录会获得独立环境。\n" +
 					"用 --mode 临时覆盖。显式 --mode cmake-external 可调用已安装的 CMake，离线或冻结调用只生成工具链环境。",
 				examples: "cpx compiler configure\ncpx compiler configure --release --json\ncpx compiler configure --mode cpx",
@@ -311,7 +316,9 @@ var commands = []command{
 }
 
 type options struct {
-	checkedCompiler  *toolchain.Tools // borrowed for one compiler configure invocation
+	compilerRoot     string           // parent of a standalone source file
+	checkedCompiler  *toolchain.Tools // borrowed from the command that opened this compiler
+	compilerProbed   bool             // the selected driver pair passed CheckCompiler in this invocation
 	grants           wasirun.Grants
 	selection        *environmentSelection
 	values           map[string]string

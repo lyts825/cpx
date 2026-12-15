@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "version": "3.0.0-dev.10",
-  "sha256": "c3c59d490b9b17c3302ca148672f62488037b4d46ad1665f854cb108aa4dfdb1",
-  "files": 207,
+  "version": "3.0.0-dev.11",
+  "sha256": "41de3525ac16a3090f9e619c2eee0494fc2f48d5a268bf59f74ce8aac4ea2601",
+  "files": 209,
   "packages": [
     "cpx/internal/actioncache",
     "cpx/internal/build",

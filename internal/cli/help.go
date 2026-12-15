@@ -12,6 +12,7 @@ type optionSpec struct {
 }
 
 var optionSpecs = map[string]optionSpec{
+	"compiler":            {value: "SELECTOR", description: "本次选择 auto、gcc、clang、clang-msvc、msvc、候选编号或绝对路径，default 忽略绑定"},
 	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
 	"generator":           {value: "NAME", description: "为 cmake-external 模式选择生成器，默认优先 Ninja"},
 	"cmake-define":        {short: 'D', value: "KEY=VALUE", description: "为 cpx 原生读取 CMake 工程设置变量，可重复指定"},
@@ -54,7 +55,7 @@ var optionSpecs = map[string]optionSpec{
 	"offline":             {description: "严格离线模式，禁止一切网络请求"},
 	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
 	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
-	"verify-toolchain":    {description: "按完整树清单复核内置工具链载荷"},
+	"verify-toolchain":    {description: "按清单复核内置工具链，或重新试编译已绑定的本机工具链"},
 	"allow-native-tools":  {description: "允许经过隔离校验的工作区原生生成器运行"},
 	"verbose":             {short: 'v', description: "显示详细构建动作和缓存命中"},
 	"quiet":               {short: 'q', description: "隐藏常规状态、进度和耗时摘要"},

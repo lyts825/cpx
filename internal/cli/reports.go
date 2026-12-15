@@ -7,6 +7,7 @@ import (
 
 	"cpx/internal/build"
 	"cpx/internal/resolve"
+	"cpx/internal/toolchain"
 )
 
 func writeJSON(out io.Writer, value any) error {
@@ -14,15 +15,17 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
-	Compatibility []compatibilityRecord `json:"compatibility,omitempty"`
-	Command       string                `json:"command"`
-	Mode          string                `json:"mode"`
-	Target        string                `json:"target,omitempty"`
-	Profile       string                `json:"profile,omitempty"`
-	Path          string                `json:"path,omitempty"`
-	Message       string                `json:"message,omitempty"`
-	DurationMs    int64                 `json:"duration_ms,omitempty"`
-	Products      []buildProductResult  `json:"products"`
+	Compiler        *toolchain.Candidate  `json:"compiler,omitempty"`
+	ToolchainDigest string                `json:"toolchain_digest,omitempty"`
+	Compatibility   []compatibilityRecord `json:"compatibility,omitempty"`
+	Command         string                `json:"command"`
+	Mode            string                `json:"mode"`
+	Target          string                `json:"target,omitempty"`
+	Profile         string                `json:"profile,omitempty"`
+	Path            string                `json:"path,omitempty"`
+	Message         string                `json:"message,omitempty"`
+	DurationMs      int64                 `json:"duration_ms,omitempty"`
+	Products        []buildProductResult  `json:"products"`
 }
 
 type buildProductResult struct {

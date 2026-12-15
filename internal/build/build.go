@@ -181,6 +181,9 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, err
 	}
 	moduleBuild := moduleBuildCandidate(plans)
+	if opt.Tools.CL() || opt.Tools.HostGNU() {
+		moduleBuild = false
+	}
 	if opt.SyncOnly && !moduleBuild {
 		return nil, closeBuild, syncIDE(ctx, opt, work, plans, generated)
 	}

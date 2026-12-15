@@ -94,14 +94,16 @@ type testResult struct {
 }
 
 type testReport struct {
-	Command  string       `json:"command"`
-	Target   string       `json:"target"`
-	Profile  string       `json:"profile"`
-	Passed   int          `json:"passed"`
-	Failed   int          `json:"failed"`
-	Skipped  int          `json:"skipped"`
-	Duration int64        `json:"duration_ms"`
-	Tests    []testResult `json:"tests"`
+	Compiler        *toolchain.Candidate `json:"compiler,omitempty"`
+	ToolchainDigest string               `json:"toolchain_digest,omitempty"`
+	Command         string               `json:"command"`
+	Target          string               `json:"target"`
+	Profile         string               `json:"profile"`
+	Passed          int                  `json:"passed"`
+	Failed          int                  `json:"failed"`
+	Skipped         int                  `json:"skipped"`
+	Duration        int64                `json:"duration_ms"`
+	Tests           []testResult         `json:"tests"`
 }
 
 func runTests(ctx context.Context, runner productRunner, products []build.Product, profile string, started time.Time, o options, out, errOut io.Writer) (string, error) {
@@ -113,6 +115,9 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 		return strings.Compare(a.Name, b.Name)
 	})
 	report := testReport{Command: "test", Target: runner.target, Profile: profile, Tests: make([]testResult, len(ordered))}
+	if runner.tools != nil && runner.tools.Local != nil {
+		report.Compiler, report.ToolchainDigest = runner.tools.Local, runner.tools.ID
+	}
 	for i, product := range ordered {
 		report.Tests[i] = testResult{Package: product.Package, Name: product.Name, Path: product.Path, Status: "skipped"}
 	}

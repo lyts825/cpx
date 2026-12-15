@@ -25,12 +25,15 @@ import (
 type BuildCommit func(activate func() error) error
 
 type Options struct {
-	Context           context.Context
-	Target            string
-	RegistryDir       string
-	CacheDir          string
-	Profile           string
-	Prebuilt          string
+	Context     context.Context
+	Target      string
+	RegistryDir string
+	CacheDir    string
+	Profile     string
+	Prebuilt    string
+	// LocalMSVC permits an unpinned local VS build of an otherwise native
+	// Windows project. Such a row is transient and never enters a shared lock.
+	LocalMSVC         bool
 	SourceFallbacks   map[string]bool
 	Locked            bool
 	Frozen            bool

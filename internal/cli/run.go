@@ -96,7 +96,7 @@ func diagnosticCode(err error) string {
 
 func statusFor(code string) int {
 	switch code {
-	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING",
+	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING", "COMPILER_BINDING_STALE",
 		"ENV_NOT_FOUND", "ENV_TOOLCHAIN_MISSING", "CMAKE_TOOL_MISSING", "REGISTRY_UNCONFIGURED", "DOWNLOAD_FAILED", "DOWNLOAD_NOT_FOUND":
 		return 3
 	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID", "ENV_CORRUPT":
@@ -341,6 +341,9 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return err
 		}
 		if o.values["from-cmake"] != "" {
+			if o.values["compiler"] != "" {
+				return usageError("--from-cmake 不接受 --compiler")
+			}
 			return exportFromCMake(ctx, o, inv.Executable, out, errOut)
 		}
 	}
@@ -865,6 +868,14 @@ func buildWithSourceFallback[T any](ctx context.Context, graphs []model.Graph, o
 }
 
 func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, resReport *resolve.ResolutionReport, out, errOut io.Writer) (resultErr error) {
+	if o.checkedCompiler == nil {
+		if err := o.selectLocalCompiler(ctx, root, &opt, errOut); err != nil {
+			return err
+		}
+		if o.checkedCompiler != nil {
+			defer releaseAfter(&resultErr, o.checkedCompiler.Close)
+		}
+	}
 	jsonOutput := o.values["json"] != ""
 	var completedTestFailure bool
 	if jsonOutput {
@@ -1025,6 +1036,10 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 	}()
 	report := newCommandResult(name, mode, target, opt.Profile)
+	if tools.Local != nil {
+		report.Compiler = tools.Local
+		report.ToolchainDigest = tools.ID
+	}
 	report.DurationMs = time.Since(started).Milliseconds()
 	switch mode {
 	case "export":
@@ -1256,6 +1271,9 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 		args = append(args, selected)
 	}
 	args = append(args, "--ide-only", "--project", root, "--target", target, "--profile", opt.Profile, "--cache-dir", opt.CacheDir)
+	if compiler := o.values["compiler"]; compiler != "" {
+		args = append(args, "--compiler", compiler)
+	}
 	if opt.Locked {
 		args = append(args, "--locked")
 	} else if opt.Frozen {
