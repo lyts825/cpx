@@ -4,18 +4,22 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 36 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 31 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 43 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 38 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | `app` | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
+| `args` | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
 | `asio` | 1.38.2 #1 | `asio::asio` | `asio` | — |
 | `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
+| `codec` | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
 | `config` | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
 | `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
 | `cpp-httplib` | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
 | `csv-parser` | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
+| `date` | 0.1.0 #1 | `cpx_date::date` | `cpx-date` | 支持 |
+| `decimal` | 0.1.0 #1 | `cpx_decimal::decimal` | `cpx-decimal` | 支持 |
 | `diag` | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
 | `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
@@ -23,6 +27,7 @@
 | `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
 | `fs` | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
 | `gen` | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
+| `glob` | 0.1.0 #1 | `cpx_glob::glob` | `cpx-glob` | 支持 |
 | `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
 | `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
 | `libyaml` | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
@@ -36,8 +41,10 @@
 | `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
 | `stb-image` | 2.34.0 #1 | `StbImage::stb_image` | `stb-image` | 支持 |
 | `store` | 0.1.0 #1 | `cpx_store::store` | `cpx-store` | 支持 |
+| `table` | 0.1.0 #1 | `cpx_table::table` | `cpx-table` | 支持 |
 | `task` | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
 | `test` | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
+| `text` | 0.1.0 #1 | `cpx_text::text` | `cpx-text` | 支持 |
 | `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
 | `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
 | `utf8proc` | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
@@ -103,6 +110,10 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 ### cpx 应用库
 
+[日常工具库](DAILY.md)提供 `args`、`text`、`glob`、`date`、`decimal`、`table` 和 `codec`。七个库只需 C++17 头文件和声明的依赖，外部工程也能使用。`text` 通过 `utf8proc` 处理 Unicode，`glob` 和 `table` 复用 `text`。见[按周汇总工时](../examples/worklog/README.md)。
+
+`args` 修订 2 增加 `<cpx/process_args.hpp>`。在 Windows 上，`parse_main` 读取宽字符命令行，配方自动链接 `shell32`。已有修订 1 的工程可执行 `cpx lock --upgrade-package args --offline`，原有 `parse` 接口保持不变。
+
 `app`、`fs`、`task` 和 `embed` 提供 C 与 C++ 头文件。后三个包公开依赖 `core`，其中包含 `cpx::result<T>` 和错误类型。`embed` 还公开依赖 `zstd`，方便按需解压数据。接口、资源大小限制和命令见[单词统计示例](../examples/wordcount/README.md)。
 
 `config` 合并嵌入设置、文件、环境变量与命令行参数。`store` 在 SQLite 中保存键值。`diag` 和 `gen` 都提供 C 和 C++ 头文件，分别用于诊断和生成器。`project` 和 `test` 在宿主上调用 cpx，可用单文件脚本管理带有 Wasm 目标的工程。详见[六个库的接口与示例](LIBRARIES.md)。
@@ -119,6 +130,7 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 | `zlib`、`zstd`、`lz4`、`xxhash` | 支持压缩、解压和散列。Zstd 仅在线程目标启用 `ZSTD_MULTITHREAD`，可设置 `ZSTD_c_nbWorkers`。工作线程计入运行器总额度 |
 | `libpng` | 通过底层 `png_read_*` 和 `png_write_*` 接口读写 PNG。未启用 `setjmp` 和简化的 `png_image_*` 接口。致命错误可能终止模块 |
 | `utf8cpp` | 支持 UTF-8、UTF-16 和 UTF-32 转换。无异常时，受检转换遇到非法输入会终止模块。先调用 `utf8::is_valid` 检查 UTF-8，或用 `utf8::replace_invalid` 替换无效序列 |
+| `args`、`text`、`glob`、`date`、`decimal`、`table`、`codec` | 这些接口只处理传入的数据。读取文件请单独声明目录权限。`table` 在内存中保存整张表，大文件可用 `csv-parser` 分批读取 |
 | `csv-parser` | 两种 Wasm 目标都使用流式读取，关闭内存映射、后台线程和 SIMD。使用上面的 `try_*` 接口。读取宿主文件须声明并授予目录权限 |
 | `utf8proc`、`qrcodegen`、`stb-image` | 内存操作无需目录授权。用 `stbi_load` 读文件时需要目录读权限 |
 | `libyaml`、`minizip-ng` | 支持在内存中读写 YAML 和 ZIP。读 ZIP 文件需要目录读权限。创建后再打开同一个 ZIP，可为输出目录授予 `manage` 权限。WASI 没有默认临时目录，`mz_os_get_temp_path` 返回 `MZ_SUPPORT_ERROR`。该配方在 WASI 上不支持创建或读取符号链接 |

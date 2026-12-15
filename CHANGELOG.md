@@ -1,5 +1,14 @@
 # 软件版本记录
 
+## 3.0.0-dev.8 日常工具库与工时周报 · 2026-12-15
+
+从 `3.0.0-dev.7`（`c4a2b11`）升级。[七个库](ports/DAILY.md)、配方和[工时周报](examples/worklog/README.md)对应 `461abc7`，Windows 中文参数支持对应 `c073d28`。本地标签为 `v3.0.0-dev.8`。
+
+- 新增 `args`、`text`、`glob`、`date`、`decimal`、`table` 和 `codec`，版本均为 `0.1.0`。七个库使用 C++17，支持三个原生目标和两种 Wasm 目标。
+- `args` 修订 2 新增 `parse_main`，在 Windows 上把宽字符命令行转成 UTF-8。修订 1 继续支持按锁重建。其他六个库均为修订 1。
+- `worklog` 从多份 CSV 或 TSV 中读取工时，按周和项目汇总，支持预览和保存。输入有误时保留旧报表。
+- 默认源增至 43 个包，保留已有配方和锁文件格式。两端已验证离线安装、外部工程接入和示例包的空缓存重建。详见[本地验收](PROJECT_STATUS.md)。
+
 ## 3.0.0-dev.7 ZIP、YAML 和 HTTP · 2026-12-15
 
 从 `3.0.0-dev.6`（`e2ee108`）升级。[新增配方](ports/README.md#zip-yaml-http)、CSV 修订和离线导出修复对应 `d2210db`，严格 C11 兼容性修复对应 `187180c`。本地标签为 `v3.0.0-dev.7`。
