@@ -1,0 +1,425 @@
+format = 2
+manifest-sha256 = '7028c829771ef78635d52259e77596119b37ad8928ed2fb677641ed5b3d90674'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = 'eac9f8f968a05bd47a4a4540a5db60d26d1435596d2e7b8f75ac2550bc9bb110'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/algo@0.1.0#1'
+archive-sha256 = '48b09e6708fd9f3362d10c172d8757ee31090f53f0e95f587de75612447b0d7b'
+source-tree-sha256 = '57cbc2306b55d716d06cbdf3cd66e677f56c9c18d64f9e87a33e33064493ca16'
+port-tree-sha256 = '950c633f940243da6ec0b0c6dea4fa0af3daa4c36d286698223fe41c488418d9'
+port-archive-sha256 = 'f0930f93c2386f11bc1670bc0ab4445a74ec47b684902e21ca5e5ab35f3dd552'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/algorithms@0.1.0#1'
+archive-sha256 = 'b6cb5a86f6cfb3abf7944d9156e3c8bb3bec027c04b3c2b6575f151bd1d47cd3'
+source-tree-sha256 = 'eb7429850ed81ef6133556453923f8ddd473b6da6272b4bcce65573acfba7f7a'
+port-tree-sha256 = '74451a59566758dcdcbb399195d3aaf3c075ebace1da3d94c867aa862779c3e0'
+port-archive-sha256 = '41f24951647dc59de55997cda56e5ff5c7fdbcb72ce52b98c8ee73b76964533a'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/args@0.1.0#2'
+archive-sha256 = '3a3b61730753bbdf522e212bc77960369a81a9fa7e9982eff6eb082191ab3e3f'
+source-tree-sha256 = 'ac16487511a9420589c838ad8f4ba7d5999f87ea476b0ecfe2240e9059283fae'
+port-tree-sha256 = 'b72f37dfee79efa2b831a9614f131863d58a4bd0371e4d670c915d650e092469'
+port-archive-sha256 = '9ce490e1547691418d4944265bfb93df19fcb87ac9194ff472dffc3e013b9475'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/dp@0.1.0#1'
+archive-sha256 = 'b1459996502d050573665cfaa26438bd5f1fbea928b1a08f5f2a2a75fc04bdce'
+source-tree-sha256 = 'ba79b1506122e5a50ac05eef5457ab85419d0dad7cc737e89cc5c48ed0776acd'
+port-tree-sha256 = '961eba342eb12c40ce403978c052e2d024379b744c6f0f7ced65a39334763029'
+port-archive-sha256 = 'b1b1805127f7e2461d96a376d072933b6647f62b8206ca7a79d6e2afa908e6cf'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/ds@0.1.0#1'
+archive-sha256 = '4bcca6ef2484a7cf1dd0bd26aef8864daa7ea60d30145e84e23ce5506d50bb64'
+source-tree-sha256 = '4fed6662443a84d4cd388853ec24e7d5b8c8bc4b254f2e1604a37837c1644b49'
+port-tree-sha256 = '40063aaae86acd972c59c2c371eb2636305c23e24f5f11e8dc718e7548272202'
+port-archive-sha256 = '92e4229282f3371d4569a63a2ecce167390c3daf0fc0824f94a6bcbb456abd86'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/geometry@0.1.0#1'
+archive-sha256 = '9ac142d12f4bedd7b698e9706e5968401730b395cf4fa2c0f11cbe9e2112e7b0'
+source-tree-sha256 = '9f77e8870ddb96399d824b988d1cd5682c5ad65b511294937c4047a5c52f7bfc'
+port-tree-sha256 = 'bb2e4734a83d1204553c5b4f6c8b50755ae29688b5a0da4e0df108a20ef34a96'
+port-archive-sha256 = 'c5f9123d0ace2abb64fe9c36a822697b642c380258c71a2ec47912dce955e59d'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/graph@0.1.0#1'
+archive-sha256 = '744b3687a7f59a99ca00e9fdf42f3c462b5f25c7b6c4335c740da73bfc6e5101'
+source-tree-sha256 = '63853405e8c452f235909e6d4f8f5def98d5ac679bb2590aef29fd297e4f388d'
+port-tree-sha256 = '4b51c77aec685512953f328270567b0f1bc32122f9b438c5e1c459fdb67eb531'
+port-archive-sha256 = 'e54202e4a1b82c06c85b4f8f9ebce95eef4094de21b58234cee62502ec8fdda3'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/match@0.1.0#1'
+archive-sha256 = '706e1ce01f16967a0ae271bcee8404cda200683861d72389d7312eede4492bf9'
+source-tree-sha256 = 'e398092d0c01abf935fe92f3f4fdaeed582634c24c2219fdfa32de270fbd5990'
+port-tree-sha256 = '019868053411b90651c798557ac2b6dfab2239f5b201eb16172b2c327928af89'
+port-archive-sha256 = '950134ba46887c3225bad81a22ae107ff3af31d2b88e9a28a937ea3b45581d8f'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/number@0.1.0#1'
+archive-sha256 = '912b451a15aec706c0a574d9ae3fc14e28f9c8da5f4400a56792a4fe92894038'
+source-tree-sha256 = 'ed8067c85cc280c68f223c62d0a810650e1fe0bfeee68d752f9e30fe4e4275d0'
+port-tree-sha256 = '7ab9bd43c447c478c1a6569e72f480795d510b319811c0f580c15a93f5db6ac8'
+port-archive-sha256 = 'd940548ea8ee415e7301cb8c24776b4d408a164257c547ce12f4043cdcfe4c15'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/range@0.1.0#1'
+archive-sha256 = 'be77b0a0dfee353c5fb66169fe83df8611751e1242bd8e30063eaae7539aa497'
+source-tree-sha256 = '4ab14130a75768e91af8f8f69a2300f2172b271d407c44646a8ace4b1c922930'
+port-tree-sha256 = '4da88c9a346e7b0ef5231e3c965c52ea32cdd01a4808d27cc02372cb9ca1884d'
+port-archive-sha256 = '007ae9050d6d54426c3be2670156e06ef83e621d41372e39881ba8d0a1b00e9c'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/stats@0.1.0#1'
+archive-sha256 = '0e45417a36c47ec4cc5db250a61b1cb8646449102e246d0b22788e7586e692ed'
+source-tree-sha256 = '44e625f212ea94cb015dd3dd4de08f5b320eac9a25130ffb66cb8155a3de10b0'
+port-tree-sha256 = '9d40758833fa54a8f2f570ce98e498fb656cc2332e11a28f71b643fbc804265b'
+port-archive-sha256 = '1035ca0531ef3c23581e0a2bd571f1c7f87093e2f0ac46e450b6d70e51a72b7f'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/tree@0.1.0#1'
+archive-sha256 = '87b9ebf0a22cfa9fbf9043c1cf1fc8d6bb3b4396ba9b1136170e786078c23ccf'
+source-tree-sha256 = '09649ff05c67e06b791789b324394e402ecca241347e3b4f057383d7bd47b7cd'
+port-tree-sha256 = '61ddaca94213660fb9917789578285f3c88b1a4e95e876723d889428d7da8405'
+port-archive-sha256 = '9e6892663d36cd1449a196c9a315c9eb41e19ca7805eb27abf5d77495a685d5b'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/algo@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/algo@0.1.0#1'
+name = 'algo'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/dp@0.1.0#1'
+name = 'dp'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/ds@0.1.0#1'
+name = 'ds'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/geometry@0.1.0#1'
+name = 'geometry'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/graph@0.1.0#1'
+name = 'graph'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/match@0.1.0#1'
+name = 'match'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/number@0.1.0#1'
+name = 'number'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/range@0.1.0#1'
+name = 'range'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/stats@0.1.0#1'
+name = 'stats'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/algorithms@0.1.0#1'
+to = 'cpx/tree@0.1.0#1'
+name = 'tree'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/args@0.1.0#2'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/dp@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/dp@0.1.0#1'
+to = 'cpx/number@0.1.0#1'
+name = 'number'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/ds@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/geometry@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/graph@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/graph@0.1.0#1'
+to = 'cpx/ds@0.1.0#1'
+name = 'ds'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/graph@0.1.0#1'
+to = 'cpx/number@0.1.0#1'
+name = 'number'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/match@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/number@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/range@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/range@0.1.0#1'
+to = 'cpx/number@0.1.0#1'
+name = 'number'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/stats@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/tree@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'workspace:algokit'
+to = 'cpx/algorithms@0.1.0#1'
+name = 'algorithms'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:algokit'
+to = 'cpx/args@0.1.0#2'
+name = 'args'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = 'c6591c96e33eae65c348c353fe5a4473159fe3277ca480a061c919f79e047f64'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-pc-windows-msvc'
+root-features = []
+selector-sha256 = '04a52663ad36fb938dde4b496c05acf1b903e55a2004cbdc51741d6a87c1c48a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '7b6a12f68a938738d0eef13197b3c029744e19ac4bf7b3040a8a4f5ded542966'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:algokit/algokit'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

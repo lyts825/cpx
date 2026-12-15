@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "ds"
+version = "0.1.0"
+revision = 1
+description = "Ring queue, LRU cache, disjoint sets and an indexed priority queue"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "4bcca6ef2484a7cf1dd0bd26aef8864daa7ea60d30145e84e23ce5506d50bb64"
+tree-sha256 = "4fed6662443a84d4cd388853ec24e7d5b8c8bc4b254f2e1604a37837c1644b49"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "ds"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_ds"
+cmake-targets = ["cpx_ds::ds"]
+pkg-config = ["cpx-ds"]

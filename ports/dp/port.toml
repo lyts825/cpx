@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "dp"
+version = "0.1.0"
+revision = 1
+description = "Sequence alignment, increasing subsequences, knapsack and interval scheduling"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "b1459996502d050573665cfaa26438bd5f1fbea928b1a08f5f2a2a75fc04bdce"
+tree-sha256 = "ba79b1506122e5a50ac05eef5457ab85419d0dad7cc737e89cc5c48ed0776acd"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "dp"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number"]
+
+[targets.export]
+cmake-package = "cpx_dp"
+cmake-targets = ["cpx_dp::dp"]
+pkg-config = ["cpx-dp"]

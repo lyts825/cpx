@@ -1,0 +1,48 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "algorithms"
+version = "0.1.0"
+revision = 1
+description = "All portable cpx algorithms and data structures in one header"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "b6cb5a86f6cfb3abf7944d9156e3c8bb3bec027c04b3c2b6575f151bd1d47cd3"
+tree-sha256 = "eb7429850ed81ef6133556453923f8ddd473b6da6272b4bcce65573acfba7f7a"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+algo = { registry = "cpx", version = "=0.1.0", public = true }
+ds = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+range = { registry = "cpx", version = "=0.1.0", public = true }
+tree = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+match = { registry = "cpx", version = "=0.1.0", public = true }
+dp = { registry = "cpx", version = "=0.1.0", public = true }
+geometry = { registry = "cpx", version = "=0.1.0", public = true }
+stats = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "algorithms"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["algo", "ds", "number", "range", "tree", "graph", "match", "dp", "geometry", "stats"]
+
+[targets.export]
+cmake-package = "cpx_algorithms"
+cmake-targets = ["cpx_algorithms::algorithms"]
+pkg-config = ["cpx-algorithms"]

@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "tree"
+version = "0.1.0"
+revision = 1
+description = "AVL order statistics and binary lifting for rooted trees"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "87b9ebf0a22cfa9fbf9043c1cf1fc8d6bb3b4396ba9b1136170e786078c23ccf"
+tree-sha256 = "09649ff05c67e06b791789b324394e402ecca241347e3b4f057383d7bd47b7cd"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "tree"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_tree"
+cmake-targets = ["cpx_tree::tree"]
+pkg-config = ["cpx-tree"]

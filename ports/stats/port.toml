@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "stats"
+version = "0.1.0"
+revision = 1
+description = "Streaming statistics, quantiles, moving averages and simple linear regression"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "0e45417a36c47ec4cc5db250a61b1cb8646449102e246d0b22788e7586e692ed"
+tree-sha256 = "44e625f212ea94cb015dd3dd4de08f5b320eac9a25130ffb66cb8155a3de10b0"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "stats"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_stats"
+cmake-targets = ["cpx_stats::stats"]
+pkg-config = ["cpx-stats"]

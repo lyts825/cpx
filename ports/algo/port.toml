@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "algo"
+version = "0.1.0"
+revision = 1
+description = "Stable ranking, integer radix sorting, top-k, coordinate compression and sliding windows"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "48b09e6708fd9f3362d10c172d8757ee31090f53f0e95f587de75612447b0d7b"
+tree-sha256 = "57cbc2306b55d716d06cbdf3cd66e677f56c9c18d64f9e87a33e33064493ca16"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "algo"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_algo"
+cmake-targets = ["cpx_algo::algo"]
+pkg-config = ["cpx-algo"]

@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "range"
+version = "0.1.0"
+revision = 1
+description = "Prefix sums, Fenwick trees, segment trees, sparse tables and interval merging"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "be77b0a0dfee353c5fb66169fe83df8611751e1242bd8e30063eaae7539aa497"
+tree-sha256 = "4ab14130a75768e91af8f8f69a2300f2172b271d407c44646a8ace4b1c922930"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "range"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number"]
+
+[targets.export]
+cmake-package = "cpx_range"
+cmake-targets = ["cpx_range::range"]
+pkg-config = ["cpx-range"]
