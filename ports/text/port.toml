@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "text"
+version = "0.1.0"
+revision = 1
+description = "Clean UTF-8 files, trim whitespace, normalize and group labels with Unicode case folding"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "b64a8522de34b8729143d9ed10e3b5f444538ece5dc5f713ad2e20e9ce8e7c05"
+tree-sha256 = "0caf798ffb9b5675cb9554e33e26cebf3632d2c92a10635b117aa4f8c886e35c"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+utf8proc = { registry = "cpx", version = "=2.12.0", public = true }
+
+[[targets]]
+name = "text"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "utf8proc"]
+
+[targets.export]
+cmake-package = "cpx_text"
+cmake-targets = ["cpx_text::text"]
+pkg-config = ["cpx-text"]

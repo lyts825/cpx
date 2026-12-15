@@ -1,0 +1,330 @@
+format = 2
+manifest-sha256 = 'd5b68504662bc17618465fa82d68e42b84e0a544af9b8dbf26500a8d7fa4af83'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = '0be0ce188666bfcc992ba69597f1849c65cc98d50df3e1db426f5cc7a83c1dd2'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/args@0.1.0#1'
+archive-sha256 = '762554e3cfeb8fd6f5c238a621b6a2a0e6fbdf25e0752574fe1a7a744c0f4880'
+source-tree-sha256 = 'b7c142e4f57640169cb55cdecdeecfbcafe4bfc149aaa323973935741603a1ba'
+port-tree-sha256 = '8b40c0030ac8469a934a7096a8bb1bbbc55483e879baa787c5df31311395c26c'
+port-archive-sha256 = '7804b66178f1e0bea5dbc1c908bc0cd6546cd1350e6f467d994343da56041120'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/codec@0.1.0#1'
+archive-sha256 = '90badd0532c56405d933a5f68ec7aa2ae04b1ac292e196c0f27d52a16d012d1a'
+source-tree-sha256 = '8ec07fed176058e9eb82631aecaede09bfe014e0d6afe721f9160f493eb07918'
+port-tree-sha256 = '84300aa16fafeb7479e66df5451ad2da763c835fb452dada47fa9a038378fa2e'
+port-archive-sha256 = '43b191d0521789e4c5e5307d682579a9f88e1421f55aaadf151a8e1e7800c463'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/date@0.1.0#1'
+archive-sha256 = '3f57246f110486656d178994995c47997046a2d0f0c50db4f73d3d02fc78b420'
+source-tree-sha256 = '91b81c6b910a18de1bbfe33b41a05a338abd4c512f4a697cfece4cbc26cdc120'
+port-tree-sha256 = '13f91705fce96887c38a7c2ffefd15d6af35b6308bdfc260f26b5db16c5c0e03'
+port-archive-sha256 = '12bfba0f16913f9b5e98c84287414e9d8a2e8d070adf6c6e2b4941329908f9be'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/decimal@0.1.0#1'
+archive-sha256 = '02314b918f1115c5287a67a01129e0940520064437c2fbf504fc59e41c888476'
+source-tree-sha256 = 'd359f0f0710b2d8eb1afd5f45bd385d3659f186413bdfdc92fe82d7d9b646741'
+port-tree-sha256 = 'fb90e41d5dd7d92c8ddf8fb133a0e391907162fe193830d724658a21381d3ceb'
+port-archive-sha256 = '219f096488086fbc565611b01c64691cfa83ce9d19fc549f68b0f2407b3f5aed'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/diag@0.1.0#1'
+archive-sha256 = 'd1bd67ec6211caff56dddb3f416216cb7458b7456946ca9691a69c08782740df'
+source-tree-sha256 = '83b031807bc04f09810f43eecddf4f710e94c3d216a466214258a050ede805ca'
+port-tree-sha256 = 'a63ad72b2b66b34b3a6799008c08fc628a5d1c346cba8d6b697a7f6c7bbc79b6'
+port-archive-sha256 = '53c4de07a62b658531e7970afa037659d50e891b8432c9f17901464d35e1fef4'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/fs@0.1.0#1'
+archive-sha256 = '490ea892d6ce97890906ae868af67923ac02868174259e8097e98fab371d1dec'
+source-tree-sha256 = '1853fd95bf2d14911f67db711017d43de127dd23c0106fec23751798e3a460f3'
+port-tree-sha256 = 'edeb821170cf0aa045ff90f96682333d388f6b1ec389bb1eb76913a8df50412a'
+port-archive-sha256 = '9033df2e0471ceada1d9f585bcbd49ea0b8a19b3bb2c5054fc8cfab52da3922d'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/glob@0.1.0#1'
+archive-sha256 = '5b5d7f547d01cd7c6f4d9da835a0321ce36546329735ed75e4a2bdc34db44071'
+source-tree-sha256 = '75038bb39d0eaf769be3f462a51827ed9341284c23c3394fa971298b65e0a211'
+port-tree-sha256 = '89aecec6e97f2c04a108607cdc39f6c322bc53afeb88e49a2dd054726011c1f1'
+port-archive-sha256 = '160de874a48335820529fe28930ee06690d966e335c6046418f9c19dbca961e0'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/table@0.1.0#1'
+archive-sha256 = '7804b54133aad6feb4e5b65b0e54806771b8bc0d1927f121b4c608cf0ff6105f'
+source-tree-sha256 = '3d9015dadda75a72744d39e2c65cb66113a58611be22fa2d39b29cadfefc919b'
+port-tree-sha256 = '6fca893f223c51ff8c4c8ee69704a14fab31acb6a6c4e5dd2521dbc4d232dfe2'
+port-archive-sha256 = '929604764e7c74285f384bf59ef195d1f690b1641de44ff321f2cdc874a4746d'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/text@0.1.0#1'
+archive-sha256 = 'b64a8522de34b8729143d9ed10e3b5f444538ece5dc5f713ad2e20e9ce8e7c05'
+source-tree-sha256 = '0caf798ffb9b5675cb9554e33e26cebf3632d2c92a10635b117aa4f8c886e35c'
+port-tree-sha256 = '4c31861cfc10e6a6329f7d168bb18b6704bb42b87c4f481635838722107da8a9'
+port-archive-sha256 = '9c4962d791faf978844f05476a51725c159a3a740943a64b97f7feaaa243b8cd'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/utf8proc@2.12.0#1'
+archive-sha256 = '95d4bb98cdb1629557b8ba7beef2464644b1c1280086f12a0101a882223d2b79'
+source-tree-sha256 = '5c48be07f83b8b0e545f58c413a3e56760e1367793ec1777e287b16c53f8cf2c'
+port-tree-sha256 = 'a82f793f736ee4a652958b37ff15bb11a7cc3fd28420613cd74b3110d4631839'
+port-archive-sha256 = 'f44d0c57611350adbc09389862ee478428fdf27d3301e3f1e949bf3c7111f7ce'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/args@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/codec@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/date@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/decimal@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/fs@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/glob@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/glob@0.1.0#1'
+to = 'cpx/text@0.1.0#1'
+name = 'text'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/table@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/table@0.1.0#1'
+to = 'cpx/text@0.1.0#1'
+name = 'text'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/text@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/text@0.1.0#1'
+to = 'cpx/utf8proc@2.12.0#1'
+name = 'utf8proc'
+context = 'target'
+public = true
+features = []
+request = '=2.12.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/args@0.1.0#1'
+name = 'args'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/codec@0.1.0#1'
+name = 'codec'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/date@0.1.0#1'
+name = 'date'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/decimal@0.1.0#1'
+name = 'decimal'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/diag@0.1.0#1'
+name = 'diag'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/fs@0.1.0#1'
+name = 'fs'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/glob@0.1.0#1'
+name = 'glob'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/table@0.1.0#1'
+name = 'table'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:worklog'
+to = 'cpx/text@0.1.0#1'
+name = 'text'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-pc-windows-msvc'
+root-features = []
+selector-sha256 = '04a52663ad36fb938dde4b496c05acf1b903e55a2004cbdc51741d6a87c1c48a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:worklog/worklog'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1
