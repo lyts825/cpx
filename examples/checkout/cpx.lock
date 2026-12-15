@@ -1,0 +1,139 @@
+format = 2
+manifest-sha256 = 'cc3d85dbbc25e99a535fc9d1af7c379d8d6cc8862b9b115f6162532e445005f0'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = 'c0290f401afd452852e739004f18f45fbc467abb260e90223ca89fd84b30843c'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/decimal@0.1.0#1'
+archive-sha256 = '02314b918f1115c5287a67a01129e0940520064437c2fbf504fc59e41c888476'
+source-tree-sha256 = 'd359f0f0710b2d8eb1afd5f45bd385d3659f186413bdfdc92fe82d7d9b646741'
+port-tree-sha256 = 'fb90e41d5dd7d92c8ddf8fb133a0e391907162fe193830d724658a21381d3ceb'
+port-archive-sha256 = '219f096488086fbc565611b01c64691cfa83ce9d19fc549f68b0f2407b3f5aed'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/diag@0.1.0#1'
+archive-sha256 = 'd1bd67ec6211caff56dddb3f416216cb7458b7456946ca9691a69c08782740df'
+source-tree-sha256 = '83b031807bc04f09810f43eecddf4f710e94c3d216a466214258a050ede805ca'
+port-tree-sha256 = 'a63ad72b2b66b34b3a6799008c08fc628a5d1c346cba8d6b697a7f6c7bbc79b6'
+port-archive-sha256 = '53c4de07a62b658531e7970afa037659d50e891b8432c9f17901464d35e1fef4'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/fault@0.1.0#1'
+archive-sha256 = '8c23a626eec4fa70e285d022a8bb02e618a0ef6b19061e0fc78f0ce32e1ebc28'
+source-tree-sha256 = '13d2fb54efff6b2503b0338bd2495e2afbbb53a0425b4662b4830ee16373ab88'
+port-tree-sha256 = 'f091e42ef2ef9db63ca7713af373b1444f4791f9467c162e5d2d84f4023fc5f6'
+port-archive-sha256 = 'c8d51f664465ef0a3dae0548bc94c08357859d93c5f971c2be32dd6ca5944151'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/decimal@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'workspace:checkout'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:checkout'
+to = 'cpx/decimal@0.1.0#1'
+name = 'decimal'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:checkout'
+to = 'cpx/diag@0.1.0#1'
+name = 'diag'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:checkout'
+to = 'cpx/fault@0.1.0#1'
+name = 'fault'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-pc-windows-msvc'
+root-features = []
+selector-sha256 = '04a52663ad36fb938dde4b496c05acf1b903e55a2004cbdc51741d6a87c1c48a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:checkout/checkout'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

@@ -4,7 +4,7 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 43 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 38 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 44 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 39 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
@@ -24,6 +24,7 @@
 | `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
 | `embed` | 0.1.0 #1 | `cpx_embed::embed` | `cpx-embed` | 支持 |
+| [`fault`](FAULT.md) | 0.1.0 #1 | `cpx_fault::fault` | `cpx-fault` | 支持 |
 | `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
 | `fs` | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
 | `gen` | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
@@ -110,6 +111,8 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 ### cpx 应用库
 
+[`fault`](FAULT.md) 用 `outcome<T, E...>` 声明可能返回的错误域。运行 `cpx add cpx/fault --offline` 即可独立使用。需要转换 `result<T>` 或输出 JSON 时，分别添加 `core` 或 `diag`。见[结算示例](../examples/checkout/README.md)。
+
 [日常工具库](DAILY.md)提供 `args`、`text`、`glob`、`date`、`decimal`、`table` 和 `codec`。七个库只需 C++17 头文件和声明的依赖，外部工程也能使用。`text` 通过 `utf8proc` 处理 Unicode，`glob` 和 `table` 复用 `text`。见[按周汇总工时](../examples/worklog/README.md)。
 
 `args` 修订 2 增加 `<cpx/process_args.hpp>`。在 Windows 上，`parse_main` 读取宽字符命令行，配方自动链接 `shell32`。已有修订 1 的工程可执行 `cpx lock --upgrade-package args --offline`，原有 `parse` 接口保持不变。
@@ -126,6 +129,7 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 | 包 | 可用功能和限制 |
 | --- | --- |
+| `fault` | 支持类型化错误、传播位置、恢复与 C 状态转换。没有原生异常捕获和原生调用栈接口 |
 | `sqlite3` | 支持内存库和磁盘事务。单线程目标使用 `SQLITE_THREADSAFE=0`，线程目标使用 `SQLITE_THREADSAFE=1`。临时表存入内存，关闭 WAL 和扩展加载 |
 | `zlib`、`zstd`、`lz4`、`xxhash` | 支持压缩、解压和散列。Zstd 仅在线程目标启用 `ZSTD_MULTITHREAD`，可设置 `ZSTD_c_nbWorkers`。工作线程计入运行器总额度 |
 | `libpng` | 通过底层 `png_read_*` 和 `png_write_*` 接口读写 PNG。未启用 `setjmp` 和简化的 `png_image_*` 接口。致命错误可能终止模块 |

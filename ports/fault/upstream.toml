@@ -1,0 +1,15 @@
+kind = "local"
+notice = "NOTICE.library"
+include = [
+  "include/cpx/fault.h",
+  "include/cpx/fault.hpp",
+  "include/cpx/fault_diag.hpp",
+  "include/cpx/fault_error.hpp",
+  "include/cpx/fault_expected.hpp",
+  "include/cpx/fault_format.hpp",
+  "include/cpx/fault_native.hpp",
+  "include/cpx/fault_outcome.hpp",
+  "include/cpx/fault_result.hpp",
+  "include/cpx/fault_stack.hpp",
+]
+licenses = ["NOTICE"]
