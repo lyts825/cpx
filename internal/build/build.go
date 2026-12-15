@@ -199,7 +199,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err != nil {
 		return nil, nil, err
 	}
-	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
+	b := executor{opt: opt, stage: scratch.path, env: env, snapshot: actioncache.SearchSnapshotFor(ctx),
 		scratch: scratch, cache: cache, outputs: new(sync.Map)}
 	if installation != nil {
 		b.export = &installation.trace

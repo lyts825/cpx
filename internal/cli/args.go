@@ -94,7 +94,7 @@ var commands = []command{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
-		flags:       buildFlags + " compiler bundle sbom no-ide timings json cmake cmake-define",
+		flags:       buildFlags + " compiler bundle sbom no-ide timings daemon json cmake cmake-define",
 		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
 		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
 	},
@@ -299,6 +299,18 @@ var commands = []command{
 					"用 --mode 临时覆盖。显式 --mode cmake-external 可调用已安装的 CMake，离线或冻结调用只生成工具链环境。",
 				examples: "cpx compiler configure\ncpx compiler configure --release --json\ncpx compiler configure --mode cpx",
 			},
+		},
+	},
+	{
+		name: "daemon", group: "工具", usage: "daemon <start|status|stop|serve> [选项]",
+		description: "管理当前用户的本机常驻构建服务",
+		notes:       "服务按版本系列和本地缓存目录隔离。只有 cpx build --daemon 会使用服务。更换编译环境或发行文件后请重启服务。",
+		examples:    "cpx daemon start\ncpx build --daemon --timings\ncpx daemon status\ncpx daemon stop",
+		subcommands: []command{
+			{name: "start", usage: "daemon start [选项]", description: "在后台启动本地服务", flags: "cache-dir json"},
+			{name: "status", usage: "daemon status [选项]", description: "显示进程与预处理缓存的复用情况", flags: "cache-dir json"},
+			{name: "stop", usage: "daemon stop [选项]", description: "停止接收请求，在已接收的构建完成后退出", flags: "cache-dir json"},
+			{name: "serve", usage: "daemon serve [选项]", description: "在前台运行本地服务", flags: "cache-dir"},
 		},
 	},
 	{

@@ -49,6 +49,7 @@ type rootSnapshot struct {
 // SearchSnapshot shares directory name lists within one build. Rechecks can
 // share a read that begins after each caller reaches its verification boundary.
 type SearchSnapshot struct {
+	headers      *HeaderCache
 	mu           sync.Mutex
 	trees        map[string]*rootSnapshot
 	preprocessor sync.Map

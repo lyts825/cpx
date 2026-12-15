@@ -102,7 +102,7 @@ func statusFor(code string) int {
 		return 3
 	case "ARTIFACT_UNTRUSTED", "INTEGRITY_FAILURE", "WORKSPACE_TRANSACTION_INVALID", "ENV_CORRUPT":
 		return 4
-	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED",
+	case "BUILD_FAILED", "BUNDLE_FAILED", "RUN_FAILED", "TEST_FAILED", "CACHE_FAILED", "DAEMON_UNAVAILABLE",
 		"MODULE_SCAN_FAILED", "MODULE_DUPLICATE", "MODULE_MISSING", "MODULE_CYCLE", "PCH_FAILED",
 		"WASI_EXEC_FAILED", "WASI_FUEL_EXHAUSTED", "WASI_RESOURCE_LIMIT", "ENV_BUSY", "COMPILER_CHECK_FAILED", "CMAKE_CONFIGURE_FAILED":
 		return 5
@@ -202,6 +202,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return envCommand(ctx, cmd, args[1:], inv, out, errOut)
 	case "compiler":
 		return compilerCommand(ctx, cmd, args[1:], inv, out, errOut)
+	case "daemon":
+		return daemonCommand(ctx, cmd, args[1:], inv, out)
 	case "generate-shell-completion":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			commandHelp(out, cmd, inv.Color, args[1] == "--help")
@@ -218,6 +220,13 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if o.help {
 		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
+	}
+	if request, ok := ctx.Value(daemonBuildKey{}).(daemonBuild); ok {
+		if err := request.apply(&o); err != nil {
+			return err
+		}
+	} else if o.values["daemon"] != "" {
+		return daemonBuildCommand(ctx, inv, o, out, errOut)
 	}
 	if o.values["timings"] != "" {
 		ctx = timings.Enable(ctx)

@@ -160,7 +160,7 @@ func describePPTokens(tokens []ppToken) string {
 	return text.String()
 }
 
-func readPPSource(read dependencyRead) (ppSource, error) {
+func readPPSource(read dependencyRead, cache *HeaderCache) (ppSource, error) {
 	data := read.data
 	if read.path.immutableKey != "" {
 		var err error
@@ -169,7 +169,7 @@ func readPPSource(read dependencyRead) (ppSource, error) {
 			return ppSource{}, dependencyError(read.path.physical, err)
 		}
 	}
-	return scanPreprocessor(string(data)), nil
+	return cache.scan(data), nil
 }
 
 type ppRead struct {
@@ -182,7 +182,7 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 	sources := make([]ppSource, len(reads))
 	if snapshot == nil {
 		for i, read := range reads {
-			source, err := readPPSource(read)
+			source, err := readPPSource(read, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -221,7 +221,7 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 					item := pending[i]
 					result := results[item.index]
 					snapshot.ppSlots <- struct{}{}
-					result.source, result.err = readPPSource(reads[item.index])
+					result.source, result.err = readPPSource(reads[item.index], snapshot.headers)
 					<-snapshot.ppSlots
 					if result.err != nil {
 						snapshot.preprocessor.CompareAndDelete(item.key, result)

@@ -256,7 +256,7 @@ func stageNativeGeneratorTool(ctx context.Context, opt Options, work string, hos
 	if err != nil {
 		return nil, nil, err
 	}
-	b := executor{opt: opt, stage: stage.path, env: env, snapshot: actioncache.NewSearchSnapshot(),
+	b := executor{opt: opt, stage: stage.path, env: env, snapshot: actioncache.SearchSnapshotFor(ctx),
 		scratch: stage, cache: cache, outputs: new(sync.Map)}
 	products := filepath.Join(stage.path, "p")
 	outputs, _, err := b.executePlans(ctx, plans, products)
