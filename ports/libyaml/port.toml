@@ -38,6 +38,14 @@ defines = [
   'YAML_VERSION_STRING="0.2.7"',
 ]
 
+[[targets.platform]]
+when = { os = "linux" }
+defines = ["_POSIX_C_SOURCE=200809L"]
+
+[[targets.platform]]
+when = { os = "wasi" }
+defines = ["_POSIX_C_SOURCE=200809L"]
+
 [targets.export]
 cmake-package = "yaml"
 cmake-targets = ["yaml::yaml"]

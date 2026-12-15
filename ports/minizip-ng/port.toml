@@ -71,6 +71,7 @@ sources = ["mz_os_posix.c", "mz_strm_os_posix.c"]
 
 [[targets.platform]]
 when = { os = "wasi" }
+defines = ["_POSIX_C_SOURCE=200809L", "_DEFAULT_SOURCE"]
 sources = ["mz_os_posix.c", "mz_strm_os_posix.c"]
 
 [targets.export]
