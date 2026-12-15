@@ -8,7 +8,7 @@ supports = [
 [port]
 name = "asio"
 version = "1.38.2"
-revision = 1
+revision = 2
 description = "Standalone asynchronous I/O and networking for C++"
 license = "BSL-1.0"
 license-file = "LICENSE_1_0.txt"
@@ -28,10 +28,11 @@ driver = "header-only"
 name = "asio"
 kind = "header-only"
 public-headers = ["include"]
-public-defines = ["ASIO_STANDALONE", "ASIO_NO_DEFAULT_LINKED_LIBS"]
+public-defines = ["ASIO_STANDALONE", "ASIO_NO_DEFAULT_LINKED_LIBS", "ASIO_HAS_THREADS=1"]
 
 [[targets.platform]]
 when = { os = "windows" }
+public-defines = ["_WIN32_WINNT=0x0A00"]
 system-libraries = ["ws2_32", "mswsock"]
 
 [[targets.platform]]

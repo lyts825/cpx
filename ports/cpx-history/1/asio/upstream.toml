@@ -1,0 +1,16 @@
+release = "https://github.com/chriskohlhoff/asio/tree/asio-1-38-2"
+url = "https://codeload.github.com/chriskohlhoff/asio/tar.gz/refs/tags/asio-1-38-2"
+filename = "asio-1.38.2-source.tar.gz"
+sha256 = "9f2648fa483e58a6bf848d970ee0ea650ca19ed7769dfa520ed4f7b8d27af1db"
+root = "asio-asio-1-38-2"
+licenses = ["LICENSE_1_0.txt", "COPYING"]
+include = [
+  "include/asio.hpp",
+  "include/asio/*.hpp",
+  "include/asio/*/*.hpp",
+  "include/asio/*/*.ipp",
+  "include/asio/*/*/*.hpp",
+  "include/asio/*/*/*.ipp",
+  "include/asio/*/*/*/*.hpp",
+  "include/asio/*/*/*/*.ipp",
+]

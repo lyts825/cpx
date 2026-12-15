@@ -72,7 +72,8 @@ def select_files(data, config):
     copies = config.get("copies", {})
     patterns = {pattern: False for pattern in config["include"]}
     selected = {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+    mode = "r:bz2" if config["filename"].endswith(".tar.bz2") else "r:gz"
+    with tarfile.open(fileobj=io.BytesIO(data), mode=mode) as archive:
         for member in archive:
             if not member.name.startswith(prefix) or member.isdir():
                 continue

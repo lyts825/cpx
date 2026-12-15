@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "url"
+version = "0.1.0"
+revision = 1
+description = "Parse web URLs and encode path segments, query strings and HTML forms"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "63c196256aa906384b14801286bc176e5accde17bb7e4e0aaa6536154f162648"
+tree-sha256 = "187a31ce898ae4bf1b2d02f52e90b47f6c0bc47c8abb991c3a8af51e0d7605fb"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+ip = { registry = "cpx", version = "=0.1.0", public = true }
+codec = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "url"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "ip", "codec"]
+
+[targets.export]
+cmake-package = "cpx_url"
+cmake-targets = ["cpx_url::url"]
+pkg-config = ["cpx-url"]

@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "websocket"
+version = "0.1.0"
+revision = 1
+description = "WebSocket and secure WebSocket client for UTF-8 and binary messages"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "9f0b7913aa8b464d25d2079560a25dfcd767a5634b1b752a87fb0f8f8177ac8b"
+tree-sha256 = "427d1f2310605b52b6adac98282ac451ba21c2f22985b8507636d0055cac01d9"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+url = { registry = "cpx", version = "=0.1.0", public = true }
+http = { registry = "cpx", version = "=0.1.0", public = true }
+utf8cpp = { registry = "cpx", version = "=5.0.1", public = true }
+
+[[targets]]
+name = "websocket"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "url", "http", "utf8cpp"]
+
+[targets.export]
+cmake-package = "cpx_websocket"
+cmake-targets = ["cpx_websocket::websocket"]
+pkg-config = ["cpx-websocket"]

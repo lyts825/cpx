@@ -1,0 +1,110 @@
+--- a/include/mbedtls/threading.h
++++ b/include/mbedtls/threading.h
+@@ -15,6 +15,19 @@
+ #include "mbedtls/compat-3-crypto.h"
+ 
+ #include <stdlib.h>
++
++#if defined(MBEDTLS_THREADING_WIN32)
++/* Use native synchronization without bringing winsock.h into TLS consumers. */
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++typedef SRWLOCK mbedtls_platform_mutex_t;
++typedef CONDITION_VARIABLE mbedtls_platform_condition_variable_t;
++#endif
+ 
+ #ifdef __cplusplus
+ extern "C" {
+--- a/tf-psa-crypto/core/tf_psa_crypto_check_config.h
++++ b/tf-psa-crypto/core/tf_psa_crypto_check_config.h
+@@ -564,6 +564,13 @@
+ #error "MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_ONLY defined on non-Armv8-A system"
+ #endif
+ 
++#if defined(MBEDTLS_THREADING_WIN32)
++#if !defined(_WIN32) || !defined(MBEDTLS_THREADING_C) || defined(MBEDTLS_THREADING_IMPL)
++#error "MBEDTLS_THREADING_WIN32 requires Windows and MBEDTLS_THREADING_C"
++#endif
++#define MBEDTLS_THREADING_IMPL
++#endif
++
+ #if defined(MBEDTLS_THREADING_PTHREAD)
+ #if !defined(MBEDTLS_THREADING_C) || defined(MBEDTLS_THREADING_IMPL)
+ #error "MBEDTLS_THREADING_PTHREAD defined, but not all prerequisites"
+--- a/tf-psa-crypto/platform/threading.c
++++ b/tf-psa-crypto/platform/threading.c
+@@ -40,6 +40,69 @@
+                 _POSIX_THREAD_SAFE_FUNCTIONS >= 200112L ) ) */
+ 
+ #endif /* MBEDTLS_HAVE_TIME_DATE && !MBEDTLS_PLATFORM_GMTIME_R_ALT */
++
++#if defined(MBEDTLS_THREADING_WIN32)
++/* SRW locks and condition variables can be statically initialized. */
++static int win32_mutex_init(mbedtls_platform_mutex_t *mutex)
++{
++    InitializeSRWLock(mutex);
++    return 0;
++}
++
++static void win32_mutex_destroy(mbedtls_platform_mutex_t *mutex)
++{
++    (void) mutex;
++}
++
++static int win32_mutex_lock(mbedtls_platform_mutex_t *mutex)
++{
++    AcquireSRWLockExclusive(mutex);
++    return 0;
++}
++
++static int win32_mutex_unlock(mbedtls_platform_mutex_t *mutex)
++{
++    ReleaseSRWLockExclusive(mutex);
++    return 0;
++}
++
++int (*mbedtls_mutex_init_ptr)(mbedtls_platform_mutex_t *) = win32_mutex_init;
++void (*mbedtls_mutex_free_ptr)(mbedtls_platform_mutex_t *) = win32_mutex_destroy;
++int (*mbedtls_mutex_lock_ptr)(mbedtls_platform_mutex_t *) = win32_mutex_lock;
++int (*mbedtls_mutex_unlock_ptr)(mbedtls_platform_mutex_t *) = win32_mutex_unlock;
++
++#define MUTEX_INIT = { SRWLOCK_INIT, 1, 1 }
++
++int mbedtls_condition_variable_init(mbedtls_threading_condition_variable_t *cond)
++{
++    InitializeConditionVariable(&cond->cond);
++    return 0;
++}
++
++void mbedtls_condition_variable_free(mbedtls_threading_condition_variable_t *cond)
++{
++    (void) cond;
++}
++
++int mbedtls_condition_variable_signal(mbedtls_threading_condition_variable_t *cond)
++{
++    WakeConditionVariable(&cond->cond);
++    return 0;
++}
++
++int mbedtls_condition_variable_broadcast(mbedtls_threading_condition_variable_t *cond)
++{
++    WakeAllConditionVariable(&cond->cond);
++    return 0;
++}
++
++int mbedtls_condition_variable_wait(mbedtls_threading_condition_variable_t *cond,
++                                    mbedtls_threading_mutex_t *mutex)
++{
++    return SleepConditionVariableSRW(&cond->cond, &mutex->mutex, INFINITE, 0)
++           ? 0 : MBEDTLS_ERR_THREADING_USAGE_ERROR;
++}
++#endif /* MBEDTLS_THREADING_WIN32 */
+ 
+ #if defined(MBEDTLS_THREADING_PTHREAD)
+ static int err_from_posix(int posix_ret)

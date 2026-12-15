@@ -1,0 +1,37 @@
+release = "https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2"
+url = "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2"
+filename = "mbedtls-4.1.2.tar.bz2"
+sha256 = "392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126"
+root = "mbedtls-4.1.2"
+licenses = ["LICENSE", "tf-psa-crypto/LICENSE"]
+include = [
+  "include/mbedtls/*.h", "include/mbedtls/private/*.h",
+  "library/*.c", "library/*.h",
+  "tf-psa-crypto/include/mbedtls/*.h", "tf-psa-crypto/include/mbedtls/private/*.h",
+  "tf-psa-crypto/include/psa/*.h", "tf-psa-crypto/include/tf-psa-crypto/*.h",
+  "tf-psa-crypto/include/tf-psa-crypto/private/*.h",
+  "tf-psa-crypto/core/*.c", "tf-psa-crypto/core/*.h",
+  "tf-psa-crypto/dispatch/*.h",
+  "tf-psa-crypto/extras/*.c", "tf-psa-crypto/extras/*.h",
+  "tf-psa-crypto/platform/*.c", "tf-psa-crypto/platform/*.h",
+  "tf-psa-crypto/utilities/*.c", "tf-psa-crypto/utilities/*.h",
+  "tf-psa-crypto/drivers/builtin/include/mbedtls/*.h",
+  "tf-psa-crypto/drivers/builtin/include/mbedtls/private/*.h",
+  "tf-psa-crypto/drivers/builtin/src/*.c", "tf-psa-crypto/drivers/builtin/src/*.h",
+  "tf-psa-crypto/drivers/everest/include/tf-psa-crypto/private/everest/*.h",
+  "tf-psa-crypto/drivers/everest/include/tf-psa-crypto/private/everest/*/*.h",
+  "tf-psa-crypto/drivers/everest/include/tf-psa-crypto/private/everest/kremlin/internal/*.h",
+  "tf-psa-crypto/drivers/everest/library/*.c",
+  "tf-psa-crypto/drivers/everest/library/kremlib/*.c",
+  "tf-psa-crypto/drivers/everest/library/legacy/*.c",
+  "tf-psa-crypto/drivers/p256-m/*.c", "tf-psa-crypto/drivers/p256-m/*.h",
+  "tf-psa-crypto/drivers/p256-m/p256-m/*.c", "tf-psa-crypto/drivers/p256-m/p256-m/*.h",
+]
+
+[copies]
+"tf-psa-crypto/LICENSE" = "LICENSE.tf-psa-crypto"
+
+[relocate]
+"tf-psa-crypto/include" = "include"
+"tf-psa-crypto/drivers/builtin/include" = "include"
+"tf-psa-crypto/drivers/everest/include" = "include"

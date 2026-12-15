@@ -1,0 +1,45 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+]
+
+[port]
+name = "net"
+version = "0.1.0"
+revision = 1
+description = "TCP streams, listeners, UDP datagrams and system name resolution with per-operation deadlines"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "c2c414a0afebe602a2e36f76971c55807050016148518d9e92aac6b53bec9d62"
+tree-sha256 = "88fdf43ef9606348f2008e5064d7f2ff487c2399d1fa492a619abd2caed9bde4"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+asio = { registry = "cpx", version = "=1.38.2", public = true }
+core = { registry = "cpx", version = "=0.1.0", public = true }
+ip = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "net"
+kind = "header-only"
+public-headers = ["include"]
+# Also applies when an existing workspace has Asio revision 1 locked.
+public-defines = ["ASIO_HAS_THREADS=1"]
+dependencies = ["asio", "core", "ip"]
+
+[[targets.platform]]
+when = { os = "windows" }
+public-defines = ["_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX"]
+
+[targets.export]
+cmake-package = "cpx_net"
+cmake-targets = ["cpx_net::net"]
+pkg-config = ["cpx-net"]
