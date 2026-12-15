@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,12 +22,15 @@ import (
 )
 
 type productRunner struct {
-	executable   string
-	grants       wasirun.Grants
-	maxThreads   int
-	root, target string
-	tools        *toolchain.Tools
-	args         []string
+	executable      string
+	grants          wasirun.Grants
+	maxThreads      int
+	engine          wasirun.Engine
+	prepared        *wasirun.PreparedModules
+	compilerWorkers int
+	root, target    string
+	tools           *toolchain.Tools
+	args            []string
 }
 
 func (r productRunner) execute(ctx context.Context, name string, p build.Product, dir string, stdin io.Reader, timeout time.Duration, out, errOut io.Writer) (path string, elapsed time.Duration, resultErr error) {
@@ -42,7 +46,12 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 	}
 	started := time.Now()
 	if platform.IsWASI(r.target) {
-		err := wasirun.Run(ctx, path, wasirun.Options{Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut, Grants: r.grants, Timeout: timeout, MaxThreads: r.maxThreads, PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true})
+		err := wasirun.Run(ctx, path, wasirun.Options{
+			Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut,
+			Grants: r.grants, Timeout: timeout, MaxThreads: r.maxThreads,
+			PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true,
+			Engine: r.engine, Prepared: r.prepared, CompilerWorkers: r.compilerWorkers,
+		})
 		return path, time.Since(started), err
 	}
 	child := exec.CommandContext(ctx, path, r.args...)
@@ -110,6 +119,9 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 	noRun := o.values["no-run"] != ""
 	if !noRun {
 		workers := min(len(ordered), max(1, o.jobs))
+		if workers > 1 && platform.IsWASI(runner.target) {
+			runner.compilerWorkers = max(1, runtime.GOMAXPROCS(0)/workers)
+		}
 		var stdin io.Reader
 		// Timed tests need their own process group on Unix. A controlling
 		// terminal's input would otherwise keep them in the caller's group.

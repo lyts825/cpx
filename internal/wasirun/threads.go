@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,9 +12,7 @@ import (
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
-	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/sys"
-	"golang.org/x/sys/cpu"
 )
 
 const (
@@ -41,30 +38,14 @@ type threadGroup struct {
 	files   processFiles
 }
 
-// Guest atomic and non-atomic accesses must use the machine memory model.
-// In particular, wasi-libc spin locks mix plain loads and atomic CAS on
-// the same address. Do not execute shared memory in the Go interpreter.
-func threadRuntime(ctx context.Context) (rt wazero.Runtime, err error) {
-	if runtime.GOARCH != "amd64" || !cpu.X86.HasSSE41 {
-		return nil, fmt.Errorf("TARGET_UNSUPPORTED: WASI threads require x86-64 with SSE4.1")
-	}
-	// The compiler backend panics if the host forbids executable mappings.
-	defer func() {
-		if why := recover(); why != nil {
-			err = fmt.Errorf("TARGET_UNSUPPORTED: cannot initialize the thread compiler: %v", why)
-		}
-	}()
-	cfg := wazero.NewRuntimeConfigCompiler().WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesThreads)
-	return wazero.NewRuntimeWithConfig(ctx, cfg.WithMemoryLimitPages(maxMemoryPages).WithCloseOnContextDone(true)), nil
-}
-
 func newThreadGroup(ctx context.Context, stop context.CancelCauseFunc, limit int) *threadGroup {
 	return &threadGroup{ctx: ctx, stop: stop, slots: make(chan struct{}, limit-1)}
 }
 
-func (g *threadGroup) run(wasi api.Module, config wazero.ModuleConfig, data []byte, req ThreadRequirements, imported uint32) error {
+func (g *threadGroup) run(p *program, config wazero.ModuleConfig, data []byte, plan executionPlan) error {
 	ctx := g.ctx
-	rt, err := threadRuntime(ctx)
+	// Shared memory must use the machine memory model even with one slot.
+	rt, err := compilerRuntime(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -73,16 +54,17 @@ func (g *threadGroup) run(wasi api.Module, config wazero.ModuleConfig, data []by
 	// Reserve 1 for the initial thread. Guest TIDs must be positive and
 	// strictly less than 2^29, independent of the host's thread IDs.
 	g.next.Store(1)
-	if err := g.compile(data, imported); err != nil {
+	if err := g.compile(plan.compileContext(ctx), data, p.shape.functionImports); err != nil {
 		return err
 	}
 	// The provider stays open until all threads have left guest code. In
 	// particular, its notify function must outlive cancellation of the guest.
+	req := p.manifest.Threads
 	env, err := rt.InstantiateWithConfig(ctx, sharedModule(req.Minimum, req.Maximum), config.WithName("env").WithStartFunctions())
 	if err != nil {
 		return err
 	}
-	if err := g.installImports(env, wasi); err != nil {
+	if err := g.installImports(env, p.rt.Module(ABI)); err != nil {
 		return err
 	}
 	done := make(chan struct{})

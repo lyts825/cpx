@@ -27,6 +27,7 @@ import (
 	"cpx/internal/resolve"
 	"cpx/internal/toolchain"
 	"cpx/internal/version"
+	"cpx/internal/wasirun"
 )
 
 type phaseError struct {
@@ -248,7 +249,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 		for key := range o.values {
 			switch key {
-			case "allow-env", "allow-dir", "allow-write-dir", "allow-manage-dir", "timeout", "max-threads", "quiet", "verbose":
+			case "allow-env", "allow-dir", "allow-write-dir", "allow-manage-dir", "timeout", "engine", "max-threads", "quiet", "verbose":
 			default:
 				return usageError("直接运行 .wasm 时不支持 --%s", key)
 			}
@@ -256,7 +257,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return runWASI(ctx, o.positional[0], o, out, errOut)
 	}
 	if name == "run" && o.vmOptions() && (o.values["script"] != "" || o.values["cmake"] != "" || len(o.positional) > 0 && isScriptPath(o.positional[0])) {
-		return usageError("运行权限、线程上限和运行超时仅适用于 WASI 应用")
+		return usageError("执行引擎、运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
 	// Handle script mode for add/remove/run before project validation.
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
@@ -406,8 +407,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			return err
 		}
 	}
-	if (name == "run" && o.vmOptions() || name == "test" && (o.hasGrants() || o.maxThreads > 0)) && !model.IsWASI(o.values["target"]) {
-		return usageError("运行权限、线程上限和运行超时仅适用于 WASI 应用")
+	if (name == "run" && o.vmOptions() || name == "test" && o.wasiOnlyOptions()) && !model.IsWASI(o.values["target"]) {
+		return usageError("执行引擎、运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
 	// Auto-infer workspace member from cwd when not explicitly specified.
 	if activeMember != "" && o.values["project"] == "" {
@@ -993,6 +994,10 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		SBOM:             o.values["sbom"] != "",
 		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
 	}
+	if model.IsWASI(target) && (name == "run" || name == "test" && o.values["no-run"] == "") {
+		buildOpt.PreparedWASI = &wasirun.PreparedModules{}
+		defer releaseAfter(&resultErr, buildOpt.PreparedWASI.Close)
+	}
 	if resReport != nil {
 		buildOpt.LockSHA256 = resReport.LockSHA256
 	}
@@ -1090,7 +1095,10 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return usageError("--bundle 需要一个可执行目标")
 		}
 	}
-	runner := productRunner{executable: executable, root: root, target: target, tools: tools, args: o.forward, grants: o.grants, maxThreads: o.maxThreads}
+	runner := productRunner{
+		executable: executable, root: root, target: target, tools: tools, args: o.forward,
+		grants: o.grants, maxThreads: o.maxThreads, engine: wasirun.Engine(o.values["engine"]), prepared: buildOpt.PreparedWASI,
+	}
 	if name == "test" {
 		subject, err := runTests(ctx, runner, products, opt.Profile, started, o, out, errOut)
 		completedTestFailure = err != nil

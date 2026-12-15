@@ -21,6 +21,7 @@ func main() { os.Exit(run()) }
 func run() int {
 	opt := wasirun.Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PolicyFile: os.Getenv("CPX_WASI_POLICY")}
 	inspect := flag.Bool("inspect", false, "print module requirements without invoking it")
+	engine := flag.String("engine", string(wasirun.Auto), "WASI execution engine: auto, interpreter or compiler")
 	showVersion := flag.Bool("version", false, "print version")
 	licenses := flag.Bool("licenses", false, "print third-party notices")
 	flag.DurationVar(&opt.Timeout, "timeout", 30*time.Second, "execution time limit")
@@ -43,6 +44,11 @@ func run() int {
 	if *showVersion {
 		fmt.Println("cpx-vm", version.String(), wasirun.Target, wasirun.ThreadsTarget)
 		return 0
+	}
+	opt.Engine = wasirun.Engine(*engine)
+	if !opt.Engine.Valid() {
+		fmt.Fprintln(os.Stderr, "USAGE: engine must be auto, interpreter or compiler")
+		return 2
 	}
 	if opt.MaxThreads < 1 || opt.MaxThreads > wasirun.MaxThreads {
 		fmt.Fprintf(os.Stderr, "USAGE: max-threads must be between 1 and %d\n", wasirun.MaxThreads)

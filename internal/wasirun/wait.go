@@ -1,8 +1,10 @@
 package wasirun
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -74,13 +76,13 @@ func (r *waitRegistry) wake(memory api.Module, done <-chan struct{}) {
 // The original module has already been validated. Append private wrappers,
 // keeping every original type, function and table index intact. The binary
 // on disk and the bytes bound to its descriptor are never rewritten.
-func (g *threadGroup) compile(data []byte, imported uint32) error {
+func (g *threadGroup) compile(ctx context.Context, data []byte, imported uint32) error {
 	modified, first, sites, err := instrumentWaits(data, imported)
 	if err != nil {
 		return fmt.Errorf("WASI_MODULE_INVALID: atomic wait instrumentation: %w", err)
 	}
 	if len(sites) == 0 {
-		g.mod, err = g.rt.CompileModule(g.ctx, data)
+		g.mod, err = compileNative(ctx, g.rt, data)
 		return err
 	}
 	g.waits.sleeping = make(map[api.Module]uint32)
@@ -91,8 +93,11 @@ func (g *threadGroup) compile(data []byte, imported uint32) error {
 		}
 		return waitListener{&g.waits, sites[i].offset}
 	})
-	ctx := experimental.WithFunctionListenerFactory(g.ctx, factory)
-	mod, err := g.rt.CompileModule(ctx, modified)
+	ctx = experimental.WithFunctionListenerFactory(ctx, factory)
+	mod, err := compileNative(ctx, g.rt, modified)
+	if errors.Is(err, errCompilerUnavailable) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("WASI_MODULE_INVALID: atomic wait wrappers: %w", err)
 	}
@@ -123,10 +128,17 @@ func instrumentWaits(data []byte, imports uint32) ([]byte, uint32, []waitSite, e
 	indices := map[waitSite]uint32{}
 	var sites []waitSite
 	var bodies []byte
+	unchanged := code
 	for range count[10] {
+		start := code
 		body, err := code.block()
 		if err != nil {
 			return nil, 0, nil, err
+		}
+		// No atomic prefix means no wait. A hit can also be an immediate,
+		// so only the instruction decoder may decide what to rewrite.
+		if bytes.IndexByte(body, 0xfe) < 0 {
+			continue
 		}
 		cursor := body
 		groups, err := cursor.number()
@@ -164,14 +176,20 @@ func instrumentWaits(data []byte, imports uint32) ([]byte, uint32, []waitSite, e
 			rewritten = binary.AppendUvarint(append(rewritten, 0x10), uint64(index))
 			body = cursor
 		}
-		if rewritten != nil {
-			body = append(rewritten, body...)
+		if rewritten == nil {
+			continue
 		}
-		bodies = appendBlock(bodies, body)
+		if bodies == nil {
+			bodies = make([]byte, 0, len(vec[10])+128)
+		}
+		bodies = append(bodies, unchanged[:len(unchanged)-len(start)]...)
+		bodies = appendBlock(bodies, append(rewritten, body...))
+		unchanged = code
 	}
 	if len(sites) == 0 {
 		return nil, 0, nil, nil
 	}
+	bodies = append(bodies, unchanged...)
 	// (i32, i32/i64, i64) -> i32, with the original memory offset.
 	vec[1] = append(vec[1][:len(vec[1]):len(vec[1])], 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7f, 0x60, 3, 0x7f, 0x7e, 0x7e, 1, 0x7f)
 	vec[3] = declarations[:len(declarations):len(declarations)]
@@ -185,7 +203,8 @@ func instrumentWaits(data []byte, imports uint32) ([]byte, uint32, []waitSite, e
 	count[3] += uint32(len(sites))
 	count[10] += uint32(len(sites))
 	vec[10] = bodies
-	out := append([]byte(nil), data[:8]...)
+	out := make([]byte, 0, len(data)+len(sites)*24+32)
+	out = append(out, data[:8]...)
 	for s := section(data[8:]); len(s) > 0; {
 		id := s[0]
 		s = s[1:]
@@ -194,7 +213,12 @@ func instrumentWaits(data []byte, imports uint32) ([]byte, uint32, []waitSite, e
 			return nil, 0, nil, err
 		}
 		if id == 1 || id == 3 || id == 10 {
-			payload = append(binary.AppendUvarint(nil, uint64(count[id])), vec[id]...)
+			var tmp [binary.MaxVarintLen32]byte
+			n := binary.PutUvarint(tmp[:], uint64(count[id]))
+			out = binary.AppendUvarint(append(out, id), uint64(n+len(vec[id])))
+			out = append(out, tmp[:n]...)
+			out = append(out, vec[id]...)
+			continue
 		}
 		out = appendBlock(append(out, id), payload)
 	}

@@ -93,6 +93,7 @@ var optionSpecs = map[string]optionSpec{
 	"source":              {value: "PATH", description: "指定本地源码目录或上游归档"},
 	"fail-fast":           {description: "首个测试失败后停止派发其余测试"},
 	"no-run":              {description: "仅构建所选测试目标而不执行"},
+	"engine":              {value: "MODE", description: "选择 WASI 执行引擎，默认 auto，可指定 interpreter 或 compiler。多线程目标要求 compiler"},
 	"max-threads":         {value: "N", description: "每个 WASI 应用最多同时运行的线程数，含主线程，默认 16，范围 1 至 64"},
 	"timeout":             {value: "DURATION", description: "每个测试或 WASI 应用的最长运行时间，例如 30s 或 5m"},
 	"allow-env":           {value: "NAME", description: "授权 WASI 应用读取已声明的环境变量，可重复"},

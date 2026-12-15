@@ -36,12 +36,12 @@ func stageApplications(ctx context.Context, stage string, outputs []stagedProduc
 			if err != nil {
 				return nil, err
 			}
-			descriptor, err = wasirun.DescribeBytes(ctx, data)
+			descriptor, err = opt.PreparedWASI.DescribeBytes(ctx, data)
 			if err != nil {
 				return nil, err
 			}
 		} else {
-			descriptor, err = wasirun.Describe(ctx, module.source)
+			descriptor, err = opt.PreparedWASI.Describe(ctx, module.source)
 			if err != nil {
 				return nil, err
 			}

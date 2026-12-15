@@ -17,6 +17,7 @@ import (
 	"cpx/internal/platform"
 	"cpx/internal/sbom"
 	"cpx/internal/toolchain"
+	"cpx/internal/wasirun"
 )
 
 type Options struct {
@@ -30,6 +31,7 @@ type Options struct {
 	Jobs                                int
 	Progress                            func(Event)
 	AllowNativeTools                    bool
+	PreparedWASI                        *wasirun.PreparedModules
 	// IDEReplay holds the complete CLI command that produced the IDE database.
 	IDEReplay []string
 	// DeferView lets the caller finish consuming products before switching the

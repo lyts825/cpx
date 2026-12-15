@@ -34,9 +34,19 @@ func (s *section) block() (section, error) {
 	return s.take(n)
 }
 
+// Collect planning inputs during the existing bounds check. Data segments
+// (e.g. embedded assets), names and DWARF are not machine code to compile.
+type moduleShape struct {
+	shared          ThreadRequirements
+	codeBytes       int
+	functions       int
+	functionImports uint32
+}
+
 // Bound allocations before decoding. wazero remains the authoritative binary
 // validator. Threaded commands may additionally import one bounded env.memory.
-func checkSections(data []byte, shared *ThreadRequirements) error {
+func checkSections(data []byte, shape *moduleShape) error {
+	shared := &shape.shared
 	if len(data) < 8 || string(data[:8]) != "\x00asm\x01\x00\x00\x00" {
 		return malformed
 	}
@@ -95,6 +105,7 @@ func checkSections(data []byte, shared *ThreadRequirements) error {
 				if kind[0] != 0 {
 					return fmt.Errorf("WASI_IMPORT_DENIED: non-function import")
 				}
+				shape.functionImports++
 				if _, err = s.number(); err != nil {
 					return err
 				}
@@ -159,6 +170,7 @@ func checkSections(data []byte, shared *ThreadRequirements) error {
 				}
 			}
 		case 10:
+			shape.codeBytes, shape.functions = len(s), int(n)
 			var locals uint64
 			for range n {
 				body, err := s.block()

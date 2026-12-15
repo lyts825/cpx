@@ -55,19 +55,25 @@ func readFile(name string, limit int) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("WASI_MODULE_INVALID: expected a regular file %s", name)
 	}
+	if info.Size() < 0 || info.Size() > int64(limit) {
+		return nil, fmt.Errorf("WASI_RESOURCE_LIMIT: %s exceeds %d bytes", name, limit)
+	}
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	body, err := io.ReadAll(io.LimitReader(f, int64(limit+1)))
-	if err != nil {
+	// Size the read once. One extra byte detects a file growing after Stat
+	// without accepting a prefix of a changed module or descriptor.
+	body := make([]byte, int(info.Size())+1)
+	n, err := io.ReadFull(f, body)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return nil, err
 	}
-	if len(body) > limit {
-		return nil, fmt.Errorf("WASI_RESOURCE_LIMIT: %s exceeds %d bytes", name, limit)
+	if n != len(body)-1 {
+		return nil, fmt.Errorf("INTEGRITY_FAILURE: size changed while reading %s", name)
 	}
-	return body, nil
+	return body[:n:n], nil
 }
 
 func decode(name string, dst any) error {

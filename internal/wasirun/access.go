@@ -1,6 +1,7 @@
 package wasirun
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -125,4 +126,37 @@ func (a *access) configure(config wazero.ModuleConfig) (wazero.ModuleConfig, err
 		files = files.(sysfs.FSConfig).WithSysFSMount(fsys, "/"+entry.name)
 	}
 	return config.WithFSConfig(files), nil
+}
+
+// Inspect metadata of up to eight entries in the first granted read-only
+// mount. Never read files, follow links, recurse or change guest directory
+// offsets. Missing metadata only changes the automatic execution preference.
+func (a *access) batchInput(ctx context.Context) bool {
+	const threshold = 32 << 10
+	for i, root := range a.roots {
+		if a.dirs[i].write {
+			continue
+		}
+		dir, err := root.Open(".")
+		if err != nil {
+			return false
+		}
+		names, _ := dir.Readdirnames(8)
+		_ = dir.Close()
+		var size int64
+		for _, name := range names {
+			if ctx.Err() != nil {
+				return false
+			}
+			info, err := root.Lstat(name)
+			if err == nil && info.Mode().IsRegular() {
+				size += info.Size()
+				if size >= threshold {
+					return true
+				}
+			}
+		}
+		break
+	}
+	return false
 }

@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -22,6 +20,9 @@ import (
 
 type Options struct {
 	RequireManifest bool
+	Engine          Engine
+	CompilerWorkers int
+	Prepared        *PreparedModules
 	Args            []string
 	Stdin           io.Reader
 	Stdout, Stderr  io.Writer
@@ -51,18 +52,19 @@ func permitted(name string) bool {
 	return false
 }
 
-func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledModule, Manifest, error) {
-	var m Manifest
+// Validate the original bytes before choosing an execution engine. Neither
+// inspection nor build-time validation needs executable memory.
+func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
+	var shape moduleShape
 	if len(data) > MaxModuleSize {
-		return nil, nil, m, fmt.Errorf("WASI_RESOURCE_LIMIT: maximum module size is %d bytes", MaxModuleSize)
+		return nil, fmt.Errorf("WASI_RESOURCE_LIMIT: maximum module size is %d bytes", MaxModuleSize)
 	}
-	var shared ThreadRequirements
-	if err := checkSections(data, &shared); err != nil {
-		return nil, nil, m, err
+	if err := checkSections(data, &shape); err != nil {
+		return nil, err
 	}
+	shared := shape.shared
 	cfg := wazero.NewRuntimeConfigInterpreter()
 	if shared.Maximum != 0 {
-		// Inspection and validation never need to map executable memory.
 		cfg = cfg.WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesThreads)
 	}
 	rt := wazero.NewRuntimeWithConfig(ctx, cfg.WithMemoryLimitPages(maxMemoryPages).WithCloseOnContextDone(true))
@@ -74,32 +76,35 @@ func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledM
 	}()
 	mod, err := rt.CompileModule(ctx, data)
 	if err != nil {
-		return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: %w", err)
+		return nil, fmt.Errorf("WASI_MODULE_INVALID: %w", err)
+	}
+	if hash == "" {
+		hash = digest(data)
 	}
 	if (shared.Maximum != 0) != (len(mod.ImportedMemories()) == 1) {
-		return nil, nil, m, fmt.Errorf("WASI_IMPORT_DENIED: imported memory")
+		return nil, fmt.Errorf("WASI_IMPORT_DENIED: imported memory")
 	}
 	entry := mod.ExportedFunctions()["_start"]
 	if entry == nil || len(entry.ParamTypes()) != 0 || len(entry.ResultTypes()) != 0 {
-		return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: expected _start() without results")
+		return nil, fmt.Errorf("WASI_MODULE_INVALID: expected _start() without results")
 	}
 	if _, _, imported := entry.Import(); imported {
-		return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: imported entry")
+		return nil, fmt.Errorf("WASI_MODULE_INVALID: imported entry")
 	}
-	m = Manifest{Format: 1, Target: Target, ABI: ABI, Entry: "_start", SHA256: digest(data), Imports: []string{}}
+	m := Manifest{Format: 1, Target: Target, ABI: ABI, Entry: "_start", SHA256: hash, Imports: []string{}}
 	if shared.Maximum != 0 {
 		m.Target, m.Threads = ThreadsTarget, &shared
 		m.Imports = append(m.Imports, "env.memory")
 		if worker := mod.ExportedFunctions()[threadEntry]; worker != nil {
 			_, _, imported := worker.Import()
 			if imported || !slices.Equal(worker.ParamTypes(), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}) || len(worker.ResultTypes()) != 0 {
-				return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: expected wasi_thread_start(i32, i32) without results")
+				return nil, fmt.Errorf("WASI_MODULE_INVALID: expected wasi_thread_start(i32, i32) without results")
 			}
 			shared.Entry = threadEntry
 		}
 	}
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
-		return nil, nil, m, fmt.Errorf("WASI_EXEC_FAILED: %w", err)
+		return nil, fmt.Errorf("WASI_EXEC_FAILED: %w", err)
 	}
 	defs := rt.Module(ABI).ExportedFunctionDefinitions()
 	for _, fn := range mod.ImportedFunctions() {
@@ -107,41 +112,41 @@ func prepare(ctx context.Context, data []byte) (wazero.Runtime, wazero.CompiledM
 		if valid && ns == "wasi" && name == threadSpawn && m.Threads != nil {
 			i32 := []api.ValueType{api.ValueTypeI32}
 			if !slices.Equal(fn.ParamTypes(), i32) || !slices.Equal(fn.ResultTypes(), i32) || shared.Entry == "" {
-				return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: wasi.thread-spawn(i32) -> i32 requires wasi_thread_start(i32, i32)")
+				return nil, fmt.Errorf("WASI_MODULE_INVALID: wasi.thread-spawn(i32) -> i32 requires wasi_thread_start(i32, i32)")
 			}
 			m.Imports = append(m.Imports, ns+"."+name)
 			continue
 		}
 		def := defs[name]
 		if !valid || ns != ABI || !permitted(name) || def == nil {
-			return nil, nil, m, fmt.Errorf("WASI_IMPORT_DENIED: %s.%s", ns, name)
+			return nil, fmt.Errorf("WASI_IMPORT_DENIED: %s.%s", ns, name)
 		}
 		if !slices.Equal(def.ParamTypes(), fn.ParamTypes()) || !slices.Equal(def.ResultTypes(), fn.ResultTypes()) {
-			return nil, nil, m, fmt.Errorf("WASI_MODULE_INVALID: incorrect signature for %s.%s", ns, name)
+			return nil, fmt.Errorf("WASI_MODULE_INVALID: incorrect signature for %s.%s", ns, name)
 		}
 		m.Imports = append(m.Imports, name)
 	}
 	slices.Sort(m.Imports)
+	if m.Threads != nil {
+		// The thread group uses only the host WASI exports. Drop the guest's
+		// interpreter IR before rewriting waits and allocating native code.
+		if err := mod.Close(ctx); err != nil {
+			return nil, err
+		}
+		mod = nil
+	}
 	ok = true
-	return rt, mod, m, nil
+	return &program{rt: rt, mod: mod, manifest: m, shape: shape}, nil
 }
 
 // Describe validates a module without executing a start function or giving it
 // any access to the host. Bundles pin the import list as well as the bytes.
 func Describe(ctx context.Context, file string) (Manifest, error) {
-	data, err := readFile(file, MaxModuleSize)
-	if err != nil {
-		return Manifest{}, err
-	}
-	return DescribeBytes(ctx, data)
+	return (*PreparedModules)(nil).Describe(ctx, file)
 }
 
 func DescribeBytes(ctx context.Context, data []byte) (Manifest, error) {
-	rt, _, manifest, err := prepare(ctx, data)
-	if err != nil {
-		return Manifest{}, err
-	}
-	return manifest, rt.Close(context.Background())
+	return (*PreparedModules)(nil).DescribeBytes(ctx, data)
 }
 
 // Inspect reports the validated descriptor when one is provided. Bare
@@ -151,11 +156,14 @@ func Inspect(ctx context.Context, file string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	actual, err := DescribeBytes(ctx, data)
-	if err != nil || descriptor == nil {
-		return actual, err
+	if descriptor == nil {
+		return DescribeBytes(ctx, data)
 	}
-	if err := verifyImports(descriptor, actual); err != nil {
+	actual, err := (*PreparedModules)(nil).describe(ctx, data, descriptor.SHA256)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err = verifyImports(descriptor, actual); err != nil {
 		return Manifest{}, err
 	}
 	return *descriptor, nil
@@ -180,6 +188,9 @@ func Run(ctx context.Context, file string, opt Options) error {
 // RunTarget also reports the actual target of an application invoked by path.
 func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 	target := Target
+	if opt.Engine != "" && !opt.Engine.Valid() {
+		return target, fmt.Errorf("USAGE: engine must be auto, interpreter or compiler")
+	}
 	if opt.Timeout == 0 {
 		opt.Timeout = 30 * time.Second
 	}
@@ -208,22 +219,39 @@ func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 		return target, err
 	}
 	defer a.close()
-	rt, mod, actual, err := prepare(ctx, data)
-	if err != nil {
+	var hash string
+	var p *program
+	if manifest != nil {
+		// readModule verified the digest against the current bytes. A
+		// prepared runtime is single-use, never shared across invocations.
+		hash = manifest.SHA256
+		p = opt.Prepared.take(hash)
+	}
+	if p == nil {
+		p, err = prepare(ctx, data, hash)
+		if err != nil {
+			return target, err
+		}
+	}
+	defer p.close()
+	target = p.manifest.Target
+	if err := verifyImports(manifest, p.manifest); err != nil {
 		return target, err
 	}
-	defer rt.Close(context.Background())
-	if err := verifyImports(manifest, actual); err != nil {
-		return actual.Target, err
+	if p.manifest.Threads != nil && opt.Engine == Interpreter {
+		return target, fmt.Errorf("TARGET_UNSUPPORTED: WASI threads require the compiler engine")
 	}
 	if a.maxThreads > 0 {
 		opt.MaxThreads = min(opt.MaxThreads, a.maxThreads)
 	}
-	err = execute(ctx, rt, mod, file, data, actual, opt, &a)
-	return actual.Target, err
+	err = p.execute(ctx, file, data, opt, &a)
+	return target, err
 }
 
-func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModule, file string, data []byte, actual Manifest, opt Options, a *access) error {
+func (p *program) execute(parent context.Context, file string, data []byte, opt Options, a *access) error {
+	if err := parent.Err(); err != nil {
+		return fmt.Errorf("WASI_RESOURCE_LIMIT: %w (timeout %s)", err, opt.Timeout)
+	}
 	// Use one cancellation signal for all Wasm calls and all host I/O. A
 	// worker's exit must also interrupt a sibling suspended in stdin or sleep.
 	ctx, stop := context.WithCancelCause(parent)
@@ -238,7 +266,7 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 	}
 	var group *threadGroup
 	var files *processFiles
-	if actual.Threads != nil {
+	if p.manifest.Threads != nil {
 		group = newThreadGroup(ctx, stop, opt.MaxThreads)
 		files = &group.files
 	}
@@ -257,22 +285,25 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 		}
 	})
 	if opt.Stdin != nil {
-		config = config.WithStdin(cancelReader{ctx: ctx, in: opt.Stdin, files: files})
+		config = config.WithStdin(&cancelReader{ctx: ctx, in: opt.Stdin, files: files})
 	}
 	if opt.Stdout != nil {
-		config = config.WithStdout(limitedOutput{budget, opt.Stdout})
+		config = config.WithStdout(limitedOutput{budget, commandOutput(ctx, opt.Stdout)})
 	}
 	if opt.Stderr != nil {
-		config = config.WithStderr(limitedOutput{budget, opt.Stderr})
+		config = config.WithStderr(limitedOutput{budget, commandOutput(ctx, opt.Stderr)})
 	}
 	config, err := a.configure(config)
 	if err != nil {
 		return err
 	}
-	if group != nil {
-		err = group.run(rt.Module(ABI), config, data, *actual.Threads, uint32(len(mod.ImportedFunctions())))
-	} else {
-		_, err = rt.InstantiateModule(ctx, mod, config)
+	if ctx.Err() == nil {
+		plan := p.planExecution(ctx, opt, a)
+		if group != nil {
+			err = group.run(p, config, data, plan)
+		} else {
+			err = p.runSingle(ctx, config, data, plan, opt.Engine)
+		}
 	}
 	if budget.err != nil {
 		return budget.err
@@ -294,96 +325,4 @@ func execute(parent context.Context, rt wazero.Runtime, mod wazero.CompiledModul
 		return err
 	}
 	return fmt.Errorf("WASI_EXEC_FAILED: %w", err)
-}
-
-type outputBudget struct {
-	files  *processFiles
-	mu     sync.Mutex
-	ctx    context.Context
-	left   int
-	cancel context.CancelFunc
-	err    error
-}
-type limitedOutput struct {
-	budget *outputBudget
-	out    io.Writer
-}
-
-func (w limitedOutput) Write(p []byte) (int, error) {
-	defer w.budget.files.pause()()
-	w.budget.mu.Lock()
-	defer w.budget.mu.Unlock()
-	if len(p) > w.budget.left {
-		w.budget.err = fmt.Errorf("WASI_RESOURCE_LIMIT: combined output exceeds 16 MiB")
-		w.budget.cancel()
-		return 0, w.budget.err
-	}
-	w.budget.left -= len(p)
-	n, err := writeOutput(w.budget.ctx, w.out, p)
-	if err != nil {
-		if w.budget.ctx.Err() == nil {
-			w.budget.err = fmt.Errorf("WASI_EXEC_FAILED: %w", err)
-		}
-		w.budget.cancel()
-	}
-	return n, err
-}
-
-// An undrained pipe must not suspend a command beyond its deadline. The
-// write can outlive a canceled call, so it must own its copy of guest bytes.
-func writeOutput(ctx context.Context, w io.Writer, p []byte) (int, error) {
-	f, ok := w.(*os.File)
-	if !ok {
-		return w.Write(p)
-	}
-	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() {
-		return w.Write(p)
-	}
-	type result struct {
-		n   int
-		err error
-	}
-	done := make(chan result, 1)
-	data := slices.Clone(p)
-	go func() { n, err := w.Write(data); done <- result{n, err} }()
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case v := <-done:
-		return v.n, v.err
-	}
-}
-
-// Do not lend a guest-memory slice to a blocking host read. Canceling the
-// command must be possible even with an open pipe and no bytes available.
-type cancelReader struct {
-	files *processFiles
-	ctx   context.Context
-	in    io.Reader
-}
-
-func (r cancelReader) Read(p []byte) (int, error) {
-	defer r.files.pause()()
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	if f, ok := r.in.(*os.File); ok {
-		if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-			return f.Read(p)
-		}
-	}
-	type result struct {
-		n   int
-		err error
-	}
-	done := make(chan result, 1)
-	buf := make([]byte, min(len(p), 64<<10))
-	go func() { n, err := r.in.Read(buf); done <- result{n, err} }()
-	select {
-	case <-r.ctx.Done():
-		return 0, r.ctx.Err()
-	case v := <-done:
-		copy(p, buf[:v.n])
-		return v.n, v.err
-	}
 }
