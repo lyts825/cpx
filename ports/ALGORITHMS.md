@@ -1,5 +1,7 @@
 # 算法与数据结构
 
+[配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
+
 在已有的 cpx 工程里运行以下命令，安装全部算法库。源文件中包含 `<cpx/algorithms.hpp>` 即可使用全部 20 个子库。本页列出最初的 10 个库，另见[扩展算法与数据结构](ADVANCED.md)。
 
 ```sh
@@ -10,22 +12,24 @@ cpx add cpx/algorithms --offline
 
 | 任务 | 包和命名空间 | 常用接口 |
 | --- | --- | --- |
-| 排名、选前 k 项、滑动窗口 | [`cpx/algo`](#排名与序列) · `cpx::algo` | `argsort`、`top_k_indices`、`window_extrema` |
-| 缓存、排队、合并集合 | [`cpx/ds`](#常用容器) · `cpx::ds` | `lru_cache`、`ring_queue`、`indexed_heap`、`disjoint_set` |
-| 区间查询、单点更新 | [`cpx/range`](#区间查询) · `cpx::range` | `fenwick`、`segment_tree`、`sparse_table` |
-| 动态排名、组织层级 | [`cpx/tree`](#有序集合与祖先查询) · `cpx::tree` | `ordered_set`、`ancestor_table` |
-| 依赖排序、路线、流量分配 | [`cpx/graph`](#图与路径) · `cpx::graph` | `topological_sort`、`dijkstra`、`max_flow` |
-| 搜索、前缀补全 | [`cpx/match`](#文本检索) · `cpx::match` | `find_all`、`multi_pattern`、`trie` |
-| 比对、装箱、任务排期 | [`cpx/dp`](#动态规划) · `cpx::dp` | `edit_distance`、`knapsack`、`weighted_schedule` |
-| 素数、取模、组合数 | [`cpx/number`](#整数与数论) · `cpx::number` | `is_prime`、`pow_mod`、`binomial` |
-| 相交、边界、包围区域 | [`cpx/geometry`](#平面几何) · `cpx::geometry` | `segments_intersect`、`point_in_polygon`、`convex_hull` |
-| 批次汇总、分布、趋势 | [`cpx/stats`](#描述统计与线性拟合) · `cpx::stats` | `moments`、`quantile`、`moving_average`、`fit_line` |
+| 排名、选前 k 项、滑动窗口 | [`cpx/algo`](#algo) · `cpx::algo` | `argsort`、`top_k_indices`、`window_extrema` |
+| 缓存、排队、合并集合 | [`cpx/ds`](#ds) · `cpx::ds` | `lru_cache`、`ring_queue`、`indexed_heap`、`disjoint_set` |
+| 区间查询、单点更新 | [`cpx/range`](#range) · `cpx::range` | `fenwick`、`segment_tree`、`sparse_table` |
+| 动态排名、组织层级 | [`cpx/tree`](#tree) · `cpx::tree` | `ordered_set`、`ancestor_table` |
+| 依赖排序、路线、流量分配 | [`cpx/graph`](#graph) · `cpx::graph` | `topological_sort`、`dijkstra`、`max_flow` |
+| 搜索、前缀补全 | [`cpx/match`](#match) · `cpx::match` | `find_all`、`multi_pattern`、`trie` |
+| 比对、装箱、任务排期 | [`cpx/dp`](#dp) · `cpx::dp` | `edit_distance`、`knapsack`、`weighted_schedule` |
+| 素数、取模、组合数 | [`cpx/number`](#number) · `cpx::number` | `is_prime`、`pow_mod`、`binomial` |
+| 相交、边界、包围区域 | [`cpx/geometry`](#geometry) · `cpx::geometry` | `segments_intersect`、`point_in_polygon`、`convex_hull` |
+| 批次汇总、分布、趋势 | [`cpx/stats`](#stats) · `cpx::stats` | `moments`、`quantile`、`moving_average`、`fit_line` |
 
 所有下标从 0 开始。序列区间 `[first, last)` 包含 `first`，到 `last` 前结束。图中的顶点和边、匹配模式、任务和物品均使用原始编号。需要比较器的接口要求严格弱序。同一批记录可通过返回的下标重排，无需把业务字段复制到库里。
 
 对返回 [`cpx::result<T>`](core/include/cpx/result.hpp) 的接口，先判断是否成功，再用 `*r` 或 `r->` 读取结果。失败时检查 `r.error().code`。`invalid_argument` 表示参数越界或格式不符合要求，`invalid_data` 表示输入结构不符合算法要求，`not_found` 表示无解或没有可用数据，`too_large` 表示运算超出表示范围或超过指定上限。`result<bool>` 成功且 `*r == false` 仍是正常结果。
 
 库不主动抛出异常。容器分配和自定义比较器沿用 C++ 标准库及调用方自身的行为。规模上限用于限制计算量或输出量，不保证剩余内存充足。处理外部输入时，先限制元素和字节数量，尤其在 Wasm 中。
+
+<a id="algo"></a>
 
 ## 排名与序列
 
@@ -60,12 +64,16 @@ int main() {
 | `inversion_count(data, before)` | 统计严格逆序的下标对，返回 64 位无符号计数 | O(n log n) |
 | `majority_index(data)` | 返回出现次数超过半数的元素的一个下标，无多数元素时返回 `std::nullopt` | O(n) |
 
+<a id="ds"></a>
+
 ## 常用容器
 
 - `ring_queue<T>(capacity)` 是定长先进先出队列，支持只能移动的值。`try_push` 和 `try_emplace` 在队满时返回 `false`。`front` 返回只读指针，`pop` 返回 `std::optional<T>`，均为 O(1)。
 - `lru_cache<Key, Value>(capacity)` 使用哈希表和双向链表。`get` 和 `put` 把条目移到最近使用的位置，`peek` 只读。容量为 0 时 `put` 返回 `false`。插入新键超出容量时淘汰最久未使用的条目。平均操作时间 O(1)，删除、淘汰或清空后不要继续使用相应指针。
 - `indexed_heap<Priority>(capacity)` 用 `[0, capacity)` 内的编号定位元素。`set(id, priority)` 可插入或修改优先级，默认较小值先出，相同时编号小的先出。`top` 返回只读指针，修改堆前应取出所需值。`erase` 和 `pop` 为 O(log n)。
 - `disjoint_set(n)` 用于维护连通关系，支持 `find`、`unite`、`connected`、`component_size` 和 `components`。按集合大小合并并压缩路径。两项已连通时，`unite` 返回成功，结果值为 `false`。
+
+<a id="range"></a>
 
 ## 区间查询
 
@@ -93,6 +101,8 @@ int main() {
 
 `merge_intervals(intervals, merge_touching)` 排序后合并相交区间，忽略空区间，拒绝起点大于终点的输入。默认合并首尾相接的区间，传入 `false` 可保留分界。
 
+<a id="tree"></a>
+
 ## 有序集合与祖先查询
 
 `cpx::tree::ordered_set<Key>` 按 AVL 树维护不重复的键。`insert` 和 `erase` 报告集合是否发生变化。`rank(key)` 统计排在该键之前的键数，键不存在时也能查询。`select(k)` 和 `lower_bound(key)` 返回只读指针，找不到时为 `nullptr`。单次操作 O(log n)。
@@ -100,6 +110,8 @@ int main() {
 `cpx::tree::ancestor_table::build(parents)` 接受按节点编号排列的父节点数组。唯一根节点指向自身。多根、环、断开的节点和越界编号都会被拒绝。预处理最多使用 O(n log n) 时间和空间，`depth(v)` 为 O(1)，`ancestor(v, steps)`、`lca(a, b)` 和 `distance(a, b)` 为 O(log n)。距离按边数计算。
 
 例如，父节点数组 `{0, 0, 0, 1, 1, 2}` 中，节点 3 和 4 的最近公共祖先是 1，节点 3 到 5 的距离是 4。向上查找 0 步返回节点自身，越过根节点返回 `not_found`。
+
+<a id="graph"></a>
 
 ## 图与路径
 
@@ -138,6 +150,8 @@ int main() {
 
 两种最短路都用 `std::optional<std::int64_t>` 保存距离，无法到达的顶点没有距离。`path_to` 返回包含起点和终点的顶点序列。最大流把正向和反向的剩余容量分别存放，重边和方向相反的原始边各自保留流量，原图可重复使用。
 
+<a id="match"></a>
+
 ## 文本检索
 
 `match` 按字节处理 `std::string_view`，支持内嵌零字节。中文 UTF-8 文本的偏移量可以直接传给 `substr`。最长回文也按字节比较，不能用它判断汉字序列是否回文。
@@ -161,6 +175,8 @@ int main() {
 - 两种搜索都拒绝空模式。默认最多返回 1,000,000 项，超限返回 `too_large`，不会把截断结果当作完整结果。可重复使用自动机检索多段文本。
 - `z_values(text)` 给出各后缀与原串的公共前缀长度，非空时第 0 项为全文长度。`longest_palindrome(text)` 使用 Manacher 算法，返回最靠左的最长回文的 `start` 和 `length`。二者均为线性时间。
 - `trie` 按完整键去重，提供 `insert`、`erase`、`contains` 和 `prefix_count`。`suggest(prefix, limit)` 按无符号字节的字典序返回补全结果，默认最多 10 项。空前缀可以查询整个词典。
+
+<a id="dp"></a>
 
 ## 动态规划
 
@@ -194,6 +210,8 @@ int main() {
 
 上表中的编辑距离、最长公共子序列、背包和找零接口可在末尾传入计算规模上限。默认 16,000,000，分别检查两个串的长度乘积、物品数 × (容量 + 1)、面额数乘以目标金额。这个数字不表示字节数。背包与排期允许不选任何项，收益相同时保留之前的方案。
 
+<a id="number"></a>
+
 ## 整数与数论
 
 - `checked_add`、`checked_sub`、`checked_mul` 接受两个 `std::int64_t`。其余数论运算使用无符号整数。`lcm` 和 `binomial(n, k)` 分别求最小公倍数与组合数，放不进 64 位时返回 `too_large`。`k > n` 为参数错误。
@@ -201,6 +219,8 @@ int main() {
 - `combine({r1, m1}, {r2, m2})` 合并两个同余条件，模数可不互质。例如 `combine({2, 6}, {5, 9})` 得到余数 14、模数 18。条件不相容时返回 `not_found`。
 - `is_prime(n)` 在 64 位无符号范围内使用前 12 个素数作 Miller–Rabin 检验的底数。适用范围见 [Sorenson 与 Webster 的定理 1.1](https://arxiv.org/pdf/1509.00864#page=2)。
 - `primes_up_to(n, budget)` 列出不大于 n 的素数，默认上限为 10,000,000。`factorize(n, trial_limit)` 对正整数返回 `{prime, exponent}` 列表，1 对应空列表。默认最多试除到 1,000,000。剩余部分仍为合数且还需继续试除时返回 `too_large`，不会把未分解的合数报告为素因子。
+
+<a id="geometry"></a>
 
 ## 平面几何
 
@@ -222,6 +242,8 @@ int main() {
 - `orientation(a, b, c)` 逆时针返回 1，顺时针返回 −1，共线返回 0。`on_segment(a, b, p)` 与 `segments_intersect(a, b, c, d)` 都包含端点，重叠和退化为点的线段也能判断。`distance(a, b)` 返回浮点欧氏距离。
 - `convex_hull(points)` 用 O(n log n) 时间构建凸包，去掉重复点和边上多余的共线点。从字典序最小的点开始逆时针排列，结尾不重复首点。全部共线时最多保留两个端点。
 - `point_in_polygon(polygon, p)` 至少需要三个顶点。按奇偶规则区分 `inside`、`boundary` 和 `outside`。`polygon_area` 对顶点序列的有向面积取绝对值，少于三个点时返回 0。对自交轮廓，各部分的有向面积可能抵消。两个接口均为 O(n)。
+
+<a id="stats"></a>
 
 ## 描述统计与线性拟合
 
@@ -251,7 +273,7 @@ int main() {
 
 已有 C++17 工程也可以直接使用本地交付的 `cpx-algorithms-0.2.0-headers.zip`。解压后将 `include/` 加入头文件搜索路径，包含 `<cpx/algorithms.hpp>` 或所需的单个头文件。该包带有 `cpx/result.hpp` 和全部子库的头文件。名称以 `-r1.zip` 结尾的源码归档仅包含各自配方的文件，依赖由 cpx 安装。
 
-使用 cpx 管理依赖时，先执行 `cpx venv --frozen` 创建[项目环境](../README.md#接入外部-cmake)。CMake 可按需使用整包或子库。下列配置以当前目录的 `main.cpp` 为入口。
+使用 cpx 管理依赖时，先执行 `cpx venv --frozen` 创建[项目环境](../docs/environments.md#external-cmake)。CMake 可按需使用整包或子库。下列配置以当前目录的 `main.cpp` 为入口。
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
@@ -262,6 +284,6 @@ target_compile_features(example PRIVATE cxx_std_17)
 target_link_libraries(example PRIVATE cpx_algorithms::algorithms)
 ```
 
-只用图算法时，改用 `find_package(cpx_graph CONFIG REQUIRED)` 和 `cpx_graph::graph`。各子库的导出名见[配方目录](README.md#默认源-cpx)。使用 pkg-config 时，可运行 `cpx exec -- pkg-config --cflags --libs --static cpx-algorithms`。
+只用图算法时，改用 `find_package(cpx_graph CONFIG REQUIRED)` 和 `cpx_graph::graph`。各子库的导出名见[配方目录](README.md#packages)。使用 pkg-config 时，可运行 `cpx exec -- pkg-config --cflags --libs --static cpx-algorithms`。
 
 外部项目若动态链接 Windows 的 LLVM-MinGW 运行库，在项目目录通过 `cpx exec -- .\build\example.exe` 启动，便可使用环境中提供的 DLL。通过 cpx 自己构建并分发应用时，使用 `cpx build --release --bundle --sbom` 并保留整个分发目录。

@@ -1,5 +1,7 @@
 # 软件版本记录
 
+<a id="versions"></a>
+
 ## 版本索引
 
 截至 2026-12-15，GitHub 最新公开版为 [1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0)。个人版和 Team 版的 3.0 构建均在本地验证，尚未对外发布。
@@ -7,16 +9,16 @@
 | 选用场景 | 版本与标签 | 对应提交 | 本机交付目录 |
 | --- | --- | --- | --- |
 | 复现 GitHub 下载版 | 公开版 `v1.0.0` | `4e56494` | `dist/1.0.0/` |
-| 使用网络库、算法库或本机编译服务 | 个人版 `v3.0.0-dev.15` | 实现 `e1cade3` | `dist/3.0.0-dev.15/` |
+| 使用网络库、算法库或本机编译服务 | 个人版 `v3.0.0-dev.15` | 标签 `6d0c54a`，实现 `e1cade3` | `dist/3.0.0-dev.15/` |
 | 在团队内共享带签名的编译缓存 | Team 版 `v3.0.0-team.1` | `3c49be8` | `dist/3.0.0-team.1/` |
 
 两个 3.0 版本的共同起点是 `v3.0.0-dev.12`（`63532f2`）。此后个人版在 `dev.13` 加入网络库，在 `dev.14` 引入算法库，在 `dev.15` 将算法库扩充到 20 个子库。Team 版独立维护共享缓存，`team.1` 未合入这些更新。
 
-完整版和轻量版是同一版本的两种[打包方式](README.md#轻量版与交叉编译)。独立库另行编号，例如 `cpx-algo-0.1.0-r1.zip` 对应 [algo 0.1.0 的第 1 次配方修订](ports/algo/port.toml)。
+完整版和轻量版是同一版本的两种[打包方式](docs/toolchains.md#cross-compilation)。独立库另行编号，例如 `cpx-algo-0.1.0-r1.zip` 对应 [algo 0.1.0 的第 1 次配方修订](ports/algo/port.toml)。
 
 **本机和 GitHub 的 `v1.0.0` 指向不同提交。** 本机标签记录 12 月 4 日的开发版（`94da9c6`），用 `cpx new` 建工程。12 月 11 日的公开版（`4e56494`）采用本地 `2.3.0-dev` 阶段的代码，用 `cpx init` 建工程。查看公开版用法请运行 `git show 4e56494:README.md`。
 
-下文按本地开发版本记录变更。核对分支、验收包和发行文件请查阅[开发状态](PROJECT_STATUS.md#版本核对)。
+下文按本地开发版本记录变更。核对分支、验收包和发行文件请查阅[开发状态](PROJECT_STATUS.md#versions)。
 
 ## 3.0.0-dev.15 扩展算法与数据结构 · 2026-12-15
 
@@ -48,15 +50,15 @@
 从 `3.0.0-dev.11`（`50b593b`）升级。本地标签 `v3.0.0-dev.12`。沿用工程清单和锁文件格式，原有 `cpx run` 流程无需新增配置。
 
 - `988f2c4` 修复首次生成锁导致的重复编译，在 Windows 复用经过校验的只读工具链。新增 `compiler prepare`、`check`、`repair` 和 `build --timings`，`configure` 可复用有效的自检结果。
-- `cf129c9` 新增[工程工具链固定](README.md#固定工具链版本)、完整及轻量发行和 Windows x64 与 Linux x86_64 之间的双向交叉编译。工具链包和 sysroot 均按摘要校验。
-- `5d2e8a2` 新增[本机常驻服务](README.md#编译耗时与本机服务)。仅 `build --daemon` 使用服务。团队共享能力在独立版本维护。
+- `cf129c9` 新增[工程工具链固定](docs/toolchains.md#pin-toolchain)、完整及轻量发行和 Windows x64 与 Linux x86_64 之间的双向交叉编译。工具链包和 sysroot 均按摘要校验。
+- `5d2e8a2` 新增[本机常驻服务](docs/toolchains.md#timings)。仅 `build --daemon` 使用服务。团队共享能力在独立版本维护。
 - 两端竞态回归通过。Windows 第二次构建命中全部动作，首次空缓存构建仍高于 5 秒初步目标。[数据与验证范围](PROJECT_STATUS.md)
 
 ## 3.0.0-dev.11 本机编译器搜索与绑定 · 2026-12-15
 
 从 `3.0.0-dev.10`（`5a774ca`）升级。实现对应 `b5f4c40`，本地标签为 `v3.0.0-dev.11`。
 
-- 新增 [`cpx compiler list` 和 `cpx compiler bind`](README.md#使用本机已有的编译器)。自动搜索本机工具，编译、归档和链接自检通过后按工程保存选择。可指定类型、候选编号或驱动绝对路径。
+- 新增 [`cpx compiler list` 和 `cpx compiler bind`](docs/toolchains.md#local-compiler)。自动搜索本机工具，编译、归档和链接自检通过后按工程保存选择。可指定类型、候选编号或驱动绝对路径。
 - `--compiler` 仅影响本次调用。`compiler info` 查看绑定，`compiler unbind` 恢复默认选择。绑定记录与工程文件分开保存。原有清单、锁文件、内置工具链和 WASI 的使用方式保持兼容。
 - 支持 Windows 的 MSVC、Clang 和 MinGW-w64 布局工具链，以及 Linux 上的 GCC 和 Clang。使用本机 GNU 目标编译器或 `cl.exe` 时，源文件每次重新编译。跨平台原锁重放、竞态检查和未实测组合见[本地验收](PROJECT_STATUS.md)。
 
@@ -72,7 +74,7 @@
 
 从 `3.0.0-dev.8`（`786bf01`）升级。运行器和构建校验复用对应 `53f9acd`，小模块的并发调整对应 `58fbe8f`，WASI SDK 校验对应 `a8e8e50`。本地标签为 `v3.0.0-dev.9`。
 
-- `cpx-vm`、`cpx run` 和 `cpx test` 新增 [`--engine`](README.md#选择-wasm-执行引擎)。默认自动选择引擎。单线程应用可指定解释器或编译器，多线程应用使用编译器。
+- `cpx-vm`、`cpx run` 和 `cpx test` 新增 [`--engine`](docs/wasm.md#engines)。默认自动选择引擎。单线程应用可指定解释器或编译器，多线程应用使用编译器。
 - 构建后立即运行或测试时，可以复用同一命令内的模块校验结果。启动前仍核对模块摘要、导入、线程要求和授权。
 - 运行器按代码段大小限制并行编译任务，复用标准流缓冲区，跳过无需检查原子等待的函数体。编译可缩短批量处理时间，也会增加部分任务的宿主内存峰值。
 - 打开 WASI SDK 时，管理器并行计算各文件的摘要，复用读取缓冲区。沿用原有的文件清单顺序和索引摘要。
@@ -98,7 +100,7 @@
 
 ## 3.0.0-dev.6 数据和图像处理 · 2026-12-14
 
-从 `3.0.0-dev.5`（`a23b894`）升级。[四个配方](ports/README.md#数据和图像处理)对应 `c61a027`，本地标签为 `v3.0.0-dev.6`。
+从 `3.0.0-dev.5`（`a23b894`）升级。[四个配方](ports/README.md#data-and-images)对应 `c61a027`，本地标签为 `v3.0.0-dev.6`。
 
 - 默认离线源新增 `csv-parser` 5.9.1、`qrcodegen` 1.8.0、`stb-image` 2.34.0 和 `utf8proc` 2.12.0。四个包均为修订 1，覆盖三个原生目标和两种 Wasm 目标。
 - CSV 在 WASI 上使用流式读写和显式错误检查。应用直接包含 `<stb/stb_image.h>`，由配方提供实现。
@@ -127,7 +129,7 @@
 
 从 `3.0.0-dev.2`（`669ddf5`）升级，实现、验证输入和示例覆盖 `bc4c286` 至 `474b6bd`，本地标签为 `v3.0.0-dev.3`。
 
-- 单线程和多线程 Wasm 可用库从 6 个增至 16 个。新增 `cjson`、`doctest`、`eigen`、`gtest`、`libpng`、`spdlog`、`sqlite3`、`utf8cpp`、`zlib` 和 `zstd`。保留十个历史修订，旧锁可继续冻结重放。各库接口差异见[配方说明](ports/README.md#wasm-库的使用限制)。
+- 单线程和多线程 Wasm 可用库从 6 个增至 16 个。新增 `cjson`、`doctest`、`eigen`、`gtest`、`libpng`、`spdlog`、`sqlite3`、`utf8cpp`、`zlib` 和 `zstd`。保留十个历史修订，旧锁可继续冻结重放。各库接口差异见[配方说明](ports/README.md#wasm-limits)。
 - `cpx-vm`、`cpx run` 和 `cpx test` 增加 `--allow-manage-dir`。清单与本机策略通过 `manage` 声明目录管理权限。原有 `write` 权限不含删除和重命名。可写文件支持同步和截断，修复目录名末尾带斜杠时的处理。
 - 构建器和环境驱动统一检查 WASI SDK 静态库，支持进程号、内存映射、进程时钟和信号模拟。修复 Windows 默认用户缓存目录经联接重定向后导入离线注册表失败的问题。
 - 新增[记账与压缩导出示例](examples/ledger/README.md)。清单、锁与模块描述沿用原有格式版本。使用新权限或导入项的应用应配套新版运行器。Windows 和 WSL Ubuntu 的构建、交叉运行及本地回归已通过，详见[开发状态](PROJECT_STATUS.md)。
@@ -156,10 +158,12 @@
 本地标签为 `v3.0.0-dev`。从 `2.3.0-dev.2`（`87d82cc`）升级，后续只维护 Windows x64 和 Linux x86_64。发行目录包含两份单文件程序、离线注册表 ZIP 和 `SHA256SUMS`。Windows 保留 LLVM-MinGW 和可选的 MSVC ABI。
 
 - 默认模板的程序和测试各有两个原生解，共四个。不支持的目标、条件和系统库声明在构建前报错。`venv` 会区分不支持的目标与当前主机缺少的工具链。工程清单和锁文件格式不变。
-- 精选配方更新为 fmt、nlohmann-json 修订 4，zstd、zlib、cJSON 修订 3，spdlog 修订 2。上游版本和源码摘要不变。新版套件不再随附 2.x 及更早版本的配方快照。旧工程请按[迁移说明](README.md#从-2x-迁移到-30)更新清单和锁文件。
+- 精选配方更新为 fmt、nlohmann-json 修订 4，zstd、zlib、cJSON 修订 3，spdlog 修订 2。上游版本和源码摘要不变。新版套件不再随附 2.x 及更早版本的配方快照。旧工程请按[迁移说明](docs/migration.md#from-2-x)更新清单和锁文件。
 - Linux 发行包移除了未被选入的头文件对应的两份补充许可，工具链摘要随之更新。旧的 Linux 二进制 SDK 需要重新导出。旧版 Windows SDK 仍按工具链和 ABI 校验后使用。
 
-Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK 导出。详见[开发状态](PROJECT_STATUS.md#300-dev-平台范围调整)。
+Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK 导出。详见[开发状态](PROJECT_STATUS.md#platform-3-0)。
+
+<a id="v2-3-0-dev-2"></a>
 
 ## 2.3.0-dev.2 本地修复版 · 2026-12-12
 
@@ -170,7 +174,9 @@ Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK
 - 单文件脚本沿用工程的注册表优先级和依赖编辑规则。脚本运行与 IDE 重放保留预编译策略。脚本更新保留依赖名的原始大小写，拒绝重复声明及 SDK 前缀与版本约束的冲突。
 - `metadata` 按主机平台和生成工具的构建配置列出宿主依赖，补充配置宏和断言设置产生的 `NDEBUG`。
 
-工程清单和锁文件格式不变。环境记录新增可选字段 `prebuilt`，旧环境默认按 `auto` 处理。对应本地标签 `v2.3.0-dev.2`。验证结果见[开发状态](PROJECT_STATUS.md#230-dev2-缺陷修复)。
+工程清单和锁文件格式不变。环境记录新增可选字段 `prebuilt`，旧环境默认按 `auto` 处理。对应本地标签 `v2.3.0-dev.2`。验证结果见[开发状态](PROJECT_STATUS.md#fixes-2-3-dev2)。
+
+<a id="v2-3-0-dev-1"></a>
 
 ## 2.3.0-dev.1 本地修复版 · 2026-12-11
 
@@ -178,7 +184,7 @@ Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK
 - 预编译选择沿用工作区与成员的 profile 优先级。离线 `metadata` 会应用预编译策略，`tree` 查询原生配方时跳过可选的预编译 SDK。
 - `metadata` 使用与构建相同的 profile 和链接方式匹配条件配置，输出匹配的头文件目录及宏。
 
-清单、锁和元数据 JSON 继续使用现有格式。验证结果见[开发状态](PROJECT_STATUS.md#230-dev1-缺陷修复)。
+清单、锁和元数据 JSON 继续使用现有格式。验证结果见[开发状态](PROJECT_STATUS.md#fixes-2-3-dev1)。
 
 ## 2.3.0-dev 本地开发版 · 2026-12-11
 
@@ -188,7 +194,7 @@ Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK
 - 新增 `cpx metadata --format-version 1`。Windows x64 增加独立 MSVC ABI 目标与 `MT`、`MD`、`MDd` 配置。
 - 离线镜像新增 spdlog，保留五个原包的历史配方。格式 1 安装清单和格式 1、2 的旧锁仍可读取。预编译源码回退以既有锁内的源码摘要为准。
 
-本地构建及验收状态见[开发状态](PROJECT_STATUS.md#230-dev-本地候选)。
+本地构建及验收状态见[开发状态](PROJECT_STATUS.md#candidate-2-3)。
 
 ## 2.0.0-rc.1 候选版 · 2026-12-11
 
@@ -197,11 +203,13 @@ Windows 和 WSL Linux 均通过静态检查、竞态测试、离线构建及 SDK
 - `registry publish` 用于旧版离线镜像。`registry pack` 生成可签名的静态稀疏注册表。输出目录格式冲突时会提示对应命令。
 - `--frozen` 始终断网。已有锁的在线补件改用 `--locked --fetch`。继续读取格式 1 的清单和格式 1、2 的历史锁。
 
-Windows x64 和 WSL Linux x86_64 通过全仓静态检查、竞态测试及打包版 CLI 回归。[平台验收状态](PROJECT_STATUS.md#200-rc1)
+Windows x64 和 WSL Linux x86_64 通过全仓静态检查、竞态测试及打包版 CLI 回归。[平台验收状态](PROJECT_STATUS.md#v2-0-0-rc-1)
+
+<a id="v2-0-0-dev"></a>
 
 ## 2.0.0-dev 开发版 · 2026-12-07
 
-本地成品包含 Windows x64 和 Linux x86_64 的可执行文件和精选离线注册表。各文件均可按校验清单核对 SHA-256。[成品校验清单](dist/2.0.0-dev/SHA256SUMS)
+本地成品包含 Windows x64 和 Linux x86_64 的可执行文件和精选离线注册表。本机校验清单在 `dist/2.0.0-dev/SHA256SUMS`，可逐项核对 SHA-256。
 
 - `init` 支持递归源码 glob。项目命令可从工作区成员目录选中当前成员。`add` 直接更新已有依赖，支持 `pkg>=1.2`、`pkg==1.2.0` 等简写。
 - `run` 可直接编译单文件。脚本使用内联 TOML 和可重复的 `--with`，合成工作区位于用户缓存。
@@ -239,6 +247,8 @@ Windows x64 和 WSL Linux x86_64 的打包版通过 42 次旧版 CLI 回归和�
 
 新增 `CMakeLists.txt` 原生入口。`cpx build` 和 `cpx run` 可直接读取支持的旧工程，由 cpx 完成构建。`compiler configure` 默认用原生入口生成 IDE 数据库，外部 CMake 集成改用 `--mode cmake-external`。
 
+<a id="v1-2-0-rc-2"></a>
+
 ## 1.2.0-rc.2 候选版 · 2026-12-06
 
 - **依赖与锁文件**　`cpx add 包名` 可直接使用工作区 `[overrides]` 指定的本地路径或注册表。发布流程在登记缓存引用后重验清单和锁文件。视图激活失败时，只有内容仍匹配本次发布值才会回滚锁文件。检测到外部编辑或删除时，保留该操作并返回冲突原因。
@@ -252,17 +262,17 @@ Windows x64 和 WSL Linux x86_64 的打包版通过 42 次旧版 CLI 回归和�
 
 ## 1.2.0-rc.1 候选版 · 2026-12-05
 
-**M1 目标选择。** `build`、`run`、`test` 和 `tree` 接受 `"包名/*"`，在工作区中筛选指定成员的根目标。所选目标仍可跨成员使用依赖。`--all-features` 启用所选根包声明的特性，可配合 `--no-default-features` 关闭默认特性的自动启用。临时组合保留原锁，冻结调用要求已登记且已锁定的组合。[工作区用法](README.md#编译条件与接口)
+**M1 目标选择。** `build`、`run`、`test` 和 `tree` 接受 `"包名/*"`，在工作区中筛选指定成员的根目标。所选目标仍可跨成员使用依赖。`--all-features` 启用所选根包声明的特性，可配合 `--no-default-features` 关闭默认特性的自动启用。临时组合保留原锁，冻结调用要求已登记且已锁定的组合。[工作区用法](docs/build.md#conditions)
 
 **构建记录。** 编译数据库增加配置探针和 C ABI 见证命令。库导出的 `share/cpx/build-receipt.json` 绑定安装清单，记录动作参数、逻辑路径及配置头探针结果。本地 `--explain` 显示实际动作键、命中情况和命名设置的变化。
 
 **工具执行。** Windows 工具使用空能力列表的临时 AppContainer，Linux 使用 seccomp。项目程序继续按运行环境的网络策略执行。[隔离设计](DESIGN.md#storage)
 
-**M2 第三方配方。** 归档支持去掉 0、1 或 2 层目录，再按 glob 选取文件。配方也可按 SHA-256 声明裸文件集合。发布和校验沿用 `cpx tree --registry`。静态 overlay 在配方补丁前合并，工作区补丁最后应用。历史归档配方、离线索引及格式 1/2 锁继续可读。使用新字段时，构建和冻结重放需要支持这些字段的 cpx。[发布和校验](README.md#建立本地注册表)
+**M2 第三方配方。** 归档支持去掉 0、1 或 2 层目录，再按 glob 选取文件。配方也可按 SHA-256 声明裸文件集合。发布和校验沿用 `cpx tree --registry`。静态 overlay 在配方补丁前合并，工作区补丁最后应用。历史归档配方、离线索引及格式 1/2 锁继续可读。使用新字段时，构建和冻结重放需要支持这些字段的 cpx。[发布和校验](docs/registry.md#local-registry)
 
-库目标可显式选择组件或由供应包声明默认导出组件。`when.linkage` 可按目标链接形态调整平台分支。开发依赖只供声明包的测试根使用。公开头映射和合成翻译单元可把 STB 风格的单头实现编入独立静态库。[组件选择](README.md#选择库组件和链接条件) · [合成示例](README.md#发布裸文件并合成-stb-实现)
+库目标可显式选择组件或由供应包声明默认导出组件。`when.linkage` 可按目标链接形态调整平台分支。开发依赖只供声明包的测试根使用。公开头映射和合成翻译单元可把 STB 风格的单头实现编入独立静态库。[组件选择](docs/build.md#components) · [合成示例](docs/registry.md#single-headers)
 
-配置头支持 `sizeof`、`endian` 和 `define` 静态探针，以及以探针结果渲染模板。[配置头和模板](README.md#从目标工具链生成配置头)
+配置头支持 `sizeof`、`endian` 和 `define` 静态探针，以及以探针结果渲染模板。[配置头和模板](docs/build.md#config-headers)
 
 Windows LLVM-MinGW 和 Linux Zig 均通过 M2 的 10 类离线配方回归，覆盖 cJSON、stb_image、zlib 和 nlohmann/json。两端全仓 `go vet ./...` 和 `go test -race -count=1 ./...` 均已通过。
 
@@ -272,25 +282,25 @@ Windows x64 在不同工程路径和两套独立空缓存中完成原生构建�
 
 另用从源码构建的 1.2.0 程序，在双成员工作区运行 `cpx tree "app/*" --all-features --json`。输出仅包含 `app` 的根目标和特性。未登记时，`--frozen` 报 `LOCK_SOLUTION_MISSING`，登记后重放同一依赖图。临时求解和冻结重放均保留了原锁文件字节。
 
-**M3 在线注册表。** 配置 HTTPS 稀疏注册表后，`add`、`remove`、`build`、`run`、`test` 和 `tree` 按需获取依赖材料。`tree --registry [包名]` 可查询版本、修订、特性和支持目标。下载使用条件请求复用元数据，并按 SHA-256 校验配方和源码。用户可配置镜像、CA、代理和环境凭据。未配置在线注册表时仍使用本地输入。[在线配置与下载](README.md#online-registry) · [静态协议与下载边界](DESIGN.md#sparse-registry)
+**M3 在线注册表。** 配置 HTTPS 稀疏注册表后，`add`、`remove`、`build`、`run`、`test` 和 `tree` 按需获取依赖材料。`tree --registry [包名]` 可查询版本、修订、特性和支持目标。下载使用条件请求复用元数据，并按 SHA-256 校验配方和源码。用户可配置镜像、CA、代理和环境凭据。未配置在线注册表时仍使用本地输入。[在线配置与下载](docs/dependencies.md#online-registry) · [静态协议与下载边界](DESIGN.md#sparse-registry)
 
 `build --export-offline` 从现有锁导出目录或 ZIP，供空缓存机器用 `--frozen --registry-dir` 重放。`--frozen` 禁止联网，`--frozen --fetch` 只补齐现有锁固定的对象。工程和配方继续使用格式 1，旧版格式 1/2 锁文件和历史离线镜像继续可读。稀疏锁使用新增字段，需要支持这些字段的 cpx。
 
 Windows x64 和 WSL2 Linux x86_64 均使用本机 HTTPS 测试服务，从空缓存下载依赖并完成原生构建、运行和测试。导出的目录和 ZIP 均在空缓存中冻结重放，服务记录到的连接和请求均为零。两端还验证了 `304` 元数据复用、拒绝不受信的 CA、冻结补件只请求锁定对象，以及导出失败后无残留输出。Windows 的专项竞态测试覆盖强 `ETag` 续传、跨进程单次获取及超限和摘要不符时的回滚。
 
-**M4 预编译和直连依赖。** 注册表可按平台和解析条件提供预编译静态库或共享库。消费者按目标配置和 ABI 校验已锁定的产物。工程也可用 `prefix` 消费另一个项目导出的安装前缀，或用 `url` 和 `sha256` 固定第三方源码归档。远程对象按锁补齐，可随工程的离线镜像移动。本地 SDK 前缀随工程按相对路径分发。[使用示例](README.md#binary-dependencies)
+**M4 预编译和直连依赖。** 注册表可按平台和解析条件提供预编译静态库或共享库。消费者按目标配置和 ABI 校验已锁定的产物。工程也可用 `prefix` 消费另一个项目导出的安装前缀，或用 `url` 和 `sha256` 固定第三方源码归档。远程对象按锁补齐，可随工程的离线镜像移动。本地 SDK 前缀随工程按相对路径分发。[使用示例](docs/sdk.md#binary-dependencies)
 
 库导出可加 `--cmake`，供外部项目通过 `find_package(cpx CONFIG REQUIRED)` 导入组件。Windows LLVM-MinGW 的静态和共享 C 库前缀搬移后，两个独立 CMake 项目均完成了配置、链接和运行。
 
-`build --pack-port` 用本地源码或预编译归档生成静态稀疏注册表。用户可配置 Ed25519 公钥和签名要求，供在线获取和离线重放时验证注册表及收据。新增字段沿用格式 1 清单和安装清单，历史格式 1/2 锁文件继续可读。使用预编译、直连或签名证明的锁需要支持对应字段的 cpx。[制包与信任配置](README.md#pack-port)
+`build --pack-port` 用本地源码或预编译归档生成静态稀疏注册表。用户可配置 Ed25519 公钥和签名要求，供在线获取和离线重放时验证注册表及收据。新增字段沿用格式 1 清单和安装清单，历史格式 1/2 锁文件继续可读。使用预编译、直连或签名证明的锁需要支持对应字段的 cpx。[制包与信任配置](docs/registry.md#pack-port)
 
 Windows x64 和 Linux x86_64 均已从导出前缀链接独立应用，并运行使用共享 C++ 运行库的分发包。两端分别完成 47 次和 46 次打包版 CLI 调用，验证旧前缀、直连归档、签名和空缓存冻结回放。全仓静态检查和竞态测试均通过。[各阶段验收记录](PROJECT_STATUS.md)
 
-**M5 生成器与构建增量。** `[[targets.generate]]` 支持字节数组头、模板、WASI 和经许可的工作区原生工具。内置和 WASI 生成可复用动作缓存。原生生成器每次执行，下游仍可复用内容相同的产物。`--allow-native-tools` 授权本次命令运行符合来源要求的工作区工具。WASI 运行时使用 wazero，许可证可通过 `cpx --licenses` 查看。包含实际 WASI 生成动作的 SBOM 会登记该构建工具。[生成器用法](README.md#generators)
+**M5 生成器与构建增量。** `[[targets.generate]]` 支持字节数组头、模板、WASI 和经许可的工作区原生工具。内置和 WASI 生成可复用动作缓存。原生生成器每次执行，下游仍可复用内容相同的产物。`--allow-native-tools` 授权本次命令运行符合来源要求的工作区工具。WASI 运行时使用 wazero，许可证可通过 `cpx --licenses` 查看。包含实际 WASI 生成动作的 SBOM 会登记该构建工具。[生成器用法](docs/build.md#generators)
 
-汇编通过词法审计后可复用对象。预处理汇编会跟踪实际的头文件输入。目标的 `pch` 可声明预编译头。C++20 命名模块按导入关系准备 BMI，识别缺少提供者、重名和循环。当前 Windows LLVM-MinGW 和 Linux Zig 载荷经编译器预处理后扫描模块声明。带已验证 `clang-scan-deps` 的 Clang 载荷支持读取 P1689。SDK 导出随库提供模块接口源文件及摘要，消费方重新构建 BMI。[命名模块用法](README.md#cpp-modules)
+汇编通过词法审计后可复用对象。预处理汇编会跟踪实际的头文件输入。目标的 `pch` 可声明预编译头。C++20 命名模块按导入关系准备 BMI，识别缺少提供者、重名和循环。当前 Windows LLVM-MinGW 和 Linux Zig 载荷经编译器预处理后扫描模块声明。带已验证 `clang-scan-deps` 的 Clang 载荷支持读取 P1689。SDK 导出随库提供模块接口源文件及摘要，消费方重新构建 BMI。[命名模块用法](docs/build.md#cpp-modules)
 
-编译数据库记录声明生成器的重放命令、生成产物和摘要描述，也记录可单独重放的预编译头命令。编辑器可从翻译单元的文本包含参数读取原始头文件。[生成器与预编译头用法](README.md#generators)
+编译数据库记录声明生成器的重放命令、生成产物和摘要描述，也记录可单独重放的预编译头命令。编辑器可从翻译单元的文本包含参数读取原始头文件。[生成器与预编译头用法](docs/build.md#generators)
 
 候选文件的版本号为 `1.2.0-rc.1`，源码提交为 `9e14777`。Windows 和 Linux 各完成 69 次 M5 原生 CLI 调用，另各用 10 次调用验证随附注册表。两端全仓静态检查和竞态测试通过。[里程碑验收记录](PROJECT_STATUS.md)
 
@@ -307,7 +317,7 @@ Windows x64 和 Linux x86_64 均已从导出前缀链接独立应用，并运行
 - **开发工具**。`build`、`test` 和 `tree` 可输出 JSON。`--compile-commands` 同时生成调试路径映射。`--explain` 可按目标平台和 profile 查阅参数、环境与搜索路径差异。
 - **分发与生态**。应用及运行资源按三元组、profile 和目标名发布。`clean --dist` 清理分发目录。`--bundle --sbom` 和 `--export <目录> --sbom` 生成 SPDX 2.3 JSON，记录源码、补丁、工具链和随包许可。单文件支持查询、校验和建立本地注册表。
 
-**升级注意**。工程清单沿用格式 1，格式 1/2 的锁和历史注册表快照仍可读取。脚本若直接读取分发目录，改用 `.cpx/dist/<三元组>/<profile>/<目标名>/`。release 的原生编译与 IDE 默认均定义 `NDEBUG`；需要断言时可在 profile 中设 `assertions = true`。[字段和命令示例](README.md)
+**升级注意**。工程清单沿用格式 1，格式 1/2 的锁和历史注册表快照仍可读取。脚本若直接读取分发目录，改用 `.cpx/dist/<三元组>/<profile>/<目标名>/`。release 的原生编译与 IDE 默认均定义 `NDEBUG`。需要断言时可在 profile 中设 `assertions = true`。[字段和命令示例](docs/build.md#conditions)
 
 **平台验证**。Windows x64 和断网 WSL2 Linux x86_64 均通过 `go vet ./...` 和 `go test -race -count=1 ./...`。两个平台均使用打包版验证了九组脚手架、冻结旧锁、并发测试及其子进程超时终止、资源和 SPDX 分发。Windows 还实测了 ASan、UBSan 及二者组合。本地候选标签为 `v1.1.0-rc.1`。
 
@@ -317,7 +327,7 @@ Windows x64 和 Linux x86_64 均已从导出前缀链接独立应用，并运行
 
 ## 1.0.0 早期本地版 · 2026-12-04
 
-本节记录早期本地版 `94da9c6`。如使用 GitHub 下载的 1.0.0，请参阅[版本索引](#版本索引)。
+本节记录早期本地版 `94da9c6`。如使用 GitHub 下载的 1.0.0，请参阅[版本索引](#versions)。
 
 cpx 的一级命令从 18 个减到 8 个，分别是 `new`、`add`、`remove`、`tree`、`build`、`run`、`test` 和 `clean`。解析器已移除其余一级命令、旧命令简写及 `help` 入口。用 `cpx --help` 查看完整列表，`cpx build --help` 查看构建用法。`--version` 和 `--licenses` 可直接查询版本和许可。
 
@@ -325,7 +335,7 @@ cpx 的一级命令从 18 个减到 8 个，分别是 `new`、`add`、`remove`�
 - 依赖预构建、IDE 编译数据库、库导出和动作缓存诊断分别使用 `build --deps-only`、`build --compile-commands`、`build --export <目录>` 和 `build <目标> --explain`。
 - `cpx clean` 清理当前工程的生成文件。`cpx clean --cache` 回收过期缓存，`cpx clean --purge-cache` 清空指定缓存。两种缓存操作均支持 `--dry-run` 预演。
 
-升级前需迁移调用旧命令或已移除选项的脚本。[命令迁移表](README.md#从-070-迁移脚本)
+升级前需迁移调用旧命令或已移除选项的脚本。[命令迁移表](docs/migration.md#from-0-7)
 
 Windows 与断网 WSL2 都验证了 8 个命令。10 个旧业务和信息命令、旧帮助命令和 4 个命令简写均返回 `USAGE`，退出码为 2。Windows 另验证了旧清理脚本报错后保留原缓存。WSL2 从空缓存预构建五库项目，生成编译数据库，导出五个组件并完成运行和测试。
 
@@ -337,7 +347,7 @@ Windows 全包竞态测试和 `go vet ./...` 通过。Windows 和 Linux 的单�
 - 在已有目录运行 `cpx new` 即可初始化工程。指定目录的 `cpx new hello` 继续创建具名工程。两种方式都保护已有文件。
 - `cpx tree` 显示依赖树，`cpx tree fmt` 解释引入 fmt 的路径、版本要求和特性。已有脚本仍可使用 `cpx init` 和 `cpx why`。
 
-首次创建工程后可直接运行 `cpx run`。它会生成缺少的锁文件，构建并启动程序。工程清单沿用格式 1，依赖锁沿用格式 2。[快速开始](README.md)
+首次创建工程后可直接运行 `cpx run`。它会生成缺少的锁文件，构建并启动程序。工程清单沿用格式 1，依赖锁沿用格式 2。[快速开始](README.md#quick-start)
 
 Windows 和隔离网络的 WSL2 均从空缓存运行了新工程。两个平台的 `tree <包名>` 与 `why <包名>` 输出逐字节一致。Windows 另验证了重复初始化保护已有文件，查询依赖时保留原锁。CLI 竞态测试和 `go vet ./...` 通过。Windows 和 Linux 的单文件及离线 ZIP 已核对 SHA-256。本版对应本地标签 `v0.7.0`。
 
@@ -347,7 +357,7 @@ Windows 和隔离网络的 WSL2 均从空缓存运行了新工程。两个平台
 - `cpx.lock` 格式 2 为每个目标和选择条件保留独立的解。相同的非空依赖边表只写一次，后续解用 `edges-from` 引用它。包版本、来源摘要和补丁仍可从锁文件核对。
 - 需要复用现有锁时，使用 `--frozen`。旧脚本中的 `--locked` 和 `--locked --offline` 仍可使用。cpx 默认离线，单独传入 `--offline` 时允许正常更新锁文件。
 
-0.6.0 可原样重放 0.5.0 的格式 1 锁。运行 `cpx resolve` 会将它更新为格式 2。共用同一份锁文件的团队应先更新 cpx，再提交新版锁文件。清单继续使用格式 1。[命令与迁移说明](README.md)
+0.6.0 可原样重放 0.5.0 的格式 1 锁。运行 `cpx resolve` 会将它更新为格式 2。共用同一份锁文件的团队应先更新 cpx，再提交新版锁文件。清单继续使用格式 1。[命令与迁移说明](docs/migration.md)
 
 Windows 五库样例的 27 个解共用两份边表。锁文件从 19,127 字节减至 10,244 字节，减少 46.44%，展开后的解逐项相同。新旧版本在同一缓存中交叉运行时，普通回收跳过活动缓存，清空缓存返回 `WORKSPACE_BUSY`。进程退出后可正常清理。
 
@@ -360,7 +370,7 @@ WSL2 普通用户在隔离网络、空 PATH 下分别用两种格式的锁从空
 - `build`、`test`、`run` 和 `export` 可以直接写目标名。例如 `cpx build hello --release --frozen` 使用 release 配置，按已有锁文件离线构建。仍可使用 `--name`、`--profile release` 和 `--locked --offline`。
 - `cpx help` 按任务列出命令，子命令帮助包含选项说明和示例。`b`、`r`、`t` 和 `rm` 分别对应 `build`、`run`、`test` 和 `remove`。
 
-清单和锁文件沿用格式 1。直接 Go 模块依赖仍为 5 个。本版对应标签 `v0.5.0`。[命令用法](README.md)
+清单和锁文件沿用格式 1。直接 Go 模块依赖仍为 5 个。本版对应标签 `v0.5.0`。[命令用法](docs/commands.md)
 
 Windows 的发行文件通过批量增删、失败回滚、目标选择和参数透传验证。WSL2 的普通用户在空 PATH、空缓存和独立网络命名空间内，一次添加五个精选包，完成 release 构建、运行和指定目标测试。冻结操作前后的锁文件字节一致。
 
@@ -381,7 +391,7 @@ Windows 通过 `go mod verify`、`go vet ./...` 和 `go test -race -count=1 ./..
 
 ## 0.3.0 · 2026-12-04
 
-格式 1 新增有序源码补丁、目标配置头、显式纯 C 动态库契约及库安装前缀导出。精选离线套件由三库扩充到五库，并收录 0.1.0 和 0.2.2 的原索引。已有工作区可继续使用原锁与对应离线材料。[使用说明](README.md) · [配方与许可](ports/README.md)
+格式 1 新增有序源码补丁、目标配置头、显式纯 C 动态库契约及库安装前缀导出。精选离线套件由三库扩充到五库，并收录 0.1.0 和 0.2.2 的原索引。已有工作区可继续使用原锁与对应离线材料。[使用说明](docs/dependencies.md#curated) · [配方与许可](ports/README.md)
 
 **补丁与配置头。** cJSON 1.7.19 的配方校验原始源码后应用补丁，再用目标编译器检测 `locale.h` 和 `localeconv`。纯 Go 应用器支持多文件修改、创建和删除，按行号与上下文精确匹配。工作区可以在配方补丁之后继续叠加自己的补丁。锁和 `why` 记录应用顺序、原始树与有效树。在 Windows 和 WSL 的实编中，修改工作区补丁并更新摘要后，程序退出值从 45 变为 73，编译与链接各重做一次，第二轮恢复 2/2 命中。等长篡改补丁并恢复原时间戳时退出 4，删除引用的补丁时退出 3。两次失败均保留原锁字节。
 
@@ -572,7 +582,7 @@ Windows 上另用 15 对调用，对冻结的 0.2.0 和 0.2.1 热路径的源码
 | Windows x64 | `cpx-windows-amd64.exe` | Windows 11 25H2，版本 26200.9168，中等完整性进程。仅向子进程提供 Windows 系统 PATH，在含中文和空格的路径中从空缓存构建，静态库、两级 DLL、模板测试和精选三库均已运行 |
 | Linux x86_64，glibc | `cpx-linux-amd64` | Ubuntu 26.04，WSL2，glibc 2.43。以 UID 65534、独立无路由网络命名空间、无开发工具的 PATH 和空用户缓存完成构建、测试及运行。已将分发目录移位并独立运行 |
 
-可选的精选离线包包含编译型 fmt 12.2.0、单线程静态 zstd 1.5.7 和头文件库 nlohmann-json 3.12.0。在空缓存机器上可以直接将 ZIP 交给 `--registry-dir`。交付时逐项记录了Windows 和 Linux 的可执行文件与 ZIP 的 SHA-256。[开始使用](README.md)
+可选的精选离线包包含编译型 fmt 12.2.0、单线程静态 zstd 1.5.7 和头文件库 nlohmann-json 3.12.0。在空缓存机器上可以直接将 ZIP 交给 `--registry-dir`。交付时逐项记录了 Windows 和 Linux 的可执行文件与 ZIP 的 SHA-256。[精选离线包用法](docs/dependencies.md#curated)
 
 ### 已验证的行为
 

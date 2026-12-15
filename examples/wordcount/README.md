@@ -1,6 +1,8 @@
 # 用 cpx 应用库统计单词
 
-在包含 `cpx.toml` 的目录执行命令。示例需要 cpx 3.0.0-dev.4。构建 Wasm 目标前，请按[工具链说明](../../README.md#用同一份源码运行原生程序和-wasm)准备当前主机的 WASI SDK 35。
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
+在包含 `cpx.toml` 的目录执行命令。示例曾用 cpx 3.0.0-dev.4 验证。构建 Wasm 目标前，请按[工具链说明](../../docs/wasm.md#quick-start)准备当前主机的 WASI SDK 35。
 
 ## 运行示例
 
@@ -35,6 +37,8 @@ cpx run --env-name portable --frozen --allow-dir input=./input --allow-write-dir
 
 完整声明见 [cpx.toml](cpx.toml)，调用和错误处理见 [main.cpp](src/main.cpp)。库的返回值 `cpx::result<T>` 可直接判断成功与否。成功后用 `*` 或 `->` 读取值。失败时用 `.error().code` 读取错误类别，用 `.error().native` 查看可用的系统错误码。
 
+<a id="app-info"></a>
+
 ### 查询应用信息
 
 ```cpp
@@ -46,6 +50,8 @@ if (zstd) {
 ```
 
 `name()`、`version()`、`target()` 和 `profile()` 分别返回包名、版本、目标三元组和构建配置。`is_wasm()` 判断目标类型。`has_feature("name")` 查询根包启用的特性。依赖查询覆盖实际参与目标构建的直接和传递依赖，返回版本及配方修订。
+
+<a id="embedded-files"></a>
 
 ### 嵌入文件
 
@@ -65,6 +71,8 @@ compression = "zstd"
 
 原有 `assets = [...]` 数组用于复制分发文件。同一目标的 `assets` 键只能选择一种写法。
 
+<a id="directories"></a>
+
 ### 访问目录
 
 ```cpp
@@ -83,7 +91,9 @@ if (out.available()) {
 | `write` | 增加 `write_text`、`write_bytes` 和 `mkdir` |
 | `manage` | 增加 `atomic_write`，在同一目录独占创建临时文件，关闭后重命名替换目标 |
 
-`atomic_write` 不保证断电后数据已写入磁盘。只向程序授权所需目录。权限选项和本机策略见[目录授权说明](../../README.md#wasm-适用范围和权限)。
+`atomic_write` 不保证断电后数据已写入磁盘。只向程序授权所需目录。权限选项和本机策略见[目录授权说明](../../docs/wasm.md#permissions)。
+
+<a id="tasks"></a>
 
 ### 调度任务
 

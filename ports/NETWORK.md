@@ -1,19 +1,23 @@
 # 网络库使用指南
 
+[配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
+
 在 C++17 工程中按需安装。想先在本机试用，可以进入 [netnote 示例](../examples/netnote/README.md)运行 `cpx run --frozen`。它在回环地址上启动临时服务，用 HTTP 提交便笺，再通过 WebSocket 读回。
 
 | 任务 | 安装命令 | 头文件 | 可用目标 |
 | --- | --- | --- | --- |
-| 解析 IP、端口和 CIDR 网段 | `cpx add cpx/ip --offline` | [`<cpx/ip.hpp>`](ip/include/cpx/ip.hpp) | 原生、两种 Wasm |
-| 组合地址、查询参数和表单 | `cpx add cpx/url --offline` | [`<cpx/url.hpp>`](url/include/cpx/url.hpp) | 原生、两种 Wasm |
-| 解析主机名，收发 TCP 和 UDP 数据 | `cpx add cpx/net --offline` | [`<cpx/net.hpp>`](net/include/cpx/net.hpp) | 原生 |
-| 请求 HTTP 或 HTTPS 接口 | `cpx add cpx/http --offline` | [`<cpx/http.hpp>`](http/include/cpx/http.hpp) | 原生 |
-| 收发 WebSocket 和安全 WebSocket 消息 | `cpx add cpx/websocket --offline` | [`<cpx/websocket.hpp>`](websocket/include/cpx/websocket.hpp) | 原生 |
-| 直接调用 Mbed TLS、X.509 或 PSA Crypto | `cpx add cpx/mbedtls --offline` | `<mbedtls/ssl.h>`、`<psa/crypto.h>` | 原生 |
+| [解析 IP、端口和 CIDR 网段](#parse-ip) | `cpx add cpx/ip --offline` | [`<cpx/ip.hpp>`](ip/include/cpx/ip.hpp) | 原生、两种 Wasm |
+| [组合地址、查询参数和表单](#build-url) | `cpx add cpx/url --offline` | [`<cpx/url.hpp>`](url/include/cpx/url.hpp) | 原生、两种 Wasm |
+| [解析主机名，收发 TCP 和 UDP 数据](#net) | `cpx add cpx/net --offline` | [`<cpx/net.hpp>`](net/include/cpx/net.hpp) | 原生 |
+| [请求 HTTP 或 HTTPS 接口](#http-client) | `cpx add cpx/http --offline` | [`<cpx/http.hpp>`](http/include/cpx/http.hpp) | 原生 |
+| [收发 WebSocket 和安全 WebSocket 消息](#websocket-client) | `cpx add cpx/websocket --offline` | [`<cpx/websocket.hpp>`](websocket/include/cpx/websocket.hpp) | 原生 |
+| [直接调用 Mbed TLS、X.509 或 PSA Crypto](#tls) | `cpx add cpx/mbedtls --offline` | `<mbedtls/ssl.h>`、`<psa/crypto.h>` | 原生 |
 
 原生目标包括 Windows x64 的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 的 GNU ABI。`--offline` 控制依赖获取。程序运行时是否联网取决于应用代码。只处理地址和表单时，`ip` 和 `url` 都不会打开套接字或查询 DNS。
 
 五个 cpx 库沿用 [`cpx::result<T>`](core/include/cpx/result.hpp)。先判断结果是否成功，再用 `*` 或 `->` 取值。失败时读取 `result.error().code`，必要时结合 `result.error().native` 定位底层错误。不同库的原生错误编号含义不同。
+
+<a id="parse-ip"></a>
 
 ## 解析 IP 和网段
 
@@ -30,6 +34,8 @@ bool in_office_network() {
 ```
 
 这里的 `subnet->str()` 为 `192.0.2.0/24`。IPv4 和 IPv6 分开比较，IPv4 映射地址仍属于 IPv6。拒绝 `127.1`、带前导零的多位十进制数和带接口区域标识的 IPv6 字符串。解析监听端点时可使用端口 0，由操作系统分配端口。
+
+<a id="build-url"></a>
 
 ## 构造 URL 和表单
 
@@ -52,6 +58,8 @@ cpx::result<std::string> search_url() {
 - `params()` 和 `parse_query` 保留字面量 `+`。`parse_form` 将 `+` 解为一个空格，`encode_form` 按表单规则编码。分开的解析函数接收不含起始 `?` 的文本。
 - `url::fields` 是有序键值对，能保留重复键和空值。解析时跳过空的 `&` 分段。
 - URL 和编码后的表单各限 16 KiB。解析参数或生成表单时最多处理 1024 对。`append_segment` 拒绝空段、`.` 和 `..`。
+
+<a id="http-client"></a>
 
 ## 请求 HTTP 接口
 
@@ -82,6 +90,8 @@ cpx::result<cpx::http::response> submit(std::string_view endpoint) {
 
 自定义头最多 100 个，名称和值合计最多 64 KiB。传输层管理 `Host`、`Content-Length`、`Connection` 和 `Upgrade` 等字段。带换行的字段会被拒绝。
 
+<a id="websocket-client"></a>
+
 ## 收发 WebSocket 消息
 
 `websocket::client` 连接 `ws://` 或 `wss://` 地址。地址不能带 `#` 片段。握手使用 `websocket::options`，配置项与 `http::options` 相同。下面的函数需要一个能返回消息的服务端。
@@ -104,11 +114,15 @@ cpx::result<cpx::websocket::message> exchange_note(std::string_view uri) {
 - `receive` 返回一条消息。`type` 为 `kind::text` 或 `kind::binary` 时，从 `data` 取内容。收到关闭帧时，`kind::closed` 携带 `close_code` 和关闭原因 `data`。
 - 读等待超时后，可通过 `websocket::timed_out(reply.error())` 判断，再在原连接上继续接收。超时按读写等待计算，不限制整条连接的寿命。一个客户端对象一次只执行一个操作。
 
+<a id="tls"></a>
+
 ## HTTPS 和 WSS 证书
 
 `http` 和 `websocket` 会引入 `cpp-httplib` 和 [Mbed TLS 4.1.2](mbedtls/upstream.toml)，并传递编译宏和系统库。默认启用服务器证书和主机名校验，使用系统信任根。连接内部服务时，可将私有根证书的 PEM 文本赋给 `opts.ca_pem`。它只替换该次请求或连接使用的信任根，大小上限为 4 MiB。请使用证书中列出的主机名。给明文 HTTP 或 WS 传入根证书会返回参数错误。
 
 只需原始 HTTP/1.1 服务端时可单独安装 `cpx/cpp-httplib`。该配方单独使用时不启用 TLS。同一程序若有多个翻译单元引用 `<httplib.h>`，请让它们使用相同的 TLS 配置。直接使用 `cpx/mbedtls` 时，一个静态库包含 TLS、X.509 和 TF-PSA-Crypto。Windows 使用系统同步原语，Linux 使用 pthread。
+
+<a id="net"></a>
 
 ## TCP、UDP 和域名解析
 
@@ -144,10 +158,10 @@ cpx::result<cpx::net::datagram> local_message() {
 
 ## 接入外部工程
 
-在 [cpx 虚拟环境](../README.md#接入外部-cmake)中使用 CMake 时，按需导入目标，例如 `find_package(cpx_http CONFIG REQUIRED)` 和 `target_link_libraries(myapp PRIVATE cpx_http::http)`。使用 pkg-config 静态链接时加上 `--static`，以便带入系统库。
+在 [cpx 虚拟环境](../docs/environments.md#external-cmake)中使用 CMake 时，按需导入目标，例如 `find_package(cpx_http CONFIG REQUIRED)` 和 `target_link_libraries(myapp PRIVATE cpx_http::http)`。使用 pkg-config 静态链接时加上 `--static`，以便带入系统库。
 
 ```sh
 cpx exec -- pkg-config --static --cflags --libs cpx-net cpx-websocket
 ```
 
-所有包的 CMake 目标和 pkg-config 模块名见[注册表目录](README.md#默认源-cpx)。
+所有包的 CMake 目标和 pkg-config 模块名见[注册表目录](README.md#packages)。

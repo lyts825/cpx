@@ -1,6 +1,8 @@
 # 在本机收发一条便笺
 
-在本目录运行以下命令。示例使用 cpx 3.0.0-dev.13、C++17 和原生目标。所有连接都使用 `127.0.0.1` 和系统分配的临时端口，无需启动其他服务。
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
+在本目录运行以下命令。这个 C++17 示例使用原生目标，曾用 cpx 3.0.0-dev.13 验证。所有连接都使用 `127.0.0.1` 和系统分配的临时端口，无需启动其他服务。
 
 ```sh
 cpx run --frozen
@@ -30,6 +32,6 @@ udp | 任务完成
 
 ## 打包与交叉编译
 
-在当前平台运行 `cpx build --release --bundle --sbom --frozen`，生成程序、依赖清单和许可证。锁文件还包含 Windows 到 Linux、Linux 到 Windows 的两条交叉构建记录。准备好[对应主机的交叉工具链](../../README.md#轻量版与交叉编译)后，在 Windows 上加 `--target x86_64-unknown-linux-gnu`，在 Linux 上加 `--target x86_64-w64-windows-gnu`。把生成的程序包复制到目标系统运行。
+在当前平台运行 `cpx build --release --bundle --sbom --frozen`，生成程序、依赖清单和许可证。锁文件还包含 Windows 到 Linux、Linux 到 Windows 的两条交叉构建记录。准备好[对应主机的交叉工具链](../../docs/toolchains.md#cross-compilation)后，在 Windows 上加 `--target x86_64-unknown-linux-gnu`，在 Linux 上加 `--target x86_64-w64-windows-gnu`。把生成的程序包复制到目标系统运行。
 
 [查看源码](src/main.cpp) · [网络库使用指南](../../ports/NETWORK.md)

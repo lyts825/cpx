@@ -1,10 +1,12 @@
 # 用 cpx/gen 生成版本号头文件
 
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
 [生成器](src/main.cpp)读取 `data/version.txt`，写出包含 `APP_VERSION` 的 `generated/version.h`。同一个 Wasm 生成器可供 Windows 和 Linux 上的构建使用。
 
 ## 构建生成器
 
-在本目录运行以下命令。需要 cpx 3.0.0-dev.5 和[本机的 WASI SDK 35](../../README.md#用同一份源码运行原生程序和-wasm)。
+示例曾用 cpx 3.0.0-dev.5 验证。在本目录执行构建命令前，先准备[本机的 WASI SDK 35](../../docs/wasm.md#quick-start)。
 
 ```sh
 cpx build --target wasm32-wasip1 --release --bundle --sbom --frozen
@@ -43,4 +45,4 @@ int main() {
 
 `gen.input` 和 `gen.output` 使用声明中的相对路径。传入生成器的参数分别指向 `/in/data/version.txt` 和 `/out/generated/version.h`。未提供对应参数时，库不会尝试打开同名宿主文件。声明、实际文件访问和最终输出仍由 cpx 检查。
 
-`cpx/gen` 也能用于工作区中的原生生成器。原生工具以隔离的输出目录为工作目录，输入来自相邻的只读目录，需要显式传入 `--allow-native-tools`。WASI 生成动作使用单线程 Preview 1 模块。详见[生成动作说明](../../README.md#生成头文件和源码)。
+`cpx/gen` 也能用于工作区中的原生生成器。原生工具以隔离的输出目录为工作目录，输入来自相邻的只读目录，需要显式传入 `--allow-native-tools`。WASI 生成动作使用单线程 Preview 1 模块。详见[生成动作说明](../../docs/build.md#generators)。

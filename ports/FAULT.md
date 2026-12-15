@@ -1,5 +1,7 @@
 # 用 cpx/fault 处理可恢复错误
 
+[配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
+
 `cpx/fault` 是一个独立的 C++17 头文件库。函数用 `cpx::outcome<T, E...>` 声明成功值和错误域，调用方可以恢复、补充原因或直接返回失败。普通返回会执行局部对象的析构函数。关闭 C++ 异常和 RTTI 时，这条路径仍可用。
 
 在工程目录运行以下命令。只包含 `<cpx/fault.hpp>` 就能使用核心接口，无需其他 cpx 包。
@@ -9,6 +11,10 @@ cpx add cpx/fault --offline
 ```
 
 使用独立源码 ZIP 时，解压后将其中的 `include` 目录加入头文件搜索路径。使用 cpx 环境的外部 CMake 工程可用 `find_package(cpx_fault CONFIG REQUIRED)`，链接 `cpx_fault::fault`。pkg-config 模块名为 `cpx-fault`。
+
+[入门示例](#example) · [处理方式](#handling) · [诊断开销](#diagnostics) · [接入 C++](#integration) · [跨 C 或 DLL 边界](#c-abi)
+
+<a id="example"></a>
 
 ## 只在端口缺失时使用默认值
 
@@ -55,6 +61,8 @@ int main() {
 
 程序先输出 `port=8080`，再向标准错误流写入 `demo.config:2`、出错位置、键名、范围和传播位置，以状态 2 退出。只需要用枚举类型区分错误时，可以省略 `domain` 特化。未注册的错误域在文本中显示为 `unregistered`，导出到 C 接口时会触发编译错误。
 
+<a id="handling"></a>
+
 ## 选择处理方式
 
 一个错误域对应一个 `enum class`。底层类型的整个取值范围须能放进 `int64_t`。即使两个枚举的成员值相同，它们也属于不同的域。返回类型可以列出多个域，例见[结算程序](../examples/checkout/src/main.cpp)。
@@ -90,6 +98,8 @@ int exit_code(const cpx::outcome<void, file_errc, data_errc>& result) {
 
 读取错误分支的值或成功分支的错误会调用 `std::abort()`，包括误用 `*`、`->`、`value()` 和 `error()`。结果可按所存类型的能力复制或移动构造，禁用整体赋值。对于只可移动的值，用临时结果或 `std::move(r)` 调用 `recover` 和 `and_then`。回调和成功值自身抛出的异常仍按 C++ 规则处理。
 
+<a id="diagnostics"></a>
+
 ## 控制诊断开销
 
 创建失败时可传入 `cpx::fault::mode`。例如 `cpx::fail(code, native, cpx::fault::mode::minimal)`。传播时沿用原来的模式。
@@ -107,6 +117,8 @@ int exit_code(const cpx::outcome<void, file_errc, data_errc>& result) {
 读取 `entry.type` 可以区分四类记录。`context` 在 `text` 中保存说明，`field` 在 `key` 和 `text` 中保存键值。`location` 的 `key`、`number` 和 `text` 分别为文件名、行号和可选的函数名。`cause` 的 `key` 和 `number` 是原错误域的名称与编号，`code` 和 `native` 保留原始错误码和系统编号。
 
 在输出位置调用 `cpx::fault::describe(error)` 生成文本。它会转义控制字符和无效 UTF-8 字节。格式化、原生栈符号解析及用户代码可自行分配内存。避免把密钥或原始请求体放入上下文，尤其注意第三方异常的 `what()` 内容。
+
+<a id="integration"></a>
 
 ## 接入现有 C++ 工程
 
@@ -136,6 +148,8 @@ auto parse_legacy(const std::string& text) {
 `std::bad_alloc` 映射为 `exception_errc::allocation`，强制使用精简模式。`std::system_error` 映射为 `system`，保留原生编号。其他 `std::exception` 映射为 `standard`，未知类型映射为 `unknown`。默认模式会复制可用的异常消息。该转换不会保留原始异常对象。
 
 两种 Wasm 目标都关闭异常，`CPX_FAULT_HAS_EXCEPTIONS` 为 0，`capture` 不参与编译。应用可继续使用显式失败、恢复和逻辑传播位置。库无法恢复 `noexcept` 违约导致的终止、进程崩溃或 Wasm 陷阱。
+
+<a id="c-abi"></a>
 
 ## 跨 C 或 DLL 边界
 

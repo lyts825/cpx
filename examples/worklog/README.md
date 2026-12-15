@@ -1,8 +1,10 @@
 # 按周汇总工时
 
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
 ## 生成第一份报表
 
-在本目录运行以下命令。示例使用 cpx 3.0.0-dev.8 和 C++17。原生构建只需本机的 cpx。
+在本目录运行以下命令。这个 C++17 示例曾用 cpx 3.0.0-dev.8 验证。原生构建只需本机的 cpx。
 
 ```sh
 cpx run --frozen
@@ -57,7 +59,7 @@ cpx run --frozen -- --week 2026-12-09 --format tsv --base64
 
 ## 运行 Wasm
 
-构建时需要本机 WASI SDK 35。[工程清单](cpx.toml)声明了可选的输入和输出目录。用运行器参数选择宿主目录。对 Wasm 程序使用 `--allow-dir`，应用的 `--input` 只供原生程序使用。
+构建时需要[本机 WASI SDK 35](../../docs/wasm.md#quick-start)。[工程清单](cpx.toml)声明了可选的输入和输出目录。用运行器参数选择宿主目录。对 Wasm 程序使用 `--allow-dir`，应用的 `--input` 只供原生程序使用。
 
 ```sh
 cpx run --env-name portable --frozen --allow-dir input=./input

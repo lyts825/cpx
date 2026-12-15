@@ -1,88 +1,94 @@
 # cpx 注册表与离线配方
 
+[cpx 首页](../README.md) · [添加第一个依赖](../docs/dependencies.md) · [数据和图像](#data-and-images) · [ZIP、YAML 和 HTTP](#zip-yaml-http) · [算法](#algorithms) · [应用库](#libraries) · [Wasm 限制](#wasm-limits) · [旧版精选包](#curated-packages) · [维护配方](#maintenance)
+
+<a id="packages"></a>
+
 ## 默认源 cpx
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 71 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 62 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 71 个包的当前修订和常用导出名。点击包名可查看用法、示例或配方。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 62 个包。具体可用接口见[使用限制](#wasm-limits)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
-| [`algo`](ALGORITHMS.md#排名与序列) | 0.1.0 #1 | `cpx_algo::algo` | `cpx-algo` | 支持 |
+| [`algo`](ALGORITHMS.md#algo) | 0.1.0 #1 | `cpx_algo::algo` | `cpx-algo` | 支持 |
 | [`algorithms`](ALGORITHMS.md) | 0.2.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
-| `app` | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
-| `args` | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
-| `asio` | 1.38.2 #2 | `asio::asio` | `asio` | — |
-| [`assignment`](ADVANCED.md#人员和任务分配) | 0.1.0 #1 | `cpx_assignment::assignment` | `cpx-assignment` | 支持 |
-| [`bits`](ADVANCED.md#位集合与子集和) | 0.1.0 #1 | `cpx_bits::bits` | `cpx-bits` | 支持 |
-| `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
-| `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
-| `codec` | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
-| [`collections`](ADVANCED.md#常用容器与撤销操作) | 0.1.0 #1 | `cpx_collections::collections` | `cpx-collections` | 支持 |
-| [`combinatorics`](ADVANCED.md#排列组合与格雷码) | 0.1.0 #1 | `cpx_combinatorics::combinatorics` | `cpx-combinatorics` | 支持 |
-| `config` | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
-| [`connectivity`](ADVANCED.md#图的连通性与遍历) | 0.1.0 #1 | `cpx_connectivity::connectivity` | `cpx-connectivity` | 支持 |
-| `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
-| `cpp-httplib` | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
-| `csv-parser` | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
-| `date` | 0.1.0 #1 | `cpx_date::date` | `cpx-date` | 支持 |
-| `decimal` | 0.1.0 #1 | `cpx_decimal::decimal` | `cpx-decimal` | 支持 |
-| `diag` | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
-| `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
-| [`dp`](ALGORITHMS.md#动态规划) | 0.1.0 #1 | `cpx_dp::dp` | `cpx-dp` | 支持 |
-| [`ds`](ALGORITHMS.md#常用容器) | 0.1.0 #1 | `cpx_ds::ds` | `cpx-ds` | 支持 |
-| `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
-| `embed` | 0.1.0 #1 | `cpx_embed::embed` | `cpx-embed` | 支持 |
+| [`app`](../examples/wordcount/README.md#app-info) | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
+| [`args`](DAILY.md#args) | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
+| [`asio`](asio/port.toml) | 1.38.2 #2 | `asio::asio` | `asio` | — |
+| [`assignment`](ADVANCED.md#assignment) | 0.1.0 #1 | `cpx_assignment::assignment` | `cpx-assignment` | 支持 |
+| [`bits`](ADVANCED.md#bits) | 0.1.0 #1 | `cpx_bits::bits` | `cpx-bits` | 支持 |
+| [`cjson`](cjson/port.toml) | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
+| [`cli11`](cli11/port.toml) | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
+| [`codec`](DAILY.md#codec) | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
+| [`collections`](ADVANCED.md#collections) | 0.1.0 #1 | `cpx_collections::collections` | `cpx-collections` | 支持 |
+| [`combinatorics`](ADVANCED.md#combinatorics) | 0.1.0 #1 | `cpx_combinatorics::combinatorics` | `cpx-combinatorics` | 支持 |
+| [`config`](LIBRARIES.md#configuration) | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
+| [`connectivity`](ADVANCED.md#connectivity) | 0.1.0 #1 | `cpx_connectivity::connectivity` | `cpx-connectivity` | 支持 |
+| [`core`](core/include/cpx/result.hpp) | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
+| [`cpp-httplib`](#zip-yaml-http) | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
+| [`csv-parser`](#data-and-images) | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
+| [`date`](DAILY.md#date) | 0.1.0 #1 | `cpx_date::date` | `cpx-date` | 支持 |
+| [`decimal`](DAILY.md#decimal) | 0.1.0 #1 | `cpx_decimal::decimal` | `cpx-decimal` | 支持 |
+| [`diag`](LIBRARIES.md#diagnostics) | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
+| [`doctest`](doctest/port.toml) | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
+| [`dp`](ALGORITHMS.md#dp) | 0.1.0 #1 | `cpx_dp::dp` | `cpx-dp` | 支持 |
+| [`ds`](ALGORITHMS.md#ds) | 0.1.0 #1 | `cpx_ds::ds` | `cpx-ds` | 支持 |
+| [`eigen`](eigen/port.toml) | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
+| [`embed`](../examples/wordcount/README.md#embedded-files) | 0.1.0 #1 | `cpx_embed::embed` | `cpx-embed` | 支持 |
 | [`fault`](FAULT.md) | 0.1.0 #1 | `cpx_fault::fault` | `cpx-fault` | 支持 |
-| `fmt` | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
-| `fs` | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
-| `gen` | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
-| [`geometry`](ALGORITHMS.md#平面几何) | 0.1.0 #1 | `cpx_geometry::geometry` | `cpx-geometry` | 支持 |
-| `glob` | 0.1.0 #1 | `cpx_glob::glob` | `cpx-glob` | 支持 |
-| [`graph`](ALGORITHMS.md#图与路径) | 0.1.0 #1 | `cpx_graph::graph` | `cpx-graph` | 支持 |
-| [`grid`](ADVANCED.md#网格与通行成本) | 0.1.0 #1 | `cpx_grid::grid` | `cpx-grid` | 支持 |
-| `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
-| [`http`](NETWORK.md#请求-http-接口) | 0.1.0 #1 | `cpx_http::http` | `cpx-http` | — |
-| [`interval`](ADVANCED.md#区间查询与历史版本) | 0.1.0 #1 | `cpx_interval::interval` | `cpx-interval` | 支持 |
-| [`ip`](NETWORK.md#解析-ip-和网段) | 0.1.0 #1 | `cpx_ip::ip` | `cpx-ip` | 支持 |
-| `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
-| `libyaml` | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
-| `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
-| [`match`](ALGORITHMS.md#文本检索) | 0.1.0 #1 | `cpx_match::match` | `cpx-match` | 支持 |
-| [`mbedtls`](NETWORK.md#https-和-wss-证书) | 4.1.2 #1 | `MbedTLS::mbedtls` | `mbedtls` | — |
-| `minizip-ng` | 4.2.2 #1 | `MINIZIP::minizip-ng` | `minizip-ng` | 支持 |
-| [`net`](NETWORK.md#tcpudp-和域名解析) | 0.1.0 #1 | `cpx_net::net` | `cpx-net` | — |
-| `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
-| [`number`](ALGORITHMS.md#整数与数论) | 0.1.0 #1 | `cpx_number::number` | `cpx-number` | 支持 |
-| `project` | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
-| `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
-| `qrcodegen` | 1.8.0 #1 | `qrcodegen::qrcodegen` | `qrcodegen` | 支持 |
-| [`range`](ALGORITHMS.md#区间查询) | 0.1.0 #1 | `cpx_range::range` | `cpx-range` | 支持 |
-| [`spatial`](ADVANCED.md#平面近邻检索) | 0.1.0 #1 | `cpx_spatial::spatial` | `cpx-spatial` | 支持 |
-| `spdlog` | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
-| `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
-| [`stats`](ALGORITHMS.md#描述统计与线性拟合) | 0.1.0 #1 | `cpx_stats::stats` | `cpx-stats` | 支持 |
-| `stb-image` | 2.34.0 #1 | `StbImage::stb_image` | `stb-image` | 支持 |
-| `store` | 0.1.0 #1 | `cpx_store::store` | `cpx-store` | 支持 |
-| [`stream`](ADVANCED.md#有界内存的流式统计) | 0.1.0 #1 | `cpx_stream::stream` | `cpx-stream` | 支持 |
-| [`suffix`](ADVANCED.md#固定文本索引) | 0.1.0 #1 | `cpx_suffix::suffix` | `cpx-suffix` | 支持 |
-| `table` | 0.1.0 #1 | `cpx_table::table` | `cpx-table` | 支持 |
-| `task` | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
-| `test` | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
-| `text` | 0.1.0 #1 | `cpx_text::text` | `cpx-text` | 支持 |
-| `tomlplusplus` | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
-| [`tree`](ALGORITHMS.md#有序集合与祖先查询) | 0.1.0 #1 | `cpx_tree::tree` | `cpx-tree` | 支持 |
-| [`url`](NETWORK.md#构造-url-和表单) | 0.1.0 #1 | `cpx_url::url` | `cpx-url` | 支持 |
-| `utf8cpp` | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
-| `utf8proc` | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
-| [`websocket`](NETWORK.md#收发-websocket-消息) | 0.1.0 #1 | `cpx_websocket::websocket` | `cpx-websocket` | — |
-| `xxhash` | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
-| `zlib` | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
-| `zstd` | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
+| [`fmt`](../docs/dependencies.md#add-fmt) | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
+| [`fs`](../examples/wordcount/README.md#directories) | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
+| [`gen`](LIBRARIES.md#diagnostics) | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
+| [`geometry`](ALGORITHMS.md#geometry) | 0.1.0 #1 | `cpx_geometry::geometry` | `cpx-geometry` | 支持 |
+| [`glob`](DAILY.md#glob) | 0.1.0 #1 | `cpx_glob::glob` | `cpx-glob` | 支持 |
+| [`graph`](ALGORITHMS.md#graph) | 0.1.0 #1 | `cpx_graph::graph` | `cpx-graph` | 支持 |
+| [`grid`](ADVANCED.md#grid) | 0.1.0 #1 | `cpx_grid::grid` | `cpx-grid` | 支持 |
+| [`gtest`](gtest/port.toml) | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
+| [`http`](NETWORK.md#http-client) | 0.1.0 #1 | `cpx_http::http` | `cpx-http` | — |
+| [`interval`](ADVANCED.md#interval) | 0.1.0 #1 | `cpx_interval::interval` | `cpx-interval` | 支持 |
+| [`ip`](NETWORK.md#parse-ip) | 0.1.0 #1 | `cpx_ip::ip` | `cpx-ip` | 支持 |
+| [`libpng`](libpng/port.toml) | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
+| [`libyaml`](#zip-yaml-http) | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
+| [`lz4`](lz4/port.toml) | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
+| [`match`](ALGORITHMS.md#match) | 0.1.0 #1 | `cpx_match::match` | `cpx-match` | 支持 |
+| [`mbedtls`](NETWORK.md#tls) | 4.1.2 #1 | `MbedTLS::mbedtls` | `mbedtls` | — |
+| [`minizip-ng`](#zip-yaml-http) | 4.2.2 #1 | `MINIZIP::minizip-ng` | `minizip-ng` | 支持 |
+| [`net`](NETWORK.md#net) | 0.1.0 #1 | `cpx_net::net` | `cpx-net` | — |
+| [`nlohmann-json`](nlohmann-json/port.toml) | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
+| [`number`](ALGORITHMS.md#number) | 0.1.0 #1 | `cpx_number::number` | `cpx-number` | 支持 |
+| [`project`](LIBRARIES.md#host-scripts) | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
+| [`pugixml`](pugixml/port.toml) | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
+| [`qrcodegen`](#data-and-images) | 1.8.0 #1 | `qrcodegen::qrcodegen` | `qrcodegen` | 支持 |
+| [`range`](ALGORITHMS.md#range) | 0.1.0 #1 | `cpx_range::range` | `cpx-range` | 支持 |
+| [`spatial`](ADVANCED.md#spatial) | 0.1.0 #1 | `cpx_spatial::spatial` | `cpx-spatial` | 支持 |
+| [`spdlog`](spdlog/port.toml) | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
+| [`sqlite3`](../docs/wasm.md#sqlite-storage) | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
+| [`stats`](ALGORITHMS.md#stats) | 0.1.0 #1 | `cpx_stats::stats` | `cpx-stats` | 支持 |
+| [`stb-image`](#data-and-images) | 2.34.0 #1 | `StbImage::stb_image` | `stb-image` | 支持 |
+| [`store`](LIBRARIES.md#storage) | 0.1.0 #1 | `cpx_store::store` | `cpx-store` | 支持 |
+| [`stream`](ADVANCED.md#stream) | 0.1.0 #1 | `cpx_stream::stream` | `cpx-stream` | 支持 |
+| [`suffix`](ADVANCED.md#suffix) | 0.1.0 #1 | `cpx_suffix::suffix` | `cpx-suffix` | 支持 |
+| [`table`](DAILY.md#table) | 0.1.0 #1 | `cpx_table::table` | `cpx-table` | 支持 |
+| [`task`](../examples/wordcount/README.md#tasks) | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
+| [`test`](LIBRARIES.md#compare-environments) | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
+| [`text`](DAILY.md#text) | 0.1.0 #1 | `cpx_text::text` | `cpx-text` | 支持 |
+| [`tomlplusplus`](tomlplusplus/port.toml) | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
+| [`tree`](ALGORITHMS.md#tree) | 0.1.0 #1 | `cpx_tree::tree` | `cpx-tree` | 支持 |
+| [`url`](NETWORK.md#build-url) | 0.1.0 #1 | `cpx_url::url` | `cpx-url` | 支持 |
+| [`utf8cpp`](utf8cpp/port.toml) | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
+| [`utf8proc`](#data-and-images) | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
+| [`websocket`](NETWORK.md#websocket-client) | 0.1.0 #1 | `cpx_websocket::websocket` | `cpx-websocket` | — |
+| [`xxhash`](../examples/ledger/README.md) | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
+| [`zlib`](zlib/port.toml) | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
+| [`zstd`](../examples/ledger/README.md) | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
 
 - `spdlog` 使用外部 `fmt`，`libpng` 公开依赖 `zlib`。`lz4` 为内部散列函数加上 `LZ4_` 前缀，可与独立的 `xxhash` 一同链接。
 - `asio` 使用独立版。它和 `cli11` 当前仅提供原生配方。`gtest` 只提供库，测试程序自行定义 `main`。`sqlite3` 在原生目标上启用线程安全，所有目标都关闭扩展动态加载。`LICENSE.sqlite3` 摘自上游头文件。
-- 旧锁文件继续使用已锁定的配方修订。为已有工程增加 Wasm 目标时，执行 `cpx lock --offline` 并核对修订变化。若需要升级特定依赖，使用 `cpx lock --upgrade-package <包名> --offline`。迁移步骤见[多线程 Wasm](../README.md#多线程-wasm)。
+- 旧锁文件继续使用已锁定的配方修订。为已有工程增加 Wasm 目标时，执行 `cpx lock --offline` 并核对修订变化。若需要升级特定依赖，使用 `cpx lock --upgrade-package <包名> --offline`。迁移步骤见[为已有项目添加多线程 Wasm 目标](../docs/wasm.md#multiple-targets)。
+
+<a id="data-and-images"></a>
 
 ### 数据和图像处理
 
@@ -117,7 +123,7 @@ bool first_text(const char* path, std::string& text) {
 
 ### ZIP、YAML 和 HTTP
 
-在工程目录运行 `cpx add cpx/minizip-ng cpx/libyaml --offline`。两个库均提供 C 接口。原生 CMake 工程分别使用 `find_package(minizip-ng CONFIG REQUIRED)` 和 `find_package(yaml CONFIG REQUIRED)`，再链接表中的目标。
+在工程目录运行 `cpx add cpx/minizip-ng cpx/libyaml --offline`。两个库均提供 C 接口。[外部 CMake 工程](../docs/environments.md#external-cmake)分别使用 `find_package(minizip-ng CONFIG REQUIRED)` 和 `find_package(yaml CONFIG REQUIRED)`，再链接表中的目标。
 
 - [`minizip-ng`](minizip-ng/upstream.toml) 复用 `cpx/zlib`，支持 STORE 和 DEFLATE。未启用加密、其他压缩后端和旧版 minizip 兼容接口。使用读写器时按下方顺序包含头文件。文件归档用 `mz_zip_writer_open_file` 和 `mz_zip_reader_open_file`，内存归档用 `mz_zip_writer_open` 配合内存流写入，用 `mz_zip_reader_open_buffer` 读取。
 - [`libyaml`](libyaml/upstream.toml) 使用 `<yaml.h>`。可以用 `yaml_parser_set_input_string` 设置输入，再用 `yaml_parser_load` 读取文档。检查返回值并释放文档和解析器。`cpx/config` 仍只解析 JSON 和 TOML。
@@ -136,11 +142,15 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 外部 CMake 工程用 `find_package(httplib CONFIG REQUIRED)`。使用 pkg-config 时运行 `cpx exec -- pkg-config --static --cflags --libs cpp-httplib` 取得系统库参数。在 Windows 上，外部编译器生成的程序可能依赖环境里的 `libc++.dll` 和 `libunwind.dll`。可在同一环境中运行 `cpx exec -- .\build\app.exe`。
 
+<a id="algorithms"></a>
+
 ### 算法与数据结构
 
 运行 `cpx add cpx/algorithms --offline` 安装 0.2.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
 
 [基础算法指南](ALGORITHMS.md)介绍序列、容器、图、动态规划、统计等十个库。[扩展算法指南](ADVANCED.md)介绍新增的十个库，包括批量区间更新、后缀索引、近邻检索、任务分配和流式统计。[algokit 示例](../examples/algokit/README.md)可以直接从命令行运行。已有 `algorithms 0.1.0` 的锁文件可以原样重建，升级整包时请同步修改清单约束。
+
+<a id="libraries"></a>
 
 ### cpx 应用库
 
@@ -157,6 +167,8 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 `config` 合并嵌入设置、文件、环境变量与命令行参数。`store` 在 SQLite 中保存键值。`diag` 和 `gen` 都提供 C 和 C++ 头文件，分别用于诊断和生成器。`project` 和 `test` 在宿主上调用 cpx，可用单文件脚本管理带有 Wasm 目标的工程。详见[六个库的接口与示例](LIBRARIES.md)。
 
 在由 cpx 构建的 `bin` 或 `test` 目标中使用 `app`、`embed`、`config` 以及 Wasm 版 `fs` 和 `store`。这些接口需要目标专用的生成头。外部 CMake、pkg-config 和单独调用环境编译器只提供库接口，无法自动取得目标生成头。
+
+<a id="wasm-limits"></a>
 
 ### Wasm 库的使用限制
 
@@ -181,21 +193,23 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 写入 SQLite 数据库时，把文件放到单独的 `manage` 目录。WASI 默认使用 `unix-dotfile`，需要创建并清理锁目录及回滚日志。两个进程争用写事务时应处理 `SQLITE_BUSY`。请勿让采用不同锁机制的原生客户端同时修改该文件。参见 [SQLite VFS 说明](https://www.sqlite.org/vfs.html)。
 
-只读挂载适合独立快照。先关闭所有写入连接并复制稳定的数据库，再用 `sqlite3_open_v2`、`SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` 和 `file:/input/ledger.db?immutable=1` 打开副本。[SQLite 的不可变模式](https://www.sqlite.org/uri.html)跳过锁和变更检测，文件被并发修改时可能返回错误结果。完整用法见[记账示例](../examples/ledger/README.md)和[目录授权](../README.md#wasm-适用范围和权限)。
+只读挂载适合独立快照。先关闭所有写入连接并复制稳定的数据库，再用 `sqlite3_open_v2`、`SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` 和 `file:/input/ledger.db?immutable=1` 打开副本。[SQLite 的不可变模式](https://www.sqlite.org/uri.html)跳过锁和变更检测，文件被并发修改时可能返回错误结果。完整用法见[记账示例](../examples/ledger/README.md)和[目录授权](../docs/wasm.md#permissions)。
 
 ### 重建默认源
 
-准备 Python 3.11 或以上版本和当前主机可运行的 cpx。以下命令在仓库根执行，`$CPX` 指向该程序。若原始归档已缓存，可省略 `--fetch`。
+准备 Python 3.11 或以上版本和当前主机可运行的 cpx。以下命令在仓库根执行，`$CPX` 指向该程序。Windows PowerShell 可把 `python3` 换成 `py -3`。若原始归档已缓存，可省略 `--fetch`。
 
 ```sh
 python3 scripts/make_registry.py --source cpx --cpx "$CPX" --fetch --output-dir ../site --bundle ../cpx-registry.zip
 ```
 
-脚本用同一批文件生成静态稀疏站点和离线 ZIP。若目标目录已有不同内容，改用新目录。使用 `--sign-key` 可指定站点外的 Ed25519 私钥。验证时独立配置根公钥，详见[注册表签名](../README.md#使用-ed25519-签名)。运行 `scripts/package.py --fetch-registry` 也会制作开发版所需的默认快照。
+脚本用同一批文件生成静态稀疏站点和离线 ZIP。若目标目录已有不同内容，改用新目录。使用 `--sign-key` 可指定站点外的 Ed25519 私钥。验证时独立配置根公钥，详见[注册表签名](../docs/registry.md#signing)。运行 `scripts/package.py --fetch-registry` 也会制作开发版所需的默认快照。
+
+<a id="curated-packages"></a>
 
 ## 兼容源 curated
 
-`ports/curated/` 保存旧版 `cpx-offline-registry.zip` 的六份配方，供已有工程继续重放。切换来源见[迁移历史注册表](../README.md#迁移历史注册表)。fmt 和 nlohmann-json 使用修订 4，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 3。这五个包均声明 CMake 和 pkg-config 导出名。
+`ports/curated/` 保存旧版 `cpx-offline-registry.zip` 的六份配方，供已有工程继续重放。切换来源见[迁移历史注册表](../docs/migration.md#registry)。fmt 和 nlohmann-json 使用修订 4，均声明最低 C++11。zstd、zlib 和 cJSON 使用修订 3。这五个包均声明 CMake 和 pkg-config 导出名。
 
 | 包 | 原生构建范围 | 许可证文件 |
 | --- | --- | --- |
@@ -209,12 +223,14 @@ spdlog 1.17.0 使用配方修订 2。配方保留上游 CMake 文件，使用外
 
 六份配方声明 Windows x64 和 Linux x86_64 原生目标，三元组列在 `port.toml`。原生驱动编译归档中的源码。cJSON 的探针生成私有 `cjson_config.h`。两个探针都通过时，小数点由 `localeconv()` 取得，否则使用 `.`。
 
+<a id="rebuild-curated"></a>
+
 ### 重建兼容源
 
-使用 Python 3.11 或更新版本，在项目根目录运行以下命令。构建脚本从各包的 `upstream.toml` 读取归档地址、固定摘要、文件清单和许可证位置。
+在项目根目录使用 Python 3.11 或更新版本。Windows PowerShell 可把 `python3` 换成 `py -3`。构建脚本从各包的 `upstream.toml` 读取归档地址、固定摘要、文件清单和许可证位置。
 
-```text
-python scripts/make_registry.py --fetch
+```sh
+python3 scripts/make_registry.py --fetch
 ```
 
 命令将归档缓存到 `.bootstrap/registry-downloads`，在 `dist/<软件版本>/` 中生成镜像目录和 ZIP。版本取自 `internal/version/VERSION`。离线重建时先准备同名上游归档，运行命令时省略 `--fetch`。通过 `--downloads` 可指定另一个缓存目录。构建和安装时，`--registry-dir` 既能接受镜像目录，也能直接读取发行 ZIP。
@@ -224,6 +240,8 @@ python scripts/make_registry.py --fetch
 镜像中的源码对象可用 ZIP、`.tar.gz`、`.tar.xz` 或 `.tar.zst`。原始归档和物化后的源码树各有 SHA-256，格式根据内容识别。解码器内置于发行文件。XZ 输入上限为 128 MiB，其他源码归档最多 2 GiB。XZ 字典和 Zstandard 窗口至多 64 MiB。单个源文件限 1 GiB，整棵物化树限 8 GiB，含头部及填充的 tar 解码流最多 9 GiB。损坏、截断或末尾附加了非法数据的归档会在发布源码树前被拒绝。
 
 0.3.0 交付 ZIP 的外层 Deflate 使用 Python 3.14.4 随附的 zlib-ng 生成。在 Python 3.12.10 和 zlib 1.3.1 下重建，32 个成员各自的 SHA-256 和注册表快照摘要均相同，外层 ZIP 摘要不同。需要逐字节复制作好的 ZIP 时，使用相同的维护端压缩实现。
+
+<a id="maintenance"></a>
 
 ## 维护配方
 

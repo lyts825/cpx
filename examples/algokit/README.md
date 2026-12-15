@@ -1,5 +1,7 @@
 # 用 algokit 做统计、任务分配、路径规划和文本检索
 
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
 在本目录运行 `cpx run --frozen`。示例使用 cpx 3.0.0-dev.15 和 C++17，原生构建只需本机的 cpx。程序默认分析六个整数。
 
 ```text
@@ -61,7 +63,7 @@ cpx run --frozen -- hull 0:0 4:0 1:1 4:3 0:3
 cpx run --frozen -- factor 360
 ```
 
-输出 `360 = 2^3 * 3^2 * 5`。输入为 64 位无符号正整数。示例使用库默认的试除上限，详见[整数与数论](../../ports/ALGORITHMS.md#整数与数论)。
+输出 `360 = 2^3 * 3^2 * 5`。输入为 64 位无符号正整数。示例使用库默认的试除上限，详见[整数与数论](../../ports/ALGORITHMS.md#number)。
 
 ### 滚动中位数
 
@@ -118,7 +120,7 @@ cpx run --frozen -- grid "S9G" "..."
 
 ## 切换目标与离线分发
 
-[cpx.toml](cpx.toml) 和 [cpx.lock](cpx.lock) 覆盖三个原生组合、Windows 与 Linux 双向交叉编译，以及两个主机各自的两种 Wasm 组合。准备好[对应的 WASI SDK](../../README.md#用同一份源码运行原生程序和-wasm)后，可以用同一份输入比较两种 Wasm 结果。
+[cpx.toml](cpx.toml) 和 [cpx.lock](cpx.lock) 覆盖三个原生组合、Windows 与 Linux 双向交叉编译，以及两个主机各自的两种 Wasm 组合。准备好[对应的 WASI SDK](../../docs/wasm.md#quick-start)后，可以用同一份输入比较两种 Wasm 结果。
 
 ```sh
 cpx run --env-name portable --frozen -- factor 360

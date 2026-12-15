@@ -1,10 +1,12 @@
 # 用 C++ 记录数据并导出压缩快照
 
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
 `ledger` 在 Windows x64 和 Linux x86_64 上使用同一份源码和锁文件。无需参数即可看到 `count=2 total=42`。此时两条数据只保存在内存中。
 
 ## 从源码运行
 
-将 cpx 3.0.0-dev.3 和当前宿主的 WASI SDK 35 归档放在同一目录，将管理器命名为 `cpx` 或 `cpx.exe` 并加入 `PATH`。在含有 `cpx.toml` 的目录中运行下列命令。
+示例曾用 cpx 3.0.0-dev.3 验证。把 `cpx` 或 `cpx.exe` 加入 `PATH`，按[工具链说明](../../docs/wasm.md#quick-start)准备本机的 WASI SDK 35 归档。进入含有 `cpx.toml` 的目录运行下列命令。
 
 ```sh
 cpx fetch --all-targets --frozen

@@ -1,6 +1,8 @@
 # 用 cpx 读取和保存应用设置
 
-在本目录运行命令。示例使用 cpx 3.0.0-dev.5。原生程序只需本机管理器。要构建 Wasm，请先准备[本机的 WASI SDK 35](../../README.md#用同一份源码运行原生程序和-wasm)。
+[全部示例](../../README.md#libraries) · [工程清单](cpx.toml) · [源代码](src/main.cpp)
+
+在本目录运行命令。示例曾用 cpx 3.0.0-dev.5 验证。原生程序只需本机管理器。要构建 Wasm，请先准备[本机的 WASI SDK 35](../../docs/wasm.md#quick-start)。
 
 ## 预览配置
 
@@ -10,7 +12,7 @@ cpx run --env-name ci --frozen
 cpx run --env-name ci --frozen -- --file local.toml --set server.port=9080
 ```
 
-未设置 `SETTINGS_THEME` 时，三次输出依次为
+未设置 `SETTINGS_THEME` 时，三次输出如下。
 
 ```jsonl
 {"port":8080,"saves":0,"theme":"light"}

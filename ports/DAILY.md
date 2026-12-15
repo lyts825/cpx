@@ -1,22 +1,26 @@
 # cpx 日常工具库
 
+[配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
+
 ## 按任务选库
 
 这七个库从 cpx 3.0.0-dev.8 开始随默认源提供，版本均为 `0.1.0`。`args` 当前为修订 2，其他六个库为修订 1。它们提供 C++17 头文件，支持 Windows、Linux 和两种 Wasm 目标。
 
 | 任务 | 安装名 | 头文件 |
 | --- | --- | --- |
-| 读取开关、选项和位置参数 | `cpx/args` | [process_args.hpp](args/include/cpx/process_args.hpp)、[args.hpp](args/include/cpx/args.hpp) |
-| 清洗 UTF-8 文件，合并写法不同的名称 | `cpx/text` | [text.hpp](text/include/cpx/text.hpp) |
-| 从一组相对路径中筛选文件 | `cpx/glob` | [glob.hpp](glob/include/cpx/glob.hpp) |
-| 计算星期、周一和月末 | `cpx/date` | [date.hpp](date/include/cpx/date.hpp) |
-| 精确累加工时、数量或金额 | `cpx/decimal` | [decimal.hpp](decimal/include/cpx/decimal.hpp) |
-| 按列名读表，导出 CSV、TSV 或 Markdown | `cpx/table` | [table.hpp](table/include/cpx/table.hpp) |
-| 转换二进制数据和 URL 参数 | `cpx/codec` | [codec.hpp](codec/include/cpx/codec.hpp) |
+| [读取开关、选项和位置参数](#args) | `cpx/args` | [process_args.hpp](args/include/cpx/process_args.hpp)、[args.hpp](args/include/cpx/args.hpp) |
+| [清洗 UTF-8 文件，合并写法不同的名称](#text) | `cpx/text` | [text.hpp](text/include/cpx/text.hpp) |
+| [从一组相对路径中筛选文件](#glob) | `cpx/glob` | [glob.hpp](glob/include/cpx/glob.hpp) |
+| [计算星期、周一和月末](#date) | `cpx/date` | [date.hpp](date/include/cpx/date.hpp) |
+| [精确累加工时、数量或金额](#decimal) | `cpx/decimal` | [decimal.hpp](decimal/include/cpx/decimal.hpp) |
+| [按列名读表，导出 CSV、TSV 或 Markdown](#table) | `cpx/table` | [table.hpp](table/include/cpx/table.hpp) |
+| [转换二进制数据和 URL 参数](#codec) | `cpx/codec` | [codec.hpp](codec/include/cpx/codec.hpp) |
 
 在已有工程中运行 `cpx add cpx/table cpx/date cpx/decimal --offline`，可一次添加三个库。只需试用时，把下文任一完整代码块保存为 `sample.cpp`，然后运行 `cpx run sample.cpp --offline`。每段代码顶部都声明了所需的包。
 
 可能失败的操作返回 [`cpx::result<T>`](core/include/cpx/result.hpp)。先检查结果，再用 `*` 或 `->` 读取。失败时从 `error().code` 取错误码。外部工程的 CMake 目标和 pkg-config 模块见[配方表](README.md)。[工时汇总示例](../examples/worklog/README.md)展示了七个库如何配合。
+
+<a id="args"></a>
 
 ## 解析命令行参数
 
@@ -52,6 +56,8 @@ int main(int argc, char** argv) {
 - `get("out")` 返回最后一个值的可选视图。`--out=` 表示空字符串。`values("tag")` 保留输入顺序。视图和引用依赖解析结果的生命周期。
 - 可合并短选项，如 `-vtweekly`。选项值可以是负数，如 `--tag -25`。以连字符开头的文件名可写成 `--out=-draft`。应用收到的 `--` 之后都是位置参数。
 
+<a id="text"></a>
+
 ## 清洗文本和分组
 
 `text::clean` 检查 UTF-8，移除开头的一个 BOM，并把 CRLF 和单独的 CR 转成 LF。`trim` 去掉两端的 Unicode 空白。`nfc` 统一组合字符的写法。
@@ -78,6 +84,8 @@ int main() {
 
 示例输出两行 `cpx`。`key` 先做 NFKC 大小写折叠，再去除两端空白。全角和半角、大小写不同的名称可能得到相同的键。按业务需要决定是否合并，展示时保留原文。`split` 按完整分隔串切分，保留空字段。默认最多返回 100,000 段，超限返回 `too_large`。
 
+<a id="glob"></a>
+
 ## 筛选相对路径
 
 `glob` 匹配调用方给出的路径，区分大小写。`*` 匹配同一段中的任意多个字符，`?` 匹配一个 Unicode 码点。`**` 必须独占一段，可匹配零级或多级目录。
@@ -101,6 +109,8 @@ int main() {
 
 `glob` 不访问磁盘。需要查看目录时，先用 `cpx::fs::dir(...).list()` 取得名称。该操作只列出一层，匹配 `**` 也不会自动读取子目录。
 
+<a id="date"></a>
+
 ## 计算日期
 
 `date::parse` 接受四位年、两位月和两位日，范围为 `0001-01-01` 至 `9999-12-31`。也可用 `date::make(年, 月, 日)` 构造日期。日期按公历计算，不读取系统时间和时区。
@@ -123,6 +133,8 @@ int main() {
 ```
 
 结果为 `2024-03-25` 和 `2024-02-29`。`weekday()` 用 1 至 7 表示周一至周日。`add_months` 在目标月缺少同一天时取月末。`add_days` 接受正负天数。`a.days_until(b)` 计算从 a 到 b 的天数，b 早于 a 时结果为负。日期偏移超出范围时返回 `too_large`。
+
+<a id="decimal"></a>
 
 ## 累加定点小数
 
@@ -157,6 +169,8 @@ int main() {
 | `half_away` | 取最近值，正好一半时远离零 | `1.25` |
 | `half_even` | 取最近值，正好一半时末位取偶数 | `1.24` |
 
+<a id="table"></a>
+
 ## 读取和导出表格
 
 `table::parse` 读取带表头的 UTF-8 文本。默认分隔符为逗号，制表符用 `'\t'`。首条非空记录是表头。空白列名和重复列名会导致读取失败。列名按原文精确匹配，`column` 返回从 0 开始的下标。
@@ -188,7 +202,9 @@ int main() {
 - `csv()` 用 CRLF 分行，`tsv()` 和 `markdown()` 用 LF 分行。Markdown 输出转义竖线和 HTML 特殊字符，把单元格内的换行写成 `<br>`。
 - CSV 和 TSV 默认保留原值。传入 `table::formulas::prefix_apostrophe` 时，若去除两端空白后的首字符为 `=`、`+`、`-` 或 `@`，输出会在原值前加单引号。首字符是制表符或换行符时也会加。负数会受影响，按用途选择。
 
-`limits` 默认为 16 MiB、100,000 行数据、256 列和 500,000 个单元格。字节上限分别约束输入和累计字段内容。单元格数包含表头。向 `parse` 的第四个参数或 `sheet::make` 的第二个参数传入自定义限制即可调整。需要分批读取大文件时，使用 [`csv-parser`](README.md#数据和图像处理)。
+`limits` 默认为 16 MiB、100,000 行数据、256 列和 500,000 个单元格。字节上限分别约束输入和累计字段内容。单元格数包含表头。向 `parse` 的第四个参数或 `sheet::make` 的第二个参数传入自定义限制即可调整。需要分批读取大文件时，使用 [`csv-parser`](README.md#data-and-images)。
+
+<a id="codec"></a>
 
 ## 转换编码
 
