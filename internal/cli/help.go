@@ -55,7 +55,7 @@ var optionSpecs = map[string]optionSpec{
 	"offline":             {description: "严格离线模式，禁止一切网络请求"},
 	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
 	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
-	"verify-toolchain":    {description: "按清单复核内置工具链，或重新试编译已绑定的本机工具链"},
+	"verify-toolchain":    {description: "按清单复核发行工具链，或重新试编译已绑定的本机工具链"},
 	"allow-native-tools":  {description: "允许经过隔离校验的工作区原生生成器运行"},
 	"verbose":             {short: 'v', description: "显示详细构建动作和缓存命中"},
 	"quiet":               {short: 'q', description: "隐藏常规状态、进度和耗时摘要"},

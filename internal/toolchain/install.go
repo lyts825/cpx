@@ -33,6 +33,10 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 		return untrusted(ctx, err)
 	}
 	if progress != nil {
+		if metadata.release.archive == "" || metadata.source.Location != "" {
+			emit := progress
+			progress = func(e InstallEvent) { e.External = true; emit(e) }
+		}
 		progress(InstallEvent{Target: metadata.Target, Flavor: metadata.Flavor, Total: len(tree.entries)})
 	}
 	work := destination + ".pending"

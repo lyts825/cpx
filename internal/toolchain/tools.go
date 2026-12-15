@@ -207,10 +207,11 @@ func Open(cacheDir, target string) (*Tools, error) {
 	return OpenContext(context.Background(), cacheDir, target, false)
 }
 
-// InstallEvent reports progress during first-run extraction of the embedded toolchain.
+// InstallEvent reports extraction of an embedded or separately supplied SDK.
 type InstallEvent struct {
 	Target   string
 	Flavor   string
+	External bool
 	Done     bool
 	Files    int
 	Total    int

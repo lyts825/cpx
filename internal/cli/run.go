@@ -247,6 +247,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if o.values["json"] != "" {
 			return writeJSON(out, map[string]string{
 				"version": version.String(),
+				"edition": version.Edition,
 				"host":    toolchain.HostTarget(),
 			})
 		}
@@ -1266,19 +1267,23 @@ func (o options) toolchainProgress(w io.Writer) func(toolchain.InstallEvent) {
 	}
 	ui := newTerminalUI(w, o.color)
 	return func(e toolchain.InstallEvent) {
+		label, operation := "内置工具链", "正在首次解包内置工具链"
+		if e.External {
+			label, operation = "独立工具链", "正在解包独立工具链"
+		}
 		if e.Done {
 			if ui.tty {
 				ui.clearStatusLine()
 			}
-			fmt.Fprintf(w, "内置工具链已就绪（%s），耗时 %s\n", e.Target, ui.dim(formatDuration(e.Duration)))
+			fmt.Fprintf(w, "%s已就绪（%s），耗时 %s\n", label, e.Target, ui.dim(formatDuration(e.Duration)))
 			return
 		}
 		if e.Files == 0 {
-			ui.statusLine(fmt.Sprintf("正在首次解包内置工具链（%s）...", e.Target))
+			ui.statusLine(fmt.Sprintf("%s（%s）...", operation, e.Target))
 			return
 		}
 		if ui.tty {
-			ui.statusLine(fmt.Sprintf("正在首次解包内置工具链（%s） %d/%d...", e.Target, e.Files, e.Total))
+			ui.statusLine(fmt.Sprintf("%s（%s） %d/%d...", operation, e.Target, e.Files, e.Total))
 		}
 	}
 }

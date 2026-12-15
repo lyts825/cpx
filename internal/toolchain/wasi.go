@@ -317,7 +317,7 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 func replaceWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArchive, download, hasDest bool, progress func(InstallEvent)) error {
 	start := time.Now()
 	if progress != nil {
-		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", Total: pin.Count})
+		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", External: true, Total: pin.Count})
 	}
 	data, temporary, err := pin.read(ctx, spec.Version, spec.Target, download)
 	if err != nil {
@@ -352,7 +352,7 @@ func replaceWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 		return err
 	}
 	if progress != nil {
-		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", Files: pin.Count, Total: pin.Count, Done: true, Duration: time.Since(start)})
+		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", External: true, Files: pin.Count, Total: pin.Count, Done: true, Duration: time.Since(start)})
 	}
 	return nil
 }

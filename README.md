@@ -2,9 +2,13 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.11**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前个人开发版为 **3.0.0-dev.12**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
 [原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+
+[编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务)
+
+使用 `cpx version --json` 查看 `edition`、`version` 和 `host`。个人版的 `edition` 为 `personal`，由 `codex/1.2-milestones` 分支维护。Team 版使用独立的 `codex/team` 分支和 `v3.0.0-team.*` 标签。
 
 ## 构建第一个工程
 
@@ -29,7 +33,7 @@ cd hello
 "$cpx" run
 ```
 
-首次运行时，`run` 会解析依赖、生成 `cpx.lock`、构建并自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。默认模板为 Windows 和 Linux 各生成一个程序目标和一个测试目标，锁文件共记录四个解。将源码、`cpx.toml` 和 `cpx.lock` 复制到另一受支持平台后，可用本机的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
+首次运行时，`run` 会解析依赖，在构建成功后提交 `cpx.lock`，自动维护 `.cpx/ide/compile_commands.json`，然后启动程序。默认模板为 Windows 和 Linux 各生成一个程序目标和一个测试目标，锁文件共记录四个解。将源码、`cpx.toml`、`cpx.lock` 和可选的 `cpx-toolchain.toml` 复制到另一受支持平台后，可用本机的 `cpx run --locked --offline` 或 `cpx run --frozen` 重放有效的锁。
 
 cpx 可用 `--locked` 或 `--frozen` 重放格式 1 的锁文件，保留文件的原始字节。要主动升级到格式 2，运行 `cpx lock`。仍需使用 0.5.0 或旧版 cpx 时，请保留对应工程的格式 1 锁文件。
 
@@ -412,7 +416,10 @@ fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 
 | 列出、自动绑定本机编译器 | `cpx compiler list`、`cpx compiler bind` |
 | 查看、解除当前工程的绑定 | `cpx compiler info`、`cpx compiler unbind` |
 | 临时选择编译器 | `cpx build --compiler auto`、`cpx run --compiler default` |
-| 试编译并更新 IDE 配置 | `cpx compiler configure` |
+| 预热工具链、配置 IDE | `cpx compiler prepare --offline`、`cpx compiler configure` |
+| 强制自检、恢复工具链 | `cpx compiler check`、`cpx compiler repair --offline` |
+| 固定当前主机与目标的版本和摘要 | `cpx compiler pin`，用 `cpx compiler unpin` 解除 |
+| 查看耗时、使用本机常驻服务 | `cpx build --timings`、`cpx daemon start`、`cpx build --daemon`、`cpx daemon stop` |
 | 查看版本、许可与 Shell 补全 | `cpx version`（`-V`/`--version`）、`cpx --licenses`、`cpx generate-shell-completion powershell\|bash\|zsh\|fish` |
 | 为 CMake、Make 和 IDE 准备虚拟环境 | `cpx venv`、`cpx env info`、`cpx exec -- <命令>` |
 | 在脚本和 CI 中读取结构化结果 | `cpx build/test/tree/lock/sync/export/explain --json`，配合 `--diagnostic-format=json` 输出带 `code`/`detail`/`hint` 的结构化错误 |
@@ -539,7 +546,18 @@ cpx run
 
 ## 自动配置编译器
 
-在工程目录运行 `cpx compiler configure`。cpx 用选中的工具链检查 C 和 C++ 编译与链接，输出目标、编译器路径和生成的配置。脚本可用 `--json` 读取结果。
+日常开发可直接执行 `cpx run`。需要让 IDE 识别头文件和编译参数时，在工程目录执行 `cpx compiler configure`。首次使用会试编译、归档并链接 C 和 C++ 程序，后续配置可复用有效的自检结果。加 `--json` 可读取 `version`、`toolchain_digest`、`check_cached` 和编译器路径。
+
+| 目的 | 命令及行为 |
+| --- | --- |
+| 查看安装和绑定 | `cpx compiler info` 仅读取索引、文件状态和绑定记录。不会解包或启动编译器 |
+| 提前准备开发机或 CI | `cpx compiler prepare --offline` 安装缺失的工具链，复核完整文件树并预热自检。可用 `--target` 和 `--profile` 选择组合 |
+| 主动验证驱动和运行库 | `cpx compiler check` 强制自检。MSVC 按当前配置选用 CRT。复核整棵安装树时加 `--verify-toolchain` |
+| 恢复缺失或损坏的文件 | `cpx compiler repair --offline` 在临时目录校验受管副本，成功后切换并重新自检。修复不会改写本机 GCC、Clang、Visual Studio 或系统 SDK |
+
+自检记录按管理器版本、工具链摘要、安装代次、目标、编译参数和有效构建配置区分。更换配置或修复工具链后会重新检查。直接使用本机 GNU 目标编译器时，系统头文件和库可随时变化，每次配置都会自检。
+
+`configure` 根据工程入口生成下列配置。
 
 | 工程文件 | 自动操作 |
 | --- | --- |
@@ -571,6 +589,62 @@ cpx compiler configure --release --json
 在信任工程脚本的情况下，执行 `cpx compiler configure --mode cmake-external --json` 调用本机 CMake。该命令从 `PATH` 查找 CMake，优先使用 Ninja。Windows 可选择 MinGW Makefiles，Linux 可选择 Unix Makefiles。用 `--generator` 指定生成器。环境和构建目录位于 `.cpx/compiler/`。加 `--offline` 或 `--frozen` 时只生成工具链环境。
 
 外部配置生成的 JSON 包含 `build_dir`，可将该目录传给 `cmake --build`。用 `cpx exec --env <environment> -- <程序路径>` 启动依赖环境中动态库的程序。
+
+## 固定工具链版本
+
+在工作区根目录运行 `cpx compiler pin`，自检成功后将 `cpx-toolchain.toml` 纳入 Git。每个主机与目标组合分别记录 `host`、`target`、`flavor`、`version` 和小写十六进制 `sha256`。未固定的组合沿用原有选择顺序。文件中不能指定程序路径或下载地址。
+
+```sh
+cpx compiler pin --offline
+cpx compiler info --json
+cpx build --offline
+```
+
+遇到 `TOOLCHAIN_MISMATCH` 时，先核对 `compiler info` 中的工程要求和当前选择。可切换到匹配的发行程序或更新本机绑定。确认需要升级时，重新运行 `compiler pin`，检查差异再提交。`compiler unpin --target <目标>` 只移除当前主机对应的一项。`compiler unbind` 只解除本机绑定。
+
+本机 GCC 和 Clang 的摘要包含驱动路径，同一版本安装在不同路径可能产生不同摘要。需要在多台机器重放时，可优先固定发行工具链。工具链约束与依赖锁 `cpx.lock` 分开维护。
+
+## 轻量版与交叉编译
+
+完整的 `cpx-windows-amd64.exe` 和 `cpx-linux-amd64` 可直接离线构建本机程序。轻量版 `cpx-light-windows-amd64.exe` 和 `cpx-light-linux-amd64` 内含校验索引。首次使用默认编译器时，需要下表中的本机包。已安装并校验的工具链可由两种程序复用。也可以在轻量版中[选择本机编译器](#使用本机已有的编译器)。
+
+| 运行 cpx 的主机 | 轻量版本机包 | 两种版本通用的交叉编译包 | 交叉目标 |
+| --- | --- | --- | --- |
+| Windows x64 | `cpx-toolchain-windows-amd64.tar.zst` | `cpx-toolchain-windows-amd64-cross.tar.zst` | `x86_64-unknown-linux-gnu` |
+| Linux x86_64 | `cpx-toolchain-linux-amd64.tar.zst` | `cpx-toolchain-linux-amd64-cross.tar.zst` | `x86_64-w64-windows-gnu` |
+
+把所需包放到可执行文件旁，或在 `compiler prepare` 和 `compiler repair` 中用 `--source` 指向目录、单个文件或 HTTPS 根地址。下载必须显式加 `--fetch`，`--offline` 和 `--frozen` 禁止下载。也可用 `CPX_TOOLCHAIN_SOURCE` 指定来源。工具链包必须与当前发行程序固定的长度和 SHA-256 一致。
+
+以下示例在 Windows 上准备 Linux 目标。`D:\cpx-tools` 中应有对应的交叉编译包。
+
+```powershell
+cpx compiler prepare --target x86_64-unknown-linux-gnu --source D:\cpx-tools --offline
+cpx build --target x86_64-unknown-linux-gnu --release --bundle --offline
+cpx test --target x86_64-unknown-linux-gnu --no-run --offline
+```
+
+在 Linux 上可把目标改为 `x86_64-w64-windows-gnu`。交叉编译会按目标选择发行工具链。把产物复制到目标机运行。普通构建可临时采用目标的原生求解行，不会覆盖原锁。使用 `--locked` 或 `--frozen` 前，先在 `[workspace]` 的 `resolve-targets` 数组中加入相应组合，再执行 `cpx lock`。例如，Windows 生成 Linux 程序时加入以下一项。
+
+```toml
+{ host = "x86_64-w64-windows-gnu", target = "x86_64-unknown-linux-gnu" },
+```
+
+## 编译耗时与本机服务
+
+`cpx build --timings` 显示依赖解析、工具链加载与校验、沙箱、头文件扫描、编译、链接与归档、缓存读写和 IDE 更新的耗时。`--json` 下读取 `timings_ms`。各阶段累计并行任务的用时，合计可能超过 `total`。加 `-v` 可查看各动作是否命中缓存。
+
+反复构建大型工程时，可显式启动本机服务。常规 `build`、`run` 和 `test` 不依赖该服务。
+
+```sh
+cpx daemon start
+cpx build --daemon --timings
+cpx daemon status --json
+cpx daemon stop
+```
+
+启动和构建时请使用同一程序、相同的 `--cache-dir` 与编译环境。更换 PATH、编译器环境变量、工具包来源或发行程序后，先停止服务再启动。`daemon serve` 可在前台运行以查看启动错误。服务需要系统支持本机 Unix 域套接字。没有该能力时可直接使用普通构建。
+
+服务按用户、版本系列和缓存目录隔离。每次构建重新检查输入，按文件内容复用预处理结果。`headers_reused` 是进程启动以来的累计复用次数。断开客户端会请求取消对应构建，`daemon stop` 会等待已接收的构建结束。个人版只使用本机动作缓存，团队共享功能在独立的 Team 版本中维护。
 
 ## 迁移历史注册表
 
@@ -1241,10 +1315,12 @@ python3 scripts/bootstrap_go.py
 python3 scripts/fetch_posix.py linux-amd64
 python3 scripts/package.py --platform windows-amd64 --fetch-windows --prepare
 python3 scripts/make_registry.py --fetch
-python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk
+python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross
 ```
 
-上游工具归档位于 `.bootstrap/`。脚本读取 `internal/version/VERSION`，把两端的 `cpx`、`cpx-vm`、新旧来源的 ZIP、两份 SDK 归档和 `SHA256SUMS` 放在 `dist/<软件版本>/`。单平台可用 `--platform windows-amd64` 或 `--platform linux-amd64`。只制作原生工具时省略 `--fetch-wasi --with-wasi-sdk`。Linux 私有共享运行库的固定副本位于 `release/runtime/linux-amd64/`，可用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 在 Linux x86_64 上重建。
+脚本读取 `internal/version/VERSION`，向 `dist/<软件版本>/` 写入两端的完整程序、轻量版、`cpx-vm`、四个工具链包、两份注册表 ZIP、两份 WASI SDK 和 `SHA256SUMS`。单平台可指定 `--platform windows-amd64` 或 `--platform linux-amd64`。按需省略 `--with-light`、`--with-cross` 或 `--fetch-wasi --with-wasi-sdk`。
+
+上游工具归档位于 `.bootstrap/`。Windows 交叉编译包还使用 Linux 的 Zig 归档和 [固定的目标运行库](release/cross.json)。在 Linux x86_64 上用 Python 3.12 或更高版本和 GNU objcopy 2.46 执行 `python3 scripts/prepare_linux_sysroot.py`，可生成并核对 `.bootstrap/cpx-linux-sysroot.tar`。仓库内的固定副本和 Linux 私有共享运行库位于 `release/runtime/linux-amd64/`。共享运行库可用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 重建。
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。Windows 上引导得到的 Go 位于 `.bootstrap/go/bin/go.exe`。
 
