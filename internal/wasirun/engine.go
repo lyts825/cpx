@@ -45,8 +45,10 @@ func (p *program) planExecution(ctx context.Context, opt Options, a *access) exe
 	if opt.CompilerWorkers > 0 {
 		cores = min(cores, opt.CompilerWorkers)
 	}
-	// A separate compiler per worker costs memory, especially for libc++.
-	workers := min(cores, 6, p.shape.functions, (p.shape.codeBytes+8191)/8192)
+	// Each worker creates a compiler. Limit startup overhead on small
+	// commands and cap concurrent compiler state for large libc++ modules.
+	const bytesPerWorker = 24 << 10
+	workers := min(cores, 6, p.shape.functions, (p.shape.codeBytes+bytesPerWorker-1)/bytesPerWorker)
 	return executionPlan{engine: Compiler, workers: max(workers, 1)}
 }
 
