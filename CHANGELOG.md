@@ -1,5 +1,13 @@
 # 软件版本记录
 
+## 3.0.0-dev.14 算法与数据结构 · 2026-12-15
+
+从 `3.0.0-dev.13`（`7ba4c89`）升级。实现提交为 `8934945`，本地标签为 `v3.0.0-dev.14`。保留现有配方、工程清单和锁文件格式。
+
+- [算法库](ports/ALGORITHMS.md)增加 `algo`、`ds`、`range`、`tree`、`graph`、`match`、`dp`、`number`、`geometry` 和 `stats`，支持按需添加。安装 `cpx/algorithms` 可通过 `<cpx/algorithms.hpp>` 一次引入十个库。
+- [默认注册表](ports/README.md)的原生包从 50 个增加到 61 个，两种 Wasm 各从 41 个增加到 52 个。新库均使用 C++17 头文件，支持 CMake 和 pkg-config。
+- [algokit](examples/algokit/README.md)提供序列统计、最短路线、多模式检索、平面凸包和整数分解。原生和两种 Wasm 组合均通过 1291 项库检查。双向交叉构建、离线重建和头文件包的验证结论见[开发状态](PROJECT_STATUS.md)。
+
 ## 3.0.0-dev.13 网络库与本机便笺 · 2026-12-15
 
 从 `3.0.0-dev.12`（`63532f2`）升级。实现提交为 `4d75f5c`，本地标签为 `v3.0.0-dev.13`。工程清单和锁文件格式不变。

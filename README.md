@@ -2,9 +2,9 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前个人开发版为 **3.0.0-dev.13**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前个人开发版为 **3.0.0-dev.14**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
-[原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [网络库](ports/NETWORK.md) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
+[原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [算法与数据结构](ports/ALGORITHMS.md) · [网络库](ports/NETWORK.md) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
 [编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务)
 
@@ -51,6 +51,7 @@ cpx add cpx/net cpx/http cpx/websocket --offline
 | 用途 | 库 | 从这里开始 |
 | --- | --- | --- |
 | 声明错误类型、传播原因、按错误码恢复和捕获原生 C++ 异常 | `fault` | [错误处理指南](ports/FAULT.md) · [结算示例](examples/checkout/README.md) |
+| 排名、区间查询、路径规划、文本检索、排期和统计 | `algorithms` 整包，或按需选择 10 个子库 | [算法与数据结构](ports/ALGORITHMS.md) · [命令行示例](examples/algokit/README.md) |
 | 解析 IP 和 URL，收发 TCP、UDP、HTTP(S) 和 WebSocket 消息 | `ip`、`url`、`net`、`http`、`websocket` | [网络库指南](ports/NETWORK.md) · [本机便笺](examples/netnote/README.md) |
 | 筛选文件、合并项目名、按周汇总 CSV 和 TSV | `args`、`glob`、`text`、`date`、`decimal`、`table` | [工时周报](examples/worklog/README.md) |
 | 转换 Base64、十六进制和 URL 参数 | `codec` | [日常工具库](ports/DAILY.md#转换编码) |
@@ -261,7 +262,9 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 26 个第三方库和 24 个 cpx 库。50 个包都提供原生配方，其中 41 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。仅提供原生配方的包有 `asio`、`cli11`、`cpp-httplib`、`http`、`mbedtls`、`net`、`project`、`test` 和 `websocket`。运行 `cpx search --target wasm32-wasip1-threads --limit 50` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 26 个第三方库和 35 个 cpx 库。61 个包都提供原生配方，其中 52 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。仅提供原生配方的包有 `asio`、`cli11`、`cpp-httplib`、`http`、`mbedtls`、`net`、`project`、`test` 和 `websocket`。运行 `cpx search --target wasm32-wasip1-threads --limit 100` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+
+运行 `cpx add cpx/algorithms --offline` 后，包含 `<cpx/algorithms.hpp>` 即可使用[算法和数据结构](ports/ALGORITHMS.md)。只需要图算法时可单独添加 `cpx/graph`。在 [algokit 示例目录](examples/algokit/README.md)执行 `cpx run --frozen -- route A D A:B:3 B:D:4 A:D:9`，可查看从 A 到 D 的最短路线。
 
 在工程目录运行 `cpx add cpx/csv-parser cpx/utf8proc --offline`，即可读取 CSV 并规范化文本。图像解码和二维码生成可分别添加 `cpx/stb-image` 和 `cpx/qrcodegen`。见[头文件、接口和平台限制](ports/README.md#数据和图像处理)。
 
