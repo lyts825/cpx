@@ -1,14 +1,16 @@
-# cpx
+# cpx Team
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前个人开发版为 **3.0.0-dev.12**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前 Team 开发版为 **3.0.0-team.1**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
 [原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
-[编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务)
+[编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务) · [Team 共享编译缓存](#team-共享编译缓存)
 
-使用 `cpx version --json` 查看 `edition`、`version` 和 `host`。个人版的 `edition` 为 `personal`，由 `codex/1.2-milestones` 分支维护。Team 版使用独立的 `codex/team` 分支和 `v3.0.0-team.*` 标签。
+使用 `cpx version --json` 核对版本。此分支 `codex/team` 的 `edition` 为 `team`，使用 `v3.0.0-team.*` 标签。个人版由 `codex/1.2-milestones` 维护，`edition` 为 `personal`。两个版本可以放在不同目录运行，也可以把 Team 程序命名为 `cpx-team`，将下文示例中的 `cpx` 换成该名称。轻量程序需能找到匹配的工具链包。
+
+Team 使用用户缓存目录下的 `cpx-team`，用户配置也单独位于 `cpx-team`。各版共用工程清单与锁文件格式。若显式指定 `CPX_CACHE_DIR` 或 `--cache-dir`，请为两个版本分配不同目录。
 
 ## 构建第一个工程
 
@@ -326,7 +328,7 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 `add` 和 `remove` 会编辑锁文件，因此不接受 `--locked` 或 `--frozen`，但可配合 `--offline` 离线编辑。`cpx lock --locked` 可从已配置的在线注册表按现有锁补齐完整矩阵的缓存对象。`cpx registry list --offline`（或 `--frozen`）只查询本地目录或缓存。
 
-`--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
+`--registry-dir` 优先于 `CPX_REGISTRY_DIR`，两者都指向本地目录或 ZIP。联网配置先加载用户配置目录下的 `cpx-team/registries.toml`，再用工程根 `cpx.toml` 的 `[registries]` 和 `[mirrors]` 覆盖同名条目。`CPX_REGISTRY_CONFIG` 指定的配置文件优先于工程清单。`CPX_MIRROR` 可用 `源前缀=镜像前缀` 覆盖同一条重写规则。
 
 未限定来源的包优先使用显式单源镜像，其次使用配置的默认源。无其他来源配置时，默认开发版使用内置的 `cpx` 快照。配置正式 HTTPS 地址和根公钥的发行程序会使用指定服务。显式的 `注册表/包名` 限定来源。用户配置根级的 `offline = true` 同时禁止注册表和 WASI SDK 联网取件。
 
@@ -538,7 +540,7 @@ cpx run
 - **Linux x86_64** 可选 GCC/G++ 或 Clang/Clang++，包括带版本号的配对驱动。使用共享 C++ 运行库时，若依赖宿主提供的运行库，`bundle.json` 会标记 `local-toolchain`。移动程序前请核对目标机上的运行库。
 - **Windows x64** 可选 MinGW-w64 布局的 GCC 或 Clang，以及配有 Visual C++ 工具集和 Windows SDK 的 Clang 或 `cl.exe`。后两种使用 [MSVC ABI](#windows-msvc-abi-目标)。普通构建可临时解析该目标。使用 `--locked` 或 `--frozen` 时，需在 `workspace.resolve-targets` 声明该目标并运行 `cpx lock`。
 
-绑定按工作区根目录保存在当前用户的配置目录中。Windows 使用 `%APPDATA%\cpx\compilers`，Linux 使用 `$XDG_CONFIG_HOME/cpx/compilers` 或 `~/.config/cpx/compilers`。绑定操作不修改 `cpx.toml`、`cpx.lock` 或系统 `PATH`。编译工具缺失、路径或摘要变化时，构建报告 `COMPILER_BINDING_STALE`。重新运行 `cpx compiler bind` 可检查并更新绑定。选择失败时保留原记录。
+绑定按工作区根目录保存在当前用户的配置目录中。Windows 使用 `%APPDATA%\cpx-team\compilers`，Linux 使用 `$XDG_CONFIG_HOME/cpx-team/compilers` 或 `~/.config/cpx-team/compilers`。绑定操作不修改 `cpx.toml`、`cpx.lock` 或系统 `PATH`。编译工具缺失、路径或摘要变化时，构建报告 `COMPILER_BINDING_STALE`。重新运行 `cpx compiler bind` 可检查并更新绑定。选择失败时保留原记录。
 
 `build`、`run`、`test`、`sync`、原生 SDK 导出和工程内的 `compiler configure` 优先使用本次的 `--compiler`，其次使用与目标匹配的绑定，最后采用默认工具链。单文件运行按所在工作区或源文件目录查找绑定。WASI、独立虚拟环境和外部 CMake 保持原有工具链选择。
 
@@ -644,7 +646,42 @@ cpx daemon stop
 
 启动和构建时请使用同一程序、相同的 `--cache-dir` 与编译环境。更换 PATH、编译器环境变量、工具包来源或发行程序后，先停止服务再启动。`daemon serve` 可在前台运行以查看启动错误。服务需要系统支持本机 Unix 域套接字。没有该能力时可直接使用普通构建。
 
-服务按用户、版本系列和缓存目录隔离。每次构建重新检查输入，按文件内容复用预处理结果。`headers_reused` 是进程启动以来的累计复用次数。断开客户端会请求取消对应构建，`daemon stop` 会等待已接收的构建结束。个人版只使用本机动作缓存，团队共享功能在独立的 Team 版本中维护。
+服务按用户、版本系列和缓存目录隔离。每次构建重新检查输入，按文件内容复用预处理结果。`headers_reused` 是进程启动以来的累计复用次数。断开客户端会请求取消对应构建，`daemon stop` 会等待已接收的构建结束。
+
+## Team 共享编译缓存
+
+两个使用相同工具链和编译输入的工程可以通过挂载目录复用编译、静态归档和链接结果。共享目录需支持普通文件、目录和同一目录下的硬链接。发布账户需要读写权限，其他成员只需读取权限。请把共享目录放在工程、本机缓存和用户配置目录之外，并用存储系统的权限限制可读成员。签名不加密二进制内容，调试产物可能含源码信息。
+
+### 发布账户
+
+在可信的 CI 账户中执行初始化。以下示例假定 Linux 将团队存储挂载到 `/mnt/build-cache`。Windows 可换用已映射的目录，例如 `Z:\build-cache`。建议只让受信源码和已审核的构建任务使用发布账户。
+
+```sh
+cpx team init --directory /mnt/build-cache
+cpx team status --json
+cpx build --shared-cache --publish-cache --json
+```
+
+`init` 在当前用户的私有目录 `cpx-team-trust` 生成或复用 Ed25519 签名密钥。通过可信渠道把 `public_key` 和 `builder_sha256` 分给成员。不要将 `signing.key` 放入工程、共享目录或 CI 日志。让后续发布任务继续使用同一受保护的用户配置。使用新的发布账户时，成员需要重新核对公钥和指纹。
+
+只有 `build --shared-cache --publish-cache` 会发布。发布前会完整验证工具链，重新扫描编译依赖。已有签名结果可直接使用。共享缓存未命中时应当执行的动作会在本机构建，不会给本机旧缓存补签。发布按动作进行，后续动作失败时，已验证的成功动作仍可复用。
+
+### 只读成员
+
+先从可信渠道取得 64 位十六进制公钥，再在当前用户下配置。以下例子用环境变量传递公钥。Windows PowerShell 请用 `$env:TEAM_PUBLIC_KEY`。
+
+```sh
+cpx team trust --directory /mnt/build-cache --public-key "$TEAM_PUBLIC_KEY"
+cpx team status --json
+cpx build --shared-cache --timings --json
+```
+
+核对 `builder_sha256` 与发布方提供的指纹一致。`shared_cache.hits` 是通过签名校验的共享命中数，`misses` 是没有共享记录的动作数，`published` 只统计本次新发布的清单。已有可信的本机命中不会访问对应共享文件，三项都可能为 0。预先启动了[本机服务](#编译耗时与本机服务)时可以加 `--daemon`。
+
+- 仅 `build` 接受共享选项。普通 `build`、`run` 和 `test` 继续本机构建。显式启用共享时，`--offline` 和 `--frozen` 仍可读取已挂载目录，存储连接由操作系统管理。完全断网运行请使用本地挂载的副本，或省略共享选项。
+- 共享支持发行版管理的原生工具链和交叉工具链。使用本机编译器绑定的工程可加 `--compiler default`，绑定本身不变。WASI、MSVC 目标和 `--allow-native-tools` 不支持共享。生成器、预编译头、模块专用动作、探针和无法追踪输入的动作不发布。
+- 变更角色、目录或公钥前先运行 `cpx team disable`。它解除当前信任，保留发布账户的密钥和共享产物。切换构建者或不使用共享选项时，本机不会复用旧身份下的受管动作映射。
+- 收到 `ARTIFACT_UNTRUSTED` 时，查看 `<本机缓存>/diagnostics/quarantine/team/` 下的隔离记录。管理员可在独立环境重建并核对共享目录。损坏对象不会被安装，程序也不会自动改写共享目录。暂时不用共享时可以直接执行 `cpx build`。
 
 ## 迁移历史注册表
 
@@ -1338,4 +1375,4 @@ go run ./scripts/releaseauth verify --dir "$DIST" --public-key "$PUBLIC_KEY" --f
 
 签名覆盖软件版本和 `SHA256SUMS` 的精确内容，生成 `SHA256SUMS.sig`。整套校验逐项读取清单所列文件。单文件校验需要该文件和两份清单文件。已签名目录不能直接重新打包。
 
-Git 只保存 `release/verification.json` 中的版本、摘要、文件数和套件名。质量维护者在有完整本地测试材料的机器上运行 `python3 scripts/release_gate.py pack ../verification.zip --update-pin`。在干净检出运行 `python3 scripts/release_gate.py verify ../verification.zip`，可加 `--race` 启用竞态检测。CI 通过 `CPX_TEST_PACK_URL` 获取指定的 HTTPS 压缩包，地址中可用 `{sha256}`。缺少测试包、摘要错误、套件没有实际通过用例或出现失败都会阻止验收。
+Git 只保存 `release/verification.json` 中的版本、摘要、文件数和套件名。质量维护者在有完整本地测试材料的机器上运行 `python3 scripts/release_gate.py pack ../verification.zip --update-pin`。在干净检出运行 `python3 scripts/release_gate.py verify ../verification.zip`，可加 `--race` 启用竞态检测。CI 通过 `CPX_TEAM_TEST_PACK_URL` 获取指定的 HTTPS 压缩包，地址中可用 `{sha256}`。缺少测试包、摘要错误、套件没有实际通过用例或出现失败都会阻止验收。 Team CI 的打包产物名为 `cpx-team-release`，单独使用 Team 版本的验收摘要。
