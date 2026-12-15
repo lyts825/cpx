@@ -2,7 +2,7 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.6**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.7**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
 [原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
@@ -221,9 +221,11 @@ int main() {
 
 ## 下载第三方库并离线构建
 
-默认开发版的 `cpx` 源含 33 个原生包，其中 29 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。`asio`、`cli11`、`project` 和 `test` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 40` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
+默认开发版的 `cpx` 源含 25 个第三方库和 11 个 cpx 库。36 个包都提供原生配方，其中 31 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。`asio`、`cli11`、`cpp-httplib`、`project` 和 `test` 仅提供原生配方。运行 `cpx search --target wasm32-wasip1-threads --limit 40` 查询可用库。相同名称的修订一起显示。历史 `curated` 源继续通过[旧版离线 ZIP](#使用精选依赖)读取。
 
 在工程目录运行 `cpx add cpx/csv-parser cpx/utf8proc --offline`，即可读取 CSV 并规范化文本。图像解码和二维码生成可分别添加 `cpx/stb-image` 和 `cpx/qrcodegen`。见[头文件、接口和平台限制](ports/README.md#数据和图像处理)。
+
+运行 `cpx add cpx/minizip-ng cpx/libyaml --offline` 添加 ZIP 和 YAML 支持。仅面向原生目标的工程还可运行 `cpx add cpx/cpp-httplib --offline` 添加 HTTP/1.1 客户端和服务端。当前配方未启用 TLS。见[ZIP、YAML 和 HTTP](ports/README.md#zip-yaml-http)。
 
 | 操作 | 核验范围 |
 | --- | --- |
@@ -258,7 +260,7 @@ cpx build
 
 ### 导出 ZIP 并在空缓存中重放
 
-在联网机器上，从工程根导出当前锁中全部解所需的注册表材料。用 `.zip` 后缀生成 ZIP，用目录名生成目录。
+在工程根目录导出锁文件中所有目标所需的配方和源码。用 `.zip` 后缀生成 ZIP，用目录名生成目录。需要下载缺少的依赖时请联网。若内置源或本地缓存已包含全部材料，可在下面的命令末尾加上 `--frozen`，断网导出并保持锁文件不变。
 
 ```sh
 cpx export --offline-mirror ../hello-offline.zip

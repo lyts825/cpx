@@ -4,7 +4,7 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 33 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 29 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 36 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 31 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
@@ -14,7 +14,8 @@
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | `config` | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
 | `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
-| `csv-parser` | 5.9.1 #1 | `csv::csv` | `csv-parser` | 支持 |
+| `cpp-httplib` | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
+| `csv-parser` | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
 | `diag` | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
 | `doctest` | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | `eigen` | 5.0.1 #2 | `Eigen3::Eigen` | `eigen3` | 支持 |
@@ -24,7 +25,9 @@
 | `gen` | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
 | `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
 | `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
+| `libyaml` | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
 | `lz4` | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
+| `minizip-ng` | 4.2.2 #1 | `MINIZIP::minizip-ng` | `minizip-ng` | 支持 |
 | `nlohmann-json` | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | `project` | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
@@ -73,6 +76,31 @@ bool first_text(const char* path, std::string& text) {
 }
 ```
 
+修订 2 移除了低版本 C++ 的备用头文件引用，避免每次构建重新编译 CSV。已锁定修订 1 的工程可用 `cpx lock --upgrade-package csv-parser --offline` 更新。原锁仍能离线使用。
+
+<a id="zip-yaml-http"></a>
+
+### ZIP、YAML 和 HTTP
+
+在工程目录运行 `cpx add cpx/minizip-ng cpx/libyaml --offline`。两个库均提供 C 接口。原生 CMake 工程分别使用 `find_package(minizip-ng CONFIG REQUIRED)` 和 `find_package(yaml CONFIG REQUIRED)`，再链接表中的目标。
+
+- [`minizip-ng`](minizip-ng/upstream.toml) 复用 `cpx/zlib`，支持 STORE 和 DEFLATE。未启用加密、其他压缩后端和旧版 minizip 兼容接口。使用读写器时按下方顺序包含头文件。文件归档用 `mz_zip_writer_open_file` 和 `mz_zip_reader_open_file`，内存归档用 `mz_zip_writer_open` 配合内存流写入，用 `mz_zip_reader_open_buffer` 读取。
+- [`libyaml`](libyaml/upstream.toml) 使用 `<yaml.h>`。可以用 `yaml_parser_set_input_string` 设置输入，再用 `yaml_parser_load` 读取文档。检查返回值并释放文档和解析器。`cpx/config` 仍只解析 JSON 和 TOML。
+
+```c
+#include <minizip-ng/mz.h>
+#include <minizip-ng/mz_strm.h>
+#include <minizip-ng/mz_strm_mem.h>
+#include <minizip-ng/mz_zip.h>
+#include <minizip-ng/mz_zip_rw.h>
+```
+
+仅面向原生目标的工程可运行 `cpx add cpx/cpp-httplib --offline`。[`cpp-httplib`](cpp-httplib/upstream.toml) 提供 `<httplib.h>`，支持 HTTP/1.1 客户端和服务端。配方未启用 TLS。
+
+Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时，建议将 `[package]` 下的 `edition` 设为 `"c++14"` 或更高版本。本次验证使用的 MSVC 标准库在 C++11 下无法单独编译 `<utility>`。Windows 上先包含 `<httplib.h>`，再包含 `<windows.h>`。配方设置 `_WIN32_WINNT=0x0A00` 并链接 Winsock。
+
+外部 CMake 工程用 `find_package(httplib CONFIG REQUIRED)`。使用 pkg-config 时运行 `cpx exec -- pkg-config --static --cflags --libs cpp-httplib` 取得系统库参数。在 Windows 上，外部编译器生成的程序可能依赖环境里的 `libc++.dll` 和 `libunwind.dll`。可在同一环境中运行 `cpx exec -- .\build\app.exe`。
+
 ### cpx 应用库
 
 `app`、`fs`、`task` 和 `embed` 提供 C 与 C++ 头文件。后三个包公开依赖 `core`，其中包含 `cpx::result<T>` 和错误类型。`embed` 还公开依赖 `zstd`，方便按需解压数据。接口、资源大小限制和命令见[单词统计示例](../examples/wordcount/README.md)。
@@ -93,6 +121,7 @@ bool first_text(const char* path, std::string& text) {
 | `utf8cpp` | 支持 UTF-8、UTF-16 和 UTF-32 转换。无异常时，受检转换遇到非法输入会终止模块。先调用 `utf8::is_valid` 检查 UTF-8，或用 `utf8::replace_invalid` 替换无效序列 |
 | `csv-parser` | 两种 Wasm 目标都使用流式读取，关闭内存映射、后台线程和 SIMD。使用上面的 `try_*` 接口。读取宿主文件须声明并授予目录权限 |
 | `utf8proc`、`qrcodegen`、`stb-image` | 内存操作无需目录授权。用 `stbi_load` 读文件时需要目录读权限 |
+| `libyaml`、`minizip-ng` | 支持在内存中读写 YAML 和 ZIP。读 ZIP 文件需要目录读权限。创建后再打开同一个 ZIP，可为输出目录授予 `manage` 权限。WASI 没有默认临时目录，`mz_os_get_temp_path` 返回 `MZ_SUPPORT_ERROR`。该配方在 WASI 上不支持创建或读取符号链接 |
 | `spdlog`、`fmt` | 支持控制台输出和授权目录内的日志文件。异步日志需要线程目标。`fmt` 不编译 `os.cc`，关闭 `FMT_USE_FCNTL` 和 `FMT_USE_EXCEPTIONS` |
 | `doctest`、`gtest` | 支持常规断言和测试运行。doctest 关闭异常和 POSIX 信号处理，请在主线程执行断言。GoogleTest 关闭异常、POSIX 正则和标准流重定向，未提供死亡测试。仅在线程目标启用 pthread |
 | `cjson`、`nlohmann-json`、`pugixml`、`tomlplusplus`、`eigen` | 提供 JSON、XML、TOML 处理和矩阵运算。按无异常模式检查解析返回值和错误状态 |

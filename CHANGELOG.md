@@ -1,5 +1,14 @@
 # 软件版本记录
 
+## 3.0.0-dev.7 ZIP、YAML 和 HTTP · 2026-12-15
+
+从 `3.0.0-dev.6`（`e2ee108`）升级。[新增配方](ports/README.md#zip-yaml-http)、CSV 修订和离线导出修复对应 `d2210db`，严格 C11 兼容性修复对应 `187180c`。本地标签为 `v3.0.0-dev.7`。
+
+- `minizip-ng` 4.2.2 复用 `cpx/zlib`，提供 STORE 和 DEFLATE 读写。`libyaml` 0.2.7 提供 YAML 解析和输出。两者均支持原生和两种 Wasm 目标。
+- `cpp-httplib` 0.70.0 为原生目标提供 HTTP/1.1 客户端和服务端，未启用 TLS。使用 MSVC ABI 时建议选择 C++14 或更高版本。
+- `csv-parser` 5.9.1 修订 2 补全随包许可，移除对缺失的旧头文件的引用，修复输入未变时的重复编译。原锁保留修订 1。运行 `cpx lock --upgrade-package csv-parser --offline` 可单独更新。
+- 修复从内置源导出离线镜像时误报 `LOCK_INVALID` 的问题。锁文件格式不变。两端均从空缓存完成冻结重建，详见[本地验收](PROJECT_STATUS.md)。
+
 ## 3.0.0-dev.6 数据和图像处理 · 2026-12-14
 
 从 `3.0.0-dev.5`（`a23b894`）升级。[四个配方](ports/README.md#数据和图像处理)对应 `c61a027`，本地标签为 `v3.0.0-dev.6`。
