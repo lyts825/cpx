@@ -8,7 +8,7 @@ cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行�
 
 [编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务) · [Team 共享编译缓存](#team-共享编译缓存)
 
-使用 `cpx version --json` 核对版本。此分支 `codex/team` 的 `edition` 为 `team`，使用 `v3.0.0-team.*` 标签。个人版由 `codex/1.2-milestones` 维护，`edition` 为 `personal`。两个版本可以放在不同目录运行，也可以把 Team 程序命名为 `cpx-team`，将下文示例中的 `cpx` 换成该名称。轻量程序需能找到匹配的工具链包。
+使用 `cpx version --json` 核对版本。`team` 分支的 `edition` 为 `team`，使用 `v3.0.0-team.*` 标签。[个人版](https://github.com/lyts825/cpx/tree/main) 由 `main` 分支维护，`edition` 为 `personal`。两个版本可以放在不同目录运行，也可以把 Team 程序命名为 `cpx-team`，将下文示例中的 `cpx` 换成该名称。轻量程序需能找到匹配的工具链包。
 
 Team 使用用户缓存目录下的 `cpx-team`，用户配置也单独位于 `cpx-team`。各版共用工程清单与锁文件格式。若显式指定 `CPX_CACHE_DIR` 或 `--cache-dir`，请为两个版本分配不同目录。
 
@@ -719,7 +719,7 @@ cpx registry migrate --from curated --to cpx --offline --json
 
 ## 从 0.7.0 迁移脚本
 
-旧脚本可直接改用当前命令。需要核对 1.0.0 当时的中间写法时，查看 `v1.0.0` 标签中的 README。
+旧脚本可直接改用当前命令。核对早期本地版 1.0.0 的写法时，运行 `git show 94da9c6:README.md`。GitHub 上的 [1.0.0 发行版](https://github.com/lyts825/cpx/blob/v1.0.0/USAGE.md) 已使用 `cpx init`。
 
 | 0.7.0 脚本 | 当前命令 |
 | --- | --- |
