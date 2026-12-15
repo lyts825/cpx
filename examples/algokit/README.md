@@ -1,6 +1,6 @@
-# 用 algokit 处理序列、路线和文本
+# 用 algokit 做统计、任务分配、路径规划和文本检索
 
-在本目录运行 `cpx run --frozen`。示例使用 cpx 3.0.0-dev.14 和 C++17，原生构建只需本机的 cpx。程序默认分析六个整数。
+在本目录运行 `cpx run --frozen`。示例使用 cpx 3.0.0-dev.15 和 C++17，原生构建只需本机的 cpx。程序默认分析六个整数。
 
 ```text
 count=6 distinct=6 sum=13 mean=2.16667
@@ -63,11 +63,56 @@ cpx run --frozen -- factor 360
 
 输出 `360 = 2^3 * 3^2 * 5`。输入为 64 位无符号正整数。示例使用库默认的试除上限，详见[整数与数论](../../ports/ALGORITHMS.md#整数与数论)。
 
-应用正常结束返回 0。找不到路线、计算溢出或超过工作量上限时返回 1。参数格式错误时返回 2 并显示用法。
+### 滚动中位数
+
+```sh
+cpx run --frozen -- median 3 1 9 2 7 4
+cpx run --frozen -- median 2 -- -3 -1 5 5
+```
+
+第一个数是窗口宽度，每次向右移动一项。第一个例子输出 `median 2 7 4`。宽度为偶数时输出两个中间值，第二个例子的结果为 `median -3:-1 -1:5 5:5`。宽度至少为 1，不能超过输入项数。
+
+### 按成本分配任务
+
+```sh
+cpx run --frozen -- assign "4,1,3" "2,0,5" "3,2,2"
+```
+
+每个参数是一名人员完成各项任务的成本，用英文逗号分隔。每行选一列，每列最多选一次。输出 `cost=5 columns 1 0 2`，表示三个人依次选择编号为 1、0、2 的任务，总成本最低，为 5。负成本可在 `assign` 后先加 `--`。
+
+### 寻找最近的点
+
+```sh
+cpx run --frozen -- nearest 0:0 2 4:1 2:0 0:2
+```
+
+先给查询点和希望返回的点数，再给候选点。程序按欧氏距离从小到大输出候选点的下标，等距时按输入顺序排列。这里输出 `indices 1 2`。点数必须为正，超过候选点总数时返回全部候选点。
+
+### 用一组数凑出目标值
+
+```sh
+cpx run --frozen -- subset 74 3 6 9 65
+```
+
+开头的 74 是目标值，后面每项都是最多用一次的非负整数。因为 9 + 65 = 74，输出 `yes`。无法凑出时输出 `no`，程序仍正常结束。目标值上限为 10,000,000。
+
+### 按通行成本在网格中寻路
+
+```sh
+cpx run --frozen -- grid "S9G" "..."
+```
+
+每个参数是一行，所有行等长。`S` 和 `G` 分别是唯一的起点和终点。`#` 表示障碍，`.` 和端点的进入成本为 1，数字表示相应成本。只允许上下左右移动，起点免费。这里输出 `cost=4 path 0:0 1:0 1:1 1:2 0:2`。路径按 `行:列` 记录，绕经第二行可以避开成本为 9 的格子。
+
+以上五个命令对应的 C++ 接口见[扩展算法与数据结构](../../ports/ADVANCED.md)。
+
+## 退出码
+
+应用正常结束返回 0。找不到路线、任务列数不足、计算溢出或超过工作量上限时返回 1。参数格式错误时返回 2 并显示用法。
 
 ## 使用离线示例包
 
-本地交付文件名为 `cpx-algokit-3.0.0-dev.14.zip`。解压后，`project/` 是可以直接编译的工程，`algokit-deps.zip` 包含锁定的依赖。进入 `project/` 后可用 `cpx run --frozen --registry-dir ../algokit-deps.zip -- factor 360` 重建运行。工具链和虚拟机由对应平台的 cpx 开发版提供。
+本地交付文件名为 `cpx-algokit-3.0.0-dev.15.zip`。解压后，`project/` 是可以直接编译的工程，`algokit-deps.zip` 包含锁定的依赖。进入 `project/` 后可用 `cpx run --frozen --registry-dir ../algokit-deps.zip -- factor 360` 重建运行。工具链和虚拟机由对应平台的 cpx 开发版提供。
 
 在解压目录也可直接使用成品。Windows 运行 `.\windows-gnu\algokit.exe factor 360` 或 `.\windows-msvc\algokit.exe factor 360`。Linux 运行 `./linux-gnu/bin/algokit factor 360`。安装了 cpx-vm 后，可运行 `cpx-vm wasm32-wasip1/algokit.wasm -- factor 360` 或 `cpx-vm wasm32-wasip1-threads/algokit.wasm -- factor 360`。
 

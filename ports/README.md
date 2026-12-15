@@ -4,19 +4,24 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 61 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 52 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 71 个包的当前修订和常用导出名。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 62 个包。具体可用接口见[使用限制](#wasm-库的使用限制)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | [`algo`](ALGORITHMS.md#排名与序列) | 0.1.0 #1 | `cpx_algo::algo` | `cpx-algo` | 支持 |
-| [`algorithms`](ALGORITHMS.md) | 0.1.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
+| [`algorithms`](ALGORITHMS.md) | 0.2.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
 | `app` | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
 | `args` | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
 | `asio` | 1.38.2 #2 | `asio::asio` | `asio` | — |
+| [`assignment`](ADVANCED.md#人员和任务分配) | 0.1.0 #1 | `cpx_assignment::assignment` | `cpx-assignment` | 支持 |
+| [`bits`](ADVANCED.md#位集合与子集和) | 0.1.0 #1 | `cpx_bits::bits` | `cpx-bits` | 支持 |
 | `cjson` | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | `cli11` | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | `codec` | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
+| [`collections`](ADVANCED.md#常用容器与撤销操作) | 0.1.0 #1 | `cpx_collections::collections` | `cpx-collections` | 支持 |
+| [`combinatorics`](ADVANCED.md#排列组合与格雷码) | 0.1.0 #1 | `cpx_combinatorics::combinatorics` | `cpx-combinatorics` | 支持 |
 | `config` | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
+| [`connectivity`](ADVANCED.md#图的连通性与遍历) | 0.1.0 #1 | `cpx_connectivity::connectivity` | `cpx-connectivity` | 支持 |
 | `core` | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
 | `cpp-httplib` | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
 | `csv-parser` | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
@@ -35,8 +40,10 @@
 | [`geometry`](ALGORITHMS.md#平面几何) | 0.1.0 #1 | `cpx_geometry::geometry` | `cpx-geometry` | 支持 |
 | `glob` | 0.1.0 #1 | `cpx_glob::glob` | `cpx-glob` | 支持 |
 | [`graph`](ALGORITHMS.md#图与路径) | 0.1.0 #1 | `cpx_graph::graph` | `cpx-graph` | 支持 |
+| [`grid`](ADVANCED.md#网格与通行成本) | 0.1.0 #1 | `cpx_grid::grid` | `cpx-grid` | 支持 |
 | `gtest` | 1.18.0 #2 | `GTest::gtest` | `gtest` | 支持 |
 | [`http`](NETWORK.md#请求-http-接口) | 0.1.0 #1 | `cpx_http::http` | `cpx-http` | — |
+| [`interval`](ADVANCED.md#区间查询与历史版本) | 0.1.0 #1 | `cpx_interval::interval` | `cpx-interval` | 支持 |
 | [`ip`](NETWORK.md#解析-ip-和网段) | 0.1.0 #1 | `cpx_ip::ip` | `cpx-ip` | 支持 |
 | `libpng` | 1.6.59 #2 | `PNG::PNG` | `libpng` | 支持 |
 | `libyaml` | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
@@ -51,11 +58,14 @@
 | `pugixml` | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
 | `qrcodegen` | 1.8.0 #1 | `qrcodegen::qrcodegen` | `qrcodegen` | 支持 |
 | [`range`](ALGORITHMS.md#区间查询) | 0.1.0 #1 | `cpx_range::range` | `cpx-range` | 支持 |
+| [`spatial`](ADVANCED.md#平面近邻检索) | 0.1.0 #1 | `cpx_spatial::spatial` | `cpx-spatial` | 支持 |
 | `spdlog` | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
 | `sqlite3` | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
 | [`stats`](ALGORITHMS.md#描述统计与线性拟合) | 0.1.0 #1 | `cpx_stats::stats` | `cpx-stats` | 支持 |
 | `stb-image` | 2.34.0 #1 | `StbImage::stb_image` | `stb-image` | 支持 |
 | `store` | 0.1.0 #1 | `cpx_store::store` | `cpx-store` | 支持 |
+| [`stream`](ADVANCED.md#有界内存的流式统计) | 0.1.0 #1 | `cpx_stream::stream` | `cpx-stream` | 支持 |
+| [`suffix`](ADVANCED.md#固定文本索引) | 0.1.0 #1 | `cpx_suffix::suffix` | `cpx-suffix` | 支持 |
 | `table` | 0.1.0 #1 | `cpx_table::table` | `cpx-table` | 支持 |
 | `task` | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
 | `test` | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
@@ -128,9 +138,9 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 ### 算法与数据结构
 
-运行 `cpx add cpx/algorithms --offline` 安装整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
+运行 `cpx add cpx/algorithms --offline` 安装 0.2.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
 
-[算法指南](ALGORITHMS.md)按用途列出接口、复杂度和输入限制。[algokit 示例](../examples/algokit/README.md)可计算序列统计量、查询最短路线、检索多个模式、求凸包和分解整数。
+[基础算法指南](ALGORITHMS.md)介绍序列、容器、图、动态规划、统计等十个库。[扩展算法指南](ADVANCED.md)介绍新增的十个库，包括批量区间更新、后缀索引、近邻检索、任务分配和流式统计。[algokit 示例](../examples/algokit/README.md)可以直接从命令行运行。已有 `algorithms 0.1.0` 的锁文件可以原样重建，升级整包时请同步修改清单约束。
 
 ### cpx 应用库
 
@@ -154,7 +164,7 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 | 包 | 可用功能和限制 |
 | --- | --- |
-| `algorithms` 及其 10 个子库 | 使用当前实例的内存。两种目标均可运行，线程目标不会自动并行计算。处理大输入前请核对[搜索结果与计算规模上限](ALGORITHMS.md) |
+| `algorithms` 及其 20 个子库 | 使用当前实例的内存。两种目标均可运行，线程目标不会自动并行计算。处理大输入前请核对[基础库上限](ALGORITHMS.md)和[扩展库的内存开销](ADVANCED.md) |
 | `fault` | 支持类型化错误、传播位置、恢复与 C 状态转换。没有原生异常捕获和原生调用栈接口 |
 | `ip`、`url` | 只处理地址、网段、查询参数和表单。没有名称解析和套接字接口 |
 | `sqlite3` | 支持内存库和磁盘事务。单线程目标使用 `SQLITE_THREADSAFE=0`，线程目标使用 `SQLITE_THREADSAFE=1`。临时表存入内存，关闭 WAL 和扩展加载 |
