@@ -1,5 +1,18 @@
 # cpx 开发状态
 
+## 3.0.0-dev.11 本机编译器搜索与绑定 · 2026-12-15
+
+**本地开发迭代已完成，正式发行待验收。** 从 `v3.0.0-dev.10`（`5a774ca`）升级。[本机编译器选择](README.md#使用本机已有的编译器)对应 `b5f4c40`。未绑定的工程沿用默认工具链。
+
+| 验收项 | 本机结果 |
+| --- | --- |
+| 搜索和选择 | Windows 识别到两套 MSVC 和一套 Visual Studio Clang。另用独立目录中的 LLVM 和 LLVM-MinGW 验证搜索与编译。WSL Linux 使用 GCC 15.2。首组自检失败时可继续选择，重新绑定失败时保留原记录。已绑定的工具路径被替换时报告 `COMPILER_BINDING_STALE` |
+| 工程与依赖 | 通过普通工程、单文件、原生 CMake、IDE 配置和混合 C/C++ 工程验证。GCC、`cl.exe` 和 LLVM-MinGW 通过 11 项配置探测及可选头文件缺失复测。Windows 与 Linux 从同一份锁构建 cJSON，均输出 `1.7.19 42` |
+| 兼容性 | 旧版 [checkout](examples/checkout/README.md) 在两端使用本机编译器、默认工具链和单线程 WASI 均输出 `total=10.25`，原锁摘要不变。未声明 MSVC 目标时冻结构建按预期拒绝。Linux 共享 C++ 运行库的分发清单标明宿主依赖 |
+| 回归与交付 | Go 1.27.4 通过改动包的静态检查。[验证包](release/verification.json) 含 209 个输入，17 个套件均有实际通过用例。启用竞态检测后，Windows 通过 480 项、跳过 40 项，WSL Linux 通过 461 项、跳过 34 项。两个注册表通过校验，8 个交付文件通过 SHA-256 核对 |
+
+本机 GNU 目标编译器及 `cl.exe` 暂不复用源文件编译缓存，模块接口和 C ABI 校验需使用受管 Clang。未在本机实测 Windows MinGW GCC 和 Linux Clang。交付目录为 `dist/3.0.0-dev.11`，本地标签为 `v3.0.0-dev.11`。未正式签名、推送或运行远端 CI。
+
 ## 3.0.0-dev.10 独立错误处理库 · 2026-12-15
 
 **本地开发迭代已完成，正式发行待验收。** 从 `v3.0.0-dev.9`（`9bead97`）升级。[独立库](ports/FAULT.md)、离线配方与[结算示例](examples/checkout/README.md) 对应 `4611d70`。既有应用可继续使用 `cpx::result<T>`。

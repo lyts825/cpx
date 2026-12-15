@@ -2,7 +2,7 @@
 
 cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行程序内含原生工具链和可离线使用的 `cpx` 注册表快照。新项目可以直接执行 `cpx add spdlog`，由求解器加入 fmt。也可以指定[其他来源](#online-registry)。
 
-当前开发版为 **3.0.0-dev.10**，维护 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，也可选择本机的 [MSVC 工具链](#windows-msvc-abi-目标)。Linux 使用 Zig 的 Clang 驱动和 glibc。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
+当前开发版为 **3.0.0-dev.11**，支持 Windows x64 和 Linux x86_64。Windows 默认使用 LLVM-MinGW 和 UCRT，Linux 默认使用 Zig 的 Clang 驱动和 glibc。两端都可[搜索并绑定本机编译器](#使用本机已有的编译器)。默认工程沿用格式 1。命名环境使用格式 2，生成的 `cpx.lock` 仍为格式 2。
 
 [原生入门](#构建第一个工程) · [应用库](#使用-cpx-应用库) · [工时周报](examples/worklog/README.md) · [设置管理](examples/settings/README.md) · [生成器](examples/versiongen/README.md) · [跨系统运行](#用同一份源码运行原生程序和-wasm) · [多线程 Wasm](#多线程-wasm) · [SQLite 示例](examples/ledger/README.md) · [通用项目环境](#虚拟环境) · [配方与支持范围](ports/README.md) · [构建与发行](#从源码重建发行文件) · [版本记录](CHANGELOG.md)
 
@@ -409,7 +409,10 @@ fmt 和 nlohmann-json 的最低标准为 C++11。若工程使用 C++17，可在 
 | 清理构建视图和 IDE 输出，或清理分发目录 | `cpx clean` 或 `cpx clean --dist` |
 | 管理全局缓存 | `cpx cache dir`、`cpx cache prune --dry-run --max-age 30d`、`cpx cache clean --dry-run` |
 | 完整复核工具链 | `cpx sync --ide-only --verify-toolchain` |
-| 自动选择并检查编译器 | `cpx compiler configure` |
+| 列出、自动绑定本机编译器 | `cpx compiler list`、`cpx compiler bind` |
+| 查看、解除当前工程的绑定 | `cpx compiler info`、`cpx compiler unbind` |
+| 临时选择编译器 | `cpx build --compiler auto`、`cpx run --compiler default` |
+| 试编译并更新 IDE 配置 | `cpx compiler configure` |
 | 查看版本、许可与 Shell 补全 | `cpx version`（`-V`/`--version`）、`cpx --licenses`、`cpx generate-shell-completion powershell\|bash\|zsh\|fish` |
 | 为 CMake、Make 和 IDE 准备虚拟环境 | `cpx venv`、`cpx env info`、`cpx exec -- <命令>` |
 | 在脚本和 CI 中读取结构化结果 | `cpx build/test/tree/lock/sync/export/explain --json`，配合 `--diagnostic-format=json` 输出带 `code`/`detail`/`hint` 的结构化错误 |
@@ -487,7 +490,7 @@ CMake 工程可以用 `find_package(fmt CONFIG REQUIRED)`，并链接 `fmt::fmt`
 
 ## 直接构建 CMake 工程
 
-在包含 `CMakeLists.txt` 的工程根运行以下命令。cpx 读取原有文件，由自己的构建引擎编译、链接并复用动作缓存。构建只需 cpx 发行文件内置的工具链。
+在包含 `CMakeLists.txt` 的工程根运行以下命令。cpx 读取原有文件，由自己的构建引擎编译和链接。默认使用内置工具链，也可以选择本机编译器。
 
 ```sh
 cpx build
@@ -501,9 +504,42 @@ cpx run app -- 参数
 
 构建配置可选 `debug` 和 `release`，对应 `CMAKE_BUILD_TYPE` 的 `Debug` 和 `Release`。cpx 使用自己的编译器默认参数和产物目录。`find_package()`、`FetchContent`、自定义命令及其他超出范围的语法会报 `CMAKE_UNSUPPORTED`，并标出文件和行号。依赖系统头文件或库时使用工具链提供的接口。
 
+## 使用本机已有的编译器
+
+在工程根目录执行以下命令。只想试用一次时，直接运行 `cpx run --compiler auto`。
+
+```sh
+cpx compiler list
+cpx compiler bind
+cpx build
+cpx run
+```
+
+`list` 列出候选编号、目标以及 C、C++、归档器和链接器的路径。它只检查文件，不运行候选编译器。`bind` 默认按顺序试用匹配目标的组合。cpx 编译 C 库并归档，分别用 C 和 C++17 程序链接它，检查产物格式，不执行自检程序。第一组通过后才保存绑定。请只使用可信的本机安装。
+
+| 需要 | 命令 |
+| --- | --- |
+| 选择 GCC 和 G++ | `cpx compiler bind gcc` |
+| 选择 Clang、使用 MSVC ABI 的 Clang 或原生 MSVC | `cpx compiler bind clang`、`cpx compiler bind clang-msvc`、`cpx compiler bind msvc` |
+| 指定某一套安装 | `cpx compiler bind <候选编号>` 或 `cpx compiler bind /usr/bin/g++`。含空格的绝对路径需加引号 |
+| 确认当前工程的选择 | `cpx compiler info`。加 `--json` 可读取绑定记录 |
+| 只为本次构建更换编译器 | `cpx build --compiler gcc` 或 `cpx build --compiler default`。后者忽略绑定 |
+| 重新试编译或解除绑定 | `cpx build --verify-toolchain` 或 `cpx compiler unbind` |
+
+搜索优先考虑 `CC` 和 `CXX` 指向的已知驱动，再检查 `PATH` 中的绝对目录、常见安装位置和 Windows 的 Visual Studio 安装记录。变量可填写程序名或绝对路径。cpx 跳过工程内的候选，不递归扫描整块磁盘。
+
+- **Linux x86_64** 可选 GCC/G++ 或 Clang/Clang++，包括带版本号的配对驱动。使用共享 C++ 运行库时，若依赖宿主提供的运行库，`bundle.json` 会标记 `local-toolchain`。移动程序前请核对目标机上的运行库。
+- **Windows x64** 可选 MinGW-w64 布局的 GCC 或 Clang，以及配有 Visual C++ 工具集和 Windows SDK 的 Clang 或 `cl.exe`。后两种使用 [MSVC ABI](#windows-msvc-abi-目标)。普通构建可临时解析该目标。使用 `--locked` 或 `--frozen` 时，需在 `workspace.resolve-targets` 声明该目标并运行 `cpx lock`。
+
+绑定按工作区根目录保存在当前用户的配置目录中。Windows 使用 `%APPDATA%\cpx\compilers`，Linux 使用 `$XDG_CONFIG_HOME/cpx/compilers` 或 `~/.config/cpx/compilers`。绑定操作不修改 `cpx.toml`、`cpx.lock` 或系统 `PATH`。编译工具缺失、路径或摘要变化时，构建报告 `COMPILER_BINDING_STALE`。重新运行 `cpx compiler bind` 可检查并更新绑定。选择失败时保留原记录。
+
+`build`、`run`、`test`、`sync`、原生 SDK 导出和工程内的 `compiler configure` 优先使用本次的 `--compiler`，其次使用与目标匹配的绑定，最后采用默认工具链。单文件运行按所在工作区或源文件目录查找绑定。WASI、独立虚拟环境和外部 CMake 保持原有工具链选择。
+
+使用本机 GNU 目标编译器或 `cl.exe` 时，cpx 重新编译源文件，按文本包含预编译头。模块接口和 C ABI 校验仍需支持这些能力的受管 Clang 工具链。
+
 ## 自动配置编译器
 
-在工程目录运行 `cpx compiler configure`。cpx 选择发行文件内置的主机工具链，在沙箱中分别编译、链接 C 和 C++ 自检程序。命令输出目标、编译器路径和生成的配置。脚本可用 `--json` 读取结果。
+在工程目录运行 `cpx compiler configure`。cpx 用选中的工具链检查 C 和 C++ 编译与链接，输出目标、编译器路径和生成的配置。脚本可用 `--json` 读取结果。
 
 | 工程文件 | 自动操作 |
 | --- | --- |
@@ -980,7 +1016,7 @@ cpx metadata --format-version 1 --locked --offline --profile release
 
 ## Windows MSVC ABI 目标
 
-Windows x64 可选择 `x86_64-pc-windows-msvc`。cpx 从已安装的 Visual Studio 探测 LLVM 工具集、MSVC 库和 Windows SDK，并校验本地工具链快照。编译与链接继续在 AppContainer 中运行。
+Windows x64 可选择 `x86_64-pc-windows-msvc`。默认使用 Visual Studio 中的 LLVM。也可以通过 `cpx compiler bind msvc` 选用原生 `cl.exe`、`lib.exe` 和 `link.exe`。cpx 一并校验 MSVC 库和 Windows SDK，编译与链接继续在 AppContainer 中运行。
 
 ```toml
 [workspace]
