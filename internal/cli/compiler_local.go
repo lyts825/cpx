@@ -45,7 +45,7 @@ func compilerBindingPath(root string) (string, string, error) {
 		return project, "", nil
 	}
 	key := sha256.Sum256([]byte(toolchain.HostTarget() + "\x00" + project))
-	return project, filepath.Join(config, "cpx", "compilers", fmt.Sprintf("%x.json", key)), nil
+	return project, filepath.Join(config, "cpx-team", "compilers", fmt.Sprintf("%x.json", key)), nil
 }
 
 func readCompilerBinding(project, file string) (*compilerBinding, error) {
@@ -258,6 +258,9 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 	if selector == "default" || selector == "bundled" {
 		return nil
 	}
+	if selector != "" && o.teamAccess != nil {
+		return usageError("--shared-cache 不支持本机编译器，请用 --compiler default 或取消共享选项")
+	}
 	if toolchain.IsCross(target) {
 		if selector != "" {
 			return usageError("交叉编译请使用目标工具链，不能选择本机编译器")
@@ -288,6 +291,9 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 		}
 		if binding == nil || target != "" && binding.Compiler.Target != target {
 			return nil
+		}
+		if o.teamAccess != nil {
+			return usageError("工程已绑定本机编译器，请用 --compiler default 选择受管工具链或取消 --shared-cache")
 		}
 		t, err = toolchain.OpenLocalSnapshot(ctx, opt.CacheDir, root, binding.Compiler, o.repairSnapshot)
 		if err == nil && t.ID != binding.Digest {

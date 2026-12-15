@@ -44,7 +44,7 @@ func localEndpoint(cache string) (daemonEndpoint, error) {
 	}
 	id := sha256.Sum256([]byte(config + "\x00" + version.Edition + "\x00" + label))
 	name := fmt.Sprintf("d-%x", id[:12])
-	parent := filepath.Join(config, "cpx")
+	parent := filepath.Join(config, "cpx-team")
 	dir := filepath.Join(parent, name)
 	if len(filepath.Join(dir, "s")) >= 107 {
 		// Windows and Linux both limit pathname sockets to 108 bytes.

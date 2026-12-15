@@ -7,6 +7,7 @@ import (
 
 	"cpx/internal/build"
 	"cpx/internal/resolve"
+	"cpx/internal/teamcache"
 	"cpx/internal/toolchain"
 )
 
@@ -15,6 +16,7 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
+	SharedCache     *teamcache.Stats      `json:"shared_cache,omitempty"`
 	Timings         map[string]float64    `json:"timings_ms,omitempty"`
 	Compiler        *toolchain.Candidate  `json:"compiler,omitempty"`
 	ToolchainDigest string                `json:"toolchain_digest,omitempty"`

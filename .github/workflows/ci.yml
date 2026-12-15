@@ -1,9 +1,9 @@
-name: CI
+name: Team CI
 
 on:
   push:
     branches: ['**']
-    tags: ['v*']
+    tags: ['v*-team.*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -55,11 +55,11 @@ jobs:
       - name: Retrieve the pinned verification archive
         shell: pwsh
         env:
-          PACK_URL: ${{ vars.CPX_TEST_PACK_URL }}
+          PACK_URL: ${{ vars.CPX_TEAM_TEST_PACK_URL }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if (!$env:PACK_URL -or ([Uri]$env:PACK_URL).Scheme -ne 'https') {
-            throw 'Regression gate unavailable. Configure CPX_TEST_PACK_URL for the archive pinned in release/verification.json.'
+            throw 'Regression gate unavailable. Configure CPX_TEAM_TEST_PACK_URL for the archive pinned in release/verification.json.'
           }
           $file = Join-Path $env:RUNNER_TEMP 'verification.zip'
           $pin = Get-Content -Raw release/verification.json | ConvertFrom-Json
@@ -132,7 +132,7 @@ jobs:
           }
 
   package:
-    name: Package release artifacts
+    name: Package Team release artifacts
     needs: go-checks
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
     runs-on: ubuntu-24.04
@@ -154,7 +154,7 @@ jobs:
           go mod verify
       - name: Build the registry and both packaged binaries
         run: |
-          output="$RUNNER_TEMP/cpx-release"
+          output="$RUNNER_TEMP/cpx-team-release"
           mkdir -p "$output"
           python3 scripts/fetch_posix.py linux-amd64
           python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
@@ -163,7 +163,7 @@ jobs:
           sha256sum -c SHA256SUMS
       - name: Run the packaged Linux binary with the offline registry
         run: |
-          output="$RUNNER_TEMP/cpx-release"
+          output="$RUNNER_TEMP/cpx-team-release"
           project="$(mktemp -d)"
           mkdir "$project/empty-bin"
           qa_uid="$(id -u)"
@@ -262,16 +262,16 @@ jobs:
           PY
       - name: Archive binaries with executable permissions
         run: |
-          cd "$RUNNER_TEMP/cpx-release"
+          cd "$RUNNER_TEMP/cpx-team-release"
           sha256sum -c SHA256SUMS
-          tar -cf "$RUNNER_TEMP/cpx-release.tar" \
+          tar -cf "$RUNNER_TEMP/cpx-team-release.tar" \
             cpx-linux-amd64 cpx-windows-amd64.exe cpx-vm-linux-amd64 cpx-vm-windows-amd64.exe \
             cpx-light-linux-amd64 cpx-light-windows-amd64.exe cpx-toolchain-*.tar.zst \
             cpx-offline-registry.zip cpx-registry.zip wasi-sdk-*-linux.tar.gz \
             wasi-sdk-*-windows.tar.gz SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cpx-release
-          path: ${{ runner.temp }}/cpx-release.tar
+          name: cpx-team-release
+          path: ${{ runner.temp }}/cpx-team-release.tar
           if-no-files-found: error
           compression-level: 0

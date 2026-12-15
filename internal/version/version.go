@@ -7,7 +7,7 @@ import (
 )
 
 // Edition keeps per-user build services separate across release lines.
-const Edition = "personal"
+const Edition = "team"
 
 //go:embed VERSION
 var release string

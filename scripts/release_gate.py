@@ -28,7 +28,7 @@ FIXTURES = {".qa/m5-wasi/generator.wasm", ".qa/m5-wasi/network.wasm",
             ".qa/wasirun-threads/probe.wasm",
             ".qa/wasirun-files/files-single.wasm", ".qa/wasirun-files/files-threads.wasm"}
 CORE = {"actioncache", "build", "bundle", "cli", "env", "model", "platform", "registry",
-        "resolve", "sdk", "toolchain", "wasigen", "wasirun"}
+        "resolve", "sdk", "teamcache", "toolchain", "wasigen", "wasirun"}
 
 
 def checked_name(name):

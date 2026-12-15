@@ -315,6 +315,11 @@ func (s store) publish(key string, outputs []string) (outputManifest, error) {
 			Name: filepath.Base(out), Mode: uint32(stat.Mode().Perm()), Digest: digest,
 		})
 	}
+	return s.writeMapping(manifest)
+}
+
+func (s store) writeMapping(manifest outputManifest) (outputManifest, error) {
+	key := manifest.Key
 	if previous, ok := s.mapping(key); ok && !slices.Equal(previous.Outputs, manifest.Outputs) {
 		if err := writeJSON(s.conflictPath(key), []outputManifest{previous, manifest}); err != nil {
 			return outputManifest{}, err

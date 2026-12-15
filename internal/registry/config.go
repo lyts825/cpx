@@ -81,7 +81,7 @@ var officialRegistryURL, officialRegistryKey string
 func LoadConfig(project *model.Manifest) (Config, error) {
 	userPath := ""
 	if dir, err := os.UserConfigDir(); err == nil {
-		userPath = filepath.Join(dir, "cpx", "registries.toml")
+		userPath = filepath.Join(dir, "cpx-team", "registries.toml")
 	}
 	return loadRegistryConfig(project, userPath, os.Getenv("CPX_REGISTRY_CONFIG"), os.Getenv("CPX_MIRROR"), os.Getenv("CPX_REGISTRY_DIR"))
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cpx/internal/model"
+	"cpx/internal/teamcache"
 	"cpx/internal/toolchain"
 	"cpx/internal/wasirun"
 )
@@ -94,7 +95,7 @@ var commands = []command{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
-		flags:       buildFlags + " compiler bundle sbom no-ide timings daemon json cmake cmake-define",
+		flags:       buildFlags + " compiler bundle sbom no-ide timings daemon shared-cache publish-cache json cmake cmake-define",
 		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
 		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
 	},
@@ -302,6 +303,18 @@ var commands = []command{
 		},
 	},
 	{
+		name: "team", group: "工具", usage: "team <init|trust|status|disable> [选项]",
+		description: "管理当前用户的共享编译缓存和受信构建者",
+		notes:       "构建默认使用本机缓存。用 build --shared-cache 读取已签名产物。发布账户额外指定 --publish-cache 才会写入。\n仅在可信 CI 账户上运行 init。通过独立可信渠道核对公钥和构建者指纹。",
+		examples:    "cpx team init --directory /mnt/build-cache\ncpx team status --json\ncpx team trust --directory /mnt/build-cache --public-key <公钥>\ncpx build --shared-cache",
+		subcommands: []command{
+			{name: "init", usage: "team init --directory <目录> [选项]", description: "创建或复用本机签名密钥并授权发布，供可信的 CI 账户使用", flags: "directory json"},
+			{name: "trust", usage: "team trust --directory <目录> --public-key <公钥> [选项]", description: "按独立核对的公钥配置只读访问", flags: "directory public-key json"},
+			{name: "status", usage: "team status [选项]", description: "显示共享目录、角色、公钥和构建者指纹", flags: "json"},
+			{name: "disable", usage: "team disable [选项]", description: "解除共享缓存信任，保留本机签名密钥和共享产物", flags: "json"},
+		},
+	},
+	{
 		name: "daemon", group: "工具", usage: "daemon <start|status|stop|serve> [选项]",
 		description: "管理当前用户的本机常驻构建服务",
 		notes:       "服务按版本系列和本地缓存目录隔离。只有 cpx build --daemon 会使用服务。更换编译环境或发行文件后请重启服务。",
@@ -335,6 +348,7 @@ var commands = []command{
 }
 
 type options struct {
+	teamAccess       *teamcache.Access
 	repairSnapshot   bool
 	probeProfile     *model.Profile
 	compilerRoot     string           // parent of a standalone source file

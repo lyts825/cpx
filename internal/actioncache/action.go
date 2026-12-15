@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"cpx/internal/platform"
+	"cpx/internal/teamcache"
 	"cpx/internal/timings"
 )
 
@@ -92,6 +93,7 @@ type Action struct {
 	paths             []pathMapping
 	inputState        *inputValidation
 	session           *Session
+	shared            *teamcache.Client
 	materialized      bool
 }
 
@@ -160,6 +162,19 @@ func Run(ctx context.Context, a Action) (Result, error) {
 func runAction(ctx context.Context, a Action) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	// Only the native build session opts in. Never share generator, probe,
+	// module, PCH or compiler self-test results.
+	if a.session != nil && a.DeferOutputs && (a.Kind == "compile" || a.Kind == "archive" || a.Kind == "link") {
+		a.shared = teamcache.FromContext(ctx)
+		if a.shared != nil {
+			// Revoking trust or switching builders must also invalidate the
+			// local mapping, even if --cache-dir was explicitly reused.
+			a.Settings = append(slices.Clone(a.Settings),
+				Setting{Name: "team.builder.v1", Value: a.shared.Builder()},
+				Setting{Name: "team.target", Value: a.Target},
+				Setting{Name: "team.profile", Value: a.Profile})
+		}
 	}
 	if err := prepare(&a); err != nil {
 		return Result{}, err
@@ -301,9 +316,12 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 
 	result := Result{Reason: "verified action unavailable", declaredKey: preliminary}
 	current := evidence{Base: before}
+	publishing := a.shared != nil && a.shared.Publishing()
 	if a.Scan != nil {
 		readDone = timings.Start(ctx, timings.CacheRead)
-		current.Reads = s.discovered(preliminary)
+		if !publishing {
+			current.Reads = s.discovered(preliminary)
+		}
 		reuse := current.Reads != nil && filesMatch(a, current.Reads)
 		readDone()
 		if !reuse {
@@ -337,7 +355,13 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		return executeUncached(ctx, a, staged, result.Scanned, errConflictingOutputs.Error())
 	}
 	readDone = timings.Start(ctx, timings.CacheRead)
-	manifest, hit := s.matchOutputs(result.Key, a.Outputs)
+	// A publishing build may use an existing signed result. On a shared
+	// miss it must execute, never sign an arbitrary local cache hit.
+	var manifest outputManifest
+	var hit bool
+	if !publishing {
+		manifest, hit = s.matchOutputs(result.Key, a.Outputs)
+	}
 	if hit && a.DeferOutputs {
 		hit = s.verifyOutputs(manifest)
 	} else if hit {
@@ -345,6 +369,15 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 			return result, err
 		}
 		hit = s.restore(manifest, staged.outputs)
+	}
+	imported := false
+	if !hit && a.shared != nil {
+		manifest, imported, err = s.fetchShared(ctx, a, result.Key, current.Base)
+		if err != nil {
+			readDone()
+			return result, err
+		}
+		hit = imported
 	}
 	readDone()
 	if hit {
@@ -361,6 +394,13 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		}
 		result.Hit = true
 		result.Reason = "verified action restored"
+		if imported {
+			manifest, err = s.writeMapping(manifest)
+			if err != nil {
+				return result, err
+			}
+			result.Reason = "signed Team action restored"
+		}
 		a.attachArtifacts(&result, manifest)
 		a.attachVerifier(&result, preliminary, current.Reads)
 		defer timings.Start(ctx, timings.CacheWrite)()
@@ -419,6 +459,11 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 		return uncached, s.record(a, uncached, evidence{})
 	} else if err != nil {
 		return result, err
+	}
+	if publishing {
+		if err := s.publishShared(ctx, a, manifest, current.Base); err != nil {
+			return result, err
+		}
 	}
 	if !a.DeferOutputs {
 		if err := staged.install(a.Outputs); err != nil {

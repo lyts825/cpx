@@ -19,5 +19,5 @@ func DefaultCacheDir() (string, error) {
 			base = real
 		}
 	}
-	return filepath.Join(base, "cpx"), nil
+	return filepath.Join(base, "cpx-team"), nil
 }

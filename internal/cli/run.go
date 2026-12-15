@@ -25,6 +25,7 @@ import (
 	"cpx/internal/platform"
 	"cpx/internal/registry"
 	"cpx/internal/resolve"
+	"cpx/internal/teamcache"
 	"cpx/internal/timings"
 	"cpx/internal/toolchain"
 	"cpx/internal/version"
@@ -204,6 +205,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return compilerCommand(ctx, cmd, args[1:], inv, out, errOut)
 	case "daemon":
 		return daemonCommand(ctx, cmd, args[1:], inv, out)
+	case "team":
+		return teamCommand(ctx, cmd, args[1:], inv, out)
 	case "generate-shell-completion":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			commandHelp(out, cmd, inv.Color, args[1] == "--help")
@@ -220,6 +223,16 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if o.help {
 		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
+	}
+	if o.values["publish-cache"] != "" && o.values["shared-cache"] == "" {
+		return usageError("--publish-cache 需要同时指定 --shared-cache")
+	}
+	if o.values["publish-cache"] != "" {
+		// A signing build must verify the complete installed toolchain.
+		o.values["verify-toolchain"] = "true"
+	}
+	if o.values["shared-cache"] != "" && o.values["allow-native-tools"] != "" {
+		return usageError("--shared-cache 不能与 --allow-native-tools 同用")
 	}
 	if request, ok := ctx.Value(daemonBuildKey{}).(daemonBuild); ok {
 		if err := request.apply(&o); err != nil {
@@ -390,6 +403,17 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		entry, err := selectProjectEntry(o.values["project"], mode)
 		if err != nil {
 			return err
+		}
+		if o.values["shared-cache"] != "" {
+			cache, err := cacheDirectory(o.values["cache-dir"])
+			if err != nil {
+				return err
+			}
+			o.teamAccess, err = teamcache.Open(ctx, cmp.Or(entry.root, entry.source), cache, o.values["publish-cache"] != "")
+			if err != nil {
+				return err
+			}
+			defer releaseAfter(&resultErr, o.teamAccess.Close)
 		}
 		switch entry.mode {
 		case model.BuildSystemCMakeNative:
@@ -1015,6 +1039,18 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if err := toolchain.RequirePin(pinRoot, opt.CacheDir, target, tools); err != nil {
 		return err
 	}
+	var shared *teamcache.Client
+	if o.teamAccess != nil {
+		if !tools.LeasedRelease() {
+			return usageError("--shared-cache 仅支持发行版管理的原生工具链和交叉工具链")
+		}
+		var err error
+		shared, err = o.teamAccess.Client(tools.ID)
+		if err != nil {
+			return err
+		}
+		ctx = shared.Context(ctx)
+	}
 	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
 		mode != "ide-only" && o.values["no-ide"] == ""
 	var activateView func() error
@@ -1068,6 +1104,13 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 	}()
 	report := newCommandResult(name, mode, target, opt.Profile)
+	if shared != nil {
+		stats := shared.Stats()
+		report.SharedCache = stats
+		if !jsonOutput && o.showProgress() {
+			fmt.Fprintf(errOut, "Team 共享缓存  命中 %d  未命中 %d  新发布 %d\n", stats.Hits, stats.Misses, stats.Published)
+		}
+	}
 	if tools.Local != nil {
 		report.Compiler = tools.Local
 		report.ToolchainDigest = tools.ID
