@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"cpx/internal/platform"
@@ -220,8 +221,48 @@ func (pin wasiArchive) verify(ctx context.Context, dir string) error {
 		return err
 	}
 	defer root.Close()
-	type entry struct{ name, line string }
-	var rows []entry
+	// Hash independent files concurrently, but preserve the SDK's canonical
+	// path order. The trusted file count bounds storage and keeps row
+	// addresses stable while the walker dispatches work.
+	type entry struct {
+		name string
+		info fs.FileInfo
+		sum  [sha256.Size]byte
+	}
+	rows := make([]entry, 0, pin.Count)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	workers := min(8, runtime.GOMAXPROCS(0), pin.Count)
+	tasks := make(chan *entry, 2*workers)
+	var group sync.WaitGroup
+	for range workers {
+		group.Go(func() {
+			h := sha256.New()
+			buffer := make([]byte, 128<<10)
+			for row := range tasks {
+				if ctx.Err() != nil {
+					return
+				}
+				f, err := openRegular(root, filepath.FromSlash(row.name), row.info)
+				if err != nil {
+					cancel(err)
+					return
+				}
+				h.Reset()
+				stream := &boundedStream{ctx: ctx, source: f, limit: row.info.Size()}
+				n, err := io.CopyBuffer(h, stream, buffer)
+				if err = errors.Join(err, f.Close()); err != nil {
+					cancel(err)
+					return
+				}
+				if n != row.info.Size() {
+					cancel(fmt.Errorf("%w: changed SDK file %s", ErrUntrusted, row.name))
+					return
+				}
+				h.Sum(row.sum[:0])
+			}
+		})
+	}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -232,28 +273,33 @@ func (pin wasiArchive) verify(ctx context.Context, dir string) error {
 		if name == readyName || name == leaseName {
 			return nil
 		}
-		if !d.Type().IsRegular() || !validPath(name) {
+		if !d.Type().IsRegular() || !validPath(name) || len(rows) >= pin.Count {
 			return fmt.Errorf("%w: unrecognized SDK file %s", ErrUntrusted, name)
 		}
-		f, err := root.Open(filepath.FromSlash(name))
+		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		h := sha256.New()
-		_, err = io.Copy(h, f)
-		if err := errors.Join(err, f.Close()); err != nil {
-			return err
+		rows = append(rows, entry{name: name, info: info})
+		select {
+		case tasks <- &rows[len(rows)-1]:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		rows = append(rows, entry{name, fmt.Sprintf("%x  %s\n", h.Sum(nil), name)})
-		return nil
 	})
 	if err != nil {
+		cancel(err)
+	}
+	close(tasks)
+	group.Wait()
+	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	slices.SortFunc(rows, func(a, b entry) int { return strings.Compare(a.name, b.name) })
 	hash := sha256.New()
-	for _, line := range rows {
-		io.WriteString(hash, line.line)
+	for _, row := range rows {
+		fmt.Fprintf(hash, "%x  %s\n", row.sum, row.name)
 	}
 	if actual := fmt.Sprintf("%x", hash.Sum(nil)); len(rows) != pin.Count || actual != pin.Index {
 		return fmt.Errorf("%w: WASI SDK %s (%d files) does not match %s", ErrUntrusted, actual, len(rows), pin.Index)
