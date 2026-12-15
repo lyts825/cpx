@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "interval"
+version = "0.1.0"
+revision = 1
+description = "Lazy range updates, persistent arrays and wavelet matrices"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "b5c3a367c5fca5a1752063f6a0c10d77136071e18e15a42503f6014525bf2ddf"
+tree-sha256 = "3a4d9af805f3bea3dab156e6f278da67c00e97ed2fafb994abb8ea9aa27aa8e0"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+algo = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "interval"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number", "algo"]
+
+[targets.export]
+cmake-package = "cpx_interval"
+cmake-targets = ["cpx_interval::interval"]
+pkg-config = ["cpx-interval"]

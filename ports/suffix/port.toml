@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "suffix"
+version = "0.1.0"
+revision = 1
+description = "Suffix arrays, longest common prefixes, substring search and cyclic rotation"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "9d00e5fa6204970e88d830000874756926d89337cd4c568f09a651284a20010c"
+tree-sha256 = "cd8a9e5ba516b64bde302f59050284b528deb91e824cdfe9943b566ebacbc3af"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "suffix"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_suffix"
+cmake-targets = ["cpx_suffix::suffix"]
+pkg-config = ["cpx-suffix"]

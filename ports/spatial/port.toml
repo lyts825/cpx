@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "spatial"
+version = "0.1.0"
+revision = 1
+description = "Exact 2D nearest-neighbor and rectangle queries on a balanced k-d tree"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "ed540a091ab4efb8776c1803e35f915cc45283afb715f4054734434c055981e2"
+tree-sha256 = "c547766aec407a88e025e8bdae7078d4c811025d1091281d630f87ce379bca27"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+geometry = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "spatial"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "geometry"]
+
+[targets.export]
+cmake-package = "cpx_spatial"
+cmake-targets = ["cpx_spatial::spatial"]
+pkg-config = ["cpx-spatial"]

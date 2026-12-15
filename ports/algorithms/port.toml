@@ -9,7 +9,7 @@ supports = [
 
 [port]
 name = "algorithms"
-version = "0.1.0"
+version = "0.2.0"
 revision = 1
 description = "All portable cpx algorithms and data structures in one header"
 license-file = "NOTICE"
@@ -18,29 +18,39 @@ edition = "c++17"
 
 [source]
 kind = "archive"
-sha256 = "b6cb5a86f6cfb3abf7944d9156e3c8bb3bec027c04b3c2b6575f151bd1d47cd3"
-tree-sha256 = "eb7429850ed81ef6133556453923f8ddd473b6da6272b4bcce65573acfba7f7a"
+sha256 = "417fe782e2ea9c40e1c4af7e5394da31be2c435527f0433b1274de0445009f8f"
+tree-sha256 = "bc705c084991e01850773793135db494b07ef7f37722e44b49bc51b53365bbd7"
 
 [build]
 driver = "header-only"
 
 [dependencies]
 algo = { registry = "cpx", version = "=0.1.0", public = true }
+assignment = { registry = "cpx", version = "=0.1.0", public = true }
+bits = { registry = "cpx", version = "=0.1.0", public = true }
+collections = { registry = "cpx", version = "=0.1.0", public = true }
+combinatorics = { registry = "cpx", version = "=0.1.0", public = true }
+connectivity = { registry = "cpx", version = "=0.1.0", public = true }
+dp = { registry = "cpx", version = "=0.1.0", public = true }
 ds = { registry = "cpx", version = "=0.1.0", public = true }
+geometry = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+grid = { registry = "cpx", version = "=0.1.0", public = true }
+interval = { registry = "cpx", version = "=0.1.0", public = true }
+match = { registry = "cpx", version = "=0.1.0", public = true }
 number = { registry = "cpx", version = "=0.1.0", public = true }
 range = { registry = "cpx", version = "=0.1.0", public = true }
-tree = { registry = "cpx", version = "=0.1.0", public = true }
-graph = { registry = "cpx", version = "=0.1.0", public = true }
-match = { registry = "cpx", version = "=0.1.0", public = true }
-dp = { registry = "cpx", version = "=0.1.0", public = true }
-geometry = { registry = "cpx", version = "=0.1.0", public = true }
+spatial = { registry = "cpx", version = "=0.1.0", public = true }
 stats = { registry = "cpx", version = "=0.1.0", public = true }
+stream = { registry = "cpx", version = "=0.1.0", public = true }
+suffix = { registry = "cpx", version = "=0.1.0", public = true }
+tree = { registry = "cpx", version = "=0.1.0", public = true }
 
 [[targets]]
 name = "algorithms"
 kind = "header-only"
 public-headers = ["include"]
-dependencies = ["algo", "ds", "number", "range", "tree", "graph", "match", "dp", "geometry", "stats"]
+dependencies = ["algo", "assignment", "bits", "collections", "combinatorics", "connectivity", "dp", "ds", "geometry", "graph", "grid", "interval", "match", "number", "range", "spatial", "stats", "stream", "suffix", "tree"]
 
 [targets.export]
 cmake-package = "cpx_algorithms"

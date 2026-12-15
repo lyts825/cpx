@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "connectivity"
+version = "0.1.0"
+revision = 1
+description = "Bridges, cut vertices, bipartite coloring, Euler trails and 0-1 BFS"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "d81154f395c51a2c3a15cc16aef41df6aa42833cb6fa285618a9a7a09b510484"
+tree-sha256 = "50d0b1562b2552fcefff031f09c1bca935cc6267c6cd4de9ae5b53f634bb017f"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "connectivity"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "graph"]
+
+[targets.export]
+cmake-package = "cpx_connectivity"
+cmake-targets = ["cpx_connectivity::connectivity"]
+pkg-config = ["cpx-connectivity"]

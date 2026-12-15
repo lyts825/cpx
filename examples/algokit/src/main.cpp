@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -22,7 +23,12 @@ constexpr auto usage =
     "       algokit route START END FROM:TO:COST ...\n"
     "       algokit find TEXT PATTERN ...\n"
     "       algokit hull [--] X:Y ...\n"
-    "       algokit factor N\n";
+    "       algokit factor N\n"
+    "       algokit median WIDTH [--] N ...\n"
+    "       algokit assign [--] C1,C2,... ...\n"
+    "       algokit nearest [--] X:Y K X:Y ...\n"
+    "       algokit subset TARGET N ...\n"
+    "       algokit grid ROW ...\n";
 
 template<class T>
 bool integer(std::string_view token, T& value) {
@@ -114,15 +120,18 @@ result<void> find_matches(const arguments& args) {
     return {};
 }
 
+bool parse_point(std::string_view token, cpx::geometry::point& point) {
+    const auto split = token.find(':');
+    return split != token.npos && integer(token.substr(0, split), point.x) &&
+           integer(token.substr(split + 1), point.y);
+}
+
 result<void> hull(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<cpx::geometry::point> points;
     for (std::size_t i = 1; i < args.size(); ++i) {
-        std::string_view s = args[i];
-        const auto p = s.find(':');
         cpx::geometry::point v;
-        if (p == s.npos || !integer(s.substr(0, p), v.x) || !integer(s.substr(p + 1), v.y))
-            return errc::invalid_argument;
+        if (!parse_point(args[i], v)) return errc::invalid_argument;
         points.push_back(v);
     }
     const auto polygon = cpx::geometry::convex_hull(std::move(points));
@@ -150,6 +159,105 @@ result<void> factor(const arguments& args) {
     return {};
 }
 
+result<void> median(const arguments& args) {
+    std::size_t width;
+    if (args.size() < 3 || !integer(args[1], width) || !width || width > args.size() - 2)
+        return errc::invalid_argument;
+    std::vector<std::int64_t> data(args.size() - 2);
+    for (std::size_t i = 0; i < data.size(); ++i)
+        if (!integer(args[i + 2], data[i])) return errc::invalid_argument;
+
+    cpx::collections::median_set<std::int64_t> window;
+    std::cout << "median";
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        if (i >= width) window.erase_one(data[i - width]);
+        window.insert(data[i]);
+        if (window.size() != width) continue;
+        std::cout << ' ' << *window.lower_median();
+        if (width % 2 == 0) std::cout << ':' << *window.upper_median();
+    }
+    std::cout << '\n';
+    return {};
+}
+
+result<void> assign(const arguments& args) {
+    if (args.size() < 2) return errc::invalid_argument;
+    std::vector<std::vector<std::int64_t>> costs;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        std::string_view row = args[i];
+        costs.emplace_back();
+        for (;;) {
+            const auto split = row.find(',');
+            std::int64_t value;
+            if (!integer(row.substr(0, split), value)) return errc::invalid_argument;
+            costs.back().push_back(value);
+            if (split == row.npos) break;
+            row.remove_prefix(split + 1);
+        }
+    }
+    auto plan = cpx::assignment::minimum_cost(costs);
+    if (!plan) return plan.error();
+    std::cout << "cost=" << plan->cost << " columns";
+    for (auto col : plan->column) std::cout << ' ' << col;
+    std::cout << '\n';
+    return {};
+}
+
+result<void> nearest(const arguments& args) {
+    cpx::geometry::point query;
+    std::size_t count;
+    if (args.size() < 4 || !parse_point(args[1], query) || !integer(args[2], count) || !count)
+        return errc::invalid_argument;
+    std::vector<cpx::geometry::point> points(args.size() - 3);
+    for (std::size_t i = 0; i < points.size(); ++i)
+        if (!parse_point(args[i + 3], points[i])) return errc::invalid_argument;
+    cpx::spatial::kd_tree tree(points);
+    std::cout << "indices";
+    for (auto i : tree.k_nearest(query, count)) std::cout << ' ' << i;
+    std::cout << '\n';
+    return {};
+}
+
+result<void> subset(const arguments& args) {
+    std::size_t target;
+    if (args.size() < 2 || !integer(args[1], target)) return errc::invalid_argument;
+    std::vector<std::size_t> weights(args.size() - 2);
+    for (std::size_t i = 0; i < weights.size(); ++i)
+        if (!integer(args[i + 2], weights[i])) return errc::invalid_argument;
+    auto possible = cpx::bits::subset_sum(weights, target);
+    if (!possible) return possible.error();
+    std::cout << (*possible ? "yes\n" : "no\n");
+    return {};
+}
+
+result<void> grid(const arguments& args) {
+    std::optional<cpx::grid::cell> start, goal;
+    std::vector<std::vector<std::int64_t>> costs;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        auto& row = costs.emplace_back();
+        for (char c : args[i]) {
+            if (c == 'S' || c == 'G') {
+                auto& endpoint = c == 'S' ? start : goal;
+                if (endpoint) return errc::invalid_argument;
+                endpoint = cpx::grid::cell{i - 1, row.size()};
+                row.push_back(1);
+            } else if (c == '.') row.push_back(1);
+            else if (c == '#') row.push_back(-1);
+            else if (c >= '0' && c <= '9') row.push_back(c - '0');
+            else return errc::invalid_argument;
+        }
+    }
+    if (!start || !goal) return errc::invalid_argument;
+    auto map = cpx::grid::cost_map::build(costs);
+    if (!map) return map.error();
+    auto path = map->shortest_path(*start, *goal);
+    if (!path) return path.error();
+    std::cout << "cost=" << path->cost << " path";
+    for (auto p : path->cells) std::cout << ' ' << p.row << ':' << p.column;
+    std::cout << '\n';
+    return {};
+}
+
 result<void> run(const arguments& args) {
     if (args.empty()) return series({"series", "4", "-2", "7", "2", "-1", "3"});
     if (args[0] == "series") return series(args);
@@ -157,6 +265,11 @@ result<void> run(const arguments& args) {
     if (args[0] == "find") return find_matches(args);
     if (args[0] == "hull") return hull(args);
     if (args[0] == "factor") return factor(args);
+    if (args[0] == "median") return median(args);
+    if (args[0] == "assign") return assign(args);
+    if (args[0] == "nearest") return nearest(args);
+    if (args[0] == "subset") return subset(args);
+    if (args[0] == "grid") return grid(args);
     return errc::invalid_argument;
 }
 
@@ -168,7 +281,10 @@ int main(int argc, char** argv) {
         auto status = run(args->positionals());
         if (status) return 0;
         if (status.error().code == errc::not_found) {
-            std::cerr << "No route between those vertices\n";
+            const auto& mode = args->positionals().front();
+            if (mode == "assign") std::cerr << "Too few columns for a complete assignment\n";
+            else if (mode == "grid") std::cerr << "No route through the grid\n";
+            else std::cerr << "No route between those vertices\n";
             return 1;
         }
         if (status.error().code == errc::too_large) {

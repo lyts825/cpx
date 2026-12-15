@@ -1,12 +1,22 @@
 #pragma once
 
 #include <cpx/algo.hpp>
+#include <cpx/assignment.hpp>
+#include <cpx/bits.hpp>
+#include <cpx/collections.hpp>
+#include <cpx/combinatorics.hpp>
+#include <cpx/connectivity.hpp>
 #include <cpx/dp.hpp>
 #include <cpx/ds.hpp>
 #include <cpx/geometry.hpp>
 #include <cpx/graph.hpp>
+#include <cpx/grid.hpp>
+#include <cpx/interval.hpp>
 #include <cpx/match.hpp>
 #include <cpx/number.hpp>
 #include <cpx/range.hpp>
+#include <cpx/spatial.hpp>
 #include <cpx/stats.hpp>
+#include <cpx/stream.hpp>
+#include <cpx/suffix.hpp>
 #include <cpx/tree.hpp>
