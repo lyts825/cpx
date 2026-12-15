@@ -14,6 +14,7 @@ import (
 	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/resolve"
+	"cpx/internal/timings"
 	"cpx/internal/toolchain"
 )
 
@@ -52,6 +53,7 @@ func findCMakeSource(start, boundary string) (string, error) {
 }
 
 func loadCMakeGraphs(ctx context.Context, root string, o options, opt resolve.Options) ([]model.Graph, error) {
+	defer timings.Start(ctx, timings.Resolve)()
 	for _, flag := range []string{"locked", "frozen", "fetch", "registry-dir", "features", "all-features", "no-default-features", "condition",
 		"workspace-package", "allow-native-tools", "script", "with", "edition"} {
 		if o.values[flag] != "" {

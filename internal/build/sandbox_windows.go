@@ -18,6 +18,7 @@ import (
 
 	"cpx/internal/actioncache"
 	"cpx/internal/platform"
+	"cpx/internal/timings"
 	"cpx/internal/toolchain"
 )
 
@@ -25,6 +26,7 @@ type nativeToolSandbox struct {
 	once    sync.Once
 	session *platform.WindowsToolSandbox
 	toolDir string
+	linked  bool
 	err     error
 }
 
@@ -35,6 +37,10 @@ func (s *nativeToolSandbox) open(ctx context.Context, tools *toolchain.Tools) er
 			return
 		}
 		s.toolDir = filepath.Join(s.session.Root, "tool")
+		if tools.LeasedRelease() && s.session.LinkReleaseTree(tools.Root) {
+			s.linked = true
+			return
+		}
 		if s.err = s.session.MkdirReadOnly(s.toolDir); s.err != nil {
 			return
 		}
@@ -64,7 +70,12 @@ func (s *nativeToolSandbox) close() error {
 	if s.session == nil {
 		return nil
 	}
-	err := s.session.Close()
+	var err error
+	if s.linked {
+		err = platform.Remove(s.toolDir)
+		s.linked = false
+	}
+	err = errors.Join(err, s.session.Close())
 	if err == nil {
 		s.session = nil
 	}
@@ -103,6 +114,12 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 	if b.scratch == nil || b.opt.Tools.Root == "" {
 		return false, nil
 	}
+	staged := timings.Start(ctx, timings.Sandbox)
+	defer func() {
+		if staged != nil {
+			staged()
+		}
+	}()
 	sandbox := &b.scratch.sandbox
 	if err := sandbox.open(ctx, b.opt.Tools); err != nil {
 		return true, err
@@ -172,6 +189,8 @@ func (b executor) sandboxCommand(ctx context.Context, dir, tool string, args []s
 	}
 	cmd.Env = call.environment(b.env)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	staged()
+	staged = nil
 	runErr := sandbox.session.Run(ctx, cmd)
 	if err := ctx.Err(); err != nil {
 		return true, errors.Join(runErr, err)

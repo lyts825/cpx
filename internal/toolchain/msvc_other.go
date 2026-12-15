@@ -13,7 +13,7 @@ func openMSVC(context.Context, string) (*Tools, error) {
 }
 
 func studioCandidates(context.Context) []Candidate { return nil }
-func openStudio(ctx context.Context, cache string, _ Candidate) (*Tools, error) {
+func openStudio(ctx context.Context, cache string, _ Candidate, _ bool) (*Tools, error) {
 	return openMSVC(ctx, cache)
 }
 

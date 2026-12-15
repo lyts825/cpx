@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/build"
 	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/resolve"
+	"cpx/internal/timings"
 	"cpx/internal/toolchain"
 )
 
@@ -27,6 +27,7 @@ type compilerBinding struct {
 	Project  string              `json:"project"`
 	Compiler toolchain.Candidate `json:"compiler"`
 	Digest   string              `json:"toolchain_digest"`
+	Version  string              `json:"version,omitempty"`
 }
 
 // An untrusted checkout must not be able to select a program by supplying
@@ -91,7 +92,7 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 		return err
 	}
 	target := o.values["target"]
-	if target != "" && (!canBuildHere(target) || model.IsWASI(target)) {
+	if name != "info" && target != "" && (!canBuildHere(target) || model.IsWASI(target)) {
 		return usageError("本机编译器不支持目标 %q", target)
 	}
 	asJSON := o.values["json"] != ""
@@ -127,6 +128,10 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 		if err != nil {
 			return err
 		}
+		if err := o.selectEnvironment(entry.root); err != nil {
+			return err
+		}
+		return compilerInfo(root, binding, o, out)
 	case "unbind":
 		if path != "" {
 			if err = platform.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -160,7 +165,7 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 		if err != nil {
 			return err
 		}
-		binding = &compilerBinding{1, project, *t.Local, t.ID}
+		binding = &compilerBinding{Format: 1, Project: project, Compiler: *t.Local, Digest: t.ID, Version: t.Version}
 		if err := t.Close(); err != nil {
 			return err
 		}
@@ -191,8 +196,11 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 	if selector == "" {
 		return nil, usageError("编译器选择不能为空")
 	}
+	profile, err := o.localProfile(root)
+	if err != nil {
+		return nil, err
+	}
 	var candidates []toolchain.Candidate
-	var err error
 	if filepath.IsAbs(selector) {
 		candidates, err = toolchain.DiscoverAt(ctx, root, filepath.Clean(selector))
 	} else {
@@ -216,9 +224,9 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 			fmt.Fprintf(errOut, "检查本机 %s（%s）\n", c.Family, c.CC)
 		}
 		trial, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		t, err := toolchain.OpenLocal(trial, cache, root, c)
+		t, err := toolchain.OpenLocalSnapshot(trial, cache, root, c, o.repairSnapshot)
 		if err == nil {
-			err = build.CheckCompiler(trial, cache, t)
+			_, err = o.checkCompiler(trial, cache, t, profile, true, errOut)
 		}
 		cancel()
 		if err == nil {
@@ -241,6 +249,7 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 // Called once before target resolution. Explicit targets and named environments
 // retain their ABI. A project binding does not redirect an unrelated target.
 func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *resolve.Options, errOut io.Writer) error {
+	defer timings.Start(ctx, timings.Toolchain)()
 	if o.checkedCompiler != nil {
 		return nil
 	}
@@ -274,7 +283,7 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 		if binding == nil || target != "" && binding.Compiler.Target != target {
 			return nil
 		}
-		t, err = toolchain.OpenLocal(ctx, opt.CacheDir, root, binding.Compiler)
+		t, err = toolchain.OpenLocalSnapshot(ctx, opt.CacheDir, root, binding.Compiler, o.repairSnapshot)
 		if err == nil && t.ID != binding.Digest {
 			err = errors.Join(errors.New("工具链摘要已变化"), t.Close())
 		}
@@ -284,8 +293,15 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 			}
 			return withHint(fmt.Errorf("COMPILER_BINDING_STALE: %s: %w", binding.Compiler.CC, err), "用 cpx compiler bind 重新检查并绑定，或用 cpx compiler unbind 解除绑定")
 		}
+		if t.Version == "" {
+			t.Version = binding.Version
+		}
 		if o.values["verify-toolchain"] != "" {
-			if err := build.CheckCompiler(ctx, opt.CacheDir, t); err != nil {
+			profile, err := o.localProfile(root)
+			if err != nil {
+				return errors.Join(err, t.Close())
+			}
+			if _, err := o.checkCompiler(ctx, opt.CacheDir, t, profile, true, errOut); err != nil {
 				return phase("COMPILER_CHECK_FAILED", errors.Join(err, t.Close()))
 			}
 		}

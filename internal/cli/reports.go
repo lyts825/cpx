@@ -15,6 +15,7 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 type buildResult struct {
+	Timings         map[string]float64    `json:"timings_ms,omitempty"`
 	Compiler        *toolchain.Candidate  `json:"compiler,omitempty"`
 	ToolchainDigest string                `json:"toolchain_digest,omitempty"`
 	Compatibility   []compatibilityRecord `json:"compatibility,omitempty"`

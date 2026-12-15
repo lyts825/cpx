@@ -25,6 +25,7 @@ import (
 	"cpx/internal/platform"
 	"cpx/internal/registry"
 	"cpx/internal/resolve"
+	"cpx/internal/timings"
 	"cpx/internal/toolchain"
 	"cpx/internal/version"
 	"cpx/internal/wasirun"
@@ -217,6 +218,12 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if o.help {
 		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
+	}
+	if o.values["timings"] != "" {
+		ctx = timings.Enable(ctx)
+		if o.values["json"] == "" {
+			defer timings.Print(ctx, errOut)
+		}
 	}
 	if name == "search" || name == "info" {
 		return indexRegistryCommand(ctx, cmd, o, out, errOut)
@@ -922,7 +929,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if graphs == nil {
 		var err error
 		opt.SelectTarget = buildTargetFilter(name, selected)
+		done := timings.Start(ctx, timings.Resolve)
 		graphs, err = resolve.Project(root, opt)
+		done()
 		if err != nil {
 			recordCompatibility(root, cmp.Or(opt.Target, toolchain.HostTarget()), opt.Profile, "rejected", err)
 			return err
@@ -974,7 +983,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	tools := o.checkedCompiler
 	if tools == nil || tools.Target != target {
 		var err error
+		done := timings.Start(ctx, timings.Toolchain)
 		tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		done()
 		if err != nil {
 			if errors.Is(err, toolchain.ErrUntrusted) {
 				return phase("ARTIFACT_UNTRUSTED", err)
@@ -1159,6 +1170,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	}
 	if jsonOutput {
 		report.DurationMs = time.Since(started).Milliseconds()
+		report.Timings = timings.Milliseconds(ctx)
 		return writeJSON(out, report)
 	}
 	return nil

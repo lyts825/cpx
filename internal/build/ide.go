@@ -17,6 +17,7 @@ import (
 	"cpx/internal/actioncache"
 	"cpx/internal/model"
 	"cpx/internal/platform"
+	"cpx/internal/timings"
 )
 
 type compileCommand struct {
@@ -38,6 +39,7 @@ func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, gener
 }
 
 func syncIDEAnd(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs, activateView func() error) error {
+	defer timings.Start(ctx, timings.IDE)()
 	if err := makeBuildDirectory(work); err != nil {
 		return err
 	}

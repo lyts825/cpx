@@ -47,6 +47,7 @@ type Tools struct {
 	CC, CXX, AR, Linker      string
 	CCArgs, CXXArgs, ARArgs  []string
 	Target, ID, Root, Flavor string
+	Version                  string
 	CompilerTarget           string
 	ClangResourceDir         string
 	RuntimeDirs              []string
@@ -64,6 +65,12 @@ func (tools *Tools) HostGNU() bool {
 
 func (tools *Tools) GCC() bool { return tools.Flavor == "gcc" }
 func (tools *Tools) CL() bool  { return tools.Flavor == "msvc-cl" }
+
+// LeasedRelease identifies a verified distribution held under a read lease.
+func (tools *Tools) LeasedRelease() bool {
+	return tools.Local == nil && tools.release != nil && tools.verifiedFiles != nil &&
+		tools.ID != "" && tools.ID == bundleSHA256
+}
 
 // VerifiedFile returns an installed file certified by the embedded release
 // index and already verified during Open. A file added to the cache locally
@@ -181,6 +188,7 @@ type index struct {
 	TreeSHA256    string                  `json:"tree_sha256"`
 	CriticalFiles map[string]criticalFile `json:"critical_files"`
 	Source        struct {
+		Version        string `json:"version"`
 		CompilerTarget string `json:"compiler_target"`
 	} `json:"source"`
 }
@@ -297,7 +305,7 @@ func OpenContextWithProgress(ctx context.Context, cacheDir, target string, verif
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %v. Remove the damaged toolchain directory %s to reinstall", ErrUntrusted, err, root)
+			return nil, fmt.Errorf("%w: %v. Run cpx compiler repair --target %s to reinstall %s", ErrUntrusted, err, target, root)
 		}
 		tools := metadata.tools(root)
 		if metadata.Flavor == "llvm-mingw" && tools.ClangResourceDir == "" {
@@ -397,6 +405,7 @@ func validDigest(value string) bool {
 func (metadata *index) tools(root string) *Tools {
 	tools := &Tools{
 		Root: root, ID: bundleSHA256, Target: metadata.Target, Flavor: metadata.Flavor,
+		Version:        metadata.Source.Version,
 		CompilerTarget: metadata.Source.CompilerTarget,
 		verifiedFiles:  metadata.CriticalFiles,
 		CC:             filepath.Join(root, filepath.FromSlash(metadata.CC.Path)), CCArgs: metadata.CC.Args,

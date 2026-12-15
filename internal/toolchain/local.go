@@ -285,6 +285,11 @@ func hasMinGWHeaders(prefix string) bool {
 // OpenLocal rechecks paths on every invocation. A binding cannot inject
 // command arguments or change the executable by reordering PATH.
 func OpenLocal(ctx context.Context, cache, project string, c Candidate) (*Tools, error) {
+	return OpenLocalSnapshot(ctx, cache, project, c, false)
+}
+
+// OpenLocalSnapshot can regenerate the private MSVC copy, without modifying the host.
+func OpenLocalSnapshot(ctx context.Context, cache, project string, c Candidate, repair bool) (*Tools, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -300,7 +305,7 @@ func OpenLocal(ctx context.Context, cache, project string, c Candidate) (*Tools,
 		return nil, fmt.Errorf("编译器路径已变化 %s", c.ID)
 	}
 	if c.Target == platform.MSVCTarget {
-		t, err := openStudio(ctx, cache, c)
+		t, err := openStudio(ctx, cache, c, repair)
 		if err != nil {
 			return nil, err
 		}

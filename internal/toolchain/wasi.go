@@ -311,6 +311,10 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: incomplete WASI SDK %s", ErrUntrusted, root)
 	}
+	return replaceWASI(ctx, root, spec, pin, download, false, progress)
+}
+
+func replaceWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArchive, download, hasDest bool, progress func(InstallEvent)) error {
 	start := time.Now()
 	if progress != nil {
 		progress(InstallEvent{Target: spec.Target, Flavor: "wasi-sdk", Total: pin.Count})
@@ -341,7 +345,10 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 			return err
 		}
 	}
-	if err := platform.PublishNewDirectory(stage, root); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := platform.PublishDirectory(stage, root, root+".previous", hasDest); err != nil {
 		return err
 	}
 	if progress != nil {
@@ -387,7 +394,7 @@ func OpenWASI(ctx context.Context, cache, target string, download bool, progress
 			if target == platform.WASIThreadsTarget {
 				driver = append(driver, "-pthread")
 			}
-			return &Tools{Root: root, ID: pin.Index, Target: spec.Target, Flavor: "wasi-sdk", CompilerTarget: spec.Compiler,
+			return &Tools{Root: root, ID: pin.Index, Target: spec.Target, Flavor: "wasi-sdk", Version: spec.Version, CompilerTarget: spec.Compiler,
 				CC: bin("clang"), CXX: bin("clang"), AR: bin("llvm-ar"), Linker: bin("wasm-ld"), CCArgs: driver, LicenseFiles: licenses,
 				CXXArgs: append([]string{"--driver-mode=g++", "-fno-exceptions", "-fno-rtti"}, driver...), release: release}, nil
 		}

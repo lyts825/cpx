@@ -70,6 +70,7 @@ var optionSpecs = map[string]optionSpec{
 	"upgrade":             {short: 'U', description: "根据当前注册表索引升级全部依赖版本与修订"},
 	"upgrade-package":     {short: 'P', value: "PACKAGE", description: "只升级指定依赖包，可重复指定"},
 	"no-ide":              {description: "跳过自动维护 .cpx/ide/compile_commands.json"},
+	"timings":             {description: "显示各阶段累计耗时，配合 --json 输出 timings_ms"},
 	"ide-only":            {description: "仅生成/刷新 IDE 编译数据库与调试路径映射"},
 	"output":              {short: 'o', value: "DIR", description: "指定导出库 SDK 安装前缀的目标目录"},
 	"cmake":               {description: "随 SDK 导出供外部 CMake 工程使用的 cpxConfig.cmake"},

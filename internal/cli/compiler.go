@@ -10,13 +10,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/build"
 	"cpx/internal/model"
 	"cpx/internal/platform"
 	"cpx/internal/toolchain"
 )
 
 type compilerResult struct {
+	Version         string               `json:"version,omitempty"`
+	CRT             string               `json:"crt,omitempty"`
+	CheckCached     bool                 `json:"check_cached"`
+	Operation       string               `json:"operation"`
 	Compiler        *toolchain.Candidate `json:"compiler,omitempty"`
 	Mode            string               `json:"mode"`
 	Project         string               `json:"project"`
@@ -53,16 +56,18 @@ func compilerCommand(ctx context.Context, cmd command, args []string, inv Invoca
 		commandHelp(out, sub, inv.Color, o.helpLong)
 		return nil
 	}
-	if sub.name != "configure" {
+	switch sub.name {
+	case "configure", "check", "prepare", "repair":
+	default:
 		return localCompilerCommand(ctx, sub.name, o, out, errOut)
 	}
 	if len(o.positional) != 0 {
 		return usageError("用法 cpx %s", sub.usage)
 	}
-	return configureCompiler(ctx, o, inv.Executable, out, errOut)
+	return configureCompiler(ctx, sub.name, o, inv.Executable, out, errOut)
 }
 
-func configureCompiler(ctx context.Context, o options, executable string, out, errOut io.Writer) (resultErr error) {
+func configureCompiler(ctx context.Context, operation string, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	entry, err := compilerProject(o)
 	if err != nil {
 		return err
@@ -88,6 +93,12 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 		return usageError("无效的构建配置 %q", opt.Profile)
 	}
 	opt.WorkspacePackage = cmp.Or(opt.WorkspacePackage, entry.member)
+	profile, err := compilerProfile(entry.root, opt.Profile, opt.WorkspacePackage)
+	if err != nil {
+		return err
+	}
+	o.probeProfile = &profile
+	o.repairSnapshot = operation == "repair"
 	if (mode == "env" || mode == model.BuildSystemCMakeExternal) && root != "" {
 		opt.WorkspacePackage, err = envMember(root, opt.WorkspacePackage)
 		if err != nil {
@@ -115,7 +126,7 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 		return phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
-	if mode == model.BuildSystemCPX || mode == model.BuildSystemCMakeNative {
+	if mode == model.BuildSystemCPX || mode == model.BuildSystemCMakeNative || operation != "configure" {
 		if err := o.selectLocalCompiler(ctx, source, &opt, errOut); err != nil {
 			return err
 		}
@@ -125,7 +136,7 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 	} else if s := o.values["compiler"]; s != "" && s != "default" && s != "bundled" {
 		return usageError("本机编译器可用于 cpx 或 cmake-native 工程，外部环境使用默认工具链")
 	}
-	if mode == model.BuildSystemCMakeNative {
+	if mode == model.BuildSystemCMakeNative && operation == "configure" {
 		root = source
 		o.cmakeGraphs, err = loadCMakeGraphs(ctx, source, o, opt)
 		if err != nil {
@@ -135,7 +146,20 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 	opt.Context, opt.Progress = ctx, o.downloadProgress(errOut)
 	tools := o.checkedCompiler
 	if tools == nil {
-		tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		progress := o.toolchainProgress(errOut)
+		if operation == "repair" && opt.Target != model.MSVCTarget {
+			if err := toolchain.Repair(ctx, opt.CacheDir, opt.Target, opt.Fetch, progress); err != nil {
+				return err
+			}
+		}
+		full := o.values["verify-toolchain"] != "" || operation == "prepare" || operation == "repair"
+		if operation == "repair" && opt.Target == model.MSVCTarget {
+			tools, err = toolchain.RepairMSVC(ctx, opt.CacheDir)
+		} else if model.IsWASI(opt.Target) {
+			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, opt.Target, opt.Fetch, progress)
+		} else {
+			tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, opt.Target, full, progress)
+		}
 		if err != nil {
 			if errors.Is(err, toolchain.ErrUntrusted) {
 				return phase("ARTIFACT_UNTRUSTED", err)
@@ -144,18 +168,31 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 		}
 		defer releaseAfter(&resultErr, tools.Close)
 	}
+	cached := false
 	if !o.compilerProbed {
-		if o.showProgress() {
-			fmt.Fprintf(errOut, "检查 %s 工具链的 C/C++ 编译和链接（%s）\n", tools.Flavor, opt.Target)
-		}
-		if err := build.CheckCompiler(ctx, opt.CacheDir, tools); err != nil {
+		force := operation == "check" || operation == "repair" || o.values["verify-toolchain"] != ""
+		cached, err = o.checkCompiler(ctx, opt.CacheDir, tools, profile, force, errOut)
+		if err != nil {
 			return phase("COMPILER_CHECK_FAILED", err)
 		}
 	}
 	delete(o.values, "verify-toolchain") // The probe already checked the requested tree.
 	o.checkedCompiler = tools
 	result := compilerResult{Compiler: tools.Local, Mode: mode, Project: source, Target: opt.Target, Profile: opt.Profile,
+		Operation: operation, Version: tools.Version, CheckCached: cached, CRT: profile.CRT,
 		Toolchain: tools.Flavor, ToolchainDigest: tools.ID, CC: tools.CC, CXX: tools.CXX}
+	if opt.Target == model.MSVCTarget {
+		result.CRT = cmp.Or(profile.CRT, "MT")
+	}
+	if operation != "configure" {
+		if o.values["json"] != "" {
+			return writeJSON(out, result)
+		}
+		if o.values["quiet"] != "" {
+			return nil
+		}
+		return printCompilerResult(out, result)
+	}
 	if mode == model.BuildSystemCMakeNative {
 		result.Mode = "cmake" // Keep the established result spelling.
 	}
@@ -176,9 +213,20 @@ func configureCompiler(ctx context.Context, o options, executable string, out, e
 }
 
 func printCompilerResult(out io.Writer, r compilerResult) error {
-	lines := []string{fmt.Sprintf("C/C++ 编译和链接检查通过（%s / %s / %s）", r.Toolchain, r.Target, r.Profile),
-		"配置方式 " + r.Mode, "C 编译器 " + r.CC, "C++ 编译器 " + r.CXX}
+	status := "C/C++ 编译和链接检查通过"
+	if r.CheckCached {
+		status = "复用已通过的 C/C++ 编译和链接检查"
+	}
+	if r.Operation == "repair" && r.Compiler != nil {
+		status += "，未修改本机安装"
+	}
+	lines := []string{fmt.Sprintf("%s（%s / %s / %s）", status, r.Toolchain, r.Target, r.Profile)}
+	if r.Operation == "configure" {
+		lines = append(lines, "配置方式 "+r.Mode)
+	}
+	lines = append(lines, "C 编译器 "+r.CC, "C++ 编译器 "+r.CXX)
 	for _, item := range []struct{ label, value string }{
+		{"工具链版本", r.Version}, {"运行库", r.CRT},
 		{"环境", r.Environment}, {"CMake 工具链文件", r.ToolchainFile}, {"CMake 生成器", r.Generator},
 		{"CMake 构建目录", r.BuildDir}, {"编译数据库", r.CompileCommands},
 	} {

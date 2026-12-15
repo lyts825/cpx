@@ -648,6 +648,7 @@ func trackedHeader(a Action, including, spelling string, quoted, next bool, reco
 		return false
 	}
 	spelling = strings.ReplaceAll(spelling, "\\", "/")
+	a.noteManagementLookup(spelling)
 	if strings.HasPrefix(spelling, "/") || len(spelling) >= 2 && spelling[1] == ':' {
 		return false
 	}

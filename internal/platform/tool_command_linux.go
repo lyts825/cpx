@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"unsafe"
 
+	"cpx/internal/timings"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,6 +31,7 @@ func RunToolCommand(ctx context.Context, cmd *exec.Cmd) error {
 }
 
 func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []string) error {
+	staged := timings.Start(ctx, timings.Sandbox)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -68,6 +70,7 @@ func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []st
 		cmd.Args = append(append(cmd.Args, tool), argv...)
 	}
 	cmd.ExtraFiles = []*os.File{writer}
+	staged()
 	commandErr := RunCommand(ctx, cmd)
 	_ = writer.Close()
 	status, readErr := io.ReadAll(io.LimitReader(reader, offlineToolErrorMax))

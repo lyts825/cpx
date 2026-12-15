@@ -23,6 +23,7 @@ const matrixFlags = " features all-features no-default-features condition"
 const lockNetFlags = " locked frozen offline fetch"
 const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package env-name"
 const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools prebuilt"
+const compilerFlags = "project target cache-dir profile release workspace-package env-name offline frozen quiet verbose verify-toolchain compiler json"
 
 // Each command declares its options in help order.
 var commands = []command{
@@ -93,7 +94,7 @@ var commands = []command{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
-		flags:       buildFlags + " compiler bundle sbom no-ide json cmake cmake-define",
+		flags:       buildFlags + " compiler bundle sbom no-ide timings json cmake cmake-define",
 		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
 		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
 	},
@@ -275,12 +276,15 @@ var commands = []command{
 		examples:    "cpx exec -- cmake -S . -B build -G Ninja\ncpx exec --with curated/fmt -- pkg-config --libs fmt",
 	},
 	{
-		name: "compiler", group: "工具", usage: "compiler <list|bind|info|unbind|configure> [选项]",
+		name: "compiler", group: "工具", usage: "compiler <list|bind|info|unbind|configure|check|prepare|repair> [选项]",
 		description: "搜索和绑定本机 C/C++ 编译器，检查工具链并配置工程",
 		examples:    "cpx compiler list\ncpx compiler bind\ncpx compiler configure\ncpx compiler unbind",
 		subcommands: []command{
 			{name: "list", usage: "compiler list [选项]", description: "列出本机 C/C++ 编译器组合，不运行候选编译器", flags: "project target json"},
-			{name: "info", usage: "compiler info [选项]", description: "查看当前工程的本机编译器绑定", flags: "project json"},
+			{name: "info", usage: "compiler info [选项]", description: "查看当前工程的绑定、版本、路径与安装状态，不安装或执行编译器", flags: "project target cache-dir env-name json"},
+			{name: "check", usage: "compiler check [选项]", description: "重新执行 C 和 C++ 编译、归档与链接检查", flags: compilerFlags},
+			{name: "prepare", usage: "compiler prepare [选项]", description: "安装并校验工具链，预热当前配置的编译与链接检查", flags: compilerFlags + " fetch"},
+			{name: "repair", usage: "compiler repair [选项]", description: "从验证过的发行包恢复工具链并重新自检，本机安装只检查不改写", flags: compilerFlags + " fetch"},
 			{name: "bind", usage: "compiler bind [auto|类型|编号|编译器绝对路径] [选项]", description: "搜索并试编译，成功后为本机当前工程保存绑定", flags: "project target cache-dir quiet json",
 				notes: "默认按搜索顺序尝试兼容组合，可用 compiler list 查看编号。类型包括 gcc、clang、clang-msvc 和 msvc。\n绑定保存在当前用户配置目录。请只选择可信的本机安装。", examples: "cpx compiler bind\ncpx compiler bind gcc\ncpx compiler bind msvc"},
 			{name: "unbind", usage: "compiler unbind [选项]", description: "解除当前工程的本机编译器绑定，恢复默认选择", flags: "project json"},
@@ -316,6 +320,8 @@ var commands = []command{
 }
 
 type options struct {
+	repairSnapshot   bool
+	probeProfile     *model.Profile
 	compilerRoot     string           // parent of a standalone source file
 	checkedCompiler  *toolchain.Tools // borrowed from the command that opened this compiler
 	compilerProbed   bool             // the selected driver pair passed CheckCompiler in this invocation

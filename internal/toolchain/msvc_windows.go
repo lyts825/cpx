@@ -130,10 +130,10 @@ func studioCandidates(ctx context.Context) []Candidate {
 }
 
 func openMSVC(ctx context.Context, cache string) (*Tools, error) {
-	return openStudio(ctx, cache, Candidate{})
+	return openStudio(ctx, cache, Candidate{}, false)
 }
 
-func openStudio(ctx context.Context, cache string, selected Candidate) (_ *Tools, resultErr error) {
+func openStudio(ctx context.Context, cache string, selected Candidate, repair bool) (_ *Tools, resultErr error) {
 	all, err := studioInstallations(ctx)
 	if err != nil {
 		return nil, err
@@ -334,73 +334,97 @@ func openStudio(ctx context.Context, cache string, selected Candidate) (_ *Tools
 		return nil, err
 	}
 	root := filepath.Join(cacheRoot, id)
-	release, err := platform.LeaseFile(ctx, root+".lock", platform.ExclusiveLease)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { resultErr = errors.Join(resultErr, release()) }()
-	installed, err := platform.DirectoryExists(root)
-	if err != nil {
-		return nil, err
-	}
-	if installed {
-		// Headers and libraries are searched by directory. Reject additional
-		// files as well as edits to the entries already in the snapshot.
-		files := 0
-		err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
+	// A repair must wait for all compiler sessions that reference this snapshot.
+	var release func() error
+	for {
+		release, err = platform.LeaseFile(ctx, root+".lock", platform.SharedLease)
+		if err != nil {
+			return nil, err
+		}
+		installed, statErr := platform.DirectoryExists(root)
+		if statErr == nil && installed && !repair {
+			break
+		}
+		if err := errors.Join(statErr, release()); err != nil {
+			return nil, err
+		}
+		err := func() error {
+			unlock, err := platform.LeaseFile(ctx, root+".lock", platform.ExclusiveLease)
+			if err != nil {
 				return err
 			}
-			if !entry.Type().IsRegular() {
-				return fmt.Errorf("%w: invalid MSVC snapshot entry %s", ErrUntrusted, name)
+			defer unlock()
+			installed, err := platform.RecoverDirectory(root, root+".previous")
+			if err != nil || installed && !repair {
+				return err
 			}
-			files++
-			return ctx.Err()
-		})
-		if err != nil {
-			return nil, err
-		}
-		if files != len(inputs) {
-			return nil, fmt.Errorf("%w: MSVC snapshot inventory has changed", ErrUntrusted)
-		}
-		if err := hashMSVCTree(ctx, inputs, root); err != nil {
-			return nil, err
-		}
-	} else {
-		stage, err := os.MkdirTemp(cacheRoot, "stage-")
-		if err != nil {
-			return nil, err
-		}
-		defer platform.RemoveAll(stage)
-		for _, input := range inputs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+			stage, err := os.MkdirTemp(cacheRoot, "stage-")
+			if err != nil {
+				return err
 			}
-			dest := filepath.Join(stage, filepath.FromSlash(input.destination))
-			err := platform.AtomicWrite(dest, 0o644, func(out io.Writer) error {
-				in, err := os.Open(input.source)
+			defer platform.RemoveAll(stage)
+			for _, input := range inputs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				dest := filepath.Join(stage, filepath.FromSlash(input.destination))
+				err := platform.AtomicWrite(dest, 0o644, func(out io.Writer) error {
+					in, err := os.Open(input.source)
+					if err != nil {
+						return err
+					}
+					defer in.Close()
+					hash := sha256.New()
+					if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
+						return err
+					}
+					if fmt.Sprintf("%x", hash.Sum(nil)) != input.digest {
+						return fmt.Errorf("%w: MSVC toolchain source changed %s", ErrUntrusted, input.source)
+					}
+					return nil
+				})
 				if err != nil {
 					return err
 				}
-				defer in.Close()
-				hash := sha256.New()
-				if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
-					return err
-				}
-				if fmt.Sprintf("%x", hash.Sum(nil)) != input.digest {
-					return fmt.Errorf("%w: MSVC toolchain source changed %s", ErrUntrusted, input.source)
-				}
-				return nil
-			})
-			if err != nil {
-				return nil, err
 			}
-		}
-		if err := platform.PublishNewDirectory(stage, root); err != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return platform.PublishDirectory(stage, root, root+".previous", installed)
+		}()
+		if err != nil {
 			return nil, err
 		}
+		repair = false
 	}
-	config := &Tools{ID: id, Root: root, Target: platform.MSVCTarget, Flavor: "msvc",
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, release())
+		}
+	}()
+	// Headers and libraries are searched by directory. Reject additional
+	// files as well as edits to the entries already in the snapshot.
+	files := 0
+	err = filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%w: invalid MSVC snapshot entry %s", ErrUntrusted, name)
+		}
+		files++
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if files != len(inputs) {
+		return nil, fmt.Errorf("%w: MSVC snapshot inventory has changed", ErrUntrusted)
+	}
+	if err := hashMSVCTree(ctx, inputs, root); err != nil {
+		return nil, err
+	}
+	config := &Tools{ID: id, Root: root, Target: platform.MSVCTarget, Flavor: "msvc", Version: filepath.Base(vc),
 		CompilerTarget: platform.MSVCTarget, RuntimeDirs: []string{filepath.Join(root, "redist")},
 		CC: filepath.Join(root, "bin", "clang.exe"), CXX: filepath.Join(root, "bin", "clang.exe"),
 		AR: filepath.Join(root, "bin", "llvm-ar.exe"), Linker: filepath.Join(root, "bin", "lld-link.exe")}
@@ -448,6 +472,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate) (_ *Tools
 	if _, err := os.Stat(filepath.Join(root, "redist")); errors.Is(err, os.ErrNotExist) {
 		config.RuntimeDirs = nil
 	}
+	config.release = release
 	return config, nil
 }
 
