@@ -8,7 +8,9 @@ cpx 为 C 和 C++ 项目管理依赖、构建、测试和运行。默认发行�
 
 [编译器检查与修复](#自动配置编译器) · [固定工具链版本](#固定工具链版本) · [轻量版与交叉编译](#轻量版与交叉编译) · [编译耗时与本机服务](#编译耗时与本机服务)
 
-使用 `cpx version --json` 查看 `edition`、`version` 和 `host`。个人版的 `edition` 为 `personal`，由 `codex/1.2-milestones` 分支维护。Team 版使用独立的 `codex/team` 分支和 `v3.0.0-team.*` 标签。
+使用 [GitHub 公开版 1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0) 时，请查看[该版使用指南](https://github.com/lyts825/cpx/blob/4e56494aea91ce14338a61d66e415193d430b6b2/USAGE.md)。各版功能、提交和本机目录见[版本索引](CHANGELOG.md#版本索引)。
+
+运行 `cpx version --json` 查看版本号和主机平台。个人版和 Team 版还会输出 `edition`。个人版为 `personal`，由 `codex/1.2-milestones` 分支维护。Team 版为 `team`，使用独立的 `codex/team` 分支和 `v3.0.0-team.*` 标签。
 
 ## 构建第一个工程
 
@@ -670,7 +672,7 @@ cpx registry migrate --from curated --to cpx --offline --json
 
 ## 从 1.x 迁移到 2.0
 
-2.0 将 1.x 中重载在 `build`、`tree`、`clean` 上的模式开关拆分为直观的 `uv` 风格一级命令；若误用旧命令或开关，cpx 会直接打印对应的迁移 `hint`。
+本表适用于早期本地 1.x 脚本。2.0 将 `build`、`tree` 和 `clean` 的部分选项拆成独立命令。GitHub 公开版 1.0.0 已使用右栏的命令。
 
 | 1.x 命令 | 2.0 命令 |
 | --- | --- |
@@ -687,7 +689,7 @@ cpx registry migrate --from curated --to cpx --offline --json
 
 ## 从 0.7.0 迁移脚本
 
-旧脚本可直接改用当前命令。需要核对 1.0.0 当时的中间写法时，查看 `v1.0.0` 标签中的 README。
+旧脚本可直接改用当前命令。需要核对早期本地版 1.0.0 的写法时，运行 `git show 94da9c6:README.md`。
 
 | 0.7.0 脚本 | 当前命令 |
 | --- | --- |
@@ -803,7 +805,7 @@ cpx registry publish local --recipe ./recipe --source ./source --registry-dir ./
 cpx registry verify --registry-dir ./mirror
 ```
 
-发布命令将配方和源码写入本地注册表目录。`--verify` 可读取目录或离线 ZIP，并使用临时空缓存复算当前索引、历史快照及引用材料的摘要。两个操作都需要 `--registry`，可加 `--json` 输出结构化结果。其他工程可运行 `cpx add local/mathkit --registry-dir <mirror目录>`。
+`cpx registry publish` 将配方和源码写入本地注册表目录。`cpx registry verify` 可读取目录或离线 ZIP，用临时空缓存复算当前索引、历史快照及引用材料的摘要。两条命令都可用 `--registry-dir` 指定路径，加 `--json` 输出结构化结果。其他工程可运行 `cpx add local/mathkit --registry-dir <mirror目录>`。
 
 `--source` 也接受上游归档。配方可在 `[source]` 中设 `strip-components = 0`、`1` 或 `2`，去掉路径开头的指定层数。用 `include-files = ["include/**", "LICENSE"]` 匹配去壳后的路径。cpx 校验原归档的全部字节，再从筛选结果计算 `tree-sha256`。发布整个本地目录时用 `strip-components = 0`。
 
@@ -1056,13 +1058,13 @@ cpx 先完成生成和扫描，再按导入关系构建二进制模块接口（B
 
 ## 导出库与安装清单
 
-在含有库目标或库依赖的工程中运行以下命令。可在 `build` 后写 `包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
+在含有库目标或库依赖的工程中运行以下命令。可在 `export` 后写 `包名/目标名` 选择根目标。选择应用时，cpx 导出该应用依赖的库。
 
 ```sh
 cpx export -o ../sdk --locked
 ```
 
-用 `--export` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
+用 `-o` 或 `--output` 指定输出目录。命令在标准输出打印安装前缀 `<输出目录>/<内容摘要>` 的绝对路径。每个前缀包含所选库的公开头文件、链接和运行文件、许可，以及 cpx 的 `share/cpx/install.json`。
 
 安装清单记录目标三元组、构建配置、工具链和各库的接口。文件路径相对于安装前缀，复制命令打印的整个目录即可搬移。内容变化会生成新前缀。[在另一个工程使用安装前缀](#binary-dependencies)
 
@@ -1075,11 +1077,11 @@ target_link_libraries(my_app PRIVATE cpx::plainmath::plainmath)
 
 导入名称为 `cpx::<包名>::<目标名>`。消费方使用 CMake 3.24 或更新版本读取 `lib/cmake/cpx/cpxConfig.cmake`；cpx 原生构建和导出由自身完成。共享库的运行文件随 SDK 交付。Windows 启动程序时可将前缀的 `bin` 目录加入 `PATH`。
 
-1.2.0-rc.1 还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。实际缓存键 `ActionKey` 与命中情况通过 `cpx build 包名 --explain` 查询。
+`cpx export` 还导出格式 1 的 `share/cpx/build-receipt.json`。收据以 `install_sha256` 绑定安装清单，记录动作的参数、设置、逻辑路径，以及生成头文件的摘要和探针结果。用 `cpx explain 包名` 查询缓存命中情况和重编译原因。
 
 历史版本导出的本地 SDK 可能只有 `.cpx-install.json` 和 `share/cpx/install.json`。cpx 会逐项校验文件，再检查安装清单中已有的目标、工具链和编译配置。只有满足消费方 ABI 要求的组件才能参与链接。注册表分发的预编译归档需要构建收据。
 
-使用 `--export ../sdk --sbom` 时，软件物料清单位于前缀的 `share/cpx/sbom.spdx.json`；`--bundle --sbom` 将它写到应用分发目录根。清单采用 SPDX 2.3 JSON，可核对构建用到的包、工具链、补丁和许可文件。没有可靠许可证表达式的项标记为 `NOASSERTION`。[SPDX 2.3 规范](https://spdx.github.io/spdx-spec/v2.3/)
+运行 `cpx export -o ../sdk --sbom` 后，软件物料清单位于前缀的 `share/cpx/sbom.spdx.json`。`cpx build --bundle --sbom` 将清单写到应用分发目录根。清单采用 SPDX 2.3 JSON，可核对构建用到的包、工具链、补丁和许可文件。没有可靠许可证表达式的项标记为 `NOASSERTION`。[SPDX 2.3 规范](https://spdx.github.io/spdx-spec/v2.3/)
 
 <a id="binary-dependencies"></a>
 
