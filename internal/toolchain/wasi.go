@@ -74,7 +74,7 @@ func DigestForTarget(target string) string {
 	if target == platform.MSVCTarget {
 		return ""
 	}
-	return BundleDigest()
+	return distributionFor(target).digest
 }
 
 func (pin wasiArchive) read(ctx context.Context, version, target string, download bool) (*os.File, bool, error) {

@@ -34,6 +34,7 @@ type Options struct {
 	// LocalMSVC permits an unpinned local VS build of an otherwise native
 	// Windows project. Such a row is transient and never enters a shared lock.
 	LocalMSVC         bool
+	CrossCompile      bool
 	SourceFallbacks   map[string]bool
 	Locked            bool
 	Frozen            bool

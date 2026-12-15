@@ -357,6 +357,18 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 		}
 	}
 	selected, temporary, err := w.activeRow(host, target, opt, allowTemporary)
+	if err != nil && opt.CrossCompile && host != target &&
+		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
+		if opt.Locked || opt.Frozen {
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 host = %q, target = %q 后运行 cpx lock）", err, host, target)
+		}
+		// Use the target's feature row with the actual build host. This
+		// transient solution must never overwrite a declared native lock.
+		if native, _, nativeErr := w.activeRow(target, target, opt, allowTemporary); nativeErr == nil {
+			selected, temporary, err = native, true, nil
+			selected.Host = host
+		}
+	}
 	if err != nil && opt.LocalMSVC && host == model.WindowsTarget && target == model.MSVCTarget &&
 		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
 		if opt.Locked || opt.Frozen {

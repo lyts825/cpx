@@ -108,7 +108,7 @@ func statusFor(code string) int {
 		return 5
 	case "CONFIG_INVALID", "USAGE", "MANIFEST_INVALID", "LOCK_INVALID", "LOCK_STALE", "LOCK_SOLUTION_MISSING",
 		"VERSION_CONFLICT", "FEATURE_CONFLICT", "DEPENDENCY_CYCLE", "SOURCE_CONFLICT", "GRAPH_INVALID",
-		"TARGET_UNSUPPORTED", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED", "WASI_PERMISSION_DENIED",
+		"TARGET_UNSUPPORTED", "TOOLCHAIN_MISMATCH", "MODULE_UNSUPPORTED", "WASI_MODULE_INVALID", "WASI_IMPORT_DENIED", "WASI_PERMISSION_DENIED",
 		"RUNTIME_ABI_CONFLICT", "RUNTIME_NAME_CONFLICT", "LINK_SEMANTICS_UNAVAILABLE",
 		"PREBUILT_INCOMPATIBLE", "PREBUILT_VARIANT_MISSING", "PREBUILT_VARIANT_AMBIGUOUS",
 		"WORKSPACE_BUSY", "WORKSPACE_CHANGED", "WORKSPACE_TRANSACTION_CONFLICT", "WORKSPACE_TRANSACTION_PENDING",
@@ -580,6 +580,7 @@ func (o options) resolveOptions(ctx context.Context, cache string) (resolve.Opti
 	return resolve.Options{
 		Context:           ctx,
 		Target:            o.values["target"],
+		CrossCompile:      toolchain.SupportsCross(o.values["target"]),
 		RegistryDir:       dir,
 		CacheDir:          cache,
 		Profile:           o.values["profile"],
@@ -977,14 +978,21 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if !canBuildHere(target) {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
 	}
+	if toolchain.IsCross(target) && (name == "run" || name == "test" && o.values["no-run"] == "") {
+		return fmt.Errorf("TARGET_UNSUPPORTED: %s 产物无法在当前主机上运行，请使用 cpx build 或 cpx test --no-run", target)
+	}
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
 	}
+	pinRoot := cmp.Or(o.compilerRoot, root)
 	tools := o.checkedCompiler
 	if tools == nil || tools.Target != target {
+		if err := toolchain.RequirePin(pinRoot, opt.CacheDir, target, nil); err != nil {
+			return err
+		}
 		var err error
 		done := timings.Start(ctx, timings.Toolchain)
-		tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
+		tools, err = toolchain.OpenFrom(ctx, opt.CacheDir, target, o.values["verify-toolchain"] != "", toolchain.Source{Fetch: opt.Fetch && !opt.Offline && !opt.Frozen}, o.toolchainProgress(errOut))
 		done()
 		if err != nil {
 			if errors.Is(err, toolchain.ErrUntrusted) {
@@ -993,6 +1001,9 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			return phase("TOOLCHAIN_MISSING", err)
 		}
 		defer releaseAfter(&resultErr, tools.Close)
+	}
+	if err := toolchain.RequirePin(pinRoot, opt.CacheDir, target, tools); err != nil {
+		return err
 	}
 	autoIDE := (name == "sync" || name == "build" || name == "run" || name == "test") &&
 		mode != "ide-only" && o.values["no-ide"] == ""

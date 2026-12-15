@@ -23,6 +23,7 @@ import (
 )
 
 type inputReport struct {
+	root        string
 	Command     string            `json:"command"`
 	Lock        string            `json:"lock_sha256"`
 	Solutions   int               `json:"solutions"`
@@ -130,7 +131,7 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 	}()
 	check := mode == "check"
 	all := o.values["all-targets"] != ""
-	inputs := inputReport{Command: "fetch"}
+	inputs := inputReport{root: root, Command: "fetch"}
 	var tools *toolchain.Tools
 	var graphs []model.Graph
 	for {
@@ -146,11 +147,17 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 			break
 		}
 		if tools == nil {
+			if err := toolchain.RequirePin(root, opt.CacheDir, opt.Target, nil); err != nil {
+				return err
+			}
 			tools, err = toolchain.OpenContext(ctx, opt.CacheDir, opt.Target, true)
 			if err != nil {
 				return inputToolError(err)
 			}
 			defer releaseAfter(&resultErr, tools.Close)
+			if err := toolchain.RequirePin(root, opt.CacheDir, opt.Target, tools); err != nil {
+				return err
+			}
 			inputs.Command, inputs.Toolchain, inputs.Environment = "env check", tools.ID, o.values["env"]
 			if inputs.Environment != "" {
 				m, err := envshim.LoadMetadata(inputs.Environment)
@@ -245,17 +252,16 @@ func (r *inputReport) prepareTools(ctx context.Context, opt resolve.Options, gra
 		}
 		var tools *toolchain.Tools
 		var err error
-		if model.IsWASI(target) {
-			download := opt.Report != nil && opt.Report.FetchAllowed && !opt.Offline && !opt.Frozen
-			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, target, download, nil)
-		} else {
-			tools, err = toolchain.OpenContext(ctx, opt.CacheDir, target, true)
+		if err := toolchain.RequirePin(r.root, opt.CacheDir, target, nil); err != nil {
+			return err
 		}
+		download := opt.Report != nil && opt.Report.FetchAllowed && !opt.Offline && !opt.Frozen
+		tools, err = toolchain.OpenFrom(ctx, opt.CacheDir, target, true, toolchain.Source{Fetch: download}, nil)
 		if err != nil {
 			return inputToolError(err)
 		}
 		r.Toolchains[target] = tools.ID
-		if err = tools.Close(); err != nil {
+		if err = errors.Join(toolchain.RequirePin(r.root, opt.CacheDir, target, tools), tools.Close()); err != nil {
 			return err
 		}
 	}

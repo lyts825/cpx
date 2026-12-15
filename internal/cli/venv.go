@@ -130,7 +130,7 @@ func envMember(root, selected string) (string, error) {
 
 func canBuildHere(target string) bool {
 	host := toolchain.HostTarget()
-	return target == host || model.IsWASI(target) || (target == model.MSVCTarget && host == model.WindowsTarget)
+	return target == host || model.IsWASI(target) || toolchain.SupportsCross(target) || (target == model.MSVCTarget && host == model.WindowsTarget)
 }
 
 func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {
@@ -272,6 +272,9 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	}
 	tools := o.checkedCompiler
 	if tools == nil || tools.Target != opt.Target {
+		if err := toolchain.RequirePin(root, opt.CacheDir, opt.Target, nil); err != nil {
+			return err
+		}
 		tools, err = openToolchainForEnv(ctx, opt.CacheDir, opt.Target, o.values["verify-toolchain"] != "", o.toolchainProgress(errOut))
 		if err != nil {
 			if errors.Is(err, toolchain.ErrUntrusted) {
@@ -280,6 +283,9 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 			return phase("ENV_TOOLCHAIN_MISSING", err)
 		}
 		defer releaseAfter(&resultErr, tools.Close)
+	}
+	if err := toolchain.RequirePin(root, opt.CacheDir, opt.Target, tools); err != nil {
+		return err
 	}
 	if m.Toolchain.Flavor == tools.Flavor && m.Toolchain.Digest != "" && m.Toolchain.Digest != tools.ID && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 已登记工具链 %s 与当前工具链 %s 不符", m.Toolchain.Digest, tools.ID),

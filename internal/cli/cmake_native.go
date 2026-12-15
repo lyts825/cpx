@@ -63,7 +63,7 @@ func loadCMakeGraphs(ctx context.Context, root string, o options, opt resolve.Op
 	if !model.SupportedTarget(opt.Target) {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	if opt.Target != toolchain.HostTarget() && !opt.LocalMSVC {
+	if opt.Target != toolchain.HostTarget() && !opt.LocalMSVC && !toolchain.SupportsCross(opt.Target) {
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件只提供 %s 工具链", toolchain.HostTarget())
 	}
 	return cmakeproject.Load(ctx, root, opt.Target, opt.Profile, o.cmakeDefinitions)

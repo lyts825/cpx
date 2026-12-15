@@ -92,7 +92,7 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 		return err
 	}
 	target := o.values["target"]
-	if name != "info" && target != "" && (!canBuildHere(target) || model.IsWASI(target)) {
+	if name != "info" && target != "" && (!canBuildHere(target) || model.IsWASI(target) || toolchain.IsCross(target)) {
 		return usageError("本机编译器不支持目标 %q", target)
 	}
 	asJSON := o.values["json"] != ""
@@ -256,6 +256,12 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 	root = cmp.Or(o.compilerRoot, root)
 	selector, target := o.values["compiler"], o.values["target"]
 	if selector == "default" || selector == "bundled" {
+		return nil
+	}
+	if toolchain.IsCross(target) {
+		if selector != "" {
+			return usageError("交叉编译请使用目标工具链，不能选择本机编译器")
+		}
 		return nil
 	}
 	if model.IsWASI(target) {

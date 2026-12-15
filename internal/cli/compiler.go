@@ -57,7 +57,7 @@ func compilerCommand(ctx context.Context, cmd command, args []string, inv Invoca
 		return nil
 	}
 	switch sub.name {
-	case "configure", "check", "prepare", "repair":
+	case "configure", "check", "prepare", "repair", "pin", "unpin":
 	default:
 		return localCompilerCommand(ctx, sub.name, o, out, errOut)
 	}
@@ -74,6 +74,12 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 	}
 	mode, source, root := entry.mode, entry.source, entry.root
 	if err := o.selectEnvironment(root); err != nil {
+		return err
+	}
+	if operation == "unpin" {
+		return unpinCompiler(ctx, source, o, out)
+	}
+	if _, err := model.ReadToolchainPins(source); err != nil {
 		return err
 	}
 	if len(o.cmakeDefinitions) != 0 && mode != model.BuildSystemCMakeNative {
@@ -145,20 +151,27 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 	}
 	opt.Context, opt.Progress = ctx, o.downloadProgress(errOut)
 	tools := o.checkedCompiler
+	origin := toolchain.Source{Location: o.values["source"], Fetch: opt.Fetch && !opt.Offline && !opt.Frozen}
+	if origin.Location != "" && (tools != nil || model.IsWASI(opt.Target) || opt.Target == model.MSVCTarget) {
+		return usageError("--source 仅适用于发行版的原生或交叉编译工具链")
+	}
 	if tools == nil {
-		progress := o.toolchainProgress(errOut)
-		if operation == "repair" && opt.Target != model.MSVCTarget {
-			if err := toolchain.Repair(ctx, opt.CacheDir, opt.Target, opt.Fetch, progress); err != nil {
+		if operation != "pin" {
+			if err := toolchain.RequirePin(source, opt.CacheDir, opt.Target, nil); err != nil {
 				return err
 			}
 		}
-		full := o.values["verify-toolchain"] != "" || operation == "prepare" || operation == "repair"
+		progress := o.toolchainProgress(errOut)
+		if operation == "repair" && opt.Target != model.MSVCTarget {
+			if err := toolchain.Repair(ctx, opt.CacheDir, opt.Target, origin, progress); err != nil {
+				return err
+			}
+		}
+		full := o.values["verify-toolchain"] != "" || operation == "prepare" || operation == "repair" || operation == "pin"
 		if operation == "repair" && opt.Target == model.MSVCTarget {
 			tools, err = toolchain.RepairMSVC(ctx, opt.CacheDir)
-		} else if model.IsWASI(opt.Target) {
-			tools, err = toolchain.OpenWASI(ctx, opt.CacheDir, opt.Target, opt.Fetch, progress)
 		} else {
-			tools, err = toolchain.OpenContextWithProgress(ctx, opt.CacheDir, opt.Target, full, progress)
+			tools, err = toolchain.OpenFrom(ctx, opt.CacheDir, opt.Target, full, origin, progress)
 		}
 		if err != nil {
 			if errors.Is(err, toolchain.ErrUntrusted) {
@@ -168,12 +181,23 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		}
 		defer releaseAfter(&resultErr, tools.Close)
 	}
+	if operation != "pin" {
+		if err := toolchain.RequirePin(source, opt.CacheDir, opt.Target, tools); err != nil {
+			return err
+		}
+	}
 	cached := false
 	if !o.compilerProbed {
-		force := operation == "check" || operation == "repair" || o.values["verify-toolchain"] != ""
+		force := operation == "check" || operation == "repair" || operation == "pin" || o.values["verify-toolchain"] != ""
 		cached, err = o.checkCompiler(ctx, opt.CacheDir, tools, profile, force, errOut)
 		if err != nil {
 			return phase("COMPILER_CHECK_FAILED", err)
+		}
+	}
+	if operation == "pin" {
+		pin := tools.Pin()
+		if err := writeCompilerPin(ctx, source, opt.Target, &pin); err != nil {
+			return err
 		}
 	}
 	delete(o.values, "verify-toolchain") // The probe already checked the requested tree.
@@ -221,6 +245,9 @@ func printCompilerResult(out io.Writer, r compilerResult) error {
 		status += "，未修改本机安装"
 	}
 	lines := []string{fmt.Sprintf("%s（%s / %s / %s）", status, r.Toolchain, r.Target, r.Profile)}
+	if r.Operation == "pin" {
+		lines = append(lines, "已固定工具链 "+filepath.Join(r.Project, model.ToolchainFile), "工具链摘要 "+r.ToolchainDigest)
+	}
 	if r.Operation == "configure" {
 		lines = append(lines, "配置方式 "+r.Mode)
 	}

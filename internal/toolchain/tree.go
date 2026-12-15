@@ -43,10 +43,10 @@ type treeIndex struct {
 }
 
 func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
-	if err := authenticate(ctx, embeddedTree, treeSHA256, "tree index", maxTreeSize); err != nil {
+	if err := authenticate(ctx, metadata.release.tree, metadata.release.treeDigest, "tree index", maxTreeSize); err != nil {
 		return nil, err
 	}
-	reader, err := openZstd(embeddedTree, maxTreeSize, 1)
+	reader, err := openZstd(metadata.release.tree, maxTreeSize, 1)
 	if err != nil {
 		return nil, err
 	}

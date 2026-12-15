@@ -1,0 +1,21 @@
+{
+  "zig_version": "0.14.1",
+  "checksum_source": "https://ziglang.org/download/index.json",
+  "windows-amd64": {
+    "target": "x86_64-unknown-linux-gnu",
+    "compiler_target": "x86_64-linux-gnu.2.17",
+    "sysroot": {
+      "filename": "cpx-linux-sysroot.tar",
+      "source": "runtime/linux-amd64/cpx-linux-sysroot.tar",
+      "objcopy": "GNU Binutils for Ubuntu 2.46",
+      "sha256": "46219ffd0da929152e3f68a9120ac1e41e6dbaace790a66acb84068759edd1d0",
+      "size": 3440640,
+      "recipe": "scripts/prepare_linux_sysroot.py"
+    }
+  },
+  "linux-amd64": {
+    "target": "x86_64-w64-windows-gnu",
+    "compiler_target": "x86_64-windows-gnu",
+    "sysroot": ["lib/libc/include/any-windows-any/", "lib/libc/include/x86-windows-gnu/", "lib/libc/mingw/"]
+  }
+}

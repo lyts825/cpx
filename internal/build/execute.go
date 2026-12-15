@@ -322,7 +322,11 @@ func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script
 			args = append(args, file)
 		}
 	}
-	return tool, append(args, libraries...)
+	args = append(args, libraries...)
+	if opt.Tools.Flavor == "clang-linux" {
+		args = append(args, opt.Tools.LinuxLinkInputs(u.kind == "sharedlib", p.useCXX && !u.cABIBoundary() && p.runtimeLibrary == "")...)
+	}
+	return tool, args
 }
 
 func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {

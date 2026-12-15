@@ -101,6 +101,9 @@ func (b executor) probeDrivers(ctx context.Context, dir string, profile model.Pr
 		}
 		output := filepath.Join(dir, probe.name+".exe")
 		inputs := []linkInput{{Input: actioncache.Input{Path: object}}, {Input: actioncache.Input{Path: lib}}}
+		if probe.cxx && p.runtimeLibrary != "" {
+			inputs = append(inputs, linkInput{Input: actioncache.Input{Path: p.runtimeLibrary}})
+		}
 		linker, _ := t.VerifiedFile("bin/ld.lld.exe")
 		tool, args := linkArguments(b.opt, p, u, output, "", linker, "", inputs, nil, false)
 		if err := b.command(ctx, dir, tool, args); err != nil {

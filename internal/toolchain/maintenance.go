@@ -14,16 +14,18 @@ import (
 // Description is a cheap inventory, never proof that a compiler is usable.
 // A request for information must not install anything or start a new driver.
 type Description struct {
-	Target  string `json:"target"`
-	Flavor  string `json:"toolchain"`
-	Version string `json:"version,omitempty"`
-	Digest  string `json:"toolchain_digest,omitempty"`
-	Status  string `json:"status"`
-	Root    string `json:"root,omitempty"`
-	CC      string `json:"cc,omitempty"`
-	CXX     string `json:"cxx,omitempty"`
-	AR      string `json:"ar,omitempty"`
-	Linker  string `json:"linker,omitempty"`
+	Archive  string `json:"archive,omitempty"`
+	Embedded bool   `json:"embedded"`
+	Target   string `json:"target"`
+	Flavor   string `json:"toolchain"`
+	Version  string `json:"version,omitempty"`
+	Digest   string `json:"toolchain_digest,omitempty"`
+	Status   string `json:"status"`
+	Root     string `json:"root,omitempty"`
+	CC       string `json:"cc,omitempty"`
+	CXX      string `json:"cxx,omitempty"`
+	AR       string `json:"ar,omitempty"`
+	Linker   string `json:"linker,omitempty"`
 }
 
 func Describe(cache, target string) (Description, error) {
@@ -40,6 +42,8 @@ func Describe(cache, target string) (Description, error) {
 	if platform.IsWASI(target) {
 		spec, _ := wasiPackage(target)
 		d.Version, d.Flavor = spec.Version, "wasi-sdk"
+		_, pin := wasiPackage(target)
+		d.Archive = pin.Filename
 		suffix := ""
 		if runtime.GOOS == "windows" {
 			suffix = ".exe"
@@ -52,9 +56,10 @@ func Describe(cache, target string) (Description, error) {
 			return d, fmt.Errorf("%w: %v", ErrUntrusted, err)
 		}
 		d.Flavor, d.Version = m.Flavor, m.Source.Version
+		d.Archive, d.Embedded = archiveName(target), m.release.archive != ""
 		toolPath := func(t tool) string { return filepath.Join(d.Root, filepath.FromSlash(t.Path)) }
 		d.CC, d.CXX, d.AR = toolPath(m.CC), toolPath(m.CXX), toolPath(m.AR)
-		if m.Flavor == "llvm-mingw" {
+		if m.Flavor == "llvm-mingw" || m.Flavor == "clang-linux" {
 			d.Linker = filepath.Join(d.Root, "bin", "ld.lld.exe")
 		}
 	}
@@ -74,12 +79,12 @@ func RepairMSVC(ctx context.Context, cache string) (*Tools, error) {
 
 // Repair replaces only an owned, digest-addressed snapshot. Verify the
 // replacement in staging before switching it under the installation lock.
-func Repair(ctx context.Context, cache, target string, download bool, progress func(InstallEvent)) error {
+func Repair(ctx context.Context, cache, target string, source Source, progress func(InstallEvent)) error {
 	if cache == "" {
 		return errors.New("toolchain cache path is empty")
 	}
 	id := DigestForTarget(target)
-	if !validDigest(id) || target != HostTarget() && !platform.IsWASI(target) {
+	if !validDigest(id) || target != HostTarget() && !platform.IsWASI(target) && !SupportsCross(target) {
 		return fmt.Errorf("TOOLCHAIN_MISSING: no release for %s", target)
 	}
 	root, err := filepath.Abs(filepath.Join(cache, "toolchains", id))
@@ -109,7 +114,7 @@ func Repair(ctx context.Context, cache, target string, download bool, progress f
 	}
 	if platform.IsWASI(target) {
 		spec, pin := wasiPackage(target)
-		return replaceWASI(ctx, root, spec, pin, download, hasDest, progress)
+		return replaceWASI(ctx, root, spec, pin, source.Fetch, hasDest, progress)
 	}
 	m, err := readIndex(target)
 	if err != nil {
@@ -118,5 +123,6 @@ func Repair(ctx context.Context, cache, target string, download bool, progress f
 	if err := checkHost(m); err != nil {
 		return err
 	}
+	m.source = source
 	return install(ctx, m, root, hasDest, progress)
 }

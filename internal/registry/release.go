@@ -15,7 +15,7 @@ import (
 
 const maxSums = 16 << 10
 
-var releaseAsset = regexp.MustCompile(`^(?:cpx(?:-vm)?-(?:windows-amd64\.exe|linux-amd64)|cpx-(?:offline-)?registry\.zip|wasi-sdk-[0-9]+\.[0-9]+-x86_64-(?:windows|linux)\.tar\.gz)$`)
+var releaseAsset = regexp.MustCompile(`^(?:cpx(?:-vm|-light)?-(?:windows-amd64\.exe|linux-amd64)|cpx-toolchain-(?:windows|linux)-amd64(?:-cross)?\.tar\.zst|cpx-(?:offline-)?registry\.zip|wasi-sdk-[0-9]+\.[0-9]+-x86_64-(?:windows|linux)\.tar\.gz)$`)
 
 // Bind the checksums to the verifier's own release version. A valid
 // registry signature or a signature from another release is insufficient.
@@ -123,6 +123,11 @@ func checkReleaseFiles(dir string, sums []byte, only string) error {
 	for _, host := range []string{"linux-amd64", "windows-amd64.exe"} {
 		if seen["cpx-"+host] != seen["cpx-vm-"+host] {
 			return fmt.Errorf("missing cpx or cpx-vm counterpart for %s", host)
+		}
+		base := "cpx-toolchain-" + strings.TrimSuffix(host, ".exe")
+		if seen["cpx-light-"+host] != seen[base+".tar.zst"] ||
+			!seen["cpx-"+host] && (seen["cpx-light-"+host] || seen[base+"-cross.tar.zst"]) {
+			return fmt.Errorf("incomplete toolchain release for %s", host)
 		}
 	}
 	return nil

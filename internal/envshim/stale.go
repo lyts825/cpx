@@ -24,6 +24,18 @@ func WorkspaceDigest(root, profile string) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
+	pins, err := model.ReadToolchainPins(root)
+	if err != nil {
+		return "", err
+	}
+	if len(pins.Entries) != 0 {
+		data, err := pins.Encode()
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s:%d:", model.ToolchainFile, len(data))
+		h.Write(data)
+	}
 	for _, dir := range append([]string{"."}, m.Workspace.Members...) {
 		item := m
 		if dir != "." {

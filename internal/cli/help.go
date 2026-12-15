@@ -198,6 +198,8 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
+	case (cmdName == "prepare" || cmdName == "repair") && key == "source":
+		return "指定工具链归档、本地目录或 HTTPS 镜像根地址，联网需要 --fetch"
 	case cmdName == "clean" && key == "env":
 		return "删除选中的项目环境，可用 --env-name 指定名称"
 	case cmdName == "variants" && key == "verify":

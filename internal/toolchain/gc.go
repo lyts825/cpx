@@ -69,7 +69,7 @@ func PruneWithProtected(cacheDir string, cutoff time.Time, dryRun bool, protecte
 		if protected[identity] {
 			continue
 		}
-		if identity == bundleSHA256 {
+		if identity == bundleSHA256 || identity == crossRelease.digest {
 			result.current++
 			continue
 		}

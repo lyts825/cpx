@@ -21,7 +21,11 @@ import (
 
 func install(ctx context.Context, metadata *index, destination string, hasDest bool, progress func(InstallEvent)) error {
 	started := time.Now()
-	if err := authenticate(ctx, embeddedBundle, bundleSHA256, "archive", maxBundleSize); err != nil {
+	data, err := metadata.payload(ctx)
+	if err != nil {
+		return err
+	}
+	if err := authenticate(ctx, data, metadata.release.digest, "archive", maxBundleSize); err != nil {
 		return untrusted(ctx, err)
 	}
 	tree, err := readTree(ctx, metadata)
@@ -43,13 +47,13 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(extract(ctx, root, tree, metadata, progress), root.Close()); err != nil {
+	if err := errors.Join(extract(ctx, root, tree, metadata, data, progress), root.Close()); err != nil {
 		return untrusted(ctx, err)
 	}
-	if err := platform.WriteFile(filepath.Join(work, leaseName), []byte(bundleSHA256+"\n"), 0o600); err != nil {
+	if err := platform.WriteFile(filepath.Join(work, leaseName), []byte(metadata.release.digest+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := platform.WriteFile(filepath.Join(work, readyName), []byte(bundleSHA256+"\n"), 0o600); err != nil {
+	if err := platform.WriteFile(filepath.Join(work, readyName), []byte(metadata.release.digest+"\n"), 0o600); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -71,8 +75,8 @@ func untrusted(ctx context.Context, err error) error {
 	return fmt.Errorf("%w: %v", ErrUntrusted, err)
 }
 
-func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *index, progress func(InstallEvent)) error {
-	decoder, err := openZstd(embeddedBundle, maxExpandedSize, 2)
+func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *index, data string, progress func(InstallEvent)) error {
+	decoder, err := openZstd(data, maxExpandedSize, 2)
 	if err != nil {
 		return err
 	}

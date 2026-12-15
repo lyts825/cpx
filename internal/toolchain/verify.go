@@ -24,8 +24,10 @@ func verifyInstalled(ctx context.Context, directory string, metadata *index, ful
 	}
 	defer root.Close()
 	if full {
-		if err := authenticate(ctx, embeddedBundle, bundleSHA256, "archive", maxBundleSize); err != nil {
-			return err
+		if dist := metadata.release; dist.archive != "" {
+			if err := authenticate(ctx, dist.archive, dist.digest, "archive", maxBundleSize); err != nil {
+				return err
+			}
 		}
 		tree, err := readTree(ctx, metadata)
 		if err != nil {
@@ -242,7 +244,7 @@ func verifyTree(ctx context.Context, root *os.Root, metadata *index, tree *treeI
 		case ".":
 			return nil
 		case readyName, leaseName:
-			ok, err := hasMarker(root, name, bundleSHA256+"\n")
+			ok, err := hasMarker(root, name, metadata.release.digest+"\n")
 			if err != nil || !ok {
 				return fmt.Errorf("invalid toolchain marker %s", name)
 			}

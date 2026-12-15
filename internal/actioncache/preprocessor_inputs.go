@@ -13,12 +13,13 @@ import (
 )
 
 type ppProof struct {
-	action    Action
-	macros    map[string][]ppMacro
-	sensitive map[string]bool
-	command   map[string]bool
-	budget    *int
-	record    func(localTraversal)
+	objectStack []string
+	action      Action
+	macros      map[string][]ppMacro
+	sensitive   map[string]bool
+	command     map[string]bool
+	budget      *int
+	record      func(localTraversal)
 }
 
 const maxPPProofSteps = 1 << 22
@@ -448,6 +449,17 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 			return p.unprovedHeader(path)
 		}
 		for _, m := range p.macros[name] {
+			// The replacement of an object-like macro cannot expand that
+			// same macro again during rescanning. A union of definitions
+			// from several stdint.h files can otherwise form a cycle.
+			// Check each alternative and any caller-supplied argument list.
+			nested := p
+			if !m.function && (len(tail) == 0 || tail[0].text != "(") {
+				if slices.Contains(p.objectStack, name) {
+					continue
+				}
+				nested.objectStack = append(p.objectStack, name)
+			}
 			bodies, remaining, applies, ok := p.expandPPMacro(m, tail, depth)
 			if !applies {
 				continue
@@ -473,7 +485,7 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 					}
 					body = append(append([]ppToken(nil), body...), remaining[:end]...)
 				}
-				if err := p.verifyCondition(path, body, depth+1, true); err != nil {
+				if err := nested.verifyCondition(path, body, depth+1, true); err != nil {
 					return err
 				}
 			}

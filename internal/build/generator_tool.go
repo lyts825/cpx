@@ -193,11 +193,17 @@ func buildNativeGeneratorTool(ctx context.Context, graph model.Graph, opt Option
 	consumerTarget := opt.Target
 	opt.Target, opt.Export, opt.DependenciesOnly, opt.SyncOnly = graph.Host, false, false, false
 	if opt.Tools == nil || opt.Tools.Target != graph.Host {
+		if err := toolchain.RequirePin(opt.Root, opt.CacheDir, graph.Host, nil); err != nil {
+			return nil, nil, err
+		}
 		tools, err := toolchain.OpenContext(ctx, opt.CacheDir, graph.Host, false)
 		if err != nil {
 			return nil, nil, fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: open toolchain for build host %s: %w", graph.Host, err)
 		}
 		defer func() { resultErr = errors.Join(resultErr, tools.Close()) }()
+		if err := toolchain.RequirePin(opt.Root, opt.CacheDir, graph.Host, tools); err != nil {
+			return nil, nil, err
+		}
 		opt.Tools = tools.WithCompilerDefaults()
 	}
 	workspace, err := model.LoadManifest(opt.Root)

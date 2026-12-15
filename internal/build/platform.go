@@ -275,6 +275,9 @@ func selectRuntime(tools *toolchain.Tools, p *plan) error {
 		return fmt.Errorf("TARGET_UNSUPPORTED: crt requires %s", model.MSVCTarget)
 	}
 	system := model.OSForTarget(tools.Target)
+	if tools.Flavor == "clang-linux" && len(p.profile.Sanitize) != 0 {
+		return fmt.Errorf("TARGET_RESOURCE_MISSING: Linux cross sysroot has no sanitizer runtime")
+	}
 	if zigToolchain(tools) && slices.Contains(p.profile.Sanitize, "address") {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: embedded Zig toolchain %s has no address sanitizer runtime for %s", tools.ID, tools.Target)
 	}
@@ -362,7 +365,9 @@ func linkFlags(opt Options, p *plan, u *unit, main, importLib string) (string, [
 			flags = append(flags, "-Wl,--strip-all")
 		}
 	case "windows":
-		flags = append(flags, "-Wl,--no-insert-timestamp")
+		if !zigToolchain(opt.Tools) {
+			flags = append(flags, "-Wl,--no-insert-timestamp")
+		}
 		if p.runtime == "static" && useCXX {
 			flags = append(flags, "-static")
 		}
@@ -425,7 +430,18 @@ func systemLibraries(tools *toolchain.Tools, names []string) (flags, files []str
 		if model.IsWASI(tools.Target) && !platform.WASISystemLibrary(tools.Target, name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: system library %s is unavailable on %s", name, tools.Target)
 		}
-		if zigToolchain(tools) && !zigSystemLibrary(name) {
+		if tools.Flavor == "clang-linux" && zigSystemLibrary(name) {
+			// The driver explicitly links the pinned versioned glibc stubs.
+			continue
+		}
+		if zigToolchain(tools) && tools.Target == model.WindowsTarget {
+			if !platform.WindowsSystemDLL(name + ".dll") {
+				return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is not a Windows system library", name)
+			}
+			flags = append(flags, "-l"+name)
+			continue
+		}
+		if (zigToolchain(tools) || tools.Flavor == "clang-linux") && !zigSystemLibrary(name) {
 			return nil, nil, fmt.Errorf("TARGET_UNSUPPORTED: %s is unavailable in the %s system library baseline", name, tools.Target)
 		}
 		if tools.Target == model.MSVCTarget {
@@ -533,9 +549,9 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 		return nil
 	}
 	root := tools.Root
-	if model.IsWASI(tools.Target) {
+	if model.IsWASI(tools.Target) || tools.Flavor == "clang-linux" {
 		return nil
-	} // Driver arguments already provide the WASI sysroot.
+	} // Driver arguments already provide the sysroot.
 	if zigToolchain(tools) {
 		lib := filepath.Join(root, "lib")
 		var include []string
@@ -544,7 +560,11 @@ func ideFlags(tools *toolchain.Tools, language string) []string {
 		}
 		include = append(include, filepath.Join(lib, "include"))
 		sys := filepath.Join(lib, "libc", "include")
-		for _, dir := range []string{"x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any"} {
+		dirs := []string{"x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any"}
+		if tools.Target == model.WindowsTarget {
+			dirs = []string{"x86-windows-gnu", "any-windows-any"}
+		}
+		for _, dir := range dirs {
 			include = append(include, filepath.Join(sys, dir))
 		}
 		include = append(include, filepath.Join(lib, "libunwind", "include"))
