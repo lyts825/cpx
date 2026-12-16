@@ -173,6 +173,18 @@ def restore():
     return data
 
 
+def diagnostic_hints(output):
+    # Only line numbers and fixed error categories may leave the private test run.
+    hints = {"line " + n for n in re.findall(r"_test\.go:([1-9][0-9]{0,5}):", output)}
+    message = output.lower()
+    for category in ("access is denied", "permission denied", "cannot find the file",
+                     "cannot find the path", "not supported", "invalid handle", "exit status",
+                     "timed out", "timeout", "already exists", "being used by another process"):
+        if category in message:
+            hints.add(category)
+    return hints
+
+
 def verify(archive, race):
     private = archive is None
     data = restore() if private else read_archive(archive)
@@ -189,6 +201,7 @@ def verify(archive, race):
         command.append("./...")
         passed, skipped = collections.Counter(), collections.Counter()
         failures, started = set(), set()
+        hints = collections.defaultdict(set)
         tails = collections.defaultdict(lambda: collections.deque(maxlen=40))
         env = dict(os.environ, CPX_VERIFICATION_FIXTURES=str(config.parent / ".qa"))
         # Public job logs must never contain compiler excerpts or private test output.
@@ -198,14 +211,20 @@ def verify(archive, race):
             for line in proc.stdout:
                 event = json.loads(line)
                 package, test, action = event.get("Package", ""), event.get("Test", ""), event["Action"]
-                if action == "output" and not private:
-                    tails[package].append(event["Output"])
+                if action == "output":
+                    if private:
+                        hints[package, test].update(diagnostic_hints(event["Output"]))
+                    else:
+                        tails[package].append(event["Output"])
                 elif action == "build-output" and not private:
                     print(event["Output"], file=sys.stderr, end="")
                 elif action == "fail":
                     if private and test:
                         # Correlate with a local top-level test without logging names or subtest inputs.
-                        test = hashlib.sha256(test.partition("/")[0].encode()).hexdigest()[:12]
+                        token = hashlib.sha256(test.partition("/")[0].encode()).hexdigest()[:12]
+                        print(json.dumps(dict(case=token, elapsed=event.get("Elapsed"),
+                                              hints=sorted(hints[package, test]))))
+                        test = token
                     failures.add(package + ("/" + test if test else ""))
                     if not test and not private:
                         print("".join(tails[package]), file=sys.stderr, end="")

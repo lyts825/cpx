@@ -94,3 +94,5 @@ Git 只保存 [`release/verification.json`](../release/verification.json) 中的
 3. 运行 `python3 scripts/release_gate.py upload ../verification.zip --repo lyts825/cpx`。脚本按 SHA-256 区分验证包，压缩后通过 GitHub CLI 加密分片。上传成功后再推送新清单。旧版本仍需重跑时保留对应的密钥。
 
 拉取请求和普通开发分支运行公开的构建、静态检查和离线检查。受信任的分支和标签还要在 Windows 和 Linux 上还原验证包并执行回归，Linux 启用竞态检测。缺片、摘要或清单不符、测试失败、任一必需套件没有实际通过的用例，都会阻止打包。
+
+**定位失败用例**　公开日志用 `case` 标识顶层用例，值为用例函数名的 SHA-256 前 12 个小写十六进制字符。`hints` 只列出可识别的行号和预设错误类别。请在本机用同一份验证包复现，查看完整输出。
