@@ -1,5 +1,9 @@
 # cpx 开发状态
 
+## 维护双平台回归检查 · 2026-12-16
+
+`fba516b` 将 Team 版[回归检查](README.md#运行回归检查)改为从独立的 GitHub Actions 环境读取加密分片。Windows 统一使用运行器的临时目录，Linux 普通用户在测试结束后清理只读缓存。[验证清单](release/verification.json)更新了摘要，保留 217 项输入和 18 个套件，包含 Team 共享缓存检查。版本号与发行文件不变。完整结果见 [Team CI](https://github.com/lyts825/cpx/actions/workflows/ci.yml?query=branch%3Ateam)。
+
 ## 3.0.0-team.1 独立 Team 版 · 2026-12-15
 
 **已完成本地验收。** 以个人版 `v3.0.0-dev.12`（`63532f2`）为基线，Team 版在 `team` 分支独立维护。由本轮维护者负责 P3 共享缓存、发行隔离和双平台验证。实现提交 `de5589c`，版本标签 `v3.0.0-team.1`。个人版后续变更按需单独移植，不自动合并两个分支。

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "version": "3.0.0-team.1",
-  "sha256": "ea94d83f64468a499ba0dd7b9ca95ff5b7cd6cb60bf4ab7f622958c4caa084f0",
+  "sha256": "59aeb1b94e4835f54bb90f8bdeb27911acfd8b548d05ca392740edd8321a6c6e",
   "files": 217,
   "packages": [
     "cpx/internal/actioncache",
