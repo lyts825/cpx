@@ -4,7 +4,7 @@
 
 ## 版本核对
 
-截至 2026-12-15，GitHub 的 `main` 分支维护个人版 `3.0.0-dev.15`，`team` 分支维护 Team 版 `3.0.0-team.1`。各版本的提交和交付目录见[版本索引](CHANGELOG.md#versions)。
+截至 2026-12-16，GitHub 的 `main` 分支维护个人版 `3.0.0-dev.15`，`team` 分支维护 Team 版 `3.0.0-team.1`。各版本的提交和交付目录见[版本索引](CHANGELOG.md#versions)。
 
 用 `git worktree list` 查看各分支所在目录。查看源码时，以 [VERSION](internal/version/VERSION) 中的版本号和 [version.go](internal/version/version.go) 中的 `Edition` 为准。
 
@@ -13,7 +13,13 @@
 | GitHub 公开版 | 合入 3.0 开发源码前，`main` 位于 `781724a`，文件树与[公开版 1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0) 的 `4e56494` 相同。两个程序、离线注册表和校验清单的 SHA-256 均与本机 `dist/1.0.0/` 一致 |
 | 本地程序 | `dist/` 下共 21 个版本目录、173 个主文件。此前核对的 159 个文件和本轮新增的 14 个文件均通过 SHA-256 校验。Windows 程序报告的版本与目录名一致 |
 | 独立库 | `dist/libraries/` 下 28 份源码包的版本、修订和摘要均与各自配方一致。另有 0.1.0 和 0.2.0 两份独立算法头文件包 |
-| 回归输入 | 16 份验证包的摘要与各版本的 `release/verification.json` 一致。个人版 `dev.15` 和 Team 版 `team.1` 分别使用 216 项和 217 项输入。本次未重跑回归套件 |
+| 回归输入 | 12 月 15 日核对的 16 份验证包与当时的清单一致。12 月 16 日更新了私有验证包的缓存清理逻辑。个人版和 Team 版分别保留 216 项和 217 项输入，版本号与发行文件不变 |
+
+## 维护双平台回归检查 · 2026-12-16
+
+`48f0ef5` 将个人版[回归检查](docs/release.md#verification)改为从受限的 GitHub Actions 环境读取加密分片。Windows 使用运行器的临时目录，避免短路径别名干扰路径比对。Linux 普通用户在测试结束后清理只读缓存，保留原有权限检查。
+
+本地复现涉及的 Windows 五个套件通过 332 项、跳过 8 项，WSL Linux 三个套件启用竞态检测后通过 243 项、跳过 3 项。完整结果见[个人版 CI](https://github.com/lyts825/cpx/actions/workflows/ci.yml?query=branch%3Amain) 和 [Team CI](https://github.com/lyts825/cpx/actions/workflows/ci.yml?query=branch%3Ateam)。
 
 ## 3.0.0-dev.15 扩展算法与数据结构 · 2026-12-15
 

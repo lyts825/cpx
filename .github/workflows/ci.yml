@@ -109,6 +109,9 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ($IsWindows) {
+            # Use one path spelling for temporary projects and canonical cache roots.
+            $env:TMP = $env:RUNNER_TEMP
+            $env:TEMP = $env:RUNNER_TEMP
             python -I -B scripts/release_gate.py verify --from-secrets
           } else {
             $env:CGO_ENABLED = '1'

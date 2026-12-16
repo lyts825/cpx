@@ -203,7 +203,10 @@ def verify(archive, race):
                 elif action == "build-output" and not private:
                     print(event["Output"], file=sys.stderr, end="")
                 elif action == "fail":
-                    failures.add(package + ("/" + test if test and not private else ""))
+                    if private and test:
+                        # Correlate with a local top-level test without logging names or subtest inputs.
+                        test = hashlib.sha256(test.partition("/")[0].encode()).hexdigest()[:12]
+                    failures.add(package + ("/" + test if test else ""))
                     if not test and not private:
                         print("".join(tails[package]), file=sys.stderr, end="")
                 elif test and "/" not in test:
