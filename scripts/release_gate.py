@@ -5,10 +5,12 @@ The deterministic archive is kept outside Git. Go's overlay leaves checkouts unt
 """
 
 import argparse
+import base64
 import collections
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import re
@@ -22,6 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "release/verification.json"
 VERSION = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
 MAX_BYTES = 32 << 20
+# Keep each ASCII value below the Windows environment variable size limit.
+PART_SIZE = 32000
+MAX_PARTS = 16
+BRANCH = "team" if "-team." in VERSION else "main"
+ENVIRONMENT = f"cpx-verification-{BRANCH}"
 PATH = re.compile(r"internal/(?:[a-z][a-z0-9_]*/)+[a-zA-Z0-9_]+_test\.go")
 FIXTURES = {".qa/m5-wasi/generator.wasm", ".qa/m5-wasi/network.wasm",
             ".qa/wasirun-threads/blocked.wasm", ".qa/wasirun-threads/parallel.wasm",
@@ -81,13 +88,16 @@ def require_core(pin):
         raise ValueError(f"missing mandatory suites: {sorted(missing)}")
 
 
-def overlay(archive, work):
+def read_archive(archive):
+    with archive.open("rb") as stream:
+        return stream.read(MAX_BYTES + 1)
+
+
+def overlay(data, work):
     pin = json.loads(PIN.read_text(encoding="utf-8"))
     require_core(pin)
     if pin["format"] != 1 or pin["version"] != VERSION:
         raise ValueError(f"expected verification inputs for cpx {VERSION}")
-    with archive.open("rb") as stream:
-        data = stream.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES or hashlib.sha256(data).hexdigest() != pin["sha256"]:
         raise ValueError("verification archive SHA-256 mismatch")
     replace = {}
@@ -116,9 +126,58 @@ def overlay(archive, work):
     return pin, config
 
 
-def verify(archive, race):
+def encode_parts(data):
+    encoded = base64.b64encode(lzma.compress(data, format=lzma.FORMAT_XZ, preset=6))
+    if len(encoded) > MAX_PARTS * PART_SIZE:
+        raise ValueError("verification archive exceeds the configured Actions secret slots")
+    return [encoded[i:i + PART_SIZE] for i in range(0, len(encoded), PART_SIZE)]
+
+
+def upload(archive, repo):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("expected --repo OWNER/REPO")
+    data = read_archive(archive)
     with tempfile.TemporaryDirectory(prefix="cpx-verification-") as temp:
-        pin, config = overlay(archive, Path(temp))
+        pin, _ = overlay(data, Path(temp))
+    parts = encode_parts(data)
+    endpoint = f"repos/{repo}/environments/{ENVIRONMENT}"
+    settings = json.loads(subprocess.check_output(["gh", "api", endpoint]))
+    policy = settings.get("deployment_branch_policy") or {}
+    if not policy.get("custom_branch_policies"):
+        raise ValueError(f"restrict {ENVIRONMENT} to trusted refs before uploading")
+    rules = json.loads(subprocess.check_output(["gh", "api", endpoint + "/deployment-branch-policies"]))
+    allowed = {("branch", BRANCH), ("tag", "v*-team.*" if BRANCH == "team" else "v*")}
+    actual = {(r["type"], r["name"]) for r in rules["branch_policies"]}
+    if rules["total_count"] != len(actual) or ("branch", BRANCH) not in actual or not actual <= allowed:
+        raise ValueError(f"unexpected branch or tag access to {ENVIRONMENT}")
+    for index, part in enumerate(parts, 1):
+        key = f"CPX_VERIFY_{pin['sha256'].upper()}_{index:02d}"
+        # Only gh receives the value, on stdin. It encrypts it before sending.
+        subprocess.run(["gh", "secret", "set", key, "--env", ENVIRONMENT, "--repo", repo],
+                       input=part, check=True, capture_output=True)
+    print(f"{repo}: stored {len(parts)} encrypted parts in {ENVIRONMENT} for {pin['sha256']}")
+
+
+def restore():
+    # Remove all slots before invoking any child process, including Go.
+    parts = [os.environ.pop(f"CPX_VERIFY_{i:02d}", "") for i in range(1, MAX_PARTS + 1)]
+    while parts and not parts[-1]:
+        parts.pop()
+    if not parts or any(len(p) != PART_SIZE for p in parts[:-1]) or len(parts[-1]) > PART_SIZE:
+        raise ValueError(f"missing or invalid verification parts in {ENVIRONMENT}")
+    compressed = base64.b64decode("".join(parts), validate=True)
+    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 << 20)
+    data = decoder.decompress(compressed, max_length=MAX_BYTES + 1)
+    if len(data) > MAX_BYTES or not decoder.eof or decoder.unused_data:
+        raise ValueError("incomplete, oversized or trailing verification data")
+    return data
+
+
+def verify(archive, race):
+    private = archive is None
+    data = restore() if private else read_archive(archive)
+    with tempfile.TemporaryDirectory(prefix="cpx-verification-") as temp:
+        pin, config = overlay(data, Path(temp))
         go = subprocess.check_output(["go", "version"], text=True, cwd=ROOT).strip()
         revision = os.environ.get("GITHUB_SHA")
         if not revision:
@@ -132,17 +191,20 @@ def verify(archive, race):
         failures, started = set(), set()
         tails = collections.defaultdict(lambda: collections.deque(maxlen=40))
         env = dict(os.environ, CPX_VERIFICATION_FIXTURES=str(config.parent / ".qa"))
-        with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, encoding="utf-8", errors="replace") as proc:
+        # Public job logs must never contain compiler excerpts or private test output.
+        with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL if private else None,
+                              encoding="utf-8", errors="replace") as proc:
             for line in proc.stdout:
                 event = json.loads(line)
                 package, test, action = event.get("Package", ""), event.get("Test", ""), event["Action"]
-                if action == "output":
+                if action == "output" and not private:
                     tails[package].append(event["Output"])
-                elif action == "build-output":
+                elif action == "build-output" and not private:
                     print(event["Output"], file=sys.stderr, end="")
                 elif action == "fail":
-                    failures.add(package + ("/" + test if test else ""))
-                    if not test:
+                    failures.add(package + ("/" + test if test and not private else ""))
+                    if not test and not private:
                         print("".join(tails[package]), file=sys.stderr, end="")
                 elif test and "/" not in test:
                     if action == "run":
@@ -172,16 +234,23 @@ def main():
     pack_cmd = commands.add_parser("pack")
     pack_cmd.add_argument("archive", type=Path)
     pack_cmd.add_argument("--update-pin", action="store_true")
+    upload_cmd = commands.add_parser("upload", help="encrypt and upload a pinned archive with GitHub CLI")
+    upload_cmd.add_argument("archive", type=Path)
+    upload_cmd.add_argument("--repo", required=True, metavar="OWNER/REPO")
     verify_cmd = commands.add_parser("verify")
-    verify_cmd.add_argument("archive", type=Path)
+    source = verify_cmd.add_mutually_exclusive_group(required=True)
+    source.add_argument("archive", type=Path, nargs="?")
+    source.add_argument("--from-secrets", action="store_true", help="restore the pinned archive from Actions")
     verify_cmd.add_argument("--race", action="store_true")
     args = parser.parse_args()
     try:
         if args.mode == "pack":
             pack(args.archive, args.update_pin)
+        elif args.mode == "upload":
+            upload(args.archive, args.repo)
         else:
             verify(args.archive, args.race)
-    except (KeyError, ValueError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as err:
+    except (KeyError, ValueError, OSError, lzma.LZMAError, zipfile.BadZipFile, subprocess.CalledProcessError) as err:
         parser.exit(1, f"verification unavailable or failed: {err}\n")
 
 
