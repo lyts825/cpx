@@ -52,28 +52,68 @@ jobs:
           & $cpx lock --project $project --cache-dir $cache
           & $cpx lock --check --offline --project $project --cache-dir $cache
           & $cpx tree --frozen --project $project --cache-dir $cache
-      - name: Retrieve the pinned verification archive
+
+  regression:
+    name: Pinned regression (${{ matrix.os }})
+    needs: go-checks
+    # PRs and development branches run the public checks without private inputs.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
+    environment:
+      name: cpx-verification-main
+      deployment: false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify dependencies and select the pinned archive
+        id: pin
         shell: pwsh
-        env:
-          PACK_URL: ${{ vars.CPX_TEST_PACK_URL }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          if (!$env:PACK_URL -or ([Uri]$env:PACK_URL).Scheme -ne 'https') {
-            throw 'Regression gate unavailable. Configure CPX_TEST_PACK_URL for the archive pinned in release/verification.json.'
-          }
-          $file = Join-Path $env:RUNNER_TEMP 'verification.zip'
-          $pin = Get-Content -Raw release/verification.json | ConvertFrom-Json
-          $uri = $env:PACK_URL.Replace('{sha256}', $pin.sha256)
-          curl --fail --silent --show-error --location --proto '=https' --max-filesize 33554432 --max-time 120 --output $file -- $uri
-      - name: Enforce actual regression counts on Windows
-        if: runner.os == 'Windows'
+          go mod download
+          go mod verify
+          $digest = (Get-Content -Raw release/verification.json | ConvertFrom-Json).sha256
+          if ($digest -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid verification digest' }
+          "prefix=CPX_VERIFY_$($digest.ToUpperInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Verify the archive and enforce actual regression counts
         shell: pwsh
-        run: python scripts/release_gate.py verify (Join-Path $env:RUNNER_TEMP 'verification.zip')
-      - name: Enforce actual regression counts with the race detector on Linux
-        if: runner.os == 'Linux'
         env:
-          CGO_ENABLED: '1'
-        run: python3 scripts/release_gate.py verify "$RUNNER_TEMP/verification.zip" --race
+          CPX_VERIFY_01: ${{ secrets[format('{0}_01', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_02: ${{ secrets[format('{0}_02', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_03: ${{ secrets[format('{0}_03', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_04: ${{ secrets[format('{0}_04', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_05: ${{ secrets[format('{0}_05', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_06: ${{ secrets[format('{0}_06', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_07: ${{ secrets[format('{0}_07', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_08: ${{ secrets[format('{0}_08', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_09: ${{ secrets[format('{0}_09', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_10: ${{ secrets[format('{0}_10', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_11: ${{ secrets[format('{0}_11', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_12: ${{ secrets[format('{0}_12', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_13: ${{ secrets[format('{0}_13', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_14: ${{ secrets[format('{0}_14', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_15: ${{ secrets[format('{0}_15', steps.pin.outputs.prefix)] }}
+          CPX_VERIFY_16: ${{ secrets[format('{0}_16', steps.pin.outputs.prefix)] }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) {
+            python -I -B scripts/release_gate.py verify --from-secrets
+          } else {
+            $env:CGO_ENABLED = '1'
+            python3 -I -B scripts/release_gate.py verify --from-secrets --race
+          }
       - name: Test the packaged Windows CLI and SDK export
         if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package))
         shell: pwsh
@@ -133,7 +173,7 @@ jobs:
 
   package:
     name: Package release artifacts
-    needs: go-checks
+    needs: regression
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
     runs-on: ubuntu-24.04
     defaults:

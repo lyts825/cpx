@@ -83,8 +83,14 @@ python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-
 
 ### 运行回归检查
 
-Git 只保存 [`release/verification.json`](../release/verification.json) 中的版本、摘要、文件数和套件名。先将项目私有 Go 的 `bin` 目录加入 `PATH`。
+Git 只保存 [`release/verification.json`](../release/verification.json) 中的版本、摘要、文件数和套件名。测试源码和 Wasm 样例保存在私有验证包中。请勿把验证包提交到 Git 或上传为公开附件。
 
-1. 质量维护者在本地测试材料齐全的机器上运行 `python3 scripts/release_gate.py pack ../verification.zip --update-pin`。更新前确认需要变更固定摘要。
-2. 在干净检出中运行 `python3 scripts/release_gate.py verify ../verification.zip`。需要竞态检测时加 `--race`。
-3. CI 通过 `CPX_TEST_PACK_URL` 获取指定的 HTTPS 压缩包，地址中可用 `{sha256}`。缺少测试包、摘要错误、套件没有实际通过用例或出现失败都会阻止验收。
+**本地验证**　将项目私有 Go 的 `bin` 目录加入 `PATH`，在对应版本的干净检出中运行 `python3 scripts/release_gate.py verify ../verification.zip`。需要竞态检测时加 `--race`。本地命令会显示失败详情。
+
+**更新验证包**　仅在输入变化时，由维护者在测试材料齐全的可信机器上执行以下步骤。先用 GitHub CLI 登录有权限管理环境密钥的账户。
+
+1. 运行 `python3 scripts/release_gate.py pack ../verification.zip --update-pin`，使用空闲的输出路径，核对清单变化。
+2. 按上面的命令验证新包。确认 GitHub Actions 环境 `cpx-verification-main` 仅允许分支 `main` 和标签 `v*`。
+3. 运行 `python3 scripts/release_gate.py upload ../verification.zip --repo lyts825/cpx`。脚本按 SHA-256 区分验证包，压缩后通过 GitHub CLI 加密分片。上传成功后再推送新清单。旧版本仍需重跑时保留对应的密钥。
+
+拉取请求和普通开发分支运行公开的构建、静态检查和离线检查。受信任的分支和标签还要在 Windows 和 Linux 上还原验证包并执行回归，Linux 启用竞态检测。缺片、摘要或清单不符、测试失败、任一必需套件没有实际通过的用例，都会阻止打包。
