@@ -12,8 +12,8 @@ import (
 	"cpx/internal/registry"
 )
 
-// ExportOffline publishes the registry materials needed by all solutions in
-// the existing workspace lock. It never writes a new resolution.
+// ExportOffline 按现有锁导出全部求解任务需要的注册表材料。
+// 持有缓存和工作区的共享锁，校验现有选择，不生成或写入新解。
 func ExportOffline(root, destination string, opt Options) (_ string, resultErr error) {
 	root, err := cleanPath(".", root)
 	if err != nil {
@@ -64,8 +64,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	if err != nil {
 		return "", err
 	}
-	// Export always uses the pinned catalog. The flags decide whether an
-	// absent object may be fetched from the configured sources by digest.
+	// 始终使用已锁定的目录。传输选项只决定能否按摘要补取本机缺少的对象。
 	input := opt.RegistryDir
 	if input == "" {
 		input = os.Getenv("CPX_REGISTRY_DIR")
@@ -93,6 +92,8 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		for _, selected := range result.nodes {
 			if selected.recipe != nil {
 				byID[selected.id] = selected.recipe
+				// 原生配方可在构建时选择不同变体，离线包要保留这些候选，
+				// 纯预编译配方则按每个解实际选中的变体和目标收集。
 				if selected.manifest.Build.Driver == "native" {
 					for i := range selected.manifest.Artifacts {
 						variant := &selected.manifest.Artifacts[i]
@@ -127,6 +128,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 			recipes = append(recipes, byID[lockedPackage.ID])
 		}
 	}
+	// 发布导出结果前再次检查根清单、成员、补丁和本地配方，确保仍对应本次读取的锁。
 	confirm := func() error {
 		if err := unchanged(root, manifest, lockData); err != nil {
 			return err
@@ -146,14 +148,15 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	return store.ExportOfflineWithArtifacts(ctx, destination, closure.Registries, recipes, directs, artifacts, confirm, protected...)
 }
 
+// offlineJobs 检查锁与矩阵任务是否一一对应。导出需要完整工作区，
+// 不能只验证当前主机上的活动解。
 func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 	if len(lock.Solutions) == 0 {
 		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock contains no solutions; run cpx lock")
 	}
 	jobs := w.jobs
 	if len(w.manifest.Workspace.ResolveTargets) == 0 && lock.Solutions[0].Host != model.HostTarget() {
-		// An implicit matrix belongs to the host that created the lock.
-		// Export can authenticate those recipes on any supported host.
+		// 隐式矩阵属于创建锁的主机。另一台主机导出时应还原原始主机条件，再验证配方。
 		host := lock.Solutions[0].Host
 		if !model.SupportedTarget(host) || model.IsWASI(host) {
 			return nil, fmt.Errorf("LOCK_INVALID: unsupported implicit lock host %q", host)

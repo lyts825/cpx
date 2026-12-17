@@ -7,6 +7,9 @@ import (
 	"cpx/internal/model"
 )
 
+// checkDependencyTargets 按每条入边的组件要求核对候选，
+// 确保一个使用方选中的组件不会掩盖另一个使用方的缺项。
+// 相同的默认导出检查只需执行一次。
 func checkDependencyTargets(c *choice, requirements []requirement, context, target string, matches func(model.Target) bool) error {
 	checkedDefault := false
 	for _, req := range requirements {
@@ -25,6 +28,8 @@ func checkDependencyTargets(c *choice, requirements []requirement, context, targ
 	return nil
 }
 
+// dependencyRoots 合并各使用方显式请求的组件。只要有一方使用默认导出，
+// 就保留默认目标并追加显式选择，由后续图遍历按目标名去重。
 func dependencyRoots(m *model.Manifest, requirements []requirement, context string, matches func(model.Target) bool) []model.Target {
 	var requested []string
 	defaults := false
@@ -47,8 +52,8 @@ func dependencyRoots(m *model.Manifest, requirements []requirement, context stri
 	return selected
 }
 
-// The same package version can have different outgoing dependencies when an
-// incoming edge changes its selected components during backtracking.
+// componentDependentVisibility 包提供多个可选目标时，回退可能只改变入边选中的组件。
+// 即使包版本不变，也不能假定它的外部依赖保持不变。
 func componentDependentVisibility(m *model.Manifest, context string) bool {
 	count := 0
 	for _, target := range m.Targets {

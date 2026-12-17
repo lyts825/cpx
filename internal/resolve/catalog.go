@@ -8,11 +8,14 @@ import (
 	"strings"
 )
 
+// candidateCatalog 按来源保存同一求解变量的候选，并维护一张连续编号表，
+// 供区间运算与按编号回查。
 type candidateCatalog struct {
 	bySource map[string][]*choice
 	choices  []*choice
 }
 
+// catalog 按需创建候选表，主机和目标上下文分别编号。
 func (s *solver) catalog(key packageKey) *candidateCatalog {
 	cat := s.catalogs[key]
 	if cat == nil {
@@ -22,6 +25,8 @@ func (s *solver) catalog(key packageKey) *candidateCatalog {
 	return cat
 }
 
+// add 把一个来源的有序候选追加到表尾。编号从 1 开始，0 留给缺席状态，
+// 旧编号不可重排，否则已经学习的版本约束会指向其他候选。
 func (cat *candidateCatalog) add(source string, choices []*choice) {
 	for i, candidate := range choices {
 		candidate.rank = len(cat.choices) + i + 1
@@ -30,6 +35,8 @@ func (cat *candidateCatalog) add(source string, choices []*choice) {
 	cat.choices = append(cat.choices, choices...)
 }
 
+// sourceChoices 按需从各来源加载候选。SDK 前缀、直连包和本地路径各自提供一个候选，
+// 注册表则先读取索引，直到实际尝试某个版本时才加载完整配方。
 func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, error) {
 	cat := s.catalog(key)
 	if choices, exists := cat.bySource[source]; exists {
@@ -79,6 +86,7 @@ func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, 
 	for _, version := range versions {
 		id := packageID(snapshot.Name, version)
 		preferred := id == s.preferred[key]
+		// 已撤回的版本只允许沿用旧选择。锁定模式也只考虑锁中选定的版本和修订。
 		if (version.Yanked || s.pinned != nil) && !preferred {
 			continue
 		}
@@ -105,6 +113,7 @@ func (s *solver) sourceChoices(key packageKey, source, path string) ([]*choice, 
 	return choices, nil
 }
 
+// catalogOrder 先按语义版本升序，再比较配方修订，最后用标识消除并列，让候选编号稳定。
 func (s *solver) catalogOrder(a, b *choice) int {
 	x, y := s.parsedVersion(a.version), s.parsedVersion(b.version)
 	if x != nil && y != nil {
@@ -123,6 +132,7 @@ func (s *solver) catalogOrder(a, b *choice) int {
 	return strings.Compare(b.id, a.id)
 }
 
+// betterChoice 在可行候选中优先保留旧锁选择。没有旧选择时，优先使用较新的版本和修订。
 func (s *solver) betterChoice(key packageKey, a, b *choice) bool {
 	preferred := s.preferred[key]
 	if (a.id == preferred) != (b.id == preferred) {
@@ -131,6 +141,8 @@ func (s *solver) betterChoice(key packageKey, a, b *choice) bool {
 	return s.catalogOrder(a, b) > 0
 }
 
+// projectedVersions 将版本谓词映射到实际候选编号，只合并彼此相邻的匹配项，
+// 保留预发布等条件造成的空隙。
 func projectedVersions(choices []*choice, matches func(*choice) bool) versionSet {
 	var intervals versionSet
 	for _, candidate := range choices {
@@ -147,6 +159,8 @@ func projectedVersions(choices []*choice, matches func(*choice) bool) versionSet
 	return intervals
 }
 
+// loadCandidate 为即将尝试的注册表候选加载配方，同一包修订跨任务共享。
+// 获取失败属于元数据不可用，不能把它当作版本约束冲突。
 func (s *solver) loadCandidate(candidate *choice, path string) error {
 	if candidate.recipe != nil || candidate.snapshot == nil {
 		return nil
@@ -167,6 +181,9 @@ func (s *solver) loadCandidate(candidate *choice, path string) error {
 	return nil
 }
 
+// verifyPreviousCandidate 对照旧锁检查同一包修订的不可变内容。
+// 双方都有配方归档摘要时还要比较传输字节，
+// 即使刷新注册表，也不能用原修订号悄悄替换源码或配方。
 func (s *solver) verifyPreviousCandidate(candidate *choice) error {
 	if s.previous == nil {
 		return nil

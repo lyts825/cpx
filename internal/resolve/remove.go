@@ -10,16 +10,20 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
+// manifestSpan 表示按原文件字节偏移替换的左闭右开区间，text 为空时即删除。
 type manifestSpan struct {
 	start, end int
 	text       string
 }
 
+// inlineField 记录内联表每个字段的起点和去留，以便成段删除时正确处理相邻逗号。
 type inlineField struct {
 	start  int
 	remove bool
 }
 
+// dependencyExpression 暂存待删除的表达式及应保留的注释。
+// 下一条表达式出现后才能确定当前内容的完整范围。
 type dependencyExpression struct {
 	start, comment int
 	whole          bool
@@ -27,14 +31,18 @@ type dependencyExpression struct {
 	comments       []string
 }
 
+// removeFromManifest 在内存中移除一个普通依赖，复用批量编辑时的名称检查。
 func removeFromManifest(data []byte, name string) ([]byte, error) {
 	return removeManifestDependencies(data, []string{name})
 }
 
+// removeManifestDependencies 从普通依赖表批量移除声明，不影响同一清单中的开发依赖。
 func removeManifestDependencies(data []byte, names []string) ([]byte, error) {
 	return removeManifestDependencyGroup(data, names, false)
 }
 
+// removeManifestDependencyGroup 先根据原始声明校验整批名称，拒绝未知或重复请求，
+// 再一次性计算替换区间。
 func removeManifestDependencyGroup(data []byte, names []string, dev bool) ([]byte, error) {
 	for _, name := range names {
 		if !model.ValidName(name) {
@@ -60,6 +68,8 @@ func removeManifestDependencyGroup(data []byte, names []string, dev bool) ([]byt
 	return removeDependencyDeclarations(data, dependencyTable(dev), dependencies)
 }
 
+// removeDependencyDeclarations 解析表头、点分键和内联表，将删除范围映射回原始字节。
+// 先收集所有编辑再顺序复制未改动的片段，后续偏移不会因前面的删除而失效。
 func removeDependencyDeclarations(data []byte, field string, dependencies map[string]bool) ([]byte, error) {
 	parser := unstable.Parser{KeepComments: true}
 	parser.Reset(data)
@@ -70,6 +80,7 @@ func removeDependencyDeclarations(data []byte, field string, dependencies map[st
 	for parser.NextExpression() {
 		node := parser.Expression()
 		start := manifestLineStart(data, expressionOffset(node))
+		// 下一条表达式的行首给出了上一条的结束边界，文件末尾还需单独处理最后一条。
 		edits, err = appendRemoval(edits, data, pending, start)
 		if err != nil {
 			return nil, err
@@ -111,6 +122,7 @@ func removeDependencyDeclarations(data []byte, field string, dependencies map[st
 	return out.Bytes(), nil
 }
 
+// tomlKeys 按语法节点读取每一级键名，避免误拆引号内的点号。
 func tomlKeys(node *unstable.Node) []string {
 	var names []string
 	keys := node.Key()
@@ -120,10 +132,12 @@ func tomlKeys(node *unstable.Node) []string {
 	return names
 }
 
+// dependencyKey 只匹配指定表下的目标依赖，包括它的嵌套字段。
 func dependencyKey(keys []string, field string, names map[string]bool) bool {
 	return len(keys) >= 2 && keys[0] == field && names[keys[1]]
 }
 
+// expressionOffset 从注释原始位置或表达式首键取得起始偏移，确保独立注释也可作为范围边界。
 func expressionOffset(node *unstable.Node) int {
 	if node.Kind == unstable.Comment {
 		return int(node.Raw.Offset)
@@ -133,10 +147,12 @@ func expressionOffset(node *unstable.Node) int {
 	return int(keys.Node().Raw.Offset)
 }
 
+// manifestLineStart 从字节偏移向前找到最近一次换行，首行没有前置换行时返回 0。
 func manifestLineStart(data []byte, offset int) int {
 	return bytes.LastIndexByte(data[:offset], '\n') + 1
 }
 
+// removeExpression 标记整条声明待移除，同时收集内部和行尾注释，稍后单独写回。
 func removeExpression(node *unstable.Node, start int) *dependencyExpression {
 	edit := &dependencyExpression{start: start, whole: true}
 	edit.comments = expressionComments(node, nil)
@@ -146,6 +162,8 @@ func removeExpression(node *unstable.Node, start int) *dependencyExpression {
 	return edit
 }
 
+// removeInlineDependencies 标记内联表中命中的字段并保存其注释，
+// 记录原行尾注释的位置以便准确找到右花括号。
 func removeInlineDependencies(node *unstable.Node, start int, names map[string]bool) *dependencyExpression {
 	edit := &dependencyExpression{start: start, comment: -1}
 	fields := node.Value().Children()
@@ -170,6 +188,8 @@ func removeInlineDependencies(node *unstable.Node, start int, names map[string]b
 	return edit
 }
 
+// expressionComments 按语法树中的出现次序递归收集注释，
+// 即使删除的是多行值也能保留其中的说明。
 func expressionComments(node *unstable.Node, comments []string) []string {
 	if node.Kind == unstable.Comment {
 		return append(comments, string(node.Data))
@@ -181,6 +201,8 @@ func expressionComments(node *unstable.Node, comments []string) []string {
 	return comments
 }
 
+// appendRemoval 将待删除的表达式转换为实际字节区间。先跳过表达式之后的空行，
+// 整条删除时保留注释，内联删除时还要处理花括号和分隔符。
 func appendRemoval(edits []manifestSpan, data []byte, expr *dependencyExpression, next int) ([]manifestSpan, error) {
 	if expr == nil {
 		return edits, nil
@@ -219,6 +241,8 @@ func appendRemoval(edits []manifestSpan, data []byte, expr *dependencyExpression
 			i++
 			continue
 		}
+		// 把连续删除的字段合成一段。有后继时一并删除右侧分隔符，
+		// 删除尾段时一并移除左侧逗号，避免留下不完整的内联表。
 		start, end := expr.fields[i].start, closing
 		j := i + 1
 		for j < len(expr.fields) && expr.fields[j].remove {

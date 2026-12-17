@@ -11,11 +11,15 @@ import (
 	"cpx/internal/registry"
 )
 
+// prebuiltSelectionKey 以配方实例、变体和目标为键复用已准备的 SDK，
+// 避免把同名的主机和目标产物混用。
 type prebuiltSelectionKey struct {
 	recipe          *registry.Recipe
 	variant, target string
 }
 
+// preparePrebuilt 将锁中选中的预编译包和本次原生构建可用的 SDK 关联到图节点。
+// 保护句柄先在本函数集中保管，全部成功后才移交，任一步失败都要释放。
 func (w *workspace) preparePrebuilt(results []resolved, holdSource func(func() error), closure *lockFile, existing bool, patches map[string]appliedPatch, opt Options, selectNative bool) (resultErr error) {
 	policy := cmp.Or(opt.Prebuilt, "auto")
 	prepared := make(map[prebuiltSelectionKey]*model.PrebuiltPackage)
@@ -62,6 +66,8 @@ func (w *workspace) preparePrebuilt(results []resolved, holdSource func(func() e
 				var err error
 				pkg, err = c.snapshot.MaterializePrebuilt(c.recipe, variant, target, hold)
 				if err != nil {
+					// 自动模式只在已有源码锁且可选对象缺失时回退到源码。
+					// 遇到不可信对象必须保留错误，不能用自动回退隐藏校验失败。
 					code := err.Error()
 					if policy == "auto" && lockedSource && c.manifest.Build.Driver == "native" &&
 						strings.Contains(code, "OFFLINE_OBJECT_MISSING:") && !strings.Contains(code, "ARTIFACT_UNTRUSTED:") {
@@ -80,6 +86,9 @@ func (w *workspace) preparePrebuilt(results []resolved, holdSource func(func() e
 	return nil
 }
 
+// selectNativePrebuilt 为实际可达的原生库按配置、链接方式和运行库选择可选变体，
+// 跳过主机工具和纯头文件。
+// 没有选择变体且没有错误时由调用方继续准备源码。
 func (w *workspace) selectNativePrebuilt(result resolved, key packageKey, c *choice, patches map[string]appliedPatch, policy string, lockedSource bool, opt Options) (*model.PrebuiltArtifact, error) {
 	if c.manifest.Build.Driver != "native" || c.snapshot == nil || key.context == "host" {
 		return nil, nil
@@ -110,6 +119,8 @@ func (w *workspace) selectNativePrebuilt(result resolved, key packageKey, c *cho
 		runtime = prebuiltRuntime(result, target, profile)
 	}
 	conditions["cxx-runtime"] = runtime
+	// 补丁改变了源码身份，预编译包不能代表修改后的结果。
+	// 只有策略允许且旧锁已固定源码时，才能切换到源码构建。
 	if patches[c.id].info != nil {
 		if policy == "only" || !lockedSource {
 			return nil, &model.PrebuiltMismatch{Component: c.id, Field: "source patch", Expected: "unmodified", Actual: "patched"}
@@ -132,6 +143,8 @@ func (w *workspace) selectNativePrebuilt(result resolved, key packageKey, c *cho
 	return variant, nil
 }
 
+// prebuiltRuntime 推断自动模式下的 C++ 运行库链接方式。MSVC 按 CRT 选择，
+// 其他目标只考虑实际参与构建且没有独立 C 接口约定的共享库。
 func prebuiltRuntime(result resolved, target string, profile model.Profile) string {
 	if target == model.MSVCTarget {
 		if profile.CRT == "MD" || profile.CRT == "MDd" {
@@ -153,6 +166,8 @@ func prebuiltRuntime(result resolved, target string, profile model.Profile) stri
 	return "static"
 }
 
+// sourceArchivePinned 原生回退必须同时固定归档和展开后目录树的摘要，
+// 避免临时引入未经锁定的源码。
 func sourceArchivePinned(closure *lockFile, id string) bool {
 	if closure == nil {
 		return false
@@ -161,6 +176,7 @@ func sourceArchivePinned(closure *lockFile, id string) bool {
 	return pin != nil && digestValid(pin.ArchiveSHA256) && digestValid(pin.SourceTreeSHA256)
 }
 
+// prebuiltTarget 选取 SDK 实际运行的平台。主机侧依赖不能使用交叉构建的目标平台。
 func prebuiltTarget(j job, key packageKey) string {
 	if key.context == "host" {
 		return j.row.Host

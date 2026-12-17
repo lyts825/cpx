@@ -1,3 +1,5 @@
+// Package resolve 把工作区清单、注册表快照和选择条件解析为可重放的锁文件与构建依赖图。
+// 更新锁文件时覆盖声明的求解矩阵，构建时只准备本次使用的目标和源码。
 package resolve
 
 import (
@@ -20,10 +22,12 @@ import (
 	"cpx/internal/registry"
 )
 
-// BuildCommit publishes the new resolution and activates its build view under
-// the same workspace write lease. A nil activation publishes only the lock.
+// BuildCommit 在同一工作区写锁内发布求解结果和构建视图。传入 nil 只提交锁文件，
+// 传入激活函数时由提交逻辑负责协调两者。
 type BuildCommit func(activate func() error) error
 
+// Options 将矩阵选择、锁文件策略和源码准备方式传给一次求解。
+// HoldSource 接收释放函数，由构建方负责在最后一个使用者退出后释放源码保护。
 type Options struct {
 	Context     context.Context
 	Target      string
@@ -31,8 +35,7 @@ type Options struct {
 	CacheDir    string
 	Profile     string
 	Prebuilt    string
-	// LocalMSVC permits an unpinned local VS build of an otherwise native
-	// Windows project. Such a row is transient and never enters a shared lock.
+	// 允许本机 VS 处理未固定工具链的 Windows 工程。临时矩阵行不进入共享锁文件。
 	LocalMSVC         bool
 	CrossCompile      bool
 	SourceFallbacks   map[string]bool
@@ -46,31 +49,31 @@ type Options struct {
 	NoDefaultFeatures bool
 	Conditions        map[string]string
 	WorkspacePackage  string
-	// SelectTarget limits the build graphs and their materialized inputs.
-	// Creating a lock still resolves the complete workspace matrix.
+	// 只缩小构建图与待准备的输入集合。创建锁文件时仍要解出完整的工作区矩阵。
 	SelectTarget    func(pkg, name, kind string) bool
 	Upgrade         bool
 	UpgradePackage  string
 	UpgradePackages []string
 	Report          *ResolutionReport
 	HoldSource      func(release func() error)
-	// DeferLockWrite lets native commands publish a newly solved lock after their
-	// work succeeds. The commit rechecks the workspace under its write lease.
+	// 让原生命令在构建成功后再发布新锁，提交前会重新取得写锁并核对工作区输入。
 	DeferLockWrite func(commit BuildCommit)
-	// GuardActivation also rechecks an unchanged or temporary resolution
-	// immediately before an external environment becomes visible.
+	// 即使重放旧锁或使用临时结果，也要在外部环境可见之前再次复核输入。
 	GuardActivation   bool
 	forgetPreferences map[string]bool
 	allLockedTargets  bool
 	previewLock       bool
 }
 
+// resolved 保存一个根目标和矩阵行的解。nodes 记录最终选择，
+// state 记录促成这些选择的边和特性。
 type resolved struct {
 	job   job
 	nodes map[packageKey]*choice
 	state *solutionState
 }
 
+// projectAction 区分读取依赖图、准备构建输入和修改工作区的操作，供共用流程决定读写范围。
 type projectAction int
 
 const (
@@ -82,13 +85,13 @@ const (
 	removeDependency
 )
 
-// Project resolves the active host/target graphs and prepares verified sources.
+// Project 解析当前主机和目标使用的依赖图，并为构建准备校验过的源码。
 func Project(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, buildProject, dependencyMutation{})
 }
 
-// Fetch verifies the same inputs that building would use, without modifying
-// project files, invoking the compiler, or publishing an environment.
+// Fetch 按现有锁准备构建输入，不调用编译器或改写工程。
+// 选择全部目标时必须使用锁中完整的选择条件，不能再叠加局部筛选。
 func Fetch(root string, opt Options, all bool) ([]model.Graph, error) {
 	if all && (opt.Target != "" || opt.hasRowSelection() || opt.WorkspacePackage != "" || opt.SelectTarget != nil) {
 		return nil, fmt.Errorf("USAGE: --all-targets cannot be combined with a target, feature, condition or member selector")
@@ -98,42 +101,40 @@ func Fetch(root string, opt Options, all bool) ([]model.Graph, error) {
 	return Project(root, opt)
 }
 
-// Inspect resolves the active graphs without changing the project manifest or
-// lock file. It prepares sources in online mode or when explicitly fetching.
+// Inspect 只读查看当前图。在线模式或显式要求取回对象时也会准备源码，工程清单和锁保持不变。
 func Inspect(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, inspectProject, dependencyMutation{})
 }
 
-// Metadata inspects the active graphs with the configured prebuilt selection policy.
+// Metadata 在查看依赖图时应用构建所用的预编译选择策略，供元数据命令解释实际输入。
 func Metadata(root string, opt Options) ([]model.Graph, error) {
 	return run(root, opt, metadataProject, dependencyMutation{})
 }
 
-// Refresh updates all declared solutions and prepares missing online objects.
+// Refresh 处理工作区声明的完整矩阵，按连接策略准备缺少的对象并更新或核验锁。
 func Refresh(root string, opt Options) error {
 	_, err := run(root, opt, refreshProject, dependencyMutation{})
 	return err
 }
 
-// PreviewLock resolves the same matrix as Refresh without publishing a lock,
-// recovering a pending workspace transaction, or replacing cache references.
+// PreviewLock 预览刷新后的锁，既不发布新锁或替换缓存引用，也不恢复待处理的工作区事务。
 func PreviewLock(root string, opt Options) error {
 	opt.previewLock = true
 	return Refresh(root, opt)
 }
 
-// Add solves the entire matrix against an edited manifest before publishing the
-// manifest and lock file together.
+// Add 用默认选项添加一个依赖，完整矩阵求解成功后再一并提交清单与锁文件。
 func Add(root, spec string, opt Options) error {
 	return AddDependency(root, spec, opt, DependencyOptions{})
 }
 
-// AddDependency edits the selected package and solves the complete workspace matrix.
+// AddDependency 将单个依赖交给批量编辑入口，沿用成员选择和来源设置。
 func AddDependency(root, spec string, opt Options, dep DependencyOptions) error {
 	return AddDependencies(root, []string{spec}, opt, dep)
 }
 
-// AddDependencies adds all requested dependencies in one workspace transaction.
+// AddDependencies 在一次工作区事务中加入所有请求。路径只能指向一个包，
+// 只读或冻结模式无法同步更新锁文件，因此在编辑前拒绝。
 func AddDependencies(root string, specs []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked || opt.Frozen {
 		return fmt.Errorf("LOCK_INVALID: cpx add requires a writable lock file")
@@ -148,17 +149,18 @@ func AddDependencies(root string, specs []string, opt Options, edit DependencyOp
 	return err
 }
 
-// Remove removes a dependency from the selected package and refreshes its workspace lock.
+// Remove 从指定成员的普通依赖中移除一个包，并刷新工作区锁。
 func Remove(root, name string, opt Options, packageName string) error {
 	return RemoveDependencies(root, []string{name}, opt, packageName)
 }
 
-// RemoveDependencies removes all requested dependencies in one workspace transaction.
+// RemoveDependencies 批量删除同一成员的普通依赖，各项共享一次求解和提交。
 func RemoveDependencies(root string, names []string, opt Options, pkg string) error {
 	return RemoveDependenciesWithOptions(root, names, opt, DependencyOptions{Package: pkg})
 }
 
-// RemoveDependenciesWithOptions selects the regular or development dependency table.
+// RemoveDependenciesWithOptions 根据选项选择普通或开发依赖表，
+// 先确认请求非空并且允许更新锁文件。
 func RemoveDependenciesWithOptions(root string, names []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked || opt.Frozen {
 		return fmt.Errorf("LOCK_INVALID: cpx remove requires a writable lock file")
@@ -170,6 +172,8 @@ func RemoveDependenciesWithOptions(root string, names []string, opt Options, edi
 	return err
 }
 
+// run 在访问工作区前检查互斥选项。仅当求解期间输入发生变化时重新读取并求解，
+// 最多额外重试两次，其他错误原样返回。
 func run(root string, opt Options, action projectAction, mutation dependencyMutation) ([]model.Graph, error) {
 	if opt.Context != nil {
 		if err := opt.Context.Err(); err != nil {
@@ -207,6 +211,8 @@ func run(root string, opt Options, action projectAction, mutation dependencyMuta
 	}
 }
 
+// runOnce 以同一份工作区快照完成一次求解。编辑结果先留在内存中，
+// 核验依赖、源码和输入快照后才提交。只读查询或临时选择不能覆盖持久锁。
 func runOnce(root string, opt Options, action projectAction, mutation dependencyMutation) ([]model.Graph, error) {
 	started := time.Now()
 	root, err := cleanPath(".", root)
@@ -216,6 +222,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	pinned := opt.Locked || opt.Frozen
 	inspect := action == inspectProject || action == metadataProject
 	consume := action == buildProject || inspect
+	// 检查、预览和迁移预审都需要保留磁盘现状。临时选择也不能顺带恢复上次写入事务。
 	readOnly := pinned || inspect || opt.previewLock || mutation.migration != nil && mutation.migration.apply == ""
 	allowTemporary := consume && !pinned && opt.hasRowSelection()
 	release, err := lockWorkspace(root, readOnly)
@@ -256,12 +263,14 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			return nil, err
 		}
 	}
+	// 根清单和成员清单都可能有未写盘的编辑。加载时统一叠加，确保求解看到拟提交的内容。
 	manifest := edit.rootData(beforeManifest)
 	w, err := loadWorkspace(root, manifest, edit)
 	if err != nil {
 		return nil, err
 	}
 	oldLock, lockErr := parseLock(beforeLock)
+	// 冻结模式不凭当前清单摘要直接判定过期，后面仍要核对锁定方案与可信元数据。
 	if lockErr == nil && oldLock.ManifestSHA256 != w.hash && !opt.Frozen {
 		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx lock")
 	}
@@ -293,6 +302,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if !temporary && len(w.jobs) == 0 {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: the workspace has no applicable root target")
 	}
+	// 只有请求的每个任务都能在有效锁中找到时才自动重放。
+	// 需要生成新锁时扩大到整个工作区，避免用一次局部构建覆盖其他矩阵行。
 	replay := consume && !temporary && lockErr == nil && hasSolutions(oldLock, jobs)
 	useLock := pinned || replay
 	if useLock && lockErr != nil {
@@ -314,6 +325,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if err != nil {
 		return nil, err
 	}
+	// 无版本的新增依赖先参与一次求解。把选出的版本推导成约束写回内存后，
+	// 必须重载整个工作区并再次求解，确认这份可持久化的声明也有解。
 	if edit != nil && len(edit.automatic) != 0 {
 		if err := edit.pinSelectedVersions(w, store, results); err != nil {
 			return nil, err
@@ -337,6 +350,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 		return nil, err
 	}
 	var graphs []model.Graph
+	// 求解成功只说明元数据相容。构建、迁移和部分锁定来源还需要准备实际内容，
+	// 此处把求解范围与后续下载、解包范围分开。
 	prepareSources := action == buildProject || mutation.migration != nil || store.OnlineEnabled() && !opt.Offline || opt.Fetch
 	if pinned && !prepareSources {
 		prepareSources = slices.ContainsFunc(fresh.Registries, func(pin registryLock) bool { return pin.Kind == registry.SparseKind }) ||
@@ -377,6 +392,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			return nil, confirmWorkspaceInputs(w, manifest, edit)
 		}
 	}
+	// 区分预览、重放和写入三条路径。报告使用要发布或已重放的字节计算摘要，
+	// 预览只比较差异，不能更新缓存中登记的工作区引用。
 	lockChanged := false
 	lockSnapshot := beforeLock
 	if opt.previewLock {
@@ -403,6 +420,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			}
 			lockChanged = !bytes.Equal(beforeLock, body)
 			lockSnapshot = body
+			// 在新锁可见前保护新旧两组缓存对象，避免切换期间被并发清理回收。
 			register := func() error {
 				if err := confirmDirectPorts(results); err != nil {
 					return err
@@ -427,6 +445,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			if err := confirmWorkspaceInputs(w, manifest, edit); err != nil {
 				return nil, err
 			}
+			// 需要构建时把提交权交给调用方。清单和锁同时变化时使用事务日志，
+			// 只有锁变化时单文件原子替换即可。
 			if deferWrite {
 				opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, body, register))
 			} else if edit != nil {
@@ -444,6 +464,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 			}
 		}
 	}
+	// 没有新锁要写也可能有新环境要激活。传入相同的前后锁内容，保留对工作区的并发检查。
 	if opt.GuardActivation && action == buildProject && opt.DeferLockWrite != nil && (useLock || readOnly || temporary) {
 		opt.DeferLockWrite(deferredBuildLock(w, manifest, beforeLock, beforeLock, func() error { return confirmDirectPorts(results) }))
 	}
@@ -475,6 +496,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	return graphs, nil
 }
 
+// confirmWorkspaceInputs 重读可能独立变化的成员和路径依赖，检查求解输入摘要，
+// 并复核工作区补丁的实际内容。
 func confirmWorkspaceInputs(w *workspace, manifest []byte, edit *manifestEdit) error {
 	if len(w.locals) > 1 {
 		current, err := loadWorkspace(w.root, manifest, edit)
@@ -485,6 +508,7 @@ func confirmWorkspaceInputs(w *workspace, manifest []byte, edit *manifestEdit) e
 	return confirmWorkspacePatchFiles(w)
 }
 
+// registryCacheDir 依次采用调用方显式设置、CPX_CACHE_DIR 和系统默认目录。
 func registryCacheDir(opt Options) (string, error) {
 	cache := opt.CacheDir
 	if cache == "" {
@@ -497,6 +521,8 @@ func registryCacheDir(opt Options) (string, error) {
 	return cache, nil
 }
 
+// openRegistry 分开控制刷新索引与取回对象。锁定模式可以补取已固定的内容，
+// 离线和冻结模式都禁止取回。
 func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error) {
 	cache, err := registryCacheDir(opt)
 	if err != nil {
@@ -510,8 +536,7 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 		Refresh: !opt.Offline && !opt.Locked && !opt.Frozen,
 		Fetch:   !opt.Offline && !opt.Frozen,
 	}
-	// Pinned signature proofs are checked with the local trust configuration
-	// even when neither metadata refresh nor object fetching is allowed.
+	// 即使禁止联网，仍需按本机信任配置核验已固定的签名证明。
 	config, err := registry.LoadConfig(manifest)
 	if err != nil {
 		return nil, err
@@ -519,6 +544,7 @@ func openRegistry(opt Options, manifest *model.Manifest) (*registry.Store, error
 	return registry.OpenWithConfig(ctx, cache, opt.RegistryDir, config, policy, opt.Progress)
 }
 
+// upgradeTargets 合并单值和多值升级请求，去掉空值和重复名称，保留首次出现的顺序。
 func upgradeTargets(opt Options) []string {
 	var targets []string
 	if opt.UpgradePackage != "" {
@@ -532,6 +558,8 @@ func upgradeTargets(opt Options) []string {
 	return targets
 }
 
+// hasSolutions 检查旧锁是否覆盖全部请求任务。只要缺少一个选择组合，
+// 自动重放就不能代替重新求解。
 func hasSolutions(old *lockFile, jobs []job) bool {
 	for _, j := range jobs {
 		if old.matching(j) == nil {
@@ -541,6 +569,8 @@ func hasSolutions(old *lockFile, jobs []job) bool {
 	return true
 }
 
+// resolveJobs 为各任务独立求解，同时复用快照、配方和直连包缓存。
+// 最终按包身份汇总内容摘要，按矩阵行分别记录边和特性。
 func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile, locked bool, opt Options) ([]resolved, *lockFile, error) {
 	w.sdkHold = opt.HoldSource
 	var results []resolved
@@ -564,6 +594,8 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			}
 			s.pinned = old
 		}
+		// 普通刷新尽量保留上次的选择。定向升级和自动推导新约束时只取消相关包的偏好，
+		// 锁定模式的强制约束另由 pinned 实施。
 		if !opt.Upgrade {
 			s.preferred = previous.preferences()
 			for key := range s.preferred {
@@ -576,6 +608,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		if err != nil {
 			return nil, nil, err
 		}
+		// 从验证过的配方重新生成依赖边，防止锁中版本未变但特性、组件或依赖关系已被改写。
 		solution := lockedSolution(j, nodes, state)
 		if locked && !solution.equal(*previous) {
 			return nil, nil, fmt.Errorf("LOCK_INVALID: %s host=%s target=%s dependency edges, features or components differ from verified metadata", j.domain, j.row.Host, j.row.Target)
@@ -597,6 +630,8 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			}
 			record := fromChoice(c, workspacePatches)
 			record.Artifacts = packages[c.id].Artifacts
+			// 原生配方在构建时才按配置选择可用变体，因此须保留全部候选的摘要。
+			// 纯预编译配方则跨矩阵行汇总已经选中的变体。
 			if c.manifest.Build.Driver == "native" && len(c.manifest.Artifacts) != 0 {
 				record.Artifacts = make([]registry.ArtifactReference, 0, len(c.manifest.Artifacts))
 				for i := range c.manifest.Artifacts {
@@ -613,6 +648,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 					return nil, nil, fmt.Errorf("LOCK_INVALID: %s prebuilt variant differs from its locked object digests", c.id)
 				}
 			}
+			// 对照快照与配方逐项核验锁记录。补丁后的树摘要留到真正应用补丁后再比较。
 			if locked {
 				prior := old.pkg(c.id)
 				if prior == nil || !prior.matches(c.versionRecord) {
@@ -645,6 +681,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 			return nil, nil, fmt.Errorf("USAGE: workspace resolutions have no registry dependency named %q", name)
 		}
 	}
+	// 按稳定顺序输出映射中的对象和变体，避免仅因遍历次序变化就重写锁文件。
 	for _, key := range sortedKeys(registries) {
 		next.Registries = append(next.Registries, registries[key])
 	}
@@ -656,6 +693,8 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 	return results, next, nil
 }
 
+// activeResolutions 按根目标所属的求解域和完整选择条件，
+// 从工作区全部结果中筛出当前需要的图。
 func activeResolutions(results []resolved, jobs []job) []resolved {
 	type jobKey struct{ domain, selector string }
 	selected := make(map[jobKey]bool, len(jobs))
@@ -671,6 +710,8 @@ func activeResolutions(results []resolved, jobs []job) []resolved {
 	return active
 }
 
+// prepareGraphSources 按源码对象标识合并跨图的重复请求。
+// 已单独处理的补丁树、SDK 和本地包无需再次展开。
 func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatch, prepare bool, holdSource func(func() error)) (map[string]*graphSource, error) {
 	if !prepare {
 		return nil, nil
@@ -698,6 +739,8 @@ func prepareGraphSources(resolvedJobs []resolved, patches map[string]appliedPatc
 	return byDigest, nil
 }
 
+// makeGraphs 把求解器内部的选择转换成构建节点，保留边的原始请求与覆盖信息。
+// 节点目录按本地包、已验证的 SDK、补丁结果或展开的源码填写。
 func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, sources map[string]*graphSource, materialized, held bool, closure *lockFile, existing bool) []model.Graph {
 	var graphs []model.Graph
 	for _, result := range resolvedJobs {
@@ -738,6 +781,8 @@ func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, source
 					}
 				}
 			}
+			// 摘要证明曾经校验过内容。Windows 还需在整个使用期持有保护句柄，
+			// 才能把树标为不可变并允许后续步骤复用验证结果。
 			id := c.nodeID(key)
 			node := &model.Node{ID: id, Dir: dir, Manifest: c.graphManifest(),
 				Features: result.state.features[key], SourceTreeSHA256: sourceTreeSHA256, SourcePatches: patch.info,
@@ -765,6 +810,7 @@ func makeGraphs(resolvedJobs []resolved, patches map[string]appliedPatch, source
 	return graphs
 }
 
+// graphSource 由一个工作协程独占写入目录、错误和释放函数，保留首次引用的位置用于汇总诊断。
 type graphSource struct {
 	choice  *choice
 	job     job
@@ -774,6 +820,8 @@ type graphSource struct {
 	err     error
 }
 
+// materializeGraphSources 有界并发地展开和验证源码。工作协程只更新各自的记录，
+// 全部完成后按原顺序报告错误并统一转交或释放保护句柄。
 func materializeGraphSources(sources []*graphSource, holdSource func(func() error)) error {
 	verify := func(source *graphSource) {
 		var hold func(func() error)
@@ -815,6 +863,7 @@ func materializeGraphSources(sources []*graphSource, holdSource func(func() erro
 			failures = append(failures, fmt.Errorf("%s (host=%s target=%s): %s: %w", j.domain, j.row.Host, j.row.Target, source.path, source.err))
 		}
 	}
+	// 任一对象失败时整批结果都不可交给构建方，已成功取得的句柄也要在这里释放。
 	if len(failures) > 0 {
 		for _, opened := range sources {
 			if opened.release != nil {

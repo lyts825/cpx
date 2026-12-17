@@ -12,9 +12,8 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// An unqualified dependency can be made explicit only if all of its known
-// workspace edges came from the requested registry. A private namesake in a
-// different member must never be rebound just because its name matches.
+// lockedOrigins 从已锁定的工作区入边推断省略注册表名的依赖来源。
+// 分别记录各成员和整个工作区的结论，遇到来源不唯一时标为不可推断，避免误改同名私有包。
 func lockedOrigins(lock *lockFile) map[[2]string]string {
 	result := map[[2]string]string{}
 	for _, sol := range lock.Solutions {
@@ -42,6 +41,8 @@ func lockedOrigins(lock *lockFile) map[[2]string]string {
 	return result
 }
 
+// edits 在原始锁仍覆盖整个工作区时逐成员构造编辑。
+// 若旧源带有工作区补丁，先要求复核目标配方，避免将补丁直接移植到另一份源码。
 func (m *migrationRequest) edits(root string, data, originalLock []byte) (*manifestEdit, error) {
 	lock, err := parseLock(originalLock)
 	if err != nil {
@@ -95,12 +96,13 @@ func (m *migrationRequest) edits(root string, data, originalLock []byte) (*manif
 	return first, nil
 }
 
+// migrationField 用声明分组和包名共同定位依赖，防止普通、开发和构建依赖互相覆盖。
 type migrationField struct {
 	group, name string
 }
 
-// Rewrite just the registry string (or insert a missing one) in the TOML
-// syntax tree. Preserve comments, dependencies, condition maps, and CRLF.
+// rewrite 按语法树改写注册表名或补充省略的来源。只替换必要的字节区间，
+// 保留条件表、原有版本写法、注释和换行风格。
 func (m *migrationRequest) rewrite(data []byte, origins map[[2]string]string) ([]byte, error) {
 	doc, err := model.ParseManifest(data)
 	if err != nil {
@@ -154,6 +156,7 @@ func (m *migrationRequest) rewrite(data []byte, origins map[[2]string]string) ([
 		}
 		start, end := int(v.Raw.Offset), int(v.Raw.Offset+v.Raw.Length)
 		value := strconv.Quote(m.to)
+		// 已有来源时只换字符串。版本简写需要扩成内联表，完整声明则在版本键前插入同级字段。
 		switch {
 		case !implicit && len(keys) == 3 && keys[2] == "registry" && string(v.Data) == m.from:
 			edits = append(edits, manifestSpan{start, end, value})
@@ -191,6 +194,7 @@ func (m *migrationRequest) rewrite(data []byte, origins map[[2]string]string) ([
 	if err := parser.Error(); err != nil {
 		return nil, err
 	}
+	// 必须定位每一个计划修改的声明，随后再解析整份结果，避免提交只改了一部分的清单。
 	if len(fields) != 0 {
 		return nil, fmt.Errorf("MANIFEST_INVALID: could not locate every registry declaration in the original manifest")
 	}

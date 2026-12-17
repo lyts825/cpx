@@ -7,12 +7,15 @@ import (
 	"strings"
 )
 
+// dependencyRule 标识由固定父版本产生的静态依赖约束，避免在每次重建可达图时重复生成。
 type dependencyRule struct {
 	parent, child   packageKey
 	parentRank      int
 	source, version string
 }
 
+// introduction 收集让一条边生效的候选选择。依赖可见性随特性或组件变化时还要追溯父包，
+// 否则一次失败可能错误排除不同特性组合下本来可用的版本。
 func introduction(state *solutionState, selected map[packageKey]*choice, source packageKey, features bool) []versionTerm {
 	var terms []versionTerm
 	seen := make(map[packageKey]bool)
@@ -35,9 +38,12 @@ func introduction(state *solutionState, selected map[packageKey]*choice, source 
 	return terms
 }
 
+// addRequirements 把依赖请求转成禁止组合。父包处于指定选择时，
+// 子包缺席或不满足版本要求都应触发冲突。
 func (s *solver) addRequirements(p *pubgrub, state *solutionState) error {
 	for _, key := range orderedPackages(state.requirements) {
 		reqs := state.requirements[key]
+		// 同一求解变量不能来自两个不同来源。限制引入这两条边的候选组合，允许回退后换源。
 		if at := slices.IndexFunc(reqs[1:], func(req requirement) bool { return req.source != reqs[0].source }); at >= 0 {
 			a, b := reqs[0], reqs[at+1]
 			terms := introduction(state, p.selected, a.parent, a.featureDependent)
@@ -51,6 +57,7 @@ func (s *solver) addRequirements(p *pubgrub, state *solutionState) error {
 			return err
 		}
 		for _, req := range reqs {
+			// 仅复用不依赖动态特性的规则。条件边需要按本轮的引入路径重新构造前提。
 			if !req.featureDependent {
 				rule := dependencyRule{req.parent, req.child, p.selected[req.parent].rank, req.source, req.version}
 				if s.staticRules[rule] {
@@ -66,6 +73,7 @@ func (s *solver) addRequirements(p *pubgrub, state *solutionState) error {
 			p.add(&incompatibility{terms: terms, req: &req, err: err})
 		}
 	}
+	// 成对约束需要双向传播，主机工具或目标库中的任一方都可能先选定。
 	for _, pair := range state.pairs {
 		s.addPair(p, state, pair, pair.host, pair.target)
 		s.addPair(p, state, pair, pair.target, pair.host)
@@ -73,6 +81,8 @@ func (s *solver) addRequirements(p *pubgrub, state *solutionState) error {
 	return nil
 }
 
+// addPair 以一端已选的上游版本限制另一端的候选。两端可以使用不同配方修订，
+// 并且只有触发这对依赖的前提仍成立时才应用规则。
 func (s *solver) addPair(p *pubgrub, state *solutionState, pair pairing, from, to packageKey) {
 	selected := p.selected[from]
 	if selected == nil {
@@ -99,6 +109,8 @@ func (s *solver) addPair(p *pubgrub, state *solutionState, pair pairing, from, t
 	p.add(&incompatibility{terms: guards, err: err})
 }
 
+// diagnostic 沿冲突原因图回溯，去掉重复规则和重复请求。
+// 优先展示关联请求最多的包，同时保留最先找到的原始错误供上层分类。
 func (i *incompatibility) diagnostic() error {
 	requirements := make(map[packageKey][]requirement)
 	seen := make(map[*incompatibility]bool)

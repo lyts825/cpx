@@ -13,9 +13,12 @@ import (
 	"cpx/internal/registry"
 )
 
+// directKind 在锁中标记按地址和内容摘要引入的包，区别于由注册表快照定位的包。
 const directKind = "direct"
 const directPrefix = directKind + ":"
 
+// directID 用版本、修订、归档摘要和可选配方树摘要构造直连包身份。
+// 锁内不记录提供配方的本机路径或下载地址。
 func directID(name, version string, revision int, pin registry.DirectPin) string {
 	id := fmt.Sprintf("%s%s@%s#%d/%s", directPrefix, name, version, revision, pin.ArchiveSHA256)
 	if pin.PortTreeSHA256 != "" {
@@ -24,9 +27,9 @@ func directID(name, version string, revision int, pin registry.DirectPin) string
 	return id
 }
 
+// directSource 登记直连请求，返回供本轮求解区分来源的键。
 func (s *solver) directSource(alias string, dep model.Dependency, dir string) string {
-	// The provider path distinguishes authored recipes during solving. Only
-	// the artifact digests become part of the selected package's lock ID.
+	// 同一归档可以搭配不同本地配方。求解期间用提供方路径区分，写锁时改用已验证的内容摘要。
 	source := directPrefix + dep.SHA256
 	if dep.Port != "" {
 		source += "/" + filepath.Clean(filepath.Join(dir, dep.Port))
@@ -39,6 +42,8 @@ func (s *solver) directSource(alias string, dep model.Dependency, dir string) st
 	return source
 }
 
+// directChoice 根据声明和可选旧锁取回直连包。缓存按来源、包名和重放标识分开，
+// 命中后也要核对实际身份、固定字段和补丁顺序。
 func (s *solver) directChoice(key packageKey, source, path string) (*choice, error) {
 	request := s.directRequests[source]
 	request.Name = key.name
@@ -76,6 +81,8 @@ func (s *solver) directChoice(key packageKey, source, path string) (*choice, err
 	return candidate, nil
 }
 
+// dependencyDirectory 选择依赖声明所处的目录。直连包附带外部配方时以配方目录为准，
+// 使用内嵌清单时才相对归档内容解释。
 func (c *choice) dependencyDirectory() string {
 	switch {
 	case c.local != nil:
@@ -91,6 +98,7 @@ func (c *choice) dependencyDirectory() string {
 	}
 }
 
+// sourceObjectKey 生成本轮源码准备的去重键。直连包使用完整内容标识，注册表包按配方树共享。
 func (c *choice) sourceObjectKey() string {
 	if c.direct != nil {
 		return c.id
@@ -98,6 +106,8 @@ func (c *choice) sourceObjectKey() string {
 	return c.versionRecord.PortTreeSHA256
 }
 
+// graphManifest 为使用内嵌清单的直连包补充已核验的归档信息。先复制清单，
+// 避免影响其他求解任务。
 func (c *choice) graphManifest() *model.Manifest {
 	if c.direct == nil || c.direct.PortRoot != "" {
 		return c.manifest
@@ -110,6 +120,7 @@ func (c *choice) graphManifest() *model.Manifest {
 	return &manifest
 }
 
+// confirmDirectPorts 提交前按直连包去重复核工作区内的外部配方，内容变化时触发重新求解。
 func confirmDirectPorts(results []resolved) error {
 	checked := make(map[*registry.DirectPackage]bool)
 	for _, result := range results {
@@ -127,6 +138,7 @@ func confirmDirectPorts(results []resolved) error {
 	return nil
 }
 
+// archiveProject 识别直接使用归档清单的项目，并把相同的根目录和来源身份传给它的路径依赖。
 func (c *choice) archiveProject() (root, owner string) {
 	switch {
 	case c.local != nil:
@@ -138,6 +150,8 @@ func (c *choice) archiveProject() (root, owner string) {
 	}
 }
 
+// archivedPath 把归档内的路径依赖限制在已验证目录树内，以归档身份和相对路径生成节点标识。
+// 读取错误暂存在本地候选中，实际选中时再报告。
 func (s *solver) archivedPath(root, owner, dir, name string) (string, error) {
 	full := filepath.Clean(filepath.Join(dir, name))
 	rel, err := filepath.Rel(root, full)
@@ -153,6 +167,8 @@ func (s *solver) archivedPath(root, owner, dir, name string) (string, error) {
 	return full, nil
 }
 
+// readArchivedManifest 从归档根句柄逐级检查目录，只读取有大小限制的普通清单文件。
+// 归档中的包不能替消费方设置注册表路由、补丁或覆盖项。
 func readArchivedManifest(root, dir string) (*model.Manifest, error) {
 	base, err := os.OpenRoot(root)
 	if err != nil {

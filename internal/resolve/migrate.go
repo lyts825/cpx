@@ -8,8 +8,8 @@ import (
 	"cpx/internal/model"
 )
 
-// RegistryMigration is a reviewable source change. The plan binds the original
-// and proposed bytes, including member comments and exact lock evidence.
+// RegistryMigration 描述一次可复核的注册表迁移。计划绑定原始与拟提交的文件字节，
+// 成员清单中的注释或锁文件中的证明改变也会影响确认摘要。
 type RegistryMigration struct {
 	Format       int                `json:"format"`
 	From         string             `json:"from"`
@@ -23,12 +23,15 @@ type RegistryMigration struct {
 	Applied      bool               `json:"applied"`
 }
 
+// MigrationFile 保存一个工作区文件在迁移前后的摘要，用于识别预览到应用之间的变化。
 type MigrationFile struct {
 	Path   string `json:"path"`
 	Before string `json:"before_sha256"`
 	After  string `json:"after_sha256"`
 }
 
+// MigrationPackage 将包名和版本与归档、有效源码树、配方及证明关联，
+// 便于检查换源后的内容差异。
 type MigrationPackage struct {
 	PackageSummary
 	Archive       string `json:"archive_sha256,omitempty"`
@@ -39,6 +42,7 @@ type MigrationPackage struct {
 	RecipeProof   string `json:"port_proof_sha256,omitempty"`
 }
 
+// MigrationEdge 汇总一条依赖边出现的求解域及平台组合，迁移时可据此追踪受影响的目标。
 type MigrationEdge struct {
 	From    string   `json:"from"`
 	To      string   `json:"to"`
@@ -48,11 +52,15 @@ type MigrationEdge struct {
 	Domains []string `json:"domains"`
 }
 
+// migrationRequest 保存本次换源的两端和可选的确认摘要，预览与应用共用同一套计划计算逻辑。
 type migrationRequest struct {
 	from, to, apply string
 	plan            RegistryMigration
 }
 
+// MigrateRegistry 预览或应用注册表迁移。apply 为空时只生成计划，
+// 非空时须匹配本次重新计算的摘要，
+// 换源过程不同时执行版本升级或锁重放。
 func MigrateRegistry(root string, opt Options, from, to, apply string) (RegistryMigration, error) {
 	m := &migrationRequest{from: from, to: to, apply: apply}
 	if !model.ValidName(from) || !model.ValidName(to) || from == to {
@@ -69,8 +77,11 @@ func MigrateRegistry(root string, opt Options, from, to, apply string) (Registry
 	return m.plan, err
 }
 
+// migrationDigest 对文件原始字节或规范化的迁移计划计算可直接比较的 SHA-256。
 func migrationDigest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// review 对比新旧锁的包和依赖边。拒绝修改无关对象、保留旧来源或同时更换上游版本，
+// 最后把文件摘要及差异一同纳入用户确认的迁移计划。
 func (m *migrationRequest) review(edit *manifestEdit, before, after []byte, old, next *lockFile) error {
 	plan := RegistryMigration{Format: 1, From: m.from, To: m.to}
 	for _, change := range edit.all() {
@@ -113,7 +124,7 @@ func (m *migrationRequest) review(edit *manifestEdit, before, after []byte, old,
 		}
 		plan.Added = append(plan.Added, report)
 	}
-	// A destination can already have been used by another member.
+	// 目标来源可能已被其他成员使用。要检查整个新锁，不能只在新增包中查找原版本。
 	for _, pkg := range next.Packages {
 		p := parseLockedPackageID(pkg.ID, pkg.Kind)
 		if p.Source == m.to {
@@ -136,10 +147,12 @@ func (m *migrationRequest) review(edit *manifestEdit, before, after []byte, old,
 	return nil
 }
 
+// migrationPackage 为迁移审阅提取包身份和用于验证内容的摘要，不携带本机下载位置。
 func migrationPackage(p packageLock) MigrationPackage {
 	return MigrationPackage{PackageSummary: parseLockedPackageID(p.ID, p.Kind), Archive: p.ArchiveSHA256, Tree: p.SourceTreeSHA256, EffectiveTree: p.EffectiveSourceTreeSHA256, Recipe: p.PortTreeSHA256, IndexProof: p.IndexProofSHA256, RecipeProof: p.PortProofSHA256}
 }
 
+// migrationEdges 按完整的锁定边归并各个求解域，保留主机、目标和选择摘要用于区分矩阵行。
 func migrationEdges(lock *lockFile) map[string]MigrationEdge {
 	out := map[string]MigrationEdge{}
 	for _, sol := range lock.Solutions {
@@ -156,6 +169,8 @@ func migrationEdges(lock *lockFile) map[string]MigrationEdge {
 	return out
 }
 
+// migrationDifference 按稳定顺序找出仅在第一组中存在或适用范围已变的边，
+// 交换参数可计算反向差异。
 func migrationDifference(a, b map[string]MigrationEdge) []MigrationEdge {
 	var changes []MigrationEdge
 	for _, k := range sortedKeys(a) {

@@ -12,11 +12,14 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
+// packageKey 按用途和名称划分求解变量。主机工具与目标库即使同名，也能分别选择版本。
 type packageKey struct {
 	context string
 	name    string
 }
 
+// choice 表示一个候选。rank 是当前变量候选表中的编号，id 标识具体来源和版本。
+// 注册表候选可先只有索引记录，选中前再加载配方。
 type choice struct {
 	rank          int
 	id            string
@@ -31,6 +34,7 @@ type choice struct {
 	manifest      *model.Manifest
 }
 
+// nodeID 为主机侧的节点增加前缀，防止转换为构建图时与同一来源的目标节点相互覆盖。
 func (c *choice) nodeID(key packageKey) string {
 	if key.context == "host" {
 		return "host:" + c.id
@@ -38,6 +42,9 @@ func (c *choice) nodeID(key packageKey) string {
 	return c.id
 }
 
+// requirement 记录从父包到子包的一次请求。original 用于解释原始约束，
+// version 保存覆盖后实际参与筛选的约束。
+// 依赖路径和特性来源还会用于构造冲突说明。
 type requirement struct {
 	parent           packageKey
 	child            packageKey
@@ -55,12 +62,16 @@ type requirement struct {
 	featureDependent bool
 }
 
+// pairing 关联同一父包启用的主机工具与目标库，使求解器能一起约束两端版本。
 type pairing struct {
 	parent       packageKey
 	host, target packageKey
 	path         string
 }
 
+// solutionState 是从当前候选组合推导出的图。requirements 按子包聚合请求，
+// edges 按父包记录出边，
+// 便于分别计算特性并集和生成最终依赖关系。
 type solutionState struct {
 	root         packageKey
 	requirements map[packageKey][]requirement
@@ -73,6 +84,9 @@ type solutionState struct {
 	pairs        []pairing
 }
 
+// solver 负责一个求解任务。多个任务可共用已核验的来源数据，
+// 但候选编号和推导规则属于本次求解。
+// pinned 强制重放，preferred 只影响可行候选的选择顺序。
 type solver struct {
 	workspace       *workspace
 	store           *registry.Store
@@ -93,22 +107,28 @@ type solver struct {
 	metrics         solveMetrics
 }
 
+// unavailableMetadata 标记无法取得求解所需元数据的错误。
+// 缺少可信输入时不能推断某个版本不可用后继续试选。
 type unavailableMetadata struct{ error }
 
+// Unwrap 使调用方仍能识别原始的注册表或锁文件错误。
 func (e unavailableMetadata) Unwrap() error { return e.error }
 
+// graphConflict 标记由当前候选组合引起的失败，保留出错的包，供冲突学习确定应排除的选择。
 type graphConflict struct {
 	key packageKey
 	err error
 }
 
+// Error 沿用引起冲突的原始诊断，避免重复添加包路径。
 func (e graphConflict) Error() string { return e.err.Error() }
 
+// solve 以固定根包为起点初始化一次求解，缓存本次使用的版本、约束和候选编号。
+// 发生错误时补充求解域和主机、目标信息。
 func (s *solver) solve() (map[packageKey]*choice, *solutionState, error) {
 	root := packageKey{"target", s.job.root.manifest.Package.Name}
-	// An executable-only project cannot provide a library. Keep its workspace
-	// identity distinct from a same-named dependency (e.g. app -> cpx/app).
-	// Library providers still share one key per name and context.
+	// 仅提供可执行程序的工程无法充当库。给它独立的工作区标识，
+	// 允许应用与外部依赖同名。能提供库的根包仍按名称和用途共享求解变量。
 	if !slices.ContainsFunc(s.job.root.manifest.Targets, func(t model.Target) bool {
 		return model.LibraryTarget(t.Kind)
 	}) {
@@ -132,6 +152,8 @@ func (s *solver) solve() (map[packageKey]*choice, *solutionState, error) {
 	return nodes, state, nil
 }
 
+// solveGraph 在约束传播、依赖图推导和候选选择之间循环。冲突可通过学习新约束回退，
+// 只有冲突无法消解或基础元数据出错时才结束求解并报错。
 func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice, *solutionState, error) {
 	for {
 		if contradiction := p.propagate(); contradiction != nil {
@@ -141,6 +163,8 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			continue
 		}
 
+		// 选择改变后重新推导可见依赖。即使特性检查失败，也先把已发现的依赖规则交给求解器，
+		// 让失败仅排除真正触发它的候选组合。
 		state, err := s.derive(p.selected, root)
 		var branch graphConflict
 		if err != nil && !errors.As(err, &branch) {
@@ -153,6 +177,7 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 			p.add(&incompatibility{terms: introduction(state, p.selected, branch.key, true), err: branch.err})
 			continue
 		}
+		// 新规则可能把候选集合缩到单个版本或空集，做下一次决策前必须再次传播。
 		if contradiction := p.propagate(); contradiction != nil {
 			if failure := p.resolve(contradiction); failure != nil {
 				return nil, nil, failure.diagnostic()
@@ -162,6 +187,8 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 		keys := orderedPackages(state.requirements)
 		key, candidate := s.nextChoice(p, keys)
 		if candidate == nil {
+			// 局部条件都满足后再检查整张图。无法缩小到单一原因时，
+			// 只排除当前完整组合，其他版本组合仍可继续尝试。
 			if err := s.validateGraph(p.selected, state); err != nil {
 				var all []versionTerm
 				for _, key := range orderedPackages(p.selected) {
@@ -188,11 +215,8 @@ func (s *solver) solveGraph(p *pubgrub, root packageKey) (map[packageKey]*choice
 	}
 }
 
-// Propagation may have already fixed many sibling path dependencies to
-// a single rank. Selecting them cannot narrow any domain further. Keep a
-// separate trail entry for each choice so later conflicts can still undo
-// them, but derive their outgoing edges in one traversal. Never speculate
-// on a registry fetch, an alternate source, or an unsupported target.
+// decideForcedLocals 批量选择传播后只剩一个候选的本地依赖，下一轮可一次推导它们的出边。
+// 每次选择仍分别记入决策记录，便于回退。这里不提前下载配方，也不猜测其他来源。
 func (s *solver) decideForcedLocals(p *pubgrub, keys []packageKey) {
 	for _, key := range keys {
 		if p.selected[key] != nil {
@@ -217,6 +241,8 @@ func (s *solver) decideForcedLocals(p *pubgrub, keys []packageKey) {
 	}
 }
 
+// nextChoice 首先处理定向升级的包，其余优先选可行候选最少的包，让潜在冲突尽早暴露。
+// 同一包内部的候选优先级由 betterChoice 决定。
 func (s *solver) nextChoice(p *pubgrub, keys []packageKey) (packageKey, *choice) {
 	var next packageKey
 	var preferred *choice
@@ -247,6 +273,8 @@ func (s *solver) nextChoice(p *pubgrub, keys []packageKey) (packageKey, *choice)
 	return next, preferred
 }
 
+// validateGraph 在特性集合稳定后逐条核验请求的组件，为纯预编译包固定唯一变体，
+// 最后检查依赖环。
 func (s *solver) validateGraph(selected map[packageKey]*choice, state *solutionState) error {
 	for _, key := range orderedPackages(state.requirements) {
 		if key == state.root {
@@ -276,6 +304,8 @@ func (s *solver) validateGraph(selected map[packageKey]*choice, state *solutionS
 	return checkCycles(state)
 }
 
+// platform 将主机工具的产物平台也设为主机，
+// 避免交叉编译时按目标平台筛掉需要在本机运行的工具。
 func (s *solver) platform(key packageKey) (host, target string) {
 	if key.context == "host" {
 		return s.job.row.Host, s.job.row.Host
@@ -283,6 +313,8 @@ func (s *solver) platform(key packageKey) (host, target string) {
 	return s.job.row.Host, s.job.row.Target
 }
 
+// snapshot 在同一轮求解中复用注册表快照。锁定的稀疏来源按锁内版本及证明重建，
+// 其他锁定来源按摘要打开，普通刷新才读取当前快照。
 func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 	if snapshot := s.snapshots[name]; snapshot != nil {
 		return snapshot, nil
@@ -316,6 +348,7 @@ func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 旧锁记录了签名来源时，刷新也不能悄悄退回未签名的元数据。
 	if s.previous != nil {
 		if prior := s.previous.snapshot(name); prior != nil && prior.Signed && !snapshot.Signed {
 			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: registry %q previously used signed metadata and now presents an unsigned snapshot", name)
@@ -325,6 +358,7 @@ func (s *solver) snapshot(name string) (*registry.Snapshot, error) {
 	return snapshot, nil
 }
 
+// parsedVersion 缓存严格语义版本的解析结果，包括无法解析时的 nil，避免重复检查同一候选。
 func (s *solver) parsedVersion(version string) *semver.Version {
 	v, found := s.versions[version]
 	if !found {
@@ -334,12 +368,14 @@ func (s *solver) parsedVersion(version string) *semver.Version {
 	return v
 }
 
+// versionAllowed 只在候选版本和请求约束都能解析且满足约束时接受该版本。
 func (s *solver) versionAllowed(version, req string) bool {
 	v := s.parsedVersion(version)
 	constraints, err := s.constraint(req)
 	return v != nil && err == nil && constraints.Check(v)
 }
 
+// constraint 把缺省版本条件归一为通配约束，复用已解析的约束对象。
 func (s *solver) constraint(req string) (*semver.Constraints, error) {
 	if req == "" {
 		req = "*"
@@ -354,6 +390,8 @@ func (s *solver) constraint(req string) (*semver.Constraints, error) {
 	return constraints, err
 }
 
+// requirement 从声明生成求解器使用的依赖边。先继承工作区声明，再应用根级覆盖，
+// 路径始终相对于提供该来源的目录解释，并保留原请求用于诊断。
 func (s *solver) requirement(key packageKey, current *choice, alias string, dep model.Dependency, context string, features []string, path string) (requirement, error) {
 	dir := current.dependencyDirectory()
 	archiveRoot, archiveOwner := current.archiveProject()
@@ -379,6 +417,8 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 			return requirement{}, fmt.Errorf("MANIFEST_INVALID: %s: published recipe has workspace-relative path %q", path, input.Path)
 		}
 		var err error
+		// 归档内部的路径依赖限制在所属源码树中。只有消费方显式覆盖了路径，
+		// 才改用工作区的路径解析规则。
 		if archiveRoot != "" && s.workspace.manifest.Overrides[alias].Path == "" {
 			source, err = s.archivedPath(archiveRoot, archiveOwner, dir, input.Path)
 		} else {
@@ -393,6 +433,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	}
 	if source == "" {
 		var err error
+		// 重放锁时从已选包标识还原注册表，不能让本机默认源改变旧锁的来源。
 		if s.pinned != nil {
 			id := s.preferred[packageKey{context, alias}]
 			var found bool
@@ -415,6 +456,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 			return requirement{}, fmt.Errorf("MANIFEST_INVALID: %s: invalid version constraint %q: %w", path, input.Version, err)
 		}
 	}
+	// 诊断中的直连来源用摘要代替地址，本地绝对路径尽量转换为工作区相对路径。
 	override := ""
 	if overridden {
 		location := source
@@ -433,6 +475,7 @@ func (s *solver) requirement(key packageKey, current *choice, alias string, dep 
 	}, nil
 }
 
+// versionDisplay 将省略的版本显示为通配符，使诊断文本与求解时的约束一致。
 func versionDisplay(version string) string {
 	if version == "" {
 		return "*"
@@ -440,10 +483,12 @@ func versionDisplay(version string) string {
 	return version
 }
 
+// packageID 把注册表、包名、上游版本和配方修订组合成可精确重放的包标识。
 func packageID(source string, version registry.Version) string {
 	return fmt.Sprintf("%s/%s@%s#%d", source, version.Name, version.Version, version.Revision)
 }
 
+// conflict 按路径长度和字典序列出共同导致冲突的请求，保留特性要求及工作区覆盖记录。
 func conflict(key packageKey, reqs []requirement) error {
 	ordered := slices.Clone(reqs)
 	slices.SortFunc(ordered, func(a, b requirement) int {
@@ -466,6 +511,7 @@ func conflict(key packageKey, reqs []requirement) error {
 	return fmt.Errorf("VERSION_CONFLICT: %s (%s): %s", key.name, key.context, strings.Join(details, "; "))
 }
 
+// orderedPackages 按上下文和名称固定遍历顺序，使相同输入的决策次序与诊断可复现。
 func orderedPackages[V any](entries map[packageKey]V) []packageKey {
 	keys := make([]packageKey, 0, len(entries))
 	for key := range entries {

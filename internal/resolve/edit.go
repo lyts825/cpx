@@ -11,12 +11,15 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
+// dependencyMutation 把依赖增删请求或注册表迁移交给同一个工作区求解和提交流程。
 type dependencyMutation struct {
 	migration *migrationRequest
 	specs     []string
 	opt       DependencyOptions
 }
 
+// manifestEdit 暂存相对路径、原始字节与拟写入内容。others 保存同一事务涉及的其他成员，
+// automatic 记录需要在第一轮求解后补全版本的依赖。
 type manifestEdit struct {
 	path          string
 	before, after []byte
@@ -25,7 +28,7 @@ type manifestEdit struct {
 	others        map[string]*manifestEdit
 }
 
-// DependencyNames maps case-folded dependency keys to their declared spelling.
+// DependencyNames 按忽略大小写的键查找原始拼写，让重复编辑沿用清单中的名称。
 func DependencyNames(dependencies map[string]model.Dependency) map[string]string {
 	names := make(map[string]string, len(dependencies))
 	for name := range dependencies {
@@ -34,6 +37,7 @@ func DependencyNames(dependencies map[string]model.Dependency) map[string]string
 	return names
 }
 
+// dependencyGroup 选择本次增删操作对应的依赖集合，防止开发依赖和普通依赖互相覆盖。
 func dependencyGroup(manifest *model.Manifest, dev bool) map[string]model.Dependency {
 	if dev {
 		return manifest.DevDependencies
@@ -41,6 +45,7 @@ func dependencyGroup(manifest *model.Manifest, dev bool) map[string]model.Depend
 	return manifest.Dependencies
 }
 
+// dependencyTable 将依赖分组转换为清单表名，供语法树编辑和错误提示共用。
 func dependencyTable(dev bool) string {
 	if dev {
 		return "dev-dependencies"
@@ -48,6 +53,8 @@ func dependencyTable(dev bool) string {
 	return "dependencies"
 }
 
+// editDependency 先定位目标清单，再基于快照生成修改。仅指定路径时，
+// 相对于所选成员解析该路径并从依赖自己的清单推断包名。
 func editDependency(root string, rootData []byte, overrides map[string]model.Dependency, store *registry.Store, mutation dependencyMutation, action projectAction) (*manifestEdit, error) {
 	edit, err := selectManifest(root, rootData, mutation.opt.Package)
 	if err != nil {
@@ -74,6 +81,8 @@ func editDependency(root string, rootData []byte, overrides map[string]model.Dep
 	return edit, err
 }
 
+// selectManifest 在根包及已声明成员中按包名查找可编辑的清单。
+// 无根包的工作区必须明确选择成员，返回前还会校验编辑路径。
 func selectManifest(root string, data []byte, packageName string) (*manifestEdit, error) {
 	manifest, err := model.ParseManifest(data)
 	if err != nil {
@@ -116,6 +125,7 @@ func selectManifest(root string, data []byte, packageName string) (*manifestEdit
 	return nil, fmt.Errorf("MANIFEST_INVALID: workspace package %q is not declared", packageName)
 }
 
+// find 按工作区相对路径查找暂存的清单，未传入编辑时直接返回 nil。
 func (e *manifestEdit) find(path string) *manifestEdit {
 	if e == nil || e.path == path {
 		return e
@@ -123,6 +133,7 @@ func (e *manifestEdit) find(path string) *manifestEdit {
 	return e.others[path]
 }
 
+// all 先返回主编辑，再按路径排序其他编辑，保证事务写入和复核顺序稳定。
 func (e *manifestEdit) all() []*manifestEdit {
 	if e == nil {
 		return nil
@@ -134,6 +145,7 @@ func (e *manifestEdit) all() []*manifestEdit {
 	return items
 }
 
+// rootData 只有根清单也在本批修改中时才用新内容替代原始字节。
 func (e *manifestEdit) rootData(before []byte) []byte {
 	if first := e.find("cpx.toml"); first != nil {
 		return first.after
@@ -141,6 +153,7 @@ func (e *manifestEdit) rootData(before []byte) []byte {
 	return before
 }
 
+// checkUnchanged 提交前重新检查每个成员的真实位置及原始内容，避免覆盖求解期间的编辑。
 func (e *manifestEdit) checkUnchanged(root string) error {
 	for _, m := range e.all() {
 		path, err := checkedEditPath(root, m.path)
@@ -154,6 +167,9 @@ func (e *manifestEdit) checkUnchanged(root string) error {
 	return nil
 }
 
+// pinSelectedVersions 为首次添加且省略版本的依赖推导兼容约束。
+// 只收集所选成员直接请求的目标依赖，
+// 完成替换后还需由调用方对整个矩阵重新求解。
 func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, results []resolved) error {
 	manifest, err := model.ParseManifest(e.after)
 	if err != nil {
@@ -177,8 +193,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 			if err != nil {
 				return err
 			}
-			// Each row prefers its highest compatible candidate. The lowest of
-			// those candidates bounds the caret floor for the whole matrix.
+			// 各矩阵行可能选中不同版本。取其中最低者作为兼容范围的下限，避免排除已有的低版本选择。
 			if previous := selected[edge.alias]; previous == nil || candidate.LessThan(previous) {
 				selected[edge.alias] = candidate
 			}
@@ -190,8 +205,7 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 		value := group[name]
 		version := selected[name]
 		if version == nil {
-			// An optional or explicitly unlisted dependency has no solved edge.
-			// Use the highest eligible version of its declared source.
+			// 可选依赖未启用或未被目标引用时没有求解边，改从声明的来源中选择最高可用版本。
 			version, err = highestDeclaredVersion(w, store, memberDir, name, value)
 			if err != nil {
 				return err
@@ -210,6 +224,8 @@ func (e *manifestEdit) pinSelectedVersions(w *workspace, store *registry.Store, 
 	return err
 }
 
+// highestDeclaredVersion 没有实际依赖边时，路径包沿用自身版本，
+// 注册表包从符合约束且未撤回的候选中选最高版本。
 func highestDeclaredVersion(w *workspace, store *registry.Store, dir, name string, value model.Dependency) (*semver.Version, error) {
 	value, dir, _ = w.override(name, value, dir)
 	if value.Path != "" {

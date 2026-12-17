@@ -10,8 +10,11 @@ import (
 	"cpx/internal/sdk"
 )
 
+// prefixSource 标记直接引用的 SDK 安装前缀，避免与注册表名或路径依赖混淆。
 const prefixSource = "prefix:"
 
+// prefixChoice 打开已验证的 SDK，并从已安装的组件还原可供求解的包清单。
+// 同一前缀可以包含多个包，复用前缀时仍要检查所选包、目标平台和锁定身份。
 func (s *solver) prefixChoice(key packageKey, source, requestedAt string) (*choice, error) {
 	prefix := strings.TrimPrefix(source, prefixSource)
 	var expected string
@@ -45,6 +48,7 @@ func (s *solver) prefixChoice(key packageKey, source, requestedAt string) (*choi
 	if pkg.Target != target {
 		return nil, unavailableMetadata{fmt.Errorf("PREBUILT_INCOMPATIBLE: %s SDK target %s differs from %s", requestedAt, pkg.Target, target)}
 	}
+	// 复制包描述再设置所选名称，避免改变同一前缀下其他包共用的缓存对象。
 	selected := *pkg
 	selected.Package, selected.LocalPrefix = key.name, true
 	manifest := &model.Manifest{Features: make(map[string][]string)}
@@ -71,6 +75,7 @@ func (s *solver) prefixChoice(key packageKey, source, requestedAt string) (*choi
 	if len(manifest.Targets) == 0 {
 		return nil, unavailableMetadata{fmt.Errorf("SOURCE_CONFLICT: %s: SDK prefix %s does not contain package %q", requestedAt, prefix, key.name)}
 	}
+	// SDK 已经按一组特性编译完成，把记录的特性作为默认集合，反映已安装接口。
 	features := sortedKeys(manifest.Features)
 	if len(features) != 0 {
 		manifest.Features["default"] = features

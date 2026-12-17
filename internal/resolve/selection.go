@@ -8,12 +8,13 @@ import (
 	"cpx/internal/model"
 )
 
+// hasRowSelection 区分没有提供选择条件和显式要求空特性列表。后者也需要参与矩阵匹配。
 func (opt Options) hasRowSelection() bool {
 	return opt.Features != nil || opt.AllFeatures || opt.NoDefaultFeatures || len(opt.Conditions) != 0
 }
 
-// Validate declarations before writing a lock, including environments for a
-// different host. A native environment without a fixed target follows its host.
+// checkEnvironmentRows 写锁前检查所有声明的环境，包括其他主机对应的行。
+// 没有固定目标的原生环境跟随各自主机选择。
 func (w *workspace) checkEnvironmentRows() error {
 	for _, name := range sortedKeys(w.manifest.Environments) {
 		e, _, err := w.manifest.Environment(name)
@@ -42,6 +43,8 @@ func (w *workspace) checkEnvironmentRows() error {
 	return nil
 }
 
+// validateRowSelection 在查询矩阵前检查成员名、特性和自定义条件，
+// 拒绝同时选中和禁用默认特性。
 func (opt Options) validateRowSelection() error {
 	if opt.WorkspacePackage != "" && !model.ValidName(opt.WorkspacePackage) {
 		return fmt.Errorf("USAGE: invalid workspace package name %q", opt.WorkspacePackage)
@@ -60,6 +63,7 @@ func (opt Options) validateRowSelection() error {
 	return nil
 }
 
+// rowFeatures 单独返回默认特性开关。缺省列表启用默认特性，显式空列表关闭默认特性。
 func rowFeatures(row model.ResolveTarget) (defaults bool, names []string) {
 	defaults = row.RootFeatures == nil || slices.Contains(row.RootFeatures, "default")
 	for _, name := range row.RootFeatures {
@@ -70,6 +74,7 @@ func rowFeatures(row model.ResolveTarget) (defaults bool, names []string) {
 	return defaults, names
 }
 
+// rootFeatures 将整行请求限制到当前根包实际声明的特性，允许多个成员共用一行选择。
 func rootFeatures(m *model.Manifest, row model.ResolveTarget) (defaults bool, enabled []string) {
 	defaults, requested := rowFeatures(row)
 	for _, name := range requested {
@@ -80,6 +85,8 @@ func rootFeatures(m *model.Manifest, row model.ResolveTarget) (defaults bool, en
 	return defaults, enabled
 }
 
+// selectedFeatureNames 计算需要匹配的非默认特性。选择全部特性时，
+// 只从当前平台适用且在选择范围内的成员收集。
 func (w *workspace) selectedFeatureNames(row model.ResolveTarget, opt Options) []string {
 	names := slices.Clone(opt.Features)
 	if opt.AllFeatures {
@@ -95,15 +102,18 @@ func (w *workspace) selectedFeatureNames(row model.ResolveTarget, opt Options) [
 	return nonDefaultFeatures(names)
 }
 
+// nonDefaultFeatures 在排序去重后移除 default 标记，默认开关由调用方独立比较。
 func nonDefaultFeatures(names []string) []string {
 	return slices.DeleteFunc(unique(names), func(name string) bool { return name == "default" })
 }
 
+// matchesRootFeatures 普通请求要求集合相等。对单个成员启用全部特性时，
+// 允许矩阵行额外包含其他成员的特性。
 func (opt Options) matchesRootFeatures(declared, requested []string) bool {
 	if !opt.AllFeatures || opt.WorkspacePackage == "" {
 		return slices.Equal(declared, requested)
 	}
-	// Features of other workspace roots do not change the selected package's lock solutions.
+	// declared 已按名称排序，可逐项检查是否覆盖所选成员的全部特性。
 	for _, name := range requested {
 		if _, present := slices.BinarySearch(declared, name); !present {
 			return false
@@ -112,13 +122,14 @@ func (opt Options) matchesRootFeatures(declared, requested []string) bool {
 	return true
 }
 
+// activeRow 优先复用显式声明的矩阵行。只有本次操作允许临时求解且平台组合已存在时，
+// 才尝试用请求的条件构造临时行。
 func (w *workspace) activeRow(host, target string, opt Options, allowTemporary bool) (model.ResolveTarget, bool, error) {
 	row, err := w.selectRow(host, target, opt)
 	if err == nil || !allowTemporary || !opt.hasRowSelection() {
 		return row, false, err
 	}
-	// A profile selector can only select an explicitly declared legacy row.
-	// Native build profiles do not change the resolution conditions.
+	// profile 只能选择已经声明的旧版条件行。普通构建配置不能新增求解条件。
 	if _, hasProfile := opt.Conditions["profile"]; hasProfile {
 		return row, false, err
 	}
@@ -142,6 +153,8 @@ func (w *workspace) activeRow(host, target string, opt Options, allowTemporary b
 	return row, true, nil
 }
 
+// selectRow 匹配主机、目标、特性及请求的条件。未显式选择时优先取无附加条件的默认行，
+// 显式选择仍有多种解释时报告歧义，避免由遍历顺序决定结果。
 func (w *workspace) selectRow(host, target string, opt Options) (model.ResolveTarget, error) {
 	explicit := nonDefaultFeatures(opt.Features)
 	var rows []model.ResolveTarget
@@ -188,8 +201,7 @@ func (w *workspace) selectRow(host, target string, opt Options) (model.ResolveTa
 		return model.ResolveTarget{}, fmt.Errorf("LOCK_SOLUTION_MISSING: no declared row matches host=%s target=%s features=%v all-features=%t no-default-features=%t conditions=%v", host, target, explicit, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions)
 	}
 
-	// Omission and ["default"] can describe the same effective row. Prefer
-	// the omitted spelling so previously selected default rows stay stable.
+	// 缺省特性和仅列出 default 可能表示同一选择。优先缺省写法，使旧锁继续匹配原来的行。
 	selected := rows[0]
 	defaults, names := rowFeatures(selected)
 	scopedAll := opt.AllFeatures && opt.WorkspacePackage != ""

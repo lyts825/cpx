@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// PackageSummary identifies one resolved dependency package for CLI reporting.
+// PackageSummary 为命令行提供一个已选依赖的标识、版本、修订及来源。
 type PackageSummary struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -16,7 +16,7 @@ type PackageSummary struct {
 	Source   string `json:"source,omitempty"`
 }
 
-// PackageUpdate describes a dependency whose resolved version or revision changed.
+// PackageUpdate 保留同一依赖在更新前后的版本与配方修订，区分上游升级与配方变化。
 type PackageUpdate struct {
 	Name        string `json:"name"`
 	OldVersion  string `json:"old_version"`
@@ -26,7 +26,8 @@ type PackageUpdate struct {
 	Source      string `json:"source,omitempty"`
 }
 
-// ResolutionReport summarizes the outcome and dependency diff of a resolve run.
+// ResolutionReport 汇总一次求解的包变化和锁状态。
+// 耗时、取回权限及锁摘要由调用方按输出格式使用。
 type ResolutionReport struct {
 	TotalPackages int              `json:"total_packages"`
 	Added         []PackageSummary `json:"added,omitempty"`
@@ -34,13 +35,14 @@ type ResolutionReport struct {
 	Updated       []PackageUpdate  `json:"updated,omitempty"`
 	LockChanged   bool             `json:"lock_changed"`
 	ReusedLock    bool             `json:"reused_lock"`
-	// LockSHA256 describes the lock after a successful commit. A temporary
-	// selection in a project without a lock leaves this empty.
+	// 表示成功提交后的锁摘要。没有持久锁的临时选择保留空值。
 	LockSHA256   string        `json:"-"`
 	FetchAllowed bool          `json:"-"`
 	Duration     time.Duration `json:"-"`
 }
 
+// buildResolutionReport 将新旧锁按依赖归类为新增、移除和更新，分别排序以稳定展示。
+// 重放旧锁时只统计规模，不重复构造相同内容的差异。
 func buildResolutionReport(oldLock, nextLock *lockFile, lockChanged, reusedLock bool, elapsed time.Duration) ResolutionReport {
 	report := ResolutionReport{
 		LockChanged: lockChanged,
@@ -99,6 +101,8 @@ func buildResolutionReport(oldLock, nextLock *lockFile, lockChanged, reusedLock 
 	return report
 }
 
+// countResolvedPackages 对包记录、根包和依赖边的目标标识共同去重，
+// 覆盖没有独立注册表记录的本地依赖。
 func countResolvedPackages(lock *lockFile) int {
 	if lock == nil {
 		return 0
@@ -121,6 +125,8 @@ func countResolvedPackages(lock *lockFile) int {
 	return len(seen)
 }
 
+// lockPackageMap 建立用于报告的名称索引。碰到同名异源包时加入来源前缀，
+// 再从依赖边补充路径包和 SDK 前缀的显示信息。
 func lockPackageMap(lock *lockFile) map[string]PackageSummary {
 	result := make(map[string]PackageSummary)
 	if lock == nil {
@@ -169,6 +175,8 @@ func lockPackageMap(lock *lockFile) map[string]PackageSummary {
 	return result
 }
 
+// parseLockedPackageID 将直连包或注册表包的锁定标识拆成展示字段。允许部分信息缺失，
+// 完整性校验由锁文件读取流程负责。
 func parseLockedPackageID(id, kind string) PackageSummary {
 	if kind == directKind || strings.HasPrefix(id, "direct:") {
 		rest := strings.TrimPrefix(id, "direct:")

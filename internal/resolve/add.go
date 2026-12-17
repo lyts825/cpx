@@ -14,6 +14,8 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
+// DependencyOptions 描述一次依赖编辑的成员、来源和启用方式。Dev 选择开发依赖表，
+// Update 要求原声明已存在。
 type DependencyOptions struct {
 	Package, Path    string
 	Public, Optional bool
@@ -22,15 +24,20 @@ type DependencyOptions struct {
 	Dev, Update      bool
 }
 
+// addToManifest 按默认选项生成添加单个依赖后的清单字节，写盘交给工作区事务。
 func addToManifest(data []byte, store *registry.Store, spec string) ([]byte, error) {
 	return addManifestDependencies(data, store, []string{spec}, DependencyOptions{})
 }
 
+// dependencySpec 保留解析出的名称、注册表和约束。
+// versioned 区分用户显式写出的范围与临时补入的通配符。
 type dependencySpec struct {
 	name, source, version string
 	versioned             bool
 }
 
+// splitDependencySpec 优先按 @ 分隔名称和范围，也接受直接跟在包名后的比较符。
+// 将双等号和兼容版本运算符转成版本解析器支持的形式。
 func splitDependencySpec(spec string) (name, rangeText string, versioned bool) {
 	if n, r, ok := strings.Cut(spec, "@"); ok {
 		return n, r, true
@@ -50,6 +57,8 @@ func splitDependencySpec(spec string) (name, rangeText string, versioned bool) {
 	return spec, "", false
 }
 
+// parseDependencySpec 分离可选的注册表前缀并检查版本表达式。
+// 没有写版本时，注册表请求先用通配符求解，路径请求保留空约束。
 func parseDependencySpec(spec, path string) (dependencySpec, error) {
 	name, rangeText, versioned := splitDependencySpec(spec)
 	source, packageText, qualified := strings.Cut(name, "/")
@@ -75,20 +84,22 @@ func parseDependencySpec(spec, path string) (dependencySpec, error) {
 	return dependencySpec{name: name, source: source, version: rangeText, versioned: versioned}, nil
 }
 
+// addManifestDependencies 用指定选项生成批量编辑结果，供不需要进一步推断版本的调用方使用。
 func addManifestDependencies(data []byte, store *registry.Store, specs []string, opt DependencyOptions) ([]byte, error) {
 	result, _, err := prepareDependencyAdd(data, store, specs, opt, nil)
 	return result, err
 }
 
-// DependencyEntry is a dependency declaration before registry and version inference.
+// DependencyEntry 保存补全注册表和推断版本前的声明。
+// automatic 标记首次添加且需要推断约束的条目。
 type DependencyEntry struct {
 	Name      string
 	Value     model.Dependency
 	automatic bool
 }
 
-// PrepareDependencyEdits applies the same name, constraint and source rules to
-// project manifests and inline script declarations without changing either.
+// PrepareDependencyEdits 为工程与内联脚本共用同一套编辑规则。只构造待写入的声明，
+// 原依赖表保持不变，便于后续校验失败时放弃整批修改。
 func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, opt DependencyOptions) ([]DependencyEntry, error) {
 	if err := model.ValidateWhen(opt.When); err != nil {
 		return nil, fmt.Errorf("USAGE: --when: %w", err)
@@ -127,6 +138,7 @@ func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, o
 				return nil, err
 			}
 		}
+		// 显式给出的特性列表整体替换，条件则按键合并。公开和可选开关未指定时保留已有值。
 		if opt.Features != nil {
 			value.Features = opt.Features
 		}
@@ -145,6 +157,9 @@ func PrepareDependencyEdits(group map[string]model.Dependency, specs []string, o
 	return entries, nil
 }
 
+// prepareDependencyAdd 在内存中准备新增与替换操作。
+// 仅在新声明和根覆盖都未提供来源时读取默认注册表，
+// 同时返回求解后仍需回填版本下限的依赖名。
 func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, opt DependencyOptions, overrides map[string]model.Dependency) ([]byte, map[string]bool, error) {
 	m, err := model.ParseManifest(data)
 	if err != nil {
@@ -192,6 +207,8 @@ func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, op
 	return result, automatic, err
 }
 
+// updateDependency 从已有值开始更新。更换来源时清除旧位置和摘要，
+// 继承项只能从工作区根修改来源及约束，SDK 前缀不能再指定版本。
 func updateDependency(value model.Dependency, requested dependencySpec, opt DependencyOptions) (model.Dependency, error) {
 	if value.Workspace && (requested.versioned || requested.source != "" || opt.Path != "") {
 		return value, fmt.Errorf("USAGE: dependency %q inherits its source and constraint from [workspace.dependencies]", requested.name)
@@ -215,6 +232,8 @@ func updateDependency(value model.Dependency, requested dependencySpec, opt Depe
 	return value, nil
 }
 
+// dependencyFields 按固定字段顺序序列化单个依赖。路径统一使用斜杠，条件键排序，
+// 显式空的特性列表和条件表也要保留。
 func dependencyFields(dep model.Dependency) []string {
 	var fields []string
 	if dep.Workspace {
@@ -271,6 +290,7 @@ func dependencyFields(dep model.Dependency) []string {
 	return fields
 }
 
+// formatTOMLKey 仅在符合 TOML 裸键语法时省略引号，防止带点号的包名被解释成嵌套键。
 func formatTOMLKey(name string) string {
 	if len(name) == 0 {
 		return strconv.Quote(name)
@@ -284,6 +304,7 @@ func formatTOMLKey(name string) string {
 	return name
 }
 
+// nodeEndOffset 递归取语法节点和子节点的最远字节位置，覆盖跨行值的实际内容。
 func nodeEndOffset(node *unstable.Node) int {
 	end := int(node.Raw.Offset) + int(node.Raw.Length)
 	children := node.Children()
@@ -295,6 +316,7 @@ func nodeEndOffset(node *unstable.Node) int {
 	return end
 }
 
+// lineEndOffset 将字节位置推进到所在行末尾，保留行内注释，文件末尾没有换行时返回总长度。
 func lineEndOffset(data []byte, offset int) int {
 	if offset < 0 {
 		offset = 0
@@ -308,11 +330,13 @@ func lineEndOffset(data []byte, offset int) int {
 	return len(data)
 }
 
-// FormatDependency emits a TOML assignment for a project or script dependency.
+// FormatDependency 以一行 TOML 内联表写出依赖，项目清单和内联脚本共用相同格式。
 func FormatDependency(name string, value model.Dependency) string {
 	return formatTOMLKey(name) + " = { " + strings.Join(dependencyFields(value), ", ") + " }"
 }
 
+// insertManifestDependencies 按原清单使用的表、内联表或点分键定位插入点。
+// 只拼接新增内容和未改动的原始字节，找不到已有声明位置时才追加新表。
 func insertManifestDependencies(data []byte, field string, dependencies []DependencyEntry) ([]byte, error) {
 	nl := manifestNewline(data)
 	var parser unstable.Parser
@@ -346,6 +370,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []Depend
 					if table.Kind != unstable.InlineTable {
 						return nil, fmt.Errorf("MANIFEST_INVALID: %s must be a TOML table", field)
 					}
+					// 内联表只能在已有花括号内扩充。根据是否已有字段决定是否需要逗号分隔。
 					at := int(table.Raw.Offset) + 1
 					entries := make([]string, 0, len(dependencies))
 					for _, dependency := range dependencies {
@@ -418,6 +443,7 @@ func insertManifestDependencies(data []byte, field string, dependencies []Depend
 	return result.Bytes(), nil
 }
 
+// manifestNewline 沿用清单中的 CRLF 换行，未发现 CRLF 时使用 LF。
 func manifestNewline(data []byte) string {
 	if bytes.Contains(data, []byte("\r\n")) {
 		return "\r\n"
