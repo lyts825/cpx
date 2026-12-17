@@ -2,6 +2,7 @@ package model
 
 import "fmt"
 
+// targetDocument 只暂存有多种合法写法的字段，其余字段由嵌入的 Target 直接解码。
 type targetDocument struct {
 	Target
 	RawDebugInfo    any                 `toml:"debug-info"`
@@ -12,17 +13,22 @@ type targetDocument struct {
 	RawAssets       any                 `toml:"assets"`
 }
 
+// platformDocument 记录条件分支的资源列表和依赖。分支只能追加分发文件，
+// 嵌入表由目标主体声明。
 type platformDocument struct {
 	Platform
 	RawAssets       []any `toml:"assets"`
 	RawDependencies []any `toml:"dependencies"`
 }
 
+// profileDocument 保留 debug-info 的原始类型，以兼容旧版布尔写法。
 type profileDocument struct {
 	Profile
 	RawDebugInfo any `toml:"debug-info"`
 }
 
+// decodeTargets 依次转换目标和条件分支，错误携带目标及分支下标。
+// 资源数组用于分发，表形式用于编译期嵌入，两种形式分别落入不同字段。
 func decodeTargets(raw []targetDocument) ([]Target, error) {
 	if raw == nil {
 		return nil, nil
@@ -77,6 +83,9 @@ func decodeTargets(raw []targetDocument) ([]Target, error) {
 	return targets, nil
 }
 
+// decodeTargetDependencies 保留所有依赖的原始次序，
+// 并为表形式的本地依赖单独记录公开性和整库链接要求。
+// 显式的 public = false 仍然要写入映射，否则会与字符串简写混淆。
 func decodeTargetDependencies(raw []any) ([]string, map[string]bool, map[string]bool, error) {
 	if raw == nil {
 		return nil, nil, nil, nil
@@ -114,6 +123,7 @@ func decodeTargetDependencies(raw []any) ([]string, map[string]bool, map[string]
 	return names, local, wholeArchive, nil
 }
 
+// decodeProfiles 统一各配置的调试信息写法。错误带上配置名，便于定位具体的 profiles 表。
 func decodeProfiles(raw map[string]profileDocument) (map[string]Profile, error) {
 	if raw == nil {
 		return nil, nil
@@ -132,7 +142,7 @@ func decodeProfiles(raw map[string]profileDocument) (map[string]Profile, error) 
 	return profiles, nil
 }
 
-// ValidateProfilesTOML applies the project profile syntax to inline documents.
+// ValidateProfilesTOML 对内联文档复用工程配置的严格解码、兼容转换和语义校验。
 func ValidateProfilesTOML(data []byte) error {
 	var doc struct {
 		Profiles map[string]profileDocument `toml:"profiles"`
@@ -147,6 +157,8 @@ func ValidateProfilesTOML(data []byte) error {
 	return validateProfiles(profiles)
 }
 
+// decodeDebugInfo 把旧布尔值转换为 full 或 none，缺省保留空值供后续继承。
+// 非空字符串的取值范围由配置校验阶段检查。
 func decodeDebugInfo(raw any) (string, error) {
 	switch value := raw.(type) {
 	case nil:

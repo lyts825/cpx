@@ -1,4 +1,4 @@
-// cpx-vm runs a portable application without a project, cache or compiler.
+// Command cpx-vm 直接检查或运行可移植模块，无需工程、缓存或编译器。
 package main
 
 import (
@@ -17,7 +17,11 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// main 等 run 释放信号监听后再退出，避免 os.Exit 跳过清理。
 func main() { os.Exit(run()) }
+
+// run 解析宿主选项并限制执行时间和线程数。检查模式只输出模块清单，
+// 执行模式再把授权和程序参数交给 WASI 运行时。
 func run() int {
 	opt := wasirun.Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PolicyFile: os.Getenv("CPX_WASI_POLICY")}
 	inspect := flag.Bool("inspect", false, "print module requirements without invoking it")
@@ -26,6 +30,8 @@ func run() int {
 	licenses := flag.Bool("licenses", false, "print third-party notices")
 	flag.DurationVar(&opt.Timeout, "timeout", 30*time.Second, "execution time limit")
 	flag.IntVar(&opt.MaxThreads, "max-threads", wasirun.DefaultThreads, fmt.Sprintf("maximum simultaneous threads including main (1-%d)", wasirun.MaxThreads))
+	// 同类授权可重复指定。允许写入与允许重命名、删除分别收集，
+	// 由运行时结合模块声明和宿主策略检查。
 	for name, values := range map[string]*[]string{"allow-env": &opt.Grants.Env, "allow-dir": &opt.Grants.Read, "allow-write-dir": &opt.Grants.Write} {
 		flag.Func(name, "grant a declared variable or SLOT=DIR", func(v string) error { *values = append(*values, v); return nil })
 	}
@@ -62,6 +68,7 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "usage: cpx-vm [flags] FILE.wasm [--] [arguments...]")
 		return 2
 	}
+	// 文件名之后的选项属于模块，最多去掉一个用于分隔的双连字符。
 	file := flag.Arg(0)
 	opt.Args = flag.Args()[1:]
 	if len(opt.Args) > 0 && opt.Args[0] == "--" {
@@ -82,6 +89,8 @@ func run() int {
 	if err == nil {
 		return 0
 	}
+	// 只透传可用一个字节表示的模块退出码。超出范围时保留诊断，
+	// 避免截断后把失败报告成成功。
 	var exit *wasirun.ExitError
 	if errors.As(err, &exit) && exit.Code <= 255 {
 		return int(exit.Code)

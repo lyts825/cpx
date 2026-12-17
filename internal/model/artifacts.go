@@ -7,7 +7,8 @@ import (
 	"slices"
 )
 
-// PrebuiltArtifact pins one SDK archive and the platform variant it provides.
+// PrebuiltArtifact 固定一个 SDK 变体的选用条件和内容。归档、展开目录与安装凭据分别校验，
+// 下载地址仅用于取回文件，不参与这里的 JSON 表示。
 type PrebuiltArtifact struct {
 	When               map[string]string `toml:"when,omitempty"`
 	URLs               []string          `toml:"urls,omitempty" json:"-"`
@@ -18,12 +19,13 @@ type PrebuiltArtifact struct {
 	ABIContract        PrebuiltABI       `toml:"abi-contract"`
 }
 
+// PrebuiltABI 声明配方承诺的接口类型。跨 C++ 边界时还须指定运行库的链接方式。
 type PrebuiltABI struct {
 	ABI        string `toml:"abi"`
 	CXXRuntime string `toml:"cxx-runtime,omitempty"`
 }
 
-// VariantID identifies the selection rule independently of the receipt bytes.
+// VariantID 仅用选择条件标识变体。空表和缺省表等价，更新同一规则下的归档不会改变规则标识。
 func (a PrebuiltArtifact) VariantID() string {
 	when := a.When
 	if len(when) == 0 {
@@ -33,12 +35,15 @@ func (a PrebuiltArtifact) VariantID() string {
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-// ValidatePrebuiltArtifactDraft checks an authored variant before publication
-// computes any missing pins.
+// ValidatePrebuiltArtifactDraft 供发布前检查草稿。允许暂缺将由打包阶段计算的摘要，
+// 已给出的值仍要校验。
 func ValidatePrebuiltArtifactDraft(a *PrebuiltArtifact) error {
 	return validatePrebuiltArtifact(a, true)
 }
 
+// validatePrebuiltArtifact 校验选择条件和来源，规范化摘要与 ABI 拼写。
+// C 接口不能附带 C++ 运行库要求，
+// C++ 接口则必须明确选择静态或动态运行库。
 func validatePrebuiltArtifact(a *PrebuiltArtifact, draft bool) error {
 	if err := validateConditions(a.When, false); err != nil {
 		return fmt.Errorf("when: %w", err)
@@ -83,6 +88,9 @@ func validatePrebuiltArtifact(a *PrebuiltArtifact, draft bool) error {
 	return nil
 }
 
+// validatePrebuiltArtifacts 按规则标识拒绝完全重复的变体。
+// 只有原生配方可用构建期配置筛选产物，
+// 不同规则是否重叠还要在具体选择时判断。
 func validatePrebuiltArtifacts(m *Manifest) error {
 	if len(m.Artifacts) == 0 {
 		return fmt.Errorf("build.driver = prebuilt requires at least one artifact")
@@ -105,7 +113,8 @@ func validatePrebuiltArtifacts(m *Manifest) error {
 	return nil
 }
 
-// SelectPrebuiltArtifact evaluates a package's platform and feature matrix.
+// SelectPrebuiltArtifact 按主机、目标、条件和特性选择唯一变体。匹配到第二项立即报歧义，
+// 避免清单顺序影响结果。返回的指针指向原清单中的条目。
 func (m *Manifest) SelectPrebuiltArtifact(host, target string, conditions map[string]string, features []string) (*PrebuiltArtifact, error) {
 	var selected *PrebuiltArtifact
 	for i := range m.Artifacts {
@@ -124,6 +133,8 @@ func (m *Manifest) SelectPrebuiltArtifact(host, target string, conditions map[st
 	return selected, nil
 }
 
+// validatePrebuiltTarget 将库文件、导入库和运行时文件限制在适用的驱动与目标类型内，
+// 同时检查路径合法性及跨平台文件名冲突。
 func validatePrebuiltTarget(t Target, prebuilt bool) error {
 	if !prebuilt {
 		if t.PrebuiltLibrary != "" || t.PrebuiltImportLibrary != "" || t.PrebuiltRuntimeFiles != nil {
@@ -159,8 +170,8 @@ func validatePrebuiltTarget(t Target, prebuilt bool) error {
 	return nil
 }
 
-// MatchesPrebuiltFiles checks any explicit recipe paths against the SDK
-// component. Runtime files are a set and the SDK determines their contents.
+// MatchesPrebuiltFiles 只核对配方显式声明的路径。运行时文件按集合比较，
+// 省略列表表示由 SDK 决定，显式空列表则要求 SDK 不提供运行时文件。
 func (t Target) MatchesPrebuiltFiles(component PrebuiltComponent) bool {
 	if t.PrebuiltLibrary != "" && t.PrebuiltLibrary != component.Library ||
 		t.PrebuiltImportLibrary != "" && t.PrebuiltImportLibrary != component.ImportLibrary {

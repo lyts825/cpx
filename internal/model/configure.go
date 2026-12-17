@@ -9,7 +9,7 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// Configure describes one generated C/C++ header for a target.
+// Configure 描述一次配置头生成。探测结果按宏名写入头文件，可按模板排版或向依赖方公开。
 type Configure struct {
 	Header   string  `toml:"header"`
 	Public   bool    `toml:"public"`
@@ -17,6 +17,8 @@ type Configure struct {
 	Template string  `toml:"template" json:",omitempty"`
 }
 
+// Probe 声明一项编译环境探测。Kind 决定允许提供的输入和结果形式，
+// Macro 是写入配置头的名称。
 type Probe struct {
 	Macro           string   `toml:"macro"`
 	Kind            string   `toml:"kind"`
@@ -33,12 +35,14 @@ type Probe struct {
 var includeSpelling = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*$`)
 var sizeofType = regexp.MustCompile(`^(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*::[ \t]*[A-Za-z_][A-Za-z0-9_]*|[ \t]+[A-Za-z_][A-Za-z0-9_]*|[ \t]*\*)*$`)
 
+// configureDocument 把可缺省的模板路径保留为指针，以区分沿用默认行为与显式指定空路径。
 type configureDocument struct {
 	Configure
 	RawTemplate *string         `toml:"template"`
 	RawProbes   []probeDocument `toml:"probes"`
 }
 
+// probeDocument 暂存显式给出的可选值，确保不属于当前探测种类的字段不会被零值掩盖。
 type probeDocument struct {
 	Probe
 	RawStyle     *string `toml:"style"`
@@ -46,15 +50,18 @@ type probeDocument struct {
 	RawByteOrder *string `toml:"byte-order"`
 }
 
+// configureArrayField 是解码器内部使用的数组表名，用户清单不能直接声明此键。
 const configureArrayField = "cpx-internal-configure-array"
 
-// The typed TOML decoder needs the table and array forms to have distinct
-// fields. An interface-typed field cannot decode nested arrays of tables.
+// normalizeConfigureTables 按 TOML 语法节点区分单表和数组表，
+// 把数组形式的键改写到内部字段。
+// 类型解码器需要两个独立字段才能处理嵌套表数组，直接替换文本还会误改注释和字符串。
 func normalizeConfigureTables(data []byte) ([]byte, error) {
 	var parser unstable.Parser
 	parser.Reset(data)
 	var normalized []byte
 	var last uint32
+	// 只拼接需要改写的键及相邻的原始字节。没有改写时可以直接复用输入。
 	replace := func(key *unstable.Node) {
 		raw := key.Raw
 		normalized = append(normalized, data[last:raw.Offset]...)
@@ -83,6 +90,7 @@ func normalizeConfigureTables(data []byte) ([]byte, error) {
 						return nil, fmt.Errorf("unsupported TOML field %q", key.Data)
 					case "configure":
 						inConfigure, strict = true, true
+						// 进入新的 configure 表时才更新数组状态，其下的 probes 表沿用所属表的形式。
 						if keys.IsLast() {
 							array = expression.Kind == unstable.ArrayTable
 						}
@@ -105,6 +113,7 @@ func normalizeConfigureTables(data []byte) ([]byte, error) {
 					}
 				}
 			} else if strings.EqualFold(string(first.Data), "targets") && expression.Value().Kind == unstable.Array {
+				// 内联 targets 数组没有独立的表头，需要到每个内联表内部寻找 configure 键。
 				items := expression.Value().Children()
 				for items.Next() {
 					fields := items.Node().Children()
@@ -145,6 +154,8 @@ func normalizeConfigureTables(data []byte) ([]byte, error) {
 	return append(normalized, data[last:]...), nil
 }
 
+// checkConfigureKeys 递归检查配置区域内的键名，
+// 避免解码器把大小写不同的字段当成同一个选项。
 func checkConfigureKeys(node *unstable.Node) error {
 	if node.Kind == unstable.Key {
 		key := string(node.Data)
@@ -161,6 +172,8 @@ func checkConfigureKeys(node *unstable.Node) error {
 	return nil
 }
 
+// decodeConfigure 将旧单表包装为一个元素的列表，拒绝在同一目标混用两种形式。
+// 在丢弃原始指针前检查显式空值和探测类型的限制。
 func decodeConfigure(legacy *configureDocument, tables []configureDocument) ([]Configure, error) {
 	if legacy != nil {
 		if tables != nil {
@@ -208,6 +221,8 @@ func decodeConfigure(legacy *configureDocument, tables []configureDocument) ([]C
 	return configs, nil
 }
 
+// validateConfigurations 先登记所有输出名，再检查父目录是否已被别的头文件占用。
+// 分两遍检查可让冲突检测与声明顺序无关。
 func validateConfigurations(configs []Configure) error {
 	headers := make(map[string]string, len(configs))
 	for i, config := range configs {
@@ -230,6 +245,8 @@ func validateConfigurations(configs []Configure) error {
 	return nil
 }
 
+// validateConfigure 要求每个配置头使用可移植路径并包含 1 至 128 项探测，
+// 同一头中的每个宏只能有一个来源。
 func validateConfigure(config Configure) error {
 	if !includeSpelling.MatchString(config.Header) || !strings.HasSuffix(config.Header, ".h") {
 		return fmt.Errorf("header %q must be a portable relative .h path", config.Header)
@@ -258,8 +275,7 @@ func validateConfigure(config Configure) error {
 	return nil
 }
 
-// ValidateConfigureTemplate checks the portable spelling before reading the
-// template from the effective package source tree.
+// ValidateConfigureTemplate 在访问生效源码树之前检查模板名称，要求使用包内相对文件路径。
 func ValidateConfigureTemplate(name string) error {
 	if !includeSpelling.MatchString(name) || validatePath(name, false, false) != nil {
 		return fmt.Errorf("template %q must be a portable relative file path", name)
@@ -267,6 +283,8 @@ func ValidateConfigureTemplate(name string) error {
 	return nil
 }
 
+// validateProbe 按探测种类限制输入。编译探测允许代码片段，链接探测接受符号和系统库，
+// 类型大小等数值探测还要排除仅适用于布尔宏的输出样式。
 func validateProbe(probe Probe) error {
 	if !macroName.MatchString(probe.Macro) {
 		return fmt.Errorf("invalid macro %q", probe.Macro)

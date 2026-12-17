@@ -10,6 +10,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// validateTargets 分两遍校验。先收集所有库目标并检查名称冲突，再验证引用，
+// 允许目标引用后声明的库。
 func validateTargets(m *Manifest, port bool) error {
 	names := make(map[string]string, len(m.Targets))
 	libraries := make(map[string]bool)
@@ -33,6 +35,7 @@ func validateTargets(m *Manifest, port bool) error {
 			return fmt.Errorf("targets.%s.kind %q is unsupported", t.Name, t.Kind)
 		}
 	}
+	// 只有测试目标能看到开发依赖。合并前复制映射，避免扩大普通目标的依赖范围。
 	testDeps := m.Dependencies
 	if len(m.DevDependencies) != 0 {
 		testDeps = make(map[string]Dependency, len(m.Dependencies)+len(m.DevDependencies))
@@ -65,6 +68,7 @@ func validateTargets(m *Manifest, port bool) error {
 	return nil
 }
 
+// validateTarget 依据目标种类和预编译状态检查资源、生成步骤、编译选项与链接依赖的组合。
 func validateTarget(t Target, deps map[string]Dependency, libraries map[string]bool, prebuilt bool) error {
 	if t.Embedded != nil {
 		if prebuilt || t.Kind != "bin" && t.Kind != "test" {
@@ -146,6 +150,8 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	if err := validateTargetDeps(t.Name, t.Dependencies, t.LocalDependencies, deps, libraries); err != nil {
 		return err
 	}
+	// 这里统计声明中可能产生的源码，包含合成单元、生成器输出和各平台分支。
+	// 当前平台实际编译哪些文件要等条件求值和文件匹配完成后才能确定。
 	sourceCount := len(t.Sources) + len(t.Synthesize)
 	for _, generator := range t.Generate {
 		for _, output := range generator.Outputs {
@@ -172,6 +178,7 @@ func validateTarget(t Target, deps map[string]Dependency, libraries map[string]b
 	return nil
 }
 
+// validatePlatform 要求每个条件分支声明非空的 when，分支内的路径和依赖沿用主体的校验规则。
 func validatePlatform(name string, p Platform, deps map[string]Dependency, libraries map[string]bool) error {
 	if len(p.When) == 0 {
 		return fmt.Errorf("when must specify at least one condition")
@@ -194,6 +201,8 @@ func validatePlatform(name string, p Platform, deps map[string]Dependency, libra
 	return validateTargetDeps(name, p.Dependencies, p.LocalDependencies, deps, libraries)
 }
 
+// validateTargetDeps 解析目标引用的命名边界。表形式只能指向本地库，
+// 同名外部依赖、本地自引用和未声明的引用都需要在构建前报错。
 func validateTargetDeps(target string, refs []string, local map[string]bool, deps map[string]Dependency, libraries map[string]bool) error {
 	if err := validateNames(refs); err != nil {
 		return fmt.Errorf("dependencies: %w", err)
@@ -216,6 +225,7 @@ func validateTargetDeps(target string, refs []string, local map[string]bool, dep
 	return nil
 }
 
+// validateAssets 逐项校验分发资源，在错误中保留清单数组下标。
 func validateAssets(assets []Asset) error {
 	for i, asset := range assets {
 		if err := asset.Validate(); err != nil {
@@ -225,6 +235,7 @@ func validateAssets(assets []Asset) error {
 	return nil
 }
 
+// validatePaths 将同一字段的路径按统一规则检查，调用方决定是否接受文件匹配模式。
 func validatePaths(field string, paths []string, glob bool) error {
 	for i, p := range paths {
 		if err := validatePath(p, glob, false); err != nil {
@@ -234,6 +245,7 @@ func validatePaths(field string, paths []string, glob bool) error {
 	return nil
 }
 
+// validateIncludesAndFlags 校验包含目录及宏，并按平台层认可的系统库语法检查链接输入。
 func validateIncludesAndFlags(includes, defines, publicDefines, libraries []string) error {
 	if err := validatePaths("includes", includes, false); err != nil {
 		return err
@@ -252,6 +264,7 @@ func validateIncludesAndFlags(includes, defines, publicDefines, libraries []stri
 	return nil
 }
 
+// validateDefines 只把首个等号之前的部分当作宏名，值可以包含等号，但整项不能带控制字符。
 func validateDefines(field string, defines []string) error {
 	for i, define := range defines {
 		name, _, _ := strings.Cut(define, "=")

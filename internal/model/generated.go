@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+// validateHeaderMap 逐级登记公开头文件别名。除了同名文件，
+// 还需拒绝目录大小写冲突和文件占用父目录的情况。
 func validateHeaderMap(headers map[string]string) error {
 	type entry struct {
 		name string
@@ -36,6 +38,8 @@ func validateHeaderMap(headers map[string]string) error {
 	return nil
 }
 
+// validateSynthesis 检查合成翻译单元的库类型、唯一名称、语言、私有宏和头文件列表，
+// 确保每个单元至少有一个可包含的文件。
 func validateSynthesis(kind string, units []Synthesis) error {
 	if len(units) == 0 {
 		return nil
@@ -68,6 +72,8 @@ func validateSynthesis(kind string, units []Synthesis) error {
 	return nil
 }
 
+// validateGeneratedPath 限制生成路径使用规范的相对文件名，
+// 任何路径分量都不能指向 .cpx 或 .git。
 func validateGeneratedPath(name string) error {
 	if !fs.ValidPath(name) || name == "." {
 		return fmt.Errorf("expected a portable relative file path, got %q", name)

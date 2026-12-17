@@ -1,5 +1,4 @@
-// Command releaseauth signs staged release files or verifies a download
-// using the trusted source tree for the expected version of cpx.
+// Command releaseauth 使用受信任的源码版本签署或验证发行清单。
 package main
 
 import (
@@ -11,6 +10,8 @@ import (
 	"cpx/internal/version"
 )
 
+// main 按子命令区分密钥来源。签名读取外部私钥文件，验签要求调用方独立提供公钥，
+// 指定单个文件时仍需验证清单签名。
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -45,6 +46,7 @@ func main() {
 	fmt.Printf("%s OK  cpx %s  key %s\n", os.Args[1], version.String(), id)
 }
 
+// usage 以参数错误码退出，便于打包脚本区分调用错误和签名验证失败。
 func usage() {
 	fmt.Fprintln(os.Stderr, "releaseauth sign --dir DIR --sign-key PEM\nreleaseauth verify --dir DIR --public-key BASE64 [--file NAME]")
 	os.Exit(2)

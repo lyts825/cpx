@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// TargetExport supplies conventional names for an installed library interface.
+// TargetExport 为同一个已安装的库声明 CMake 和 pkg-config 消费方使用的名称。
 type TargetExport struct {
 	CMakePackage    string   `toml:"cmake-package" json:"cmake-package,omitempty"`
 	CMakeTargets    []string `toml:"cmake-targets" json:"cmake-targets,omitempty"`
@@ -17,6 +17,8 @@ type TargetExport struct {
 var exportName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
 var exportVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// ValidateTargetExport 校验导出名、命名空间及旧式变量前缀，保留 cpx 自用的名称。
+// 校验目标名时先代入合法的链接类型，以允许带占位符的导出模板。
 func ValidateTargetExport(e *TargetExport) error {
 	if e == nil {
 		return nil

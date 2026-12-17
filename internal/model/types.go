@@ -1,5 +1,11 @@
+// Package model 定义工程清单、注册表配方和解析后的依赖图。
+// 解析入口把多种 TOML 写法转为统一结构，求解和构建阶段只消费通过校验的字段。
 package model
 
+// Manifest 复用工程与配方共有的目标、依赖和特性声明。
+// 具体允许哪些表由解析入口决定。部分字段只用于本地选择，序列化为 JSON 时会省略。
+// 普通依赖面向目标平台，开发依赖用于开发场景，构建依赖提供在主机上运行的工具。
+// PairedDependencies 以主机工具名为键，指向需要与它配套的目标库，供跨平台求解时检查。
 type Manifest struct {
 	Format             int                    `toml:"format"`
 	Environments       map[string]Environment `toml:"environments,omitempty" json:"-"`
@@ -31,10 +37,13 @@ const (
 	BuildSystemCMakeExternal = "cmake-external"
 )
 
+// Project 指定工程使用的构建系统。指针区分未设置和显式给出的空字符串。
 type Project struct {
 	BuildSystem *string `toml:"build-system,omitempty"`
 }
 
+// Package 保存本地包身份及发布信息。Include 和 Exclude 控制打包范围，
+// 与各构建目标的源文件匹配规则分开处理。
 type Package struct {
 	Name        string   `toml:"name"`
 	Version     string   `toml:"version"`
@@ -48,6 +57,7 @@ type Package struct {
 	Exclude     []string `toml:"exclude,omitempty" json:",omitempty"`
 }
 
+// Port 描述注册表配方。Version 对应上游版本，Revision 允许同一版本保留多次配方修订。
 type Port struct {
 	Description string `toml:"description,omitempty" json:",omitempty"`
 	License     string `toml:"license,omitempty" json:",omitempty"`
@@ -60,6 +70,9 @@ type Port struct {
 	Edition     string `toml:"edition"`
 }
 
+// Dependency 表示一条尚未求解的依赖请求。来源和版本用于筛选候选，
+// When 和 Optional 控制是否启用，Public 控制依赖如何向下游传播。
+// 特性参与包级求解，组件选择该依赖提供的具体库目标。
 type Dependency struct {
 	Registry     string            `toml:"registry"`
 	Version      string            `toml:"version"`
@@ -77,6 +90,7 @@ type Dependency struct {
 	Workspace    bool              `toml:"workspace,omitempty" json:",omitempty"`
 }
 
+// Workspace 汇总成员目录、共享依赖和求解矩阵。成员通过 workspace 显式继承共享声明。
 type Workspace struct {
 	Members        []string              `toml:"members"`
 	ResolveTargets []ResolveTarget       `toml:"resolve-targets"`
@@ -84,6 +98,8 @@ type Workspace struct {
 	Dependencies   map[string]Dependency `toml:"dependencies" json:",omitempty"`
 }
 
+// ResolveTarget 定义一次求解的输入组合。Host 负责运行构建工具，Target 是最终产物的平台，
+// 同一平台组合还可按根特性和自定义条件区分。
 type ResolveTarget struct {
 	Host         string            `toml:"host"`
 	Target       string            `toml:"target"`
@@ -91,6 +107,10 @@ type ResolveTarget struct {
 	Conditions   map[string]string `toml:"conditions"`
 }
 
+// Target 描述包内一个构建目标。名称用于包内依赖和导出，Kind 决定产物类型。
+// 可选布尔值用指针区分沿用配置与显式关闭。
+// Dependencies 保留声明顺序。LocalDependencies 用键是否存在标识表形式的本地依赖，
+// 对应的布尔值表示该依赖是否公开。
 type Target struct {
 	WASI                  *WASIPermissions  `toml:"wasi,omitempty" json:",omitempty"`
 	Export                *TargetExport     `toml:"export,omitempty" json:",omitempty"`
@@ -133,6 +153,7 @@ type Target struct {
 	PrebuiltRuntimeFiles  []string          `toml:"prebuilt-runtime-files,omitempty" json:",omitempty"`
 }
 
+// Platform 保存命中 When 后要应用的目标增量，便于共用主体配置并按平台补充源码与链接项。
 type Platform struct {
 	When              map[string]string `toml:"when"`
 	Assets            []Asset           `toml:"assets"`
@@ -147,14 +168,13 @@ type Platform struct {
 	LocalWholeArchive map[string]bool   `toml:"-"`
 }
 
-// Asset selects a file or glob relative to the package root. An empty To
-// preserves the package-relative path of each match.
+// Asset 从包根目录按文件名或模式选择分发资源。To 为空时保留各文件相对包根的路径。
 type Asset struct {
 	From string `toml:"from"`
 	To   string `toml:"to"`
 }
 
-// Synthesis declares the includes and private macros of one translation unit.
+// Synthesis 列出合成一个翻译单元所需的头文件和私有宏，宏的作用域限于该单元。
 type Synthesis struct {
 	Name     string   `toml:"name"`
 	Language string   `toml:"language"`
@@ -162,6 +182,8 @@ type Synthesis struct {
 	Includes []string `toml:"includes"`
 }
 
+// Profile 汇总编译、链接和运行库选项。Name 取自配置表的键，
+// 不作为独立字段读写，合并前保留尚未指定的开关。
 type Profile struct {
 	CStandard        string   `toml:"c-standard"`
 	CXXStandard      string   `toml:"cxx-standard"`
@@ -184,6 +206,8 @@ type Profile struct {
 	Name             string   `toml:"-" json:"-"`
 }
 
+// Source 描述取回和还原源码所需的输入。SHA256 校验下载内容，TreeSHA256 校验展开后的树，
+// 有补丁时再用 PatchedTreeSHA256 校验应用补丁后的结果。
 type Source struct {
 	Kind              string       `toml:"kind"`
 	SHA256            string       `toml:"sha256"`
@@ -196,17 +220,20 @@ type Source struct {
 	Files             []SourceFile `toml:"files"`
 }
 
-// SourceFile pins one literal file path in a source of kind files.
+// SourceFile 为多文件来源中的单个文件固定相对路径和摘要，多个地址可提供同一份内容。
 type SourceFile struct {
 	Path   string   `toml:"path"`
 	SHA256 string   `toml:"sha256"`
 	URLs   []string `toml:"urls"`
 }
 
+// Build 指定配方采用的构建驱动，决定是否需要源码、预编译产物或两者。
 type Build struct {
 	Driver string `toml:"driver"`
 }
 
+// Graph 表示选定主机、目标和条件后得到的依赖图。Root 与边上的 ID 都指向 Nodes 的键，
+// TargetName 是请求构建的目标名，Target 是平台标识。
 type Graph struct {
 	Root       string
 	TargetName string
@@ -216,6 +243,8 @@ type Graph struct {
 	Conditions map[string]string
 }
 
+// Node 保存求解选中的包及构建时可用的输入。
+// 同名包可能分别用于主机和目标，沿边查找时应使用 ID。
 type Node struct {
 	ID              string
 	Dir             string
@@ -224,16 +253,18 @@ type Node struct {
 	Features        []string
 	SourcePatches   *SourcePatches
 	WorkspaceMember bool `json:"-"`
-	// Prebuilt identifies the validated SDK package selected for this graph node.
+	// 指向已验证的 SDK 及为当前节点选中的包。
 	Prebuilt           *PrebuiltPackage
 	NativeSourcePinned bool
 
-	// Set only for a materialized registry tree verified at Dir during this resolution.
+	// 只有在本次求解中已把注册表源码还原到 Dir 并校验后，才能记录此摘要。
 	SourceTreeSHA256 string
-	// Indicates that the lifetime of this graph keeps the verified source immutable.
+	// 仅当依赖图存活期间已验证的源码始终不可变时，才可复用上述结果。
 	SourceTreeImmutable bool
 }
 
+// Edge 保留从请求到实际选择的映射。Context 区分主机和目标，
+// Request、Override 留给锁文件和诊断解释选择依据。
 type Edge struct {
 	ID         string
 	Name       string

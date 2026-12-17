@@ -14,8 +14,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// RegistryRevision accepts exactly one immutable recipe revision, with
-// neither version constraints nor an implicit latest revision.
+// RegistryRevision 只接受精确的 包名@版本#修订号 写法。修订号必须是规范的正整数，
+// 不允许版本范围或隐式选择最新修订。
 func RegistryRevision(spec string) (name, version string, revision int, ok bool) {
 	name, tail, at := strings.Cut(spec, "@")
 	version, raw, hash := strings.Cut(tail, "#")
@@ -32,10 +32,12 @@ func RegistryRevision(spec string) (name, version string, revision int, ok bool)
 	return name, version, revision, true
 }
 
-// Revocations are an out-of-band consumer policy. A registry, a project
-// manifest, and even a previously signed lock cannot override the policy.
+// Revocations 保存本机独立指定的撤销原因。
+// 注册表、工程清单和先前签名的锁文件都不能覆盖此策略。
 type Revocations map[string]string
 
+// LoadRevocations 从 CPX_REVOCATIONS 指定的绝对路径读取有大小限制的撤销表。
+// 未设置时不启用，已指定但无法完整读取或校验时必须报告错误。
 func LoadRevocations() (Revocations, error) {
 	path := os.Getenv("CPX_REVOCATIONS")
 	if path == "" {
@@ -72,6 +74,7 @@ func LoadRevocations() (Revocations, error) {
 	return policy.Revoked, nil
 }
 
+// Check 按包含注册表名的完整修订标识检查撤销状态，命中时返回策略中记录的原因。
 func (r Revocations) Check(id string) error {
 	if reason, ok := r[id]; ok {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: %s 已被本机策略撤销（%s），请显式升级依赖并重建环境", id, reason)

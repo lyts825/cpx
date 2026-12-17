@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// Environment is workspace-local policy. The solver only sees its matrix
-// selection. A profile, layout or local preference never changes the lock.
+// Environment 表示工作区内的环境策略。只有矩阵选择参与求解，
+// 构建配置、目录布局和本机偏好可单独变化，无需重写锁文件。
 type Environment struct {
 	Extends           string            `toml:"extends,omitempty" json:"-"`
 	Target            string            `toml:"target,omitempty" json:"target,omitempty"`
@@ -22,11 +22,14 @@ type Environment struct {
 	Conditions        map[string]string `toml:"conditions,omitempty" json:"conditions,omitempty"`
 }
 
+// ValidEnvironmentName 限制名称长度并排除点号。保留的 default 只能使用小写，
+// 避免跨文件系统出现别名。
 func ValidEnvironmentName(name string) bool {
 	return ValidName(name) && !strings.Contains(name, ".") && len(name) <= 64 &&
 		(name == "default" || !strings.EqualFold(name, "default"))
 }
 
+// validateEnvironments 先检查名称是否仅大小写不同，再验证每个环境继承后的实际取值。
 func (m *Manifest) validateEnvironments() error {
 	seen := map[string]bool{}
 	for _, name := range sortedKeys(m.Environments) {
@@ -46,6 +49,7 @@ func (m *Manifest) validateEnvironments() error {
 	return nil
 }
 
+// validate 检查目标、配置引用和环境策略，拒绝同时禁用默认特性又显式选中 default。
 func (e Environment) validate(profiles map[string]Profile) error {
 	if e.Target != "" && !SupportedTarget(e.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", e.Target)
@@ -73,8 +77,8 @@ func (e Environment) validate(profiles map[string]Profile) error {
 	return ValidateMatrixConditions(e.Conditions)
 }
 
-// Environment returns effective, independently owned values and the declaring
-// environment of each field. An explicit empty feature list clears the parent.
+// Environment 返回可独立修改的环境值和逐字段的声明来源。先沿 extends 检查循环与缺失父项，
+// 再由祖先到子项覆盖，确保子环境的显式设置优先。
 func (m *Manifest) Environment(name string) (Environment, map[string]string, error) {
 	var result Environment
 	sources := map[string]string{}
@@ -87,6 +91,7 @@ func (m *Manifest) Environment(name string) (Environment, map[string]string, err
 		seen[cur] = true
 		e, ok := m.Environments[cur]
 		if !ok {
+			// 入口请求未声明的 default 时可使用空配置，继承链上缺失的父项仍需报错。
 			if name == "default" && cur == name {
 				break
 			}
@@ -108,6 +113,7 @@ func (m *Manifest) Environment(name string) (Environment, map[string]string, err
 		set("layout", &result.Layout, e.Layout)
 		set("isolation", &result.Isolation, e.Isolation)
 		set("prebuilt", &result.Prebuilt, e.Prebuilt)
+		// 特性列表整体替换，显式空列表会清除继承值。条件表则逐键覆盖并保留其他键的来源。
 		if e.Features != nil {
 			result.Features = slices.Clone(e.Features)
 			sources["features"] = "environments." + n
@@ -128,8 +134,8 @@ func (m *Manifest) Environment(name string) (Environment, map[string]string, err
 	return result, sources, nil
 }
 
-// Include the build profile definition to detect changes that deliberately
-// do not invalidate resolution. Keep the digest independent of absolute paths.
+// EnvironmentDigest 把环境、工作区默认目标和所选配置一同纳入摘要。这样即使依赖锁保持有效，
+// 本地环境也能识别影响构建的变化。摘要中不写入工作区的绝对路径。
 func (m *Manifest) EnvironmentDigest(name, profile string) (string, error) {
 	e, _, err := m.Environment(name)
 	if err != nil {

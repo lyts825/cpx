@@ -9,7 +9,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// InheritDependency applies a root declaration to a workspace dependency use.
+// InheritDependency 从工作区根继承来源和版本，保留成员声明的可见性与条件。
+// 两端特性取并集，成员显式指定组件时则使用成员自己的列表。
 func InheritDependency(dependency, shared Dependency) Dependency {
 	dependency.Registry, dependency.Version, dependency.Path = shared.Registry, shared.Version, shared.Path
 	dependency.Prefix = shared.Prefix
@@ -24,6 +25,8 @@ func InheritDependency(dependency, shared Dependency) Dependency {
 	return dependency
 }
 
+// validateDependencies 检查同一张表中的名称冲突和该表可用的声明形式。
+// 共享依赖描述来源，是否公开或何时启用由实际使用它的成员决定。
 func validateDependencies(field string, deps map[string]Dependency, port bool) error {
 	names := make(map[string]string, len(deps))
 	for _, name := range sortedKeys(deps) {
@@ -48,6 +51,7 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 		if err := validateDependency(dep, port); err != nil {
 			return fmt.Errorf("%s.%s: %w", field, name, err)
 		}
+		// 覆盖项只替换来源或版本，避免同时改变引用方的特性、可见性和链接方式。
 		if field == "overrides" {
 			if dep.URL != "" || dep.Prefix != "" {
 				return fmt.Errorf("overrides.%s: URL and SDK prefix sources belong on dependency declarations", name)
@@ -66,6 +70,9 @@ func validateDependencies(field string, deps map[string]Dependency, port bool) e
 	return nil
 }
 
+// validateDependency 检查来源组合、版本约束和启用条件。
+// 工作区继承、SDK 前缀和直连地址各有独立约束，
+// 不能依赖字段出现的先后顺序决定使用哪个来源。
 func validateDependency(dep Dependency, port bool) error {
 	if dep.Workspace && (dep.Registry != "" || dep.Version != "" || dep.Path != "" || dep.URL != "" || dep.Prefix != "") {
 		return fmt.Errorf("workspace inheritance supplies the source and version")
@@ -78,6 +85,7 @@ func validateDependency(dep Dependency, port bool) error {
 			return fmt.Errorf("prefix: %w", err)
 		}
 	}
+	// 直连地址必须绑定摘要。可选的 port 只对直连来源有效。
 	if dep.URL != "" {
 		if err := ValidateSourceURL(dep.URL); err != nil {
 			return fmt.Errorf("url: %w", err)
@@ -130,6 +138,8 @@ func validateDependency(dep Dependency, port bool) error {
 	return nil
 }
 
+// validateFeatures 区分启用依赖、请求依赖特性和引用本包特性。
+// 此处检查名称及引用是否合法，互斥组中哪些特性实际同时启用由求解阶段判断。
 func validateFeatures(m *Manifest) error {
 	for _, name := range sortedKeys(m.Features) {
 		if !ValidName(name) {
@@ -169,6 +179,7 @@ func validateFeatures(m *Manifest) error {
 	return nil
 }
 
+// definesDependency 在普通、构建和开发依赖中查找特性引用的名字，不要求它们当前已经启用。
 func definesDependency(m *Manifest, name string) bool {
 	_, target := m.Dependencies[name]
 	_, host := m.BuildDependencies[name]

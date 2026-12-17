@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// Generator declares a target-local transformation over portable file paths.
+// Generator 描述一个目标内的生成步骤。Inputs 和 Outputs 列出文件边界，
+// DependsOn 列出需要先执行的其他生成器。
 type Generator struct {
 	Name      string            `toml:"name"`
 	Kind      string            `toml:"kind"`
@@ -25,7 +26,8 @@ type Generator struct {
 
 var generatorIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// GeneratorArgument recognizes whole-argument references to declared files.
+// GeneratorArgument 只识别独占整个参数的输入或输出引用。这里检查引用语法和路径，
+// 文件是否属于该生成器的声明集合由 validateGenerator 核对。
 func GeneratorArgument(arg string) (kind, name string, reference bool) {
 	if !strings.HasPrefix(arg, "${") || !strings.HasSuffix(arg, "}") {
 		return "", "", false
@@ -34,6 +36,7 @@ func GeneratorArgument(arg string) (kind, name string, reference bool) {
 	return kind, name, ok && (kind == "input" || kind == "output") && validateGeneratedPath(name) == nil
 }
 
+// GeneratedHeader 判断输出能否用作头文件，公开生成结果时也使用这份扩展名列表。
 func GeneratedHeader(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".h", ".hh", ".hpp", ".hxx", ".h++", ".inc", ".inl":
@@ -42,6 +45,7 @@ func GeneratedHeader(name string) bool {
 	return false
 }
 
+// GeneratedSource 标识应计入编译单元的生成文件，包括汇编源码和 C++ 模块接口。
 func GeneratedSource(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".c", ".cc", ".cpp", ".cxx", ".c++", ".cp", ".s", ".cppm", ".ixx", ".mpp":
@@ -50,8 +54,8 @@ func GeneratedSource(name string) bool {
 	return false
 }
 
-// OrderGenerators returns producers before their dependents. Manifest order
-// breaks ties between independent declarations.
+// OrderGenerators 按依赖关系先排生产者，再排使用方。从清单顺序依次访问各项，
+// 避免映射遍历顺序影响彼此独立的步骤。
 func OrderGenerators(generators []Generator) ([]Generator, error) {
 	byName := make(map[string]Generator, len(generators))
 	for _, generator := range generators {
@@ -68,6 +72,7 @@ func OrderGenerators(generators []Generator) ([]Generator, error) {
 		if !exists {
 			return fmt.Errorf("unknown generator %q", name)
 		}
+		// 未访问的状态为 0。再次遇到访问中的节点表示出现环，已排入结果的共享依赖无需重复处理。
 		switch state[name] {
 		case 1:
 			return fmt.Errorf("generator dependency cycle at %q", name)
@@ -92,8 +97,11 @@ func OrderGenerators(generators []Generator) ([]Generator, error) {
 	return ordered, nil
 }
 
+// generatorPath 同时保留声明时的准确拼写和生产者，便于从输入追溯必需的依赖边。
 type generatorPath struct{ name, owner string }
 
+// validateGenerators 先检查依赖图，再为生成文件和目录登记名称。
+// 输出不得与其他生成器、公开头别名或配置头同名。
 func validateGenerators(target Target) error {
 	if len(target.Generate) == 0 {
 		return nil
@@ -135,6 +143,8 @@ func validateGenerators(target Target) error {
 			outputs[key] = generatorPath{name: output, owner: generator.Name}
 		}
 	}
+	// 等所有输出登记完再检查使用方，允许引用后声明的生产者。
+	// 输入必须逐字匹配输出，且使用方需要显式声明对生产者的依赖。
 	for _, generator := range target.Generate {
 		for _, input := range generator.Inputs {
 			if output, found := outputs[strings.ToLower(input)]; found &&
@@ -146,6 +156,8 @@ func validateGenerators(target Target) error {
 	return nil
 }
 
+// validateGenerator 校验单个生成器的文件集合和专属选项。公开输出限于头文件，
+// 内置转换要求单输入单输出，外部工具还需标明模块或构建依赖。
 func validateGenerator(g Generator) error {
 	if len(g.Outputs) == 0 {
 		return fmt.Errorf("outputs must declare at least one file")
@@ -204,6 +216,7 @@ func validateGenerator(g Generator) error {
 	default:
 		return fmt.Errorf("unsupported generator kind %q", g.Kind)
 	}
+	// 普通参数原样保留。包含占位符时只接受已声明的文件引用，不能把路径嵌进任意文本。
 	for _, arg := range g.Args {
 		if strings.ContainsAny(arg, "\x00\r\n") {
 			return fmt.Errorf("args must not contain NUL or a newline")

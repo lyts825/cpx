@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// CABIContract describes the published functions and handling of owned handles.
+// CABIContract 描述对外的 C 头文件、导出函数和句柄归属。
+// Release 按分配函数名查找配套释放函数。
 type CABIContract struct {
 	Header    string            `toml:"header"`
 	Exports   []string          `toml:"exports"`
@@ -17,7 +18,8 @@ type CABIContract struct {
 
 var cSymbol = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// ValidateCABI checks the package declaration before selecting a runtime.
+// ValidateCABI 在选取运行库前校验 C 接口声明，确认头文件公开、导出名唯一且所有权约定完整。
+// 此处只检查声明，实际导出符号由构建阶段核对。
 func ValidateCABI(abi string, target Target) error {
 	contract := target.CABI
 	if contract == nil {
@@ -57,6 +59,7 @@ func ValidateCABI(abi string, target Target) error {
 		}
 		exports[name] = true
 	}
+	// 借用的句柄不交给消费方释放。成对管理时，分配和释放必须指向两个不同的公开函数。
 	switch contract.Ownership {
 	case "borrowed":
 		if len(contract.Release) != 0 {

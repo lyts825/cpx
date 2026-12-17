@@ -6,13 +6,14 @@ import (
 	"strings"
 )
 
-// The table embeds data in a binary. The existing array still copies files
-// to the distribution directory, without changing the source of the program.
+// EmbeddedAssets 采用表形式声明编译期嵌入的数据。
+// 原有的资源数组只负责把文件复制到分发目录。
 type EmbeddedAssets struct {
 	Files       []string `toml:"files"`
 	Compression string   `toml:"compression"`
 }
 
+// validate 检查嵌入资源的压缩方式和非空匹配列表，实际匹配在确定包根目录后执行。
 func (a EmbeddedAssets) validate() error {
 	if len(a.Files) == 0 {
 		return fmt.Errorf("assets.files requires at least one pattern")
@@ -28,6 +29,8 @@ func (a EmbeddedAssets) validate() error {
 	return nil
 }
 
+// decodeAssets 将路径简写和来源、目的地表转成统一列表。表形式必须指定目的地，
+// 只有路径简写能隐式沿用原相对路径。
 func decodeAssets(raw []any) ([]Asset, error) {
 	var assets []Asset
 	for i, item := range raw {
@@ -50,7 +53,8 @@ func decodeAssets(raw []any) ([]Asset, error) {
 	return assets, nil
 }
 
-// Validate reports whether the declaration uses portable, relative paths.
+// Validate 检查资源的来源和目的地。通配符可能选中多个文件，
+// 显式重定向时必须以斜杠结尾，表示目的地是目录。
 func (a Asset) Validate() error {
 	if err := validateAssetPath(a.From, true); err != nil {
 		return fmt.Errorf("from: %w", err)
@@ -67,15 +71,16 @@ func (a Asset) Validate() error {
 	return ValidateAssetDestination(strings.TrimSuffix(a.To, "/"))
 }
 
-// Glob reports whether From contains a wildcard component.
+// Glob 判断来源是否需要展开通配符，包含字符集模式的左方括号也算作模式起始符。
 func (a Asset) Glob() bool { return strings.ContainsAny(a.From, "*?[") }
 
-// ValidateAssetFile validates a concrete name after glob expansion.
+// ValidateAssetFile 对展开后得到的具体文件名再做一次检查，避免只验证声明中的模式。
 func ValidateAssetFile(value string) error {
 	return validateAssetPath(value, false)
 }
 
-// ValidateAssetDestination checks a file or directory in the published layout.
+// ValidateAssetDestination 检查分发目录内的目标路径。
+// 第一级名称不能占用程序、运行库、许可证和清单的保留位置。
 func ValidateAssetDestination(value string) error {
 	if err := ValidateAssetFile(value); err != nil {
 		return fmt.Errorf("to: %w", err)
@@ -88,6 +93,7 @@ func ValidateAssetDestination(value string) error {
 	return nil
 }
 
+// validateAssetPath 限制资源使用规范的包内相对路径，并在任意层级排除版本库和构建状态目录。
 func validateAssetPath(value string, glob bool) error {
 	if err := validatePath(value, glob, false); err != nil {
 		return err

@@ -10,15 +10,14 @@ import (
 	"strings"
 )
 
-// Registry identifies the sparse endpoint for one logical dependency registry.
-// The zero Kind means sparse.
+// Registry 把逻辑注册表名映射到稀疏索引入口，省略 Kind 时也使用 sparse。
 type Registry struct {
 	Kind string `toml:"kind,omitempty"`
 	URL  string `toml:"url"`
 }
 
-// ValidateRegistryRoutes checks only routing syntax. The local user controls
-// the transport policy, including whether explicitly configured HTTP is usable.
+// ValidateRegistryRoutes 仅校验路由语法和规范化后的重名冲突。
+// 能否访问 HTTP 地址由本机传输策略决定。
 func ValidateRegistryRoutes(registries map[string]Registry, mirrors map[string]string) error {
 	names := make(map[string]bool, len(registries))
 	for _, name := range sortedKeys(registries) {
@@ -56,8 +55,8 @@ func ValidateRegistryRoutes(registries map[string]Registry, mirrors map[string]s
 	return nil
 }
 
-// RegistryURL returns the canonical form of a registry or mirror base URL.
-// Endpoint URLs contain neither embedded credentials nor query parameters.
+// RegistryURL 规范化注册表或镜像的基址，统一主机名、IP 写法和默认端口。
+// 基址必须能安全地追加对象路径，因此不接受凭据、查询参数或片段。
 func RegistryURL(raw string) (*url.URL, error) {
 	badURL := fmt.Errorf("expected a normalized HTTP or HTTPS base URL without credentials, query or fragment")
 	if err := ValidateSourceURL(raw); err != nil {
@@ -67,6 +66,7 @@ func RegistryURL(raw string) (*url.URL, error) {
 	if err != nil || parsed.ForceQuery || parsed.RawQuery != "" {
 		return nil, badURL
 	}
+	// 拒绝编码的斜杠、反斜杠和冗余路径段，避免镜像匹配与实际请求使用不同的路径边界。
 	escaped := strings.ToLower(parsed.EscapedPath())
 	if strings.Contains(escaped, "%2f") || strings.Contains(parsed.Path, "\\") || strings.Contains(parsed.Path, "//") {
 		return nil, badURL
