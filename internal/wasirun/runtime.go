@@ -18,6 +18,8 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
+// Options 描述一次运行的宿主设置。Prepared 可接收构建阶段的校验结果，
+// 权限、参数和标准流仍按本次调用重新配置。
 type Options struct {
 	RequireManifest bool
 	Engine          Engine
@@ -32,12 +34,16 @@ type Options struct {
 	PolicyFile      string
 }
 
+// ExitError 保留应用主动返回的非零退出码，供上层区分程序退出和运行时故障。
 type ExitError struct{ Code uint32 }
 
+// Error 以统一的执行错误标识展示退出状态，原始数值仍可从 Code 读取。
 func (e *ExitError) Error() string {
 	return fmt.Sprintf("WASI_EXEC_FAILED: application exited with status %d", e.Code)
 }
 
+// permitted 按函数名筛选允许导入的 Preview 1 接口。
+// 实际调用还受签名检查和已挂载目录的权限限制。
 func permitted(name string) bool {
 	switch name {
 	case "args_get", "args_sizes_get", "environ_get", "environ_sizes_get",
@@ -52,8 +58,8 @@ func permitted(name string) bool {
 	return false
 }
 
-// Validate the original bytes before choosing an execution engine. Neither
-// inspection nor build-time validation needs executable memory.
+// prepare 先用解释器校验原始字节并提取实际的模块声明，检查和构建阶段都无需申请可执行内存。
+// 成功后由调用方接管运行时，任何中途失败都会关闭已分配的资源。
 func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
 	var shape moduleShape
 	if len(data) > MaxModuleSize {
@@ -84,6 +90,7 @@ func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
 	if (shared.Maximum != 0) != (len(mod.ImportedMemories()) == 1) {
 		return nil, fmt.Errorf("WASI_IMPORT_DENIED: imported memory")
 	}
+	// 入口必须由模块自身提供，避免把宿主导入函数直接作为应用入口。
 	entry := mod.ExportedFunctions()["_start"]
 	if entry == nil || len(entry.ParamTypes()) != 0 || len(entry.ResultTypes()) != 0 {
 		return nil, fmt.Errorf("WASI_MODULE_INVALID: expected _start() without results")
@@ -107,6 +114,8 @@ func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
 		return nil, fmt.Errorf("WASI_EXEC_FAILED: %w", err)
 	}
 	defs := rt.Module(ABI).ExportedFunctionDefinitions()
+	// 逐项比对宿主定义的参数和返回类型。线程创建属于独立的 wasi 命名空间，
+	// 还要求模块提供配套的工作线程入口。
 	for _, fn := range mod.ImportedFunctions() {
 		ns, name, valid := fn.Import()
 		if valid && ns == "wasi" && name == threadSpawn && m.Threads != nil {
@@ -128,8 +137,7 @@ func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
 	}
 	slices.Sort(m.Imports)
 	if m.Threads != nil {
-		// The thread group uses only the host WASI exports. Drop the guest's
-		// interpreter IR before rewriting waits and allocating native code.
+		// 线程组只复用宿主 WASI 导出。重写等待指令和分配本机代码之前，先释放应用的解释器中间表示。
 		if err := mod.Close(ctx); err != nil {
 			return nil, err
 		}
@@ -139,18 +147,19 @@ func prepare(ctx context.Context, data []byte, hash string) (*program, error) {
 	return &program{rt: rt, mod: mod, manifest: m, shape: shape}, nil
 }
 
-// Describe validates a module without executing a start function or giving it
-// any access to the host. Bundles pin the import list as well as the bytes.
+// Describe 从模块文件推导可用于打包的描述信息，固定原始字节摘要和导入列表。
+// 检查期间不执行入口，也不挂载宿主资源。
 func Describe(ctx context.Context, file string) (Manifest, error) {
 	return (*PreparedModules)(nil).Describe(ctx, file)
 }
 
+// DescribeBytes 直接验证内存中的模块并返回描述信息，调用结束时释放校验用运行时。
 func DescribeBytes(ctx context.Context, data []byte) (Manifest, error) {
 	return (*PreparedModules)(nil).DescribeBytes(ctx, data)
 }
 
-// Inspect reports the validated descriptor when one is provided. Bare
-// modules have no declared permissions or provenance.
+// Inspect 有配套描述文件时，核实它与模块一致后返回其中的权限和构建来源。
+// 裸模块只能报告从字节码推导出的信息。
 func Inspect(ctx context.Context, file string) (Manifest, error) {
 	data, descriptor, err := readModule(file)
 	if err != nil {
@@ -169,6 +178,7 @@ func Inspect(ctx context.Context, file string) (Manifest, error) {
 	return *descriptor, nil
 }
 
+// verifyImports 核对目标、线程约束及排序后的导入表。裸模块没有可供比对的外部声明。
 func verifyImports(descriptor *Manifest, actual Manifest) error {
 	if descriptor != nil && (descriptor.Target != actual.Target || (descriptor.Threads == nil) != (actual.Threads == nil) ||
 		descriptor.Threads != nil && *descriptor.Threads != *actual.Threads) {
@@ -180,12 +190,14 @@ func verifyImports(descriptor *Manifest, actual Manifest) error {
 	return nil
 }
 
+// Run 执行应用并将退出或校验错误交给调用方处理。需要获知实际目标时可调用 RunTarget。
 func Run(ctx context.Context, file string, opt Options) error {
 	_, err := RunTarget(ctx, file, opt)
 	return err
 }
 
-// RunTarget also reports the actual target of an application invoked by path.
+// RunTarget 校验运行参数、解析授权并执行模块，同时返回识别出的目标平台。
+// 识别前以普通 WASI 为默认值，读取描述文件或验证模块后再更新目标。
 func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 	target := Target
 	if opt.Engine != "" && !opt.Engine.Valid() {
@@ -222,8 +234,8 @@ func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 	var hash string
 	var p *program
 	if manifest != nil {
-		// readModule verified the digest against the current bytes. A
-		// prepared runtime is single-use, never shared across invocations.
+		// readModule 已用本次读取的字节核实摘要。按摘要取出的运行时只归本次调用所有，
+		// 不能在两次执行间共享。
 		hash = manifest.SHA256
 		p = opt.Prepared.take(hash)
 	}
@@ -241,6 +253,7 @@ func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 	if p.manifest.Threads != nil && opt.Engine == Interpreter {
 		return target, fmt.Errorf("TARGET_UNSUPPORTED: WASI threads require the compiler engine")
 	}
+	// 策略可收紧用户请求的线程上限，不能借此增加可用线程数。
 	if a.maxThreads > 0 {
 		opt.MaxThreads = min(opt.MaxThreads, a.maxThreads)
 	}
@@ -248,16 +261,19 @@ func RunTarget(ctx context.Context, file string, opt Options) (string, error) {
 	return target, err
 }
 
+// execute 为本次调用构造参数、标准流和文件系统，按模块类型启动单实例或线程组，
+// 最后把底层退出原因转换为命令可识别的错误。
 func (p *program) execute(parent context.Context, file string, data []byte, opt Options, a *access) error {
 	if err := parent.Err(); err != nil {
 		return fmt.Errorf("WASI_RESOURCE_LIMIT: %w (timeout %s)", err, opt.Timeout)
 	}
-	// Use one cancellation signal for all Wasm calls and all host I/O. A
-	// worker's exit must also interrupt a sibling suspended in stdin or sleep.
+	// 所有 Wasm 调用与宿主 I/O 共用取消信号。某个线程导致程序退出时，
+	// 阻塞在标准输入或休眠中的其他线程也要能结束等待。
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
 	argv := append([]string{filepath.Base(file)}, opt.Args...)
 	size := 0
+	// 按传给 WASI 的字节数计费，每个参数还需一个结尾的 NUL 字节。
 	for _, arg := range argv {
 		size += len(arg) + 1
 		if strings.ContainsRune(arg, 0) || size > 128<<10 || len(argv) > 1024 {
@@ -305,6 +321,7 @@ func (p *program) execute(parent context.Context, file string, data []byte, opt 
 			err = p.runSingle(ctx, config, data, plan, opt.Engine)
 		}
 	}
+	// 输出超限和父上下文超时都可能使引擎只报告取消，优先返回触发取消的具体原因。
 	if budget.err != nil {
 		return budget.err
 	}

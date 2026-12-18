@@ -25,14 +25,15 @@ const (
 	maxHandles   = 128
 )
 
-// runQuota is shared by the two virtual filesystems, stdout, stderr and rand.
-// It is only touched by one WASI command running without Wasm threads.
+// runQuota 两个虚拟文件系统、标准输出、标准错误和随机源共享同一次生成的配额，
+// 只由一个未启用 Wasm 线程的命令访问。
 type runQuota struct {
 	bytes, operations, handles int
 	hostWork                   uint64
 	exceeded                   bool
 }
 
+// consume 同时扣减字节和操作次数，一旦超限就保持失败状态，后续小请求不能恢复本次运行。
 func (q *runQuota) consume(size int) bool {
 	if q.exceeded || size > maxIOBytes-q.bytes || q.operations >= maxIOActions {
 		q.exceeded = true
@@ -43,11 +44,13 @@ func (q *runQuota) consume(size int) bool {
 	return true
 }
 
+// quotaReader 为确定性随机源附加与文件读写相同的 I/O 预算。
 type quotaReader struct {
 	reader io.Reader
 	quota  *runQuota
 }
 
+// Read 先按请求长度检查预算，通过后才消费底层数据，避免超限调用推进随机流。
 func (r quotaReader) Read(p []byte) (int, error) {
 	if !r.quota.consume(len(p)) {
 		return 0, sys.ERANGE
@@ -55,11 +58,13 @@ func (r quotaReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
+// boundedLog 为每路标准输出设置独立的日志上限，同时将其计入任务的共享配额。
 type boundedLog struct {
 	quota *runQuota
 	count int
 }
 
+// Write 对写入的字节计量但不保存内容，单路或总量超限都会使整次生成失败。
 func (w *boundedLog) Write(p []byte) (int, error) {
 	if len(p) > maxLogBytes-w.count || !w.quota.consume(len(p)) {
 		w.quota.exceeded = true
@@ -69,6 +74,8 @@ func (w *boundedLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// generatorFS 以预先声明的路径集合模拟输入或输出目录。每棵树单独统计容量，
+// 共用句柄和操作预算。
 type generatorFS struct {
 	sys.UnimplementedFS
 
@@ -79,6 +86,8 @@ type generatorFS struct {
 	quota    *runQuota
 }
 
+// fileEntry 保存虚拟文件或目录的内容及稳定编号。输出可预先登记路径，
+// 只有真正创建后 exists 才为真。
 type fileEntry struct {
 	data     []byte
 	children []string
@@ -87,6 +96,8 @@ type fileEntry struct {
 	exists   bool
 }
 
+// newGeneratorFS 构造相互隔离的只读输入树和可写输出树，复制输入内容并预先登记输出名称，
+// 避免访问宿主文件系统。
 func newGeneratorFS(inputs map[string][]byte, outputs []string, quota *runQuota) (*generatorFS, *generatorFS, error) {
 	if len(inputs) > maxFileCount || len(outputs) == 0 || len(outputs) > maxFileCount {
 		return nil, nil, fmt.Errorf("WASI_RESOURCE_LIMIT: invalid declared file count")
@@ -117,11 +128,13 @@ func newGeneratorFS(inputs map[string][]byte, outputs []string, quota *runQuota)
 	return in, out, nil
 }
 
+// filePathValid 限制虚拟路径的长度和深度，拒绝无效的相对路径、反斜杠、冒号及空字节。
 func filePathValid(name string) bool {
 	return len(name) <= maxFilePath && fs.ValidPath(name) && strings.Count(name, "/") < maxFileDepth &&
 		!strings.ContainsAny(name, "\\\x00:")
 }
 
+// add 为声明的文件建立节点并补齐父目录，提前拒绝重复名称或同时作为文件和目录的路径。
 func (f *generatorFS) add(name string, data []byte) error {
 	if name == "." || !filePathValid(name) {
 		return fmt.Errorf("WASI_PATH_INVALID: invalid declared file %q", name)
@@ -142,6 +155,7 @@ func (f *generatorFS) add(name string, data []byte) error {
 	return nil
 }
 
+// prepare 按路径排序后分配 inode 并填充子项列表，使目录枚举不依赖 Go 映射的迭代顺序。
 func (f *generatorFS) prepare() {
 	names := slices.Sorted(maps.Keys(f.entries))
 	for i, name := range names {
@@ -153,6 +167,7 @@ func (f *generatorFS) prepare() {
 	}
 }
 
+// collect 按声明清单提取实际创建的文件，区分内容为空的文件与从未创建的输出。
 func (f *generatorFS) collect(names []string) (map[string][]byte, error) {
 	result := make(map[string][]byte, len(names))
 	for _, name := range names {
@@ -165,8 +180,10 @@ func (f *generatorFS) collect(names []string) (map[string][]byte, error) {
 	return result, nil
 }
 
+// lookup 规范根路径并查找已登记的节点。即使输出尚未创建也可返回节点，
+// 存在性由具体操作判断。
 func (f *generatorFS) lookup(name string) (*fileEntry, sys.Errno) {
-	// The WASI preopen may pass an empty path for the root descriptor.
+	// WASI 预打开根描述符时可能传入空路径。
 	if name == "" {
 		name = "."
 	}
@@ -180,6 +197,8 @@ func (f *generatorFS) lookup(name string) (*fileEntry, sys.Errno) {
 	return entry, 0
 }
 
+// OpenFile 先核对访问模式、节点状态和句柄预算，再更新内容与存在标记。
+// 创建标志只对预先声明的输出有效。
 func (f *generatorFS) OpenFile(name string, flag sys.Oflag, _ fs.FileMode) (sys.File, sys.Errno) {
 	entry, errno := f.lookup(name)
 	if errno != 0 {
@@ -211,6 +230,7 @@ func (f *generatorFS) OpenFile(name string, flag sys.Oflag, _ fs.FileMode) (sys.
 		writable: writing, appendMode: flag&sys.O_APPEND != 0}, 0
 }
 
+// Stat 查询已存在的文件元数据，尚未创建的声明输出按不存在处理。
 func (f *generatorFS) Stat(name string) (wazerosys.Stat_t, sys.Errno) {
 	entry, errno := f.lookup(name)
 	if errno != 0 {
@@ -222,8 +242,10 @@ func (f *generatorFS) Stat(name string) (wazerosys.Stat_t, sys.Errno) {
 	return f.stat(entry), 0
 }
 
+// Lstat 复用普通查询逻辑，生成器的虚拟文件树中没有符号链接。
 func (f *generatorFS) Lstat(name string) (wazerosys.Stat_t, sys.Errno) { return f.Stat(name) }
 
+// Mkdir 目录已由声明路径推导生成。只读树禁止修改，输出树也不允许在运行中任意增加目录。
 func (f *generatorFS) Mkdir(name string, _ fs.FileMode) sys.Errno {
 	if f.readOnly {
 		return sys.EROFS
@@ -238,6 +260,7 @@ func (f *generatorFS) Mkdir(name string, _ fs.FileMode) sys.Errno {
 	return sys.EACCES
 }
 
+// stat 根据虚拟设备、稳定编号和固定时间生成属性，屏蔽宿主的文件权限与时间变化。
 func (f *generatorFS) stat(entry *fileEntry) wazerosys.Stat_t {
 	mode := fs.FileMode(0o444)
 	if entry.isDir {

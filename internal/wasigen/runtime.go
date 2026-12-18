@@ -1,4 +1,5 @@
-// Package wasigen runs WebAssembly generators in a deterministic WASI environment.
+// Package wasigen 在确定性的 WASI 环境中执行构建生成器。
+// 限制可见文件、宿主调用和指令消耗，避免构建依赖宿主状态。
 package wasigen
 
 import (
@@ -17,10 +18,11 @@ import (
 	wazerosys "github.com/tetratelabs/wazero/sys"
 )
 
-// PolicyVersion belongs in every WASI generation action key.
+// PolicyVersion 标识执行策略与解释器版本，必须纳入每个 WASI 生成动作的缓存键。
 const PolicyVersion = "cpx-wasi-preview1-v2/wazero-" + RuntimeVersion
 
-// Keep the deterministic byte stream stable for existing generators.
+// randomDomain 固定生成器伪随机流的种子来源，
+// 避免仅因更新执行策略版本就改变已有生成器的输出。
 const randomDomain = "cpx-wasi-preview1-v1/wazero-" + RuntimeVersion
 
 const (
@@ -30,13 +32,14 @@ const (
 	maxLogBytes      = 1 << 20
 )
 
-// Run executes only the metered form of a validated WASI command. Input and
-// output names are relative to /in and /out, respectively. The caller owns
-// publication and should publish the returned files as a single action.
+// Run 只执行已校验且加入指令计量的 WASI 命令。输入和输出名分别相对 /in 和 /out，
+// 调用方负责将返回的全部文件作为同一个动作发布。
 func Run(ctx context.Context, module []byte, args []string, inputs map[string][]byte, outputs []string) (map[string][]byte, error) {
 	return runWithFuel(ctx, module, args, inputs, outputs, generatorFuel)
 }
 
+// runWithFuel 在独立解释器中执行一次带预算的生成任务。模块和输入先复制，
+// 只有成功且未超限才收集所有声明输出。
 func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[string][]byte, outputs []string, fuel uint64) (map[string][]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -64,6 +67,7 @@ func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[s
 		WithDebugInfoEnabled(false)
 	runtime := wazero.NewRuntimeWithConfig(ctx, config)
 	defer runtime.Close(context.Background())
+	// 先验证原始模块，避免它引用改写后新增的全局变量。实际执行的计量版本还会单独编译验证。
 	original, err := runtime.CompileModule(ctx, module)
 	if err != nil {
 		return nil, fmt.Errorf("WASI_MODULE_INVALID: %w", err)
@@ -88,6 +92,7 @@ func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[s
 	mounts := wazero.NewFSConfig().(sysfs.FSConfig).
 		WithSysFSMount(in, "/in").(sysfs.FSConfig).
 		WithSysFSMount(out, "/out")
+	// 固定时钟与伪随机序列。随机读取和两路日志共用本次任务的 I/O 配额，不连接到宿主标准流。
 	random := rand.NewChaCha8(sha256.Sum256([]byte(randomDomain)))
 	guestConfig := wazero.NewModuleConfig().
 		WithName("").
@@ -108,10 +113,12 @@ func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[s
 	if counter == nil {
 		return nil, fmt.Errorf("WASI_MODULE_INVALID: metered generator lacks its instruction counter")
 	}
+	// 实例化时禁用了自动入口，先确认计数器可访问，再显式调用一次 _start。
 	_, err = guest.ExportedFunction("_start").Call(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
+	// 即使生成器捕获了超限错误并自行返回成功，宿主仍拒绝发布这次不完整的结果。
 	if quota.exceeded {
 		return nil, fmt.Errorf("WASI_RESOURCE_LIMIT: generator exceeded its I/O budget")
 	}
@@ -128,6 +135,8 @@ func runWithFuel(ctx context.Context, module []byte, args []string, inputs map[s
 	return out.collect(outputs)
 }
 
+// generatorArguments 限制调用方提供的参数个数和包含各项终止符的总字节数，
+// 并补入固定的程序名。
 func generatorArguments(args []string) ([]string, error) {
 	if len(args) > maxArguments {
 		return nil, fmt.Errorf("WASI_RESOURCE_LIMIT: too many generator arguments")
@@ -145,6 +154,8 @@ func generatorArguments(args []string) ([]string, error) {
 	return append([]string{"cpx-generator"}, args...), nil
 }
 
+// checkGeneratorModule 要求命令在模块内定义无参数、无返回值的 _start，
+// 禁止导入内存和许可范围外的宿主函数。
 func checkGeneratorModule(module wazero.CompiledModule) error {
 	if len(module.ImportedMemories()) != 0 {
 		return fmt.Errorf("WASI_IMPORT_DENIED: imported memory is forbidden")
@@ -165,6 +176,8 @@ func checkGeneratorModule(module wazero.CompiledModule) error {
 	return nil
 }
 
+// permittedWASIFunction 列出生成器允许声明的 Preview 1 导入，
+// 实际调用还需通过宿主工作量和虚拟文件系统检查。
 func permittedWASIFunction(name string) bool {
 	switch name {
 	case "args_get", "args_sizes_get", "environ_get", "environ_sizes_get",

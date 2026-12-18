@@ -2,6 +2,7 @@ package wasigen
 
 import "fmt"
 
+// meterCost 区分不独立执行的结构标记、固定成本指令以及按字节、页或表项另行计费的指令。
 type meterCost uint8
 
 const (
@@ -12,6 +13,7 @@ const (
 	meterTableEntries
 )
 
+// readMeterLocals 按组读取局部变量声明，同时约束组数和各组展开后的总变量数。
 func readMeterLocals(r *meterReader) uint32 {
 	var total uint32
 	for range r.count(meterLocalCount) {
@@ -21,6 +23,8 @@ func readMeterLocals(r *meterReader) uint32 {
 	return total
 }
 
+// preflightCode 限制每个函数的字节数，跨函数累计局部变量与可执行指令，
+// 避免大量小函数共同超过预算。
 func preflightCode(section *meterReader, globals uint32, instructions, locals *uint32) {
 	for range section.count(meterFunctions) {
 		body := meterReader{data: section.take(section.count(meterCodeBytes))}
@@ -45,7 +49,10 @@ func preflightCode(section *meterReader, globals uint32, instructions, locals *u
 	}
 }
 
+// walkMeterInstructions 按指令边界遍历函数体，向回调提供含立即数的原始字节与成本类别，
+// 供预检及改写共用。
 func walkMeterInstructions(r *meterReader, globals uint32, visit func([]byte, meterCost) error) error {
+	// 函数体本身也占一层。嵌套块各自消耗 end，深度回到零才应到达本函数末尾。
 	depth := 1
 	for depth > 0 && r.err == nil {
 		remaining := r.data
@@ -70,12 +77,15 @@ func walkMeterInstructions(r *meterReader, globals uint32, visit func([]byte, me
 	return r.finish()
 }
 
+// meterMemoryIndex 生成器只支持默认线性内存，所有显式内存索引都必须为零。
 func (r *meterReader) meterMemoryIndex() {
 	if r.u32() != 0 {
 		r.reject("only the default WASM memory is allowed")
 	}
 }
 
+// meterInstruction 按操作码消费相应立即数并确定计量类型，未知指令直接拒绝，
+// 避免后续解析错位。
 func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 	switch {
 	case op == 0x05 || op == 0x0b: // else, end
@@ -102,6 +112,7 @@ func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 		// local.get, local.set, local.tee, table.get, table.set, ref.func
 		r.u32()
 	case op == 0x23 || op == 0x24: // global.get, global.set
+		// 按改写前的上界检查，防止客体访问稍后附加的预算与临时变量。
 		if r.u32() >= globals {
 			r.reject("WASM global access is outside the original global space")
 		}
@@ -134,6 +145,8 @@ func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 	return meterUnit
 }
 
+// meterMiscInstruction 解码 0xfc 前缀的数值转换与批量操作，
+// 按栈顶长度所代表的字节数或表项数选择附加计量。
 func (r *meterReader) meterMiscInstruction() meterCost {
 	switch op := r.u32(); op {
 	case 0, 1, 2, 3, 4, 5, 6, 7: // saturating numeric conversions

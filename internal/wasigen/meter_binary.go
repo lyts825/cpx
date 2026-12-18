@@ -6,6 +6,7 @@ import (
 	"fmt"
 )
 
+// 在运行时解析和分配内存前，分别限制模块大小、执行结构数量和改写后的代码体积。
 const (
 	meterInputBytes  = 4 << 20
 	meterOutputBytes = 8 << 20
@@ -22,6 +23,7 @@ const (
 	meterOps         = 100_000
 )
 
+// wasmHeader 包含 WebAssembly 魔数和版本号，改写结果也必须保留相同文件头。
 const wasmHeader = "\x00asm\x01\x00\x00\x00"
 
 const (
@@ -39,22 +41,27 @@ const (
 	wasmDataCountSection
 )
 
+// meterSection 保存通过预检的标准节编号与原始正文，改写时只重新生成需要变化的节。
 type meterSection struct {
 	id   byte
 	body []byte
 }
 
+// meterReader 用剩余字节切片表示读取位置，统一保留首个解析错误，
+// 让后续字段读取不会覆盖失败原因。
 type meterReader struct {
 	data []byte
 	err  error
 }
 
+// reject 只记录第一次违规，避免截断或越界引起的后续错误淹没真实原因。
 func (r *meterReader) reject(reason string) {
 	if r.err == nil {
 		r.err = errors.New(reason)
 	}
 }
 
+// take 检查剩余长度后消费一段字节，发生错误时不继续推进读取位置。
 func (r *meterReader) take(size uint32) []byte {
 	if r.err != nil {
 		return nil
@@ -68,6 +75,7 @@ func (r *meterReader) take(size uint32) []byte {
 	return data
 }
 
+// next 消费单个字节。失败时返回零占位，调用方通过累计错误区分真实的零值与截断输入。
 func (r *meterReader) next() byte {
 	if data := r.take(1); data != nil {
 		return data[0]
@@ -75,6 +83,7 @@ func (r *meterReader) next() byte {
 	return 0
 }
 
+// u32 读取最多五字节的无符号 LEB128 数，最后一字节仅允许低四位有效。
 func (r *meterReader) u32() uint32 {
 	var value uint32
 	for shift := range 5 {
@@ -91,6 +100,7 @@ func (r *meterReader) u32() uint32 {
 	return value
 }
 
+// signed 在限定字节数内跳过有符号立即数，完整的数值与类型合法性仍由运行时验证。
 func (r *meterReader) signed(maxBytes int) {
 	for range maxBytes {
 		if r.next() < 0x80 {
@@ -100,6 +110,7 @@ func (r *meterReader) signed(maxBytes int) {
 	r.reject("invalid WASM signed integer encoding")
 }
 
+// count 解码向量数量并在进入循环前检查预算，超限后返回零防止继续按异常数量遍历。
 func (r *meterReader) count(limit uint32) uint32 {
 	value := r.u32()
 	if value > limit {
@@ -109,6 +120,7 @@ func (r *meterReader) count(limit uint32) uint32 {
 	return value
 }
 
+// finish 检查本节或函数是否恰好读完，拒绝解析器未能解释的尾部字节。
 func (r *meterReader) finish() error {
 	if r.err == nil && len(r.data) != 0 {
 		r.reject("unexpected trailing WASM section or function bytes")
@@ -116,6 +128,7 @@ func (r *meterReader) finish() error {
 	return r.err
 }
 
+// referenceType 只接受当前解释器支持的函数引用和外部引用类型。
 func (r *meterReader) referenceType() byte {
 	value := r.next()
 	if value != 0x70 && value != 0x6f {
@@ -124,6 +137,7 @@ func (r *meterReader) referenceType() byte {
 	return value
 }
 
+// valueType 检查声明中的数值和引用类型，排除当前计量实现未支持的向量等类型。
 func (r *meterReader) valueType() {
 	switch r.next() {
 	case 0x7f, 0x7e, 0x7d, 0x7c, 0x70, 0x6f:
@@ -132,6 +146,7 @@ func (r *meterReader) valueType() {
 	}
 }
 
+// limits 核验初始值和可选最大值，最大值缺省时补上沙箱上限，显式值更小时沿用较严格的限制。
 func (r *meterReader) limits(maxInitial uint32) (uint32, uint32) {
 	flags := r.u32()
 	if flags > 1 {
@@ -149,8 +164,8 @@ func (r *meterReader) limits(maxInitial uint32) (uint32, uint32) {
 	return minimum, maximum
 }
 
-// constantExpr accepts the Core 2 initializer instructions. The runtime
-// validates their types, indices and applicability before instrumentation.
+// constantExpr 识别 Core 2 支持的初始化指令及其结束标记。
+// 指令类型、索引和使用位置由运行时在改写前验证。
 func (r *meterReader) constantExpr() {
 	switch r.next() {
 	case 0x41:
@@ -173,19 +188,21 @@ func (r *meterReader) constantExpr() {
 	}
 }
 
+// meterLayout 保存待改写的标准节和原始全局变量总数，后者也是计量全局变量可用的首个索引。
 type meterLayout struct {
 	sections []meterSection
 	globals  uint32
 }
 
-// validateMeterInput bounds input structures before the original module is
-// validated by the runtime. In particular vectors cannot claim huge counts
-// and trigger runtime allocations before running any code.
+// validateMeterInput 在运行时验证原始模块前限制各结构的规模，
+// 防止仅靠伪造的巨大向量计数就在执行前触发过量分配。
 func validateMeterInput(module []byte) error {
 	_, err := parseMeterLayout(module)
 	return err
 }
 
+// parseMeterLayout 顺序预检模块结构，按节类型限制向量和函数体规模，
+// 并验证每一节都被完整消费。
 func parseMeterLayout(module []byte) (meterLayout, error) {
 	if len(module) > meterInputBytes || !bytes.HasPrefix(module, []byte(wasmHeader)) {
 		return meterLayout{}, fmt.Errorf("invalid WASM header or module exceeds %d bytes", meterInputBytes)
@@ -204,8 +221,7 @@ func parseMeterLayout(module []byte) (meterLayout, error) {
 		if reader.err != nil {
 			break
 		}
-		// Custom metadata does not participate in execution and is omitted
-		// after instrumentation since code offsets have changed.
+		// 自定义节不参与执行，其中的代码偏移可能在改写后失效，因此检查名称边界后不再转写。
 		if id == 0 {
 			custom := meterReader{data: body}
 			custom.take(custom.count(1024))
@@ -218,6 +234,7 @@ func parseMeterLayout(module []byte) (meterLayout, error) {
 			return meterLayout{}, fmt.Errorf("unsupported or repeated WASM section %d", id)
 		}
 		seen[id] = true
+		// 不允许模块在实例化阶段自动启动，宿主必须先确认计数器可访问，再调用 WASI 入口。
 		if id == wasmStartSection {
 			return meterLayout{}, fmt.Errorf("WASM Core start section is forbidden; export the WASI _start function")
 		}
@@ -271,6 +288,7 @@ func parseMeterLayout(module []byte) (meterLayout, error) {
 	return layout, nil
 }
 
+// preflightTypes 检查函数类型向量，分别限制每个签名中的参数和返回值数量。
 func preflightTypes(r *meterReader) {
 	for range r.count(meterTypes) {
 		if r.next() != 0x60 {
@@ -285,6 +303,8 @@ func preflightTypes(r *meterReader) {
 	}
 }
 
+// preflightImports 限制模块名、导入名与导入数量，只允许函数导入。
+// 具体宿主函数在编译原模块后另行核对。
 func preflightImports(r *meterReader) {
 	for range r.count(128) {
 		r.take(r.count(1024))
@@ -296,6 +316,7 @@ func preflightImports(r *meterReader) {
 	}
 }
 
+// preflightExports 禁止占用计量导出的保留名称，原模块导出的全局索引也必须处于原始范围内。
 func preflightExports(r *meterReader, globals uint32) {
 	for range r.count(4096) {
 		name := r.take(r.count(1024))
@@ -313,6 +334,8 @@ func preflightExports(r *meterReader, globals uint32) {
 	}
 }
 
+// preflightElements 按标志区分表索引、偏移初始化式及元素表示，跨段累计元素数量，
+// 防止拆段绕开上限。
 func preflightElements(r *meterReader) {
 	var elements uint32
 	for range r.count(meterSegments) {
@@ -345,6 +368,7 @@ func preflightElements(r *meterReader) {
 	}
 }
 
+// preflightData 解析主动或被动数据段的索引和偏移字段，在声明的字节范围内跳过载荷。
 func preflightData(r *meterReader) {
 	for range r.count(meterSegments) {
 		switch r.u32() {

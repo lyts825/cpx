@@ -7,13 +7,15 @@ const (
 	fuelExhaustedValue = ^uint64(0)
 )
 
+// meterState 记录计量改写后供宿主读取的全局计数器名称，
+// 以便在陷阱发生后区分预算耗尽和其他执行错误。
 type meterState struct {
 	fuelGlobal string
 }
 
-// instrumentModule must receive the original module validated by the runtime.
-// Appending two defined globals preserves every existing index. Guest code
-// never receives the fuel export or a reference to the new globals.
+// instrumentModule 在运行时已验证的原始模块上添加执行计量。
+// 把计数器和临时变量追加到原全局表末尾，
+// 保留所有原索引。原客体代码无法引用这两项新增状态，计数器导出仅供宿主读取。
 func instrumentModule(module []byte, budget uint64) ([]byte, meterState, error) {
 	if budget == 0 || budget == fuelExhaustedValue {
 		return nil, meterState{}, fmt.Errorf("invalid WASM execution budget")
@@ -25,6 +27,7 @@ func instrumentModule(module []byte, budget uint64) ([]byte, meterState, error) 
 	m := newMeterCode(layout.globals)
 	output := append(make([]byte, 0, len(module)), wasmHeader...)
 	var globals, exports bool
+	// 在遇到相应节或更靠后的节时补入全局变量和导出，原节若存在则扩展其向量，避免重复写节。
 	for _, section := range layout.sections {
 		if !globals && section.id >= wasmGlobalSection {
 			globals = true
@@ -67,6 +70,8 @@ func instrumentModule(module []byte, budget uint64) ([]byte, meterState, error) 
 	return output, meterState{fuelGlobal: meterFuelExport}, nil
 }
 
+// appendWasmU32 以无符号 LEB128 编码写入节长度、索引或向量元素数，
+// 每个字节携带七位有效数据。
 func appendWasmU32(out []byte, value uint32) []byte {
 	for value >= 0x80 {
 		out = append(out, byte(value)|0x80)
@@ -75,6 +80,8 @@ func appendWasmU32(out []byte, value uint32) []byte {
 	return append(out, byte(value))
 }
 
+// appendWasmI64 使用有符号 LEB128 编码 i64 常量，
+// 只有剩余位与当前字节的符号位一致时才停止。
 func appendWasmI64(out []byte, value int64) []byte {
 	for {
 		low := byte(value & 0x7f)
@@ -86,11 +93,14 @@ func appendWasmI64(out []byte, value int64) []byte {
 	}
 }
 
+// appendMeterSection 用改写后正文的实际长度重新编码节头，再附上该节的完整正文。
 func appendMeterSection(out []byte, id byte, body []byte) []byte {
 	out = appendWasmU32(append(out, id), uint32(len(body)))
 	return append(out, body...)
 }
 
+// incrementWasmVector 扩展已校验向量的计数并保留原始元素字节。
+// 原节缺失时直接生成新增元素的计数。
 func incrementWasmVector(original []byte, extra uint32) []byte {
 	if len(original) == 0 {
 		return appendWasmU32(nil, extra)
@@ -101,20 +111,25 @@ func incrementWasmVector(original []byte, extra uint32) []byte {
 	return append(out, r.data...)
 }
 
+// appendMeterGlobals 追加可变 i64 预算与可变 i32 临时值，
+// 临时值用来保存批量指令的栈顶操作数。
 func appendMeterGlobals(original []byte, budget uint64) []byte {
 	out := incrementWasmVector(original, 2)
 	out = append(out, 0x7e, 0x01, 0x42) // mutable i64, i64.const
 	out = appendWasmI64(out, int64(budget))
-	// End the fuel initializer and add the mutable i32 bulk operand.
+	// 结束计数器的初始化表达式，再将批量操作的临时变量初始化为零。
 	return append(out, 0x0b, 0x7f, 0x01, 0x41, 0, 0x0b)
 }
 
+// appendMeterExport 将预算计数器按保留名称导出，供运行时在命令结束后查询。
 func appendMeterExport(original []byte, index uint32) []byte {
 	out := appendWasmU32(incrementWasmVector(original, 1), uint32(len(meterFuelExport)))
 	out = append(out, meterFuelExport...)
 	return appendWasmU32(append(out, 3), index) // global export
 }
 
+// boundMeterLimits 保留已核实的初始大小，
+// 为每张表和线性内存显式写出经沙箱上限约束的最大值。
 func boundMeterLimits(section byte, original []byte) []byte {
 	r := meterReader{data: original}
 	count := r.u32()
@@ -132,15 +147,19 @@ func boundMeterLimits(section byte, original []byte) []byte {
 	return out
 }
 
+// meterCode 按成本类型保存可复用的计量指令片段，index 是新增预算全局变量的索引。
 type meterCode struct {
 	index uint32
 	fuel  [meterTableEntries + 1][]byte
 }
 
+// newMeterCode 预先编码计量逻辑。普通指令消耗一个单位，批量操作还要按长度付费，
+// 结构分隔符不扣费。
 func newMeterCode(index uint32) meterCode {
 	m := meterCode{index: index}
 	readFuel := appendWasmU32([]byte{0x23}, index) // global.get
 	writeFuel := appendWasmU32([]byte{0x24}, index)
+	// 预算不足时先写入全一位的耗尽标记再触发陷阱，避免把客体自身触发的陷阱误判为超限。
 	trap := appendWasmU32([]byte{0x04, 0x40, 0x42, 0x7f, 0x24}, index) // if; i64.const -1; global.set
 	trap = append(trap, 0x00, 0x0b)                                    // unreachable; end
 	unit := append(append([]byte{}, readFuel...), 0x50)                // i64.eqz
@@ -155,14 +174,15 @@ func newMeterCode(index uint32) meterCode {
 		size := append(append([]byte{}, readSize...), 0xad) // i64.extend_i32_u
 		switch cost {
 		case meterMemoryBytes:
-			// One additional unit per started 64 bytes.
+			// 批量访问内存按每 64 字节加收一个单位，不足 64 字节也算一份。
 			size = append(size, 0x42, 0x3f, 0x7c, 0x42, 0x06, 0x88) // (size + 63) >> 6
 		case meterMemoryGrow:
-			// One additional unit per 64 bytes of 64 KiB pages.
+			// 每页为 64 KiB，按 64 字节折算，一页增加 1024 个单位。
 			size = append(size, 0x42, 0x0a, 0x86) // size << 10
 		case meterTableEntries:
-			// One additional unit per table entry.
+			// 操作表时每个表项额外消耗一个单位。
 		}
+		// 暂存原栈顶长度，用无符号比较确认余额足够后再扣减，最后压回原长度供真正的指令使用。
 		charge := append(append([]byte{}, unit...), writeSize...)
 		charge = append(charge, readFuel...)
 		charge = append(charge, size...)
@@ -177,6 +197,8 @@ func newMeterCode(index uint32) meterCode {
 	return m
 }
 
+// rewriteCode 保留每个函数的局部变量声明，在指令前插入相应计量片段，
+// 检查扩展后大小再重写函数体长度。
 func (m meterCode) rewriteCode(code []byte) ([]byte, error) {
 	reader := meterReader{data: code}
 	count := reader.u32()

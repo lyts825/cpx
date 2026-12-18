@@ -2,9 +2,9 @@ package wasirun
 
 import "fmt"
 
-// instruction advances over one validated Core 2 + threads instruction.
-// Immediates (notably constants, SIMD payloads and branch tables) may contain
-// the same bytes as a wait opcode and must never be searched as raw bytes.
+// instruction 从已验证的 Core 2 加线程扩展指令流中消费一条指令，
+// 只有原子等待会返回非零 kind。常量、SIMD 数据和分支表都可能包含与等待操作码相同的字节，
+// 必须跳过完整立即数。
 func (s *section) instruction() (waitSite, error) {
 	op := (*s)[0]
 	*s = (*s)[1:]
@@ -26,7 +26,8 @@ func (s *section) instruction() (waitSite, error) {
 	switch {
 	case op <= 1 || op == 5 || op == 0xb || op == 0xf || op == 0x1a || op == 0x1b || op >= 0x45 && op <= 0xc4 || op == 0xd1:
 	case op >= 2 && op <= 4 || op == 0x41 || op == 0x42:
-		// signed block type, i32.const or i64.const
+		// 块类型、i32.const 和 i64.const 使用有符号变长编码。这里只需要找到结束字节，
+		// 无需还原数值。
 		for i := 0; ; i++ {
 			if i == 10 || len(*s) == 0 {
 				return site, malformed
@@ -47,6 +48,7 @@ func (s *section) instruction() (waitSite, error) {
 		for range n {
 			read()
 		}
+		// 分支向量之后还有一个默认目标，不计入前面的元素个数。
 		read()
 	case op == 0x11 || op >= 0x28 && op <= 0x3e:
 		read()
@@ -90,6 +92,7 @@ func (s *section) instruction() (waitSite, error) {
 		if sub == 3 { // atomic.fence
 			skip(1)
 		} else {
+			// 先跳过对齐指数，再取静态偏移量。只有 wait32 和 wait64 需要记录等待点。
 			read()
 			offset := read()
 			if sub == 1 || sub == 2 {
