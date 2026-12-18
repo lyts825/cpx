@@ -25,8 +25,11 @@ from urllib.parse import urlsplit
 from make_registry import build_site
 
 ROOT = Path(__file__).resolve().parent.parent
+# 发行工具链版本还用于核对第三方许可说明，开发机的引导脚本也从这里读取同一版本。
 RELEASE_GO_VERSION = "go1.27.4"
 ENCODER = ROOT / "scripts" / "packzstd"
+# 与 Go 安装端约定的载荷、索引和树清单名称。安装完成标记和租约文件由接收端管理，
+# 不能由上游归档提供。
 PAYLOAD_NAME = "toolchain.tar.zst"
 INDEX_NAME = "cpx-toolchain.json"
 TREE_NAME = "cpx-toolchain-tree.json.zst"
@@ -37,6 +40,7 @@ CRITICAL_CHUNK_SIZE = 4 * 1024 * 1024
 COPY_SIZE = 1024 * 1024
 DERIVED_RUNTIME_PATH = "cpx-runtime/libcpx-cxx.so"
 DERIVED_RUNTIME_SOURCE = "runtime/linux-amd64/libcpx-cxx.so"
+# 映射宿主平台、cpx 目标三元组和驱动使用的目标名称。交叉编译仍按宿主选取可运行的驱动。
 PLATFORMS = {
     "windows-amd64": ("x86_64-w64-windows-gnu", ""),
     "linux-amd64": ("x86_64-unknown-linux-gnu", "x86_64-linux-gnu.2.17"),
@@ -47,6 +51,8 @@ CROSS_TARGETS = {
 }
 
 
+# 统一描述 ZIP 和 tar 中的原始条目。保留源对象以便流式读取，
+# 权限、文件类型和链接目标则按同一规则处理。
 @dataclass(frozen=True)
 class Entry:
     source: tarfile.TarInfo | zipfile.ZipInfo
@@ -55,11 +61,13 @@ class Entry:
     link: str = ""
 
 
+# 读取文件的实际内容计算摘要，供原始归档、准备缓存和最终发行校验清单使用。
 def sha256(path):
     with path.open("rb") as stream:
         return stream_sha256(stream)
 
 
+# 按块读取到流结束，避免将大型工具链载荷整体保存在内存中。
 def stream_sha256(stream):
     checksum = hashlib.sha256()
     for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -67,7 +75,10 @@ def stream_sha256(stream):
     return checksum.hexdigest()
 
 
+# 为 tar 写入器提供读接口。一次传输同时计算完整文件摘要和关键文件分块摘要，
+# 避免再遍历一次上游归档。
 class HashingReader:
+    # 所有文件都需要整文件摘要，只有关键文件维护额外的分块状态，普通头文件不产生分块索引。
     def __init__(self, stream, critical):
         self.stream = stream
         self.checksum = hashlib.sha256()
@@ -75,6 +86,7 @@ class HashingReader:
         self.chunk_bytes = 0
         self.chunks = []
 
+    # 每次读取可能跨越固定分块边界。按剩余容量切分输入，使摘要与外层复制缓冲区的大小无关。
     def read(self, size):
         data = self.stream.read(size)
         self.checksum.update(data)
@@ -91,12 +103,15 @@ class HashingReader:
                     self.chunk_bytes = 0
         return data
 
+    # 追加尚未凑满一块的尾部摘要。恰好落在边界时直接返回完整块列表，避免多出一个空块。
     def chunk_hashes(self):
         if self.chunk_bytes:
             return [*self.chunks, self.chunk.hexdigest()]
         return self.chunks
 
 
+# 把未压缩数据流送入本机编码器，正文和元数据分别选择压缩模式。先关闭标准输入，
+# 再检查编码器是否完整输出。
 @contextmanager
 def zstd_writer(path, encoder, *, metadata=False):
     command = [encoder, "tree" if metadata else "payload"]
@@ -109,6 +124,8 @@ def zstd_writer(path, encoder, *, metadata=False):
             raise subprocess.CalledProcessError(process.returncode, command)
 
 
+# 只接受已经规范化的 POSIX 相对路径，
+# 排除越出根目录的引用、反斜杠、盘符及包含空字节的名字。
 def safe_path(name):
     return (
         isinstance(name, str)
@@ -120,8 +137,9 @@ def safe_path(name):
     )
 
 
+# 根据宿主与跨平台清单组合驱动、头文件和目标系统链接输入，
+# 要求原生与交叉配置使用同一 Zig 版本。
 def cross_provenance(platform):
-    # Reuse the verified native host drivers and pin the other system's SDK.
     base = json.loads((ROOT / "release/linux-amd64.json").read_text(encoding="utf-8"))
     spec = json.loads((ROOT / "release/cross.json").read_text(encoding="utf-8"))
     if spec["zig_version"] != base["version"]:
@@ -132,6 +150,8 @@ def cross_provenance(platform):
     base["components"].pop("other_targets", None)
     if platform == "windows-amd64":
         host = json.loads((ROOT / "release/windows-amd64.json").read_text(encoding="utf-8"))
+        # Windows 端使用能在本机执行的 LLVM 驱动，同时保留 Linux 归档用于提取头文件，
+        # 并加入预生成的 glibc 链接输入。
         base["header_archive"], base["sysroot"] = base["archive"], target["sysroot"]
         base["archive"], base["tools"] = host["archive"], host["tools"]
         base["driver_source"] = host["source"]
@@ -146,6 +166,8 @@ def cross_provenance(platform):
         base["license_supplements"].extend(host["license_supplements"])
         base.pop("exclude", None)
     else:
+        # Linux 端保留本机 Zig，改选 Windows 目标需要的 MinGW 资源，
+        # 排除只适用于 Linux 目标的派生运行库。
         base.pop("derived_runtime")
         base["include"] = [s for s in base["include"] if not s.startswith(("lib/libc/glibc/", "lib/libc/include/"))]
         base["include"].extend(["lib/libc/glibc/LICENSES", *target["sysroot"]])
@@ -153,6 +175,8 @@ def cross_provenance(platform):
     return base
 
 
+# 校验平台与编译目标的一致性，把清单中的命令数组拆成可执行路径和默认参数，
+# 生成安装端使用的工具链索引。
 def compiler_index(platform, provenance):
     target, compiler_target = (CROSS_TARGETS if provenance.get("cross") else PLATFORMS)[platform]
     if provenance["platform"] != platform or provenance["target"] != target:
@@ -172,6 +196,7 @@ def compiler_index(platform, provenance):
         if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
             raise ValueError(f"release manifest tools.{role} must be a command array")
         name, *args = command
+        # Windows 上的 Clang 和 Zig 驱动采用不同的目标参数形式，不能直接沿用宿主原生配置。
         if result["flavor"] == "clang-linux" and role in ("cc", "cxx"):
             args.extend(["--target=" + target, "-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"])
         elif compiler_target and role in ("cc", "cxx"):
@@ -180,6 +205,7 @@ def compiler_index(platform, provenance):
     return result
 
 
+# 检查包含和排除规则。末尾斜杠表示目录前缀，其他规则必须精确对应一条归档路径。
 def path_patterns(rules, key):
     if not isinstance(rules, list) or any(
         not isinstance(rule, str) or not safe_path(rule.removesuffix("/")) for rule in rules
@@ -188,6 +214,7 @@ def path_patterns(rules, key):
     return rules
 
 
+# 按完整路径或带分隔符的目录前缀匹配，避免短前缀误选名称相近的兄弟目录。
 def matches(name, rules):
     return any(
         name == rule.removesuffix("/") or rule.endswith("/") and name.startswith(rule)
@@ -195,6 +222,8 @@ def matches(name, rules):
     )
 
 
+# 去掉上游归档的唯一顶层目录，按平台配置筛选条目并转换为统一描述，
+# 后续只从通过检查的集合中解析链接。
 def source_entries(source, provenance, windows):
     is_zip = isinstance(source, zipfile.ZipFile)
     entries = {}
@@ -210,15 +239,20 @@ def source_entries(source, provenance, windows):
         prefix = top
         if not name:
             continue
+        # 在筛选规则生效前先拒绝不规范路径和安装端保留名称，避免上游内容与本地状态文件冲突。
         if not safe_path(name) or name.lower() in {INDEX_NAME, TREE_NAME, READY_NAME, LEASE_NAME}:
             raise ValueError(f"invalid upstream archive path {original!r}")
         if included is not None and not matches(name, included) or matches(name, excluded):
             continue
+        # 路径应按安装平台判重。即使在区分大小写的系统上打包，
+        # Windows 目标也不能含有仅大小写不同的同名项。
         key = name.casefold() if windows else name
         if key in keys:
             raise ValueError(f"duplicate upstream archive path {original!r}")
         keys.add(key)
         if is_zip:
+            # 部分 ZIP 未记录 Unix 类型和权限，依据目录标记与程序后缀补全默认值。
+            # 带链接属性的成员单独读取目标。
             mode = (item.external_attr >> 16) & 0o777 if item.create_system == 3 else 0
             kind = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0
             if not kind:
@@ -244,6 +278,8 @@ def source_entries(source, provenance, windows):
     return prefix, entries
 
 
+# 把归档中的链接目标换算到去掉顶层目录后的路径空间。tar 硬链接相对归档根，
+# 符号链接相对所在目录。
 def link_target(name, entry, prefix):
     if entry.link.startswith("/") or any(ch in entry.link for ch in "\\:\x00") or not entry.link:
         raise ValueError(f"invalid upstream archive link {name!r} to {entry.link!r}")
@@ -258,6 +294,7 @@ def link_target(name, entry, prefix):
     return target
 
 
+# 沿链接链查找最终普通文件。目标缺失、指向目录以及循环引用都不能作为实际文件内容使用。
 def regular_target(name, entries, prefix):
     seen = set()
     while name not in seen:
@@ -271,6 +308,8 @@ def regular_target(name, entries, prefix):
     raise ValueError(f"archive link has no regular file target {name!r}")
 
 
+# 为上游成员和附加资源补齐未显式列出的父目录，保留已有的目录权限，
+# 并拒绝把普通文件当成上级目录。
 def payload_directories(entries, additional):
     directories = {name: entry.mode for name, entry in entries.items() if entry.kind == stat.S_IFDIR}
     for name in (*entries, *additional):
@@ -283,6 +322,8 @@ def payload_directories(entries, additional):
     return directories
 
 
+# 同步写入归档成员和安装树清单。普通文件直接对流入 tar 的字节计算摘要，
+# 关键文件还返回供快速核验的分块信息。
 def emit_member(tar, tree, name, mode, kind, *, stream=None, size=0, target="", critical=False):
     header = tarfile.TarInfo(name)
     header.mode = mode
@@ -305,6 +346,8 @@ def emit_member(tar, tree, name, mode, kind, *, stream=None, size=0, target="", 
     return None
 
 
+# 合并两类固定输入，为 Windows 宿主准备 Linux 交叉编译环境。头文件来自本地 Zig 归档，
+# 链接输入来自仓库中的派生 sysroot。
 def linux_sysroot(cache, provenance):
     inputs = {}
     for key in ("header_archive", "sysroot"):
@@ -328,6 +371,8 @@ def linux_sysroot(cache, provenance):
                        *[f"lib/libc/include/{part}/" for part in
                          ("x86_64-linux-gnu", "generic-glibc", "x86-linux-any", "any-linux-any")],
                        *[name for name in provenance["licenses"] if not name.startswith("licenses/")]]
+            # 在 Windows 目标目录规则下检查头文件，并把链接还原成普通文件内容。
+            # 许可文件保留索引约定的独立位置。
             prefix, entries = source_entries(archive, {"include": include}, True)
             for name, entry in entries.items():
                 if entry.kind != stat.S_IFDIR:
@@ -337,6 +382,8 @@ def linux_sysroot(cache, provenance):
     return inputs
 
 
+# 把上游工具链、补充许可和派生资源规范化为压缩载荷、树清单与编译器索引。
+# 三者由同一次遍历建立文件内容和摘要的对应关系。
 def normalize_archive(upstream, workspace, platform, provenance, supplements, runtime, encoder):
     windows = platform.startswith("windows-")
     index = compiler_index(platform, provenance)
@@ -346,6 +393,7 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
         licenses = index["licenses"]
         if not isinstance(licenses, list) or not licenses or any(not safe_path(name) for name in licenses):
             raise ValueError("release manifest licenses must contain relative file paths")
+        # Windows 驱动还可能依赖链接器、动态库和配置文件，将这些输入一起纳入关键文件校验。
         tools = {index[role]["path"] for role in ("cc", "cxx", "ar")}
         if windows:
             if "linker" in provenance["tools"]:
@@ -366,6 +414,7 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
             if not safe_path(name) or not any(path.startswith(name + "/") for path in entries):
                 raise ValueError(f"required runtime directory {name!r} is missing")
 
+        # Windows 会把上游链接展开为普通文件，其他平台可让多个入口共享最终文件的分块记录。
         resolved = {name: name if windows else regular_target(name, entries, prefix) for name in tools}
         additional = set(supplements)
         if runtime:
@@ -386,6 +435,8 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
                 for name, entry in entries.items():
                     if entry.kind == stat.S_IFDIR:
                         continue
+                    # 每条链接先校验目标。保留符号链接的原始相对写法，
+                    # 硬链接则延后到其实际内容已经入包时再写入。
                     if entry.kind == stat.S_IFLNK:
                         link_target(name, entry, prefix)
                         if windows:
@@ -405,6 +456,7 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
                                              critical=name in critical_names)
                     if record is not None:
                         audited[name] = record
+                # 补充材料通常只需整文件摘要，sysroot/lib 中的链接输入还要加入关键文件分块索引。
                 for name, data in sorted(supplements.items()):
                     critical = posixpath.dirname(name) == "sysroot/lib"
                     record = emit_member(tar, tree, name, 0o644, "file", stream=io.BytesIO(data),
@@ -423,6 +475,8 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
                 for name, target in sorted(hardlinks.items()):
                     emit_member(tar, tree, name, entries[target].mode, "hardlink", target=target)
 
+    # 树清单覆盖全部条目，主索引通过压缩树摘要关联清单。
+    # 关键文件另列解析后的实际路径和分块摘要。
     with zstd_writer(workspace / TREE_NAME, encoder, metadata=True) as compressed:
         compressed.write(json.dumps({"format": 1, "entries": tree}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     index["tree_sha256"] = sha256(workspace / TREE_NAME)
@@ -435,10 +489,13 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
     (workspace / INDEX_NAME).write_bytes(data)
 
 
+# 用程序名和宿主平台生成统一的发行文件名，仅 Windows 产物带可执行文件后缀。
 def artifact_name(platform, program="cpx"):
     return f"{program}-{platform}" + (".exe" if platform.startswith("windows-") else "")
 
 
+# 替换已准备好的单个发行文件。仅在 Windows 出现指定的访问或共享冲突时退避重试，
+# 其他异常立即上报。
 def publish(source, destination):
     for attempt in range(7):
         try:
@@ -450,6 +507,7 @@ def publish(source, destination):
             time.sleep(0.05 * 2 ** attempt)
 
 
+# 核对补充许可的来源、目标相对路径和固定摘要，避免重复写入或打包空的许可文件。
 def license_supplements(provenance):
     supplements = {}
     for license_file in provenance.get("license_supplements", []):
@@ -464,6 +522,7 @@ def license_supplements(provenance):
     return supplements
 
 
+# 使用 HTTPS 下载到缓存所在文件系统的临时目录。长度和内容摘要都匹配时才移入正式位置。
 def fetch_archive(archive, upstream):
     print(f"Downloading {upstream.name}...", flush=True)
     with tempfile.TemporaryDirectory(prefix=".download-", dir=upstream.parent) as directory:
@@ -479,10 +538,13 @@ def fetch_archive(archive, upstream):
         os.replace(download, upstream)
 
 
+# 直接读取运行时共用的 WASI SDK 版本和宿主归档清单，避免打包端单独维护一套摘要。
 def wasi_release():
     return json.loads((ROOT / "internal/toolchain/wasi.json").read_text(encoding="utf-8"))
 
 
+# 按宿主核对 WASI SDK 原始归档。准备模式只填充缓存，
+# 需要随发行文件交付时再次校验复制后的内容。
 def prepare_wasi(platform, args):
     spec = wasi_release()
     pin = spec["hosts"][platform]
@@ -501,6 +563,8 @@ def prepare_wasi(platform, args):
             publish(copy, args.dist / archive.name)
 
 
+# 只有校验清单精确列出载荷、索引和压缩树且各文件均匹配时才返回命中，
+# 缺项或损坏都交由调用方重新准备。
 def prepared_digests(directory):
     names = {PAYLOAD_NAME, INDEX_NAME, TREE_NAME}
     try:
@@ -515,6 +579,7 @@ def prepared_digests(directory):
     return None
 
 
+# 验证上游和派生资源，按发行配置、归档与打包工具的内容定位缓存。原生和交叉编译包分别保存。
 def prepare_bundle(platform, cache, download_windows, encoder, *, cross=False):
     config = (ROOT / "release" / f"{platform}.json").read_bytes()
     provenance = json.loads(config.decode("utf-8-sig"))
@@ -544,6 +609,8 @@ def prepare_bundle(platform, cache, download_windows, encoder, *, cross=False):
     actual_digest = sha256(upstream)
     if actual_digest != archive["sha256"].lower():
         raise ValueError(f"upstream archive SHA-256 mismatch for {upstream}")
+    # 打包脚本和压缩器源码按原始字节参与缓存键。即使只改注释也会触发重新准备，
+    # 最终产物仍按实际内容单独计算摘要。
     key = hashlib.sha256(config + actual_digest.encode("ascii"))
     for material in (Path(__file__), ENCODER / "main.go", ROOT / "go.mod", ROOT / "go.sum"):
         key.update(material.read_bytes())
@@ -563,17 +630,21 @@ def prepare_bundle(platform, cache, download_windows, encoder, *, cross=False):
         (work / "SHA256SUMS").write_text(
             "".join(f"{digest}  {name}\n" for name, digest in digests.items()), encoding="ascii", newline="\n",
         )
+        # 先发布三个内容文件，再替换校验清单。中断留下的混合版本无法通过下次完整的缓存检查。
         destination.mkdir(exist_ok=True)
         for name in (*digests, "SHA256SUMS"):
             publish(work / name, destination / name)
     return destination, digests
 
 
+# 在相同宿主下以独立后缀区分原生和交叉工具链载荷，运行时据此寻找随程序分发的文件。
 def payload_name(platform, cross):
     suffix = "-cross" if cross else ""
     return f"cpx-toolchain-{platform}{suffix}.tar.zst"
 
 
+# 针对一个宿主构建环境入口、完整命令行程序和独立运行器，并按选项生成轻量版及外置工具链。
+# 所有正式文件先在临时目录中准备。
 def package(platform, bundle, digests, encoder, args, cross=None):
     go_os, go_arch = platform.split("-")
     with tempfile.TemporaryDirectory(prefix=f"package-{platform}-", dir=args.cache) as directory:
@@ -591,6 +662,8 @@ def package(platform, bundle, digests, encoder, args, cross=None):
         packed_shim = work / SHIM_NAME
         with shim.open("rb") as source, packed_shim.open("wb") as output:
             subprocess.run([str(encoder), "tree"], stdin=source, stdout=output, check=True)
+        # 利用 Go overlay 把归档、元数据和压缩后的环境入口映射到嵌入路径，
+        # 避免将大型生成物写入源码目录。
         replacements = {str(virtual / name): str(bundle / name) for name in digests}
         replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
         tags = ["cpx_bundle"]
@@ -598,6 +671,7 @@ def package(platform, bundle, digests, encoder, args, cross=None):
             replacements[str(ROOT / "internal/registry/bundles/cpx-registry.zip")] = str(args.seed)
             tags.append("cpx_registry")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
+        # 通过链接参数注入各项资源的预期摘要，运行时可以对照同一组摘要校验内嵌或单独分发的内容。
         link_flags = [
             "-s", "-w",
             "-X", f"cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]}",
@@ -606,6 +680,7 @@ def package(platform, bundle, digests, encoder, args, cross=None):
             "-X", f"cpx/internal/env.shimSHA256={sha256(packed_shim)}",
         ]
         if cross:
+            # 交叉编译只嵌入索引和压缩树，载荷作为独立文件复制。三项摘要都需要传给运行时。
             directory, hashes = cross
             tags.append("cpx_cross")
             for name in (INDEX_NAME, TREE_NAME):
@@ -618,6 +693,7 @@ def package(platform, bundle, digests, encoder, args, cross=None):
                 "-X", f"cpx/internal/registry.officialRegistryKey={args.official_registry_key}",
             ])
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
+            # 每次链接前按当前资源映射重写 overlay，保证完整程序与轻量版各自看到正确的嵌入内容。
             def link(program):
                 artifact = Path(out) / artifact_name(platform, program)
                 overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
@@ -633,6 +709,7 @@ def package(platform, bundle, digests, encoder, args, cross=None):
             artifact = link("cpx")
             extras = []
             if args.with_light:
+                # 在完整程序链接完成后才用空文件替换内嵌载荷。轻量版仍保留实际工具链的校验信息。
                 empty = work / "empty.tar.zst"
                 empty.write_bytes(b"")
                 replacements[str(virtual / PAYLOAD_NAME)] = str(empty)
@@ -652,6 +729,7 @@ def package(platform, bundle, digests, encoder, args, cross=None):
                 cwd=ROOT, env=env, check=True,
             )
             runner.chmod(0o755)
+            # 先发布可选载荷和运行器，最后替换主程序，减少主程序已可见但所需配套文件尚未到位的时间。
             for extra in extras:
                 publish(extra, args.dist / extra.name)
             publish(runner, args.dist / runner.name)
@@ -660,6 +738,8 @@ def package(platform, bundle, digests, encoder, args, cross=None):
         print(f"Built {destination}", flush=True)
 
 
+# 固定 Go 构建环境并清除调用方的目标平台设置。本机辅助工具使用宿主默认值，
+# 发行程序另行指定 GOOS 和 GOARCH。
 def go_environment():
     env = dict(os.environ, CGO_ENABLED="0", GOAMD64="v1",
                GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off")
@@ -668,6 +748,7 @@ def go_environment():
     return env
 
 
+# 先为打包机本身编译压缩器，后续处理所有目标平台的资源时均复用该程序。
 def build_encoder(go, work):
     encoder = work / ("packzstd.exe" if os.name == "nt" else "packzstd")
     subprocess.run(
@@ -677,6 +758,8 @@ def build_encoder(go, work):
     return encoder
 
 
+# 只对预期的发行文件名生成校验记录，按名称排序并跳过未构建的可选产物，
+# 最后一次替换 SHA256SUMS。
 def write_checksums(dist):
     paths = [dist / artifact_name(platform, program)
              for platform in PLATFORMS for program in ("cpx", "cpx-light", "cpx-vm")]
@@ -693,6 +776,8 @@ def write_checksums(dist):
         publish(checksums, dist / checksums.name)
 
 
+# 校验发行参数和本机工具链，准备共用的压缩器与可选仓库快照，再逐个平台生成文件。
+# 任一平台失败都不能更新总校验清单。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", action="append", choices=PLATFORMS,
@@ -712,6 +797,8 @@ def main():
     version = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
     parser.add_argument("--dist", type=Path, default=ROOT / "dist" / version, help="artifact output directory")
     args = parser.parse_args()
+    # 官方仓库地址和公钥必须成对提供。
+    # 验证 HTTPS 基址、原始公钥长度和 Base64 规范编码后才允许写入链接参数。
     if args.official_registry_url is not None or args.official_registry_key is not None:
         endpoint, key = args.official_registry_url, args.official_registry_key
         if not endpoint or not key:
@@ -744,6 +831,7 @@ def main():
         parser.error(f"could not check release Go toolchain: {error}")
     if version.split()[2:3] != [RELEASE_GO_VERSION]:
         parser.error(f"expected {RELEASE_GO_VERSION} to match the release notices, found {version}")
+    # 准备模式只操作缓存。实际发行前还要检查输出目录中是否已有签名，防止替换签名所对应的文件。
     if not args.prepare:
         args.dist.mkdir(parents=True, exist_ok=True)
         if (args.dist / "SHA256SUMS.sig").exists():
@@ -754,8 +842,8 @@ def main():
         args.seed = None
         try:
             encoder = build_encoder(args.go, Path(directory))
-            # A release configured with an HTTPS trust root must never fallback to
-            # an unsigned seed. Both platform binaries embed the very same snapshot.
+            # 配置官方 HTTPS 信任根后不能回退到未签名的内置快照。
+            # 需要内置仓库时只生成一次，让两个平台使用相同字节。
             if not (args.prepare or args.official_registry_url or args.no_bundled_registry):
                 host = Path(directory) / ("cpx-host.exe" if os.name == "nt" else "cpx-host")
                 subprocess.run([args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
@@ -768,6 +856,8 @@ def main():
             parser.error(f"cannot build cpx registry: {error}")
         except (OSError, subprocess.CalledProcessError) as error:
             parser.error(f"cannot prepare release tools or registry: {error}")
+        # 保留命令行首次指定平台的顺序并去重。单个平台失败时继续处理其他平台，
+        # 最终统一返回失败状态。
         for platform in dict.fromkeys(args.platform or PLATFORMS):
             try:
                 if args.fetch_wasi or args.with_wasi_sdk:
