@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 )
 
+// 分别限制成员数量、单文件大小、索引大小、解压总量和路径长度。
+// 下方类型名与发布清单中的字符串逐字对应。
 const (
 	maxMembers      = 200000
 	maxMemberSize   = 1 << 30
@@ -26,6 +28,8 @@ const (
 	treeHardlink    = "hardlink"
 )
 
+// member 描述一个归档成员。常规文件携带长度和完整 SHA-256，链接保存原始目标文本，
+// 目录没有文件负载。
 type member struct {
 	Path   string `json:"path"`
 	Type   string `json:"type"`
@@ -35,6 +39,9 @@ type member struct {
 	Link   string `json:"link"`
 }
 
+// treeIndex 保留归档顺序，
+// 同时用 paths 做精确路径查询、用 links 统计每个常规文件额外的硬链接数。
+// size 只累计实际文件内容。
 type treeIndex struct {
 	entries []member
 	paths   map[string]int
@@ -42,6 +49,8 @@ type treeIndex struct {
 	size    int64
 }
 
+// readTree 先验证压缩索引的摘要，再限量解压并逐项解析。检查完字段、成员和链接关系后，
+// 还要与独立的工具索引交叉核对。
 func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
 	if err := authenticate(ctx, metadata.release.tree, metadata.release.treeDigest, "tree index", maxTreeSize); err != nil {
 		return nil, err
@@ -89,6 +98,8 @@ func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
 				if err := jsonReader.Decode(&item); err != nil {
 					return nil, err
 				}
+				// 文件系统可能忽略大小写，Windows 上额外检查大小写折叠后的重名，
+				// 避免两个归档成员写入同一位置。
 				if foldNames {
 					name := strings.ToLower(item.Path)
 					if _, exists := folded[name]; exists {
@@ -116,6 +127,7 @@ func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
 	if !haveFormat || !haveEntries || len(tree.entries) == 0 {
 		return nil, fmt.Errorf("incomplete toolchain tree index")
 	}
+	// 符号链接可指向后续才出现的成员，等整棵逻辑目录树建立后再统一解析。
 	for _, entry := range tree.entries {
 		if entry.Type == treeSymlink {
 			if _, err := tree.resolve(entry.Path); err != nil {
@@ -129,6 +141,8 @@ func readTree(ctx context.Context, metadata *index) (*treeIndex, error) {
 	return tree, nil
 }
 
+// validPath 只接受规范的本地相对路径，保留顶层安装标记和索引名。
+// Windows 还排除尾随点或空格可能造成的重名。
 func validPath(name string) bool {
 	if len(name) == 0 || len(name) > maxPathLength || name == "." || path.Clean(name) != name ||
 		!validLinkText(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
@@ -146,12 +160,15 @@ func validPath(name string) bool {
 		!strings.EqualFold(top, indexName)
 }
 
+// validLinkText 核对链接文本的长度、编码及字符范围。相对链接可以包含父目录分量，
+// 是否越界由 resolve 逐级判断。
 func validLinkText(name string) bool {
 	return name != "" && len(name) <= maxPathLength && utf8.ValidString(name) &&
 		!path.IsAbs(name) && !strings.ContainsAny(name, "\\:<>|\"?*") &&
 		strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
+// find 在已登记的逻辑成员中按原路径精确查找，不访问宿主文件系统，也不展开链接。
 func (tree *treeIndex) find(name string) (member, bool) {
 	i, ok := tree.paths[name]
 	if !ok {
@@ -160,6 +177,8 @@ func (tree *treeIndex) find(name string) (member, bool) {
 	return tree.entries[i], true
 }
 
+// add 逐项校验并登记目录树。父目录和硬链接的常规文件目标必须先出现，
+// 只有常规文件可以声明内容大小和摘要。
 func (tree *treeIndex) add(item member) error {
 	if !validPath(item.Path) || item.Mode > 0o777 {
 		return fmt.Errorf("invalid toolchain path or mode for %q", item.Path)
@@ -178,6 +197,7 @@ func (tree *treeIndex) add(item member) error {
 	}
 	switch item.Type {
 	case treeFile:
+		// 用剩余额度比较本次增量，检查通过后才累加解压大小。
 		if item.Size < 0 || item.Size > maxMemberSize || item.Size > maxExpandedSize-tree.size ||
 			!validDigest(item.SHA256) || item.Link != "" {
 			return fmt.Errorf("invalid toolchain file entry %q", item.Path)
@@ -205,8 +225,8 @@ func (tree *treeIndex) add(item member) error {
 	return nil
 }
 
-// resolve follows each component against the logical tree. A lexical clean
-// alone would hide paths through a symlink followed by "..".
+// resolve 在逻辑目录树中逐个分量展开路径。不能预先整体清理，
+// 因为符号链接后的双点分量应相对展开后的目标解析。
 func (tree *treeIndex) resolve(name string) (member, error) {
 	current := make([]string, 0, 8)
 	pending := strings.Split(name, "/")
@@ -238,6 +258,7 @@ func (tree *treeIndex) resolve(name string) (member, error) {
 			if followed > 40 {
 				return member{}, fmt.Errorf("too many symbolic links in toolchain path %q", name)
 			}
+			// 相对链接从所在目录开始解释。先处理链接目标，再继续原路径中尚未解析的后缀。
 			pending = append(strings.Split(found.Link, "/"), pending...)
 			continue
 		}
@@ -248,7 +269,7 @@ func (tree *treeIndex) resolve(name string) (member, error) {
 		return member{}, fmt.Errorf("toolchain link %q traverses a nondirectory", name)
 	}
 	if selected.Type == treeDir {
-		// The last components may have been "." or "..".
+		// 结尾的点或双点分量可能让当前目录与上次查到的条目不同，需要按最终路径重新取值。
 		if len(current) == 0 {
 			return member{Path: ".", Type: treeDir}, nil
 		}
@@ -260,6 +281,8 @@ func (tree *treeIndex) resolve(name string) (member, error) {
 	return selected, nil
 }
 
+// checkIndex 核对关键文件的最终路径与大小、工具可执行性、许可证和运行库目录。
+// 仅当文件只有一个分块时，整文件摘要才能与该分块直接比较。
 func (tree *treeIndex) checkIndex(metadata *index) error {
 	for name, expected := range metadata.CriticalFiles {
 		file, err := tree.resolve(name)

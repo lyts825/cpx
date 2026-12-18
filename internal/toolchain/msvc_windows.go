@@ -22,14 +22,15 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// msvcInput 将宿主工具文件映射到快照内的统一相对路径，
+// digest 保存复制和复核时共用的源文件摘要。
 type msvcInput struct {
 	source, destination string
 	digest              string
 }
 
-// Hash independent files concurrently but always fold their digests into the
-// snapshot in the original sorted order. The second pass checks the installed
-// tree against the same inputs instead of trusting timestamps.
+// hashMSVCTree 并行处理独立文件，保持输入切片的排序不变。root 为空时填入宿主文件摘要，
+// 非空时对照同一清单复核已安装内容，不依赖时间戳。
 func hashMSVCTree(ctx context.Context, inputs []msvcInput, root string) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -65,11 +66,15 @@ func hashMSVCTree(ctx context.Context, inputs []msvcInput, root string) error {
 	return context.Cause(ctx)
 }
 
+// studioInstallation 将 Visual Studio 根、VC 工具集、LLVM 安装位置和实际驱动配成一组，
+// 供后续选择一致的头文件与运行库。
 type studioInstallation struct {
 	studio, vc, llvm string
 	compiler         Candidate
 }
 
+// localToolDirs 从本机已知安装根推导常见 MSYS2、MinGW 和 LLVM 的 bin 目录。
+// 实际工具是否齐全由发现流程核实。
 func localToolDirs() []string {
 	var dirs []string
 	for _, base := range []string{os.Getenv("SystemDrive") + "\\", os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
@@ -83,6 +88,7 @@ func localToolDirs() []string {
 	return dirs
 }
 
+// studioInstallations 通过 Visual Studio 安装器目录中的 vswhere 查找含 x64 C++ 工具的安装，再选择带标准库头文件的工具集。返回时优先列出 Clang 组合。
 func studioInstallations(ctx context.Context) ([]studioInstallation, error) {
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX86, 0)
 	if err != nil {
@@ -120,6 +126,8 @@ func studioInstallations(ctx context.Context) ([]studioInstallation, error) {
 	return append(clang, cl...), nil
 }
 
+// studioCandidates 提取可用于本机发现的驱动组合。
+// 可选的 Visual Studio 探测失败不妨碍列出其他编译器。
 func studioCandidates(ctx context.Context) []Candidate {
 	all, _ := studioInstallations(ctx)
 	var result []Candidate
@@ -129,10 +137,13 @@ func studioCandidates(ctx context.Context) []Candidate {
 	return result
 }
 
+// openMSVC 打开默认的 MSVC 目标，按默认规则选择带 LLVM 的安装并复用现有快照。
 func openMSVC(ctx context.Context, cache string) (*Tools, error) {
 	return openStudio(ctx, cache, Candidate{}, false)
 }
 
+// openStudio 组合编译器、VC 和 Windows SDK，生成由版本及文件内容决定的快照。
+// 缺失或修复时独占发布，使用时重新取得读租约并核实文件集合，关闭责任随 Tools 移交调用方。
 func openStudio(ctx context.Context, cache string, selected Candidate, repair bool) (_ *Tools, resultErr error) {
 	all, err := studioInstallations(ctx)
 	if err != nil {
@@ -149,6 +160,8 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 	if idx >= 0 {
 		set = all[idx]
 	} else if selected.Family == "clang-msvc" && len(all) != 0 {
+		// 独立安装的 Clang 可借用已发现的 VC 工具集，但必须重新核对 LLVM 组合，
+		// 不能将 MinGW 目录误作 MSVC 前缀。
 		bin := filepath.Dir(selected.CC)
 		c, ok := standaloneLLVM(bin)
 		c.ID = selected.ID
@@ -182,6 +195,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 		return nil, fmt.Errorf("TARGET_RESOURCE_MISSING: Clang resource headers are missing")
 	}
 	var inputs []msvcInput
+	// 将多个宿主目录映射到固定的快照布局。只收集常规文件，避免把宿主链接带入可复用的工具目录。
 	add := func(source, destination string) error {
 		return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
@@ -208,8 +222,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 			return nil, err
 		}
 	}
-	// Ninja's Windows platform support uses the resource compiler and
-	// manifest tool even when the C++ compiler has a GNU-style interface.
+	// 即便 C++ 驱动使用 GNU 风格命令行，Ninja 在 Windows 上仍会调用资源编译器和清单工具。
 	for _, name := range []string{"rc.exe", "rcdll.dll", "mt.exe", "mt.exe.config", "midlrtmd.dll", "ServicingCommon.dll"} {
 		file := filepath.Join(kits, "bin", sdk, "x64", name)
 		if !msvcFile(file) {
@@ -248,6 +261,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 	for _, name := range []string{"ucrt", "um"} {
 		trees = append(trees, [2]string{filepath.Join(kits, "Lib", sdk, name, "x64"), "sdk/lib/" + name})
 	}
+	// 调试运行库与可再分发的运行库分别收集，后续按 CRT 选择对应搜索目录。
 	redist := filepath.Join(studio, "VC", "Redist", "MSVC")
 	redistVersion := newestMSVCVersion(redist, "x64")
 	if redistVersion != "" {
@@ -309,6 +323,8 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 			return nil, err
 		}
 	}
+	// 先按目标路径排序再并行计算摘要。快照身份按该固定顺序写入版本、相对路径和摘要，
+	// 不受文件遍历或协程完成顺序影响。
 	slices.SortFunc(inputs, func(a, b msvcInput) int { return strings.Compare(a.destination, b.destination) })
 	if err := hashMSVCTree(ctx, inputs, ""); err != nil {
 		return nil, err
@@ -334,7 +350,8 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 		return nil, err
 	}
 	root := filepath.Join(cacheRoot, id)
-	// A repair must wait for all compiler sessions that reference this snapshot.
+	// 修复必须等待所有引用该快照的编译会话结束。切换锁模式前释放读锁，
+	// 再在写锁内复查其他进程是否已完成安装。
 	var release func() error
 	for {
 		release, err = platform.LeaseFile(ctx, root+".lock", platform.SharedLease)
@@ -374,6 +391,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 						return err
 					}
 					defer in.Close()
+					// 复制过程中重新计算摘要，检测初次扫描后到实际写入前发生的源文件变化。
 					hash := sha256.New()
 					if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
 						return err
@@ -402,8 +420,8 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 			resultErr = errors.Join(resultErr, release())
 		}
 	}()
-	// Headers and libraries are searched by directory. Reject additional
-	// files as well as edits to the entries already in the snapshot.
+	// 头文件与库按目录搜索，额外文件也可能影响解析结果。先检查数量和类型，
+	// 再逐一核对清单中所有文件的内容。
 	files := 0
 	err = filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -449,6 +467,7 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 		}
 		config.verifiedFiles[item.destination] = criticalFile{Size: info.Size()}
 	}
+	// 显式指定快照内的头文件目录。两类驱动的参数语法不同，均需停用默认的宿主头文件搜索。
 	config.CCArgs = []string{"--target=" + platform.MSVCTarget, "-nostdinc", "-fms-compatibility-version=19." + strings.Split(filepath.Base(vc), ".")[1],
 		"-no-canonical-prefixes", "-fintegrated-cc1", "-gen-reproducer=off"}
 	includeFlag := "-isystem"
@@ -476,11 +495,13 @@ func openStudio(ctx context.Context, cache string, selected Candidate, repair bo
 	return config, nil
 }
 
+// msvcFile 用 Lstat 要求工具文件本身为非空常规文件，排除目录和末级符号链接。
 func msvcFile(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode().IsRegular() && info.Size() != 0
 }
 
+// msvcHash 流式计算单个 MSVC 输入文件的 SHA-256，供宿主扫描和安装快照复核共用。
 func msvcHash(path string) (string, error) {
 	if !msvcFile(path) {
 		return "", fmt.Errorf("missing regular MSVC toolchain file %q", path)
@@ -495,6 +516,8 @@ func msvcHash(path string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), err
 }
 
+// newestMSVCVersion 将目录名按最多四段数字比较，只考虑包含指定必要路径的版本，
+// 避免字符串排序把 10 排在 9 之前。
 func newestMSVCVersion(root string, required ...string) string {
 	entries, _ := os.ReadDir(root)
 	var newest string

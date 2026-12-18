@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-// The Windows distribution uses its native Clang inside the same AppContainer
-// as MinGW. All target headers and link inputs come from the pinned sysroot.
+// linuxDriverDefaults 让 Windows 发行版中的原生 Clang 沿用 MinGW 的 AppContainer，
+// 在其中交叉编译 Linux 目标。头文件和链接输入均取自固定的系统根目录。
 func (t *Tools) linuxDriverDefaults() {
 	sys := filepath.Join(t.Root, "sysroot")
 	lib := filepath.Join(sys, "lib")
@@ -15,6 +15,8 @@ func (t *Tools) linuxDriverDefaults() {
 	driver := func(prefix []string, cxx bool) []string {
 		flags := append(slices.Clone(prefix), "--sysroot="+sys, "-nostdinc", "-resource-dir="+t.ClangResourceDir, "-D__GLIBC_MINOR__=17", "-Wno-unused-command-line-argument")
 		add := func(path string) { flags = append(flags, "-isystem", path) }
+		// C++ 在 Clang 内建头文件和 glibc 头文件之前搜索 libc++ 与 libc++abi，
+		// 并显式选择与目标库一致的 ABI。
 		if cxx {
 			flags = append(flags, "-D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS", "-D_LIBCPP_HAS_NO_VENDOR_AVAILABILITY_ANNOTATIONS", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS", "-D_LIBCPP_PSTL_BACKEND_SERIAL", "-D_LIBCPP_ABI_VERSION=1", "-D_LIBCPP_ABI_NAMESPACE=__1", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE")
 			add(filepath.Join(lib, "libcxx", "include"))
@@ -31,8 +33,8 @@ func (t *Tools) linuxDriverDefaults() {
 	t.CXXArgs = driver(t.CXXArgs, true)
 }
 
-// LinuxLinkInputs mirrors the Zig glibc 2.17 link, using target files only.
-// The glibc shared objects are link-time symbol stubs, never shipped with apps.
+// LinuxLinkInputs 复现 Zig 面向 glibc 2.17 的链接输入顺序。
+// 这里的 glibc 共享对象只提供链接期符号，不能随应用分发。
 func (t *Tools) LinuxLinkInputs(shared, staticCXX bool) []string {
 	flags := []string{"-nostdlib", "-Wl,--as-needed", "-Wl,--allow-shlib-undefined", "-Wl,--build-id=none"}
 	add := func(names ...string) {
@@ -40,6 +42,7 @@ func (t *Tools) LinuxLinkInputs(shared, staticCXX bool) []string {
 			flags = append(flags, filepath.Join(t.Root, "sysroot", "lib", name))
 		}
 	}
+	// 只有可执行文件需要指定动态加载器和进程启动对象，构建共享库时省略这两项。
 	if !shared {
 		flags = append(flags, "-no-pie", "-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2")
 		add("crt1.o")

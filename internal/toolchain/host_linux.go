@@ -16,6 +16,7 @@ const (
 	glibcABI         = "GLIBC_2.17"
 )
 
+// checkHost 读取实际运行内核的版本，并在打开工具链前检查宿主 glibc 的最低 ABI。
 func checkHost(*index) error {
 	var host unix.Utsname
 	if err := unix.Uname(&host); err != nil {
@@ -24,6 +25,8 @@ func checkHost(*index) error {
 	return checkLinuxBaseline(unix.ByteSliceToString(host.Release[:]), checkSystemGlibc)
 }
 
+// checkLinuxBaseline 只解析内核版本的主次数字，允许发行版后缀。
+// 满足 Linux 3.2 下限后再检查 C 运行库。
 func checkLinuxBaseline(release string, checkGlibc func() error) error {
 	var major, minor uint64
 	if _, err := fmt.Sscanf(release, "%d.%d", &major, &minor); err != nil {
@@ -35,6 +38,8 @@ func checkLinuxBaseline(release string, checkGlibc func() error) error {
 	return checkGlibc()
 }
 
+// checkSystemGlibc 直接解析宿主加载器和 libc 的 ELF 元数据，检查是否提供所需的符号版本，
+// 无需执行待验证的程序。
 func checkSystemGlibc() error {
 	loaderPath, err := filepath.EvalSymlinks(linuxInterpreter)
 	if err != nil {
@@ -46,8 +51,7 @@ func checkSystemGlibc() error {
 	}
 	defer loader.Close()
 
-	// Most glibc installations put ld-linux and libc together. Use only
-	// conventional system directories if the loader is installed separately.
+	// 多数系统将加载器和 libc 放在同一目录。若二者分开安装，仅在常见系统库目录中继续查找。
 	dirs := []string{
 		filepath.Dir(loaderPath), "/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64",
 		"/usr/lib/x86_64-linux-gnu", "/lib", "/usr/lib",
@@ -74,6 +78,8 @@ func checkSystemGlibc() error {
 	return errors.New("this toolchain requires glibc 2.17 or newer. libc.so.6 was not found in the system library directories")
 }
 
+// openSystemELF 只打开常规文件，按 SONAME、架构、位数、字节序及 ELF 类型核对系统共享库。
+// 成功后的关闭责任交给调用方。
 func openSystemELF(filename, soname string) (*elf.File, error) {
 	info, err := os.Stat(filename)
 	if err != nil {
@@ -95,6 +101,7 @@ func openSystemELF(filename, soname string) (*elf.File, error) {
 	return file, nil
 }
 
+// hasGlibcBaseline 查找明确导出的 GLIBC_2.17 版本节点，避免仅凭文件名推测 ABI 兼容性。
 func hasGlibcBaseline(versions []elf.DynamicVersion) bool {
 	return slices.ContainsFunc(versions, func(version elf.DynamicVersion) bool {
 		return version.Name == glibcABI

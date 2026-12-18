@@ -6,12 +6,14 @@ import (
 	"cpx/internal/model"
 )
 
+// Pin 提取可写入项目工具链固定记录的身份，保留宿主、目标、种类、版本和内容摘要，
+// 排除本机安装路径。
 func (t *Tools) Pin() model.ToolchainPin {
 	return model.ToolchainPin{Host: HostTarget(), Target: t.Target, Flavor: t.Flavor, Version: t.Version, SHA256: t.ID}
 }
 
-// Check the selected release before downloading it, and the opened tools
-// again before use. Studio installations have no identity until snapshotted.
+// RequirePin 下载前可用发布信息预检，打开后再核对实际工具的完整身份。
+// Visual Studio 的身份依赖本机快照，必须等快照生成后才能核对。
 func RequirePin(root, cache, target string, t *Tools) error {
 	pins, err := model.ReadToolchainPins(root)
 	if err != nil {

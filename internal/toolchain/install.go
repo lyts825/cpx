@@ -19,6 +19,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// install 在独占安装租约下获取并验证归档及目录树。所有成员都在独立暂存目录内写入，
+// 完成标记和租约标记就绪后才切换到正式目录。
 func install(ctx context.Context, metadata *index, destination string, hasDest bool, progress func(InstallEvent)) error {
 	started := time.Now()
 	data, err := metadata.payload(ctx)
@@ -54,6 +56,7 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 	if err := errors.Join(extract(ctx, root, tree, metadata, data, progress), root.Close()); err != nil {
 		return untrusted(ctx, err)
 	}
+	// 两个标记都绑定归档摘要，分别供资源归属判断和安装就绪检查使用。
 	if err := platform.WriteFile(filepath.Join(work, leaseName), []byte(metadata.release.digest+"\n"), 0o600); err != nil {
 		return err
 	}
@@ -72,6 +75,7 @@ func install(ctx context.Context, metadata *index, destination string, hasDest b
 	return nil
 }
 
+// untrusted 优先保留调用方取消的原因，避免将被中断的校验误报为归档损坏。
 func untrusted(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -79,6 +83,8 @@ func untrusted(ctx context.Context, err error) error {
 	return fmt.Errorf("%w: %v", ErrUntrusted, err)
 }
 
+// extract 按可信清单顺序读取 TAR 并核实每个条目，在受限目录中创建文件。
+// 待内容和归档结尾验证完成后才建立链接并收紧目录权限。
 func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *index, data string, progress func(InstallEvent)) error {
 	decoder, err := openZstd(data, maxExpandedSize, 2)
 	if err != nil {
@@ -93,9 +99,8 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 	}
 	installer := materializer{root: root, buffer: make([]byte, 128<<10)}
 	defer installer.closeParent()
-	// Windows spends most of the install opening and closing thousands of
-	// small headers. Overlap that work with the single ordered archive reader.
-	// Keep large members streamed and the outstanding buffers bounded.
+	// Windows 上大量小头文件的开关操作占时较多。单个读取器保持归档顺序，
+	// 有限队列让多个协程并行落盘小文件。大文件仍以流式方式写入。
 	var queue chan installFile
 	var workers sync.WaitGroup
 	if runtime.GOOS == "windows" && len(tree.entries) >= 128 {
@@ -161,6 +166,8 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 			progress(InstallEvent{Target: metadata.Target, Flavor: metadata.Flavor, Files: i + 1, Total: len(tree.entries)})
 		}
 	}
+	// 等待队列中所有小文件写完，并取回工作协程记录的首个失败。
+	// 清空 queue 可避免延迟清理重复关闭通道。
 	if queue != nil {
 		close(queue)
 		workers.Wait()
@@ -173,7 +180,7 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 	if err := checkTarEnd(archive, stream, final.Size); err != nil {
 		return err
 	}
-	// Create links only after authenticating their regular files and paths.
+	// 只有常规文件及其路径都验证通过后才创建链接，避免先创建的链接影响后续文件写入。
 	for _, entry := range tree.entries {
 		native := filepath.FromSlash(entry.Path)
 		switch entry.Type {
@@ -194,6 +201,7 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 			}
 		}
 	}
+	// 逆序设置目录权限，确保子项写入和权限设置完成之前父目录仍可操作。
 	for i := len(tree.entries) - 1; i >= 0; i-- {
 		entry := tree.entries[i]
 		if entry.Type != treeDir || runtime.GOOS == "windows" && entry.Mode&0o200 != 0 {
@@ -206,6 +214,8 @@ func extract(ctx context.Context, root *os.Root, tree *treeIndex, metadata *inde
 	return nil
 }
 
+// matchMember 对照清单检查 TAR 的路径、类型、权限、大小和链接目标，
+// 并限定归档格式、所有者及时间戳。PAX 只允许补充路径信息。
 func matchMember(header *tar.Header, entry member) bool {
 	for key := range header.PAXRecords {
 		if key != "path" && key != "linkpath" {
@@ -233,6 +243,8 @@ func matchMember(header *tar.Header, entry member) bool {
 	return name == entry.Path && header.Typeflag == kind
 }
 
+// checkTarEnd 确认索引之外没有多余成员，
+// 同时要求最后一个成员的对齐填充和两个完整结束块都实际存在。
 func checkTarEnd(archive *tar.Reader, stream *boundedStream, lastSize int64) error {
 	before := stream.size
 	if entry, err := archive.Next(); err != io.EOF {
@@ -246,8 +258,8 @@ func checkTarEnd(archive *tar.Reader, stream *boundedStream, lastSize int64) err
 	if stream.size-before != pad+2*blockSize {
 		return fmt.Errorf("toolchain tar is missing its complete end marker")
 	}
-	// tarfile may pad to a standard 10 KiB record. Consume through the Zstd
-	// checksum and require that any bytes after the TAR terminator are zero.
+	// tarfile 可能补零到标准的 10 KiB 记录边界。继续读到 Zstd 校验和结束，
+	// 要求 TAR 终止符之后的有限填充全部为零。
 	var tail [20*blockSize + 1]byte
 	n, err := io.ReadFull(stream, tail[:])
 	if err != io.EOF && err != io.ErrUnexpectedEOF {
@@ -267,11 +279,14 @@ func checkTarEnd(archive *tar.Reader, stream *boundedStream, lastSize int64) err
 	return nil
 }
 
+// installFile 封装一个已完整读出的小文件，工作协程无需再访问共享的 TAR 读取器。
 type installFile struct {
 	entry member
 	data  []byte
 }
 
+// materializer 每个写入协程独占一份复制缓冲区和最近使用的父目录句柄，
+// 避免处理相邻头文件时反复打开同一目录。
 type materializer struct {
 	root       *os.Root
 	parent     *os.Root
@@ -279,6 +294,7 @@ type materializer struct {
 	buffer     []byte
 }
 
+// closeParent 释放缓存的子目录句柄，根目录仍归安装流程管理。
 func (m *materializer) closeParent() {
 	if m.parent != nil {
 		_ = m.parent.Close()
@@ -286,6 +302,8 @@ func (m *materializer) closeParent() {
 	}
 }
 
+// writeFile 在已验证的父目录中独占创建新文件，写入时同步核对内容。
+// 非 Windows 平台通过打开的句柄设置权限，Windows 在关闭后设置只读属性。
 func (m *materializer) writeFile(reader io.Reader, entry member, critical criticalFile) error {
 	name := filepath.FromSlash(entry.Path)
 	dir, base := filepath.Dir(name), filepath.Base(name)
@@ -318,6 +336,8 @@ func (m *materializer) writeFile(reader io.Reader, entry member, critical critic
 	return nil
 }
 
+// copyVerified 一次读取同时计算整文件摘要、必要的分块摘要并按需写入目标。
+// out 为 nil 时同一流程可用于检查现有安装。
 func copyVerified(in io.Reader, out io.Writer, entry member, critical criticalFile, buffer []byte) error {
 	digest := sha256.New()
 	var sink io.Writer = digest
@@ -325,8 +345,7 @@ func copyVerified(in io.Reader, out io.Writer, entry member, critical criticalFi
 		sink = io.MultiWriter(out, digest)
 	}
 	if len(critical.Chunks) > 1 {
-		// A one-chunk digest is the full member digest, checked when reading
-		// the index. Larger critical members carry independent chunk digests.
+		// 单块摘要与整文件摘要相同，已在索引校验时核对。多块文件还要逐块检查实际长度和独立摘要。
 		chunkHash := sha256.New()
 		for i, want := range critical.Chunks {
 			size := min(chunkSize, entry.Size-int64(i)*chunkSize)

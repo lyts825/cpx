@@ -11,8 +11,8 @@ import (
 	"cpx/internal/platform"
 )
 
-// Description is a cheap inventory, never proof that a compiler is usable.
-// A request for information must not install anything or start a new driver.
+// Description 用于低成本列出工具链状态。查询不会安装或启动编译器，
+// 状态也不能证明编译器可用。
 type Description struct {
 	Archive  string `json:"archive,omitempty"`
 	Embedded bool   `json:"embedded"`
@@ -28,6 +28,8 @@ type Description struct {
 	Linker   string `json:"linker,omitempty"`
 }
 
+// Describe 结合发行索引和现有缓存推导工具位置与安装状态。MSVC 依赖宿主，
+// 其他目标只检查标记和必要工具文件是否存在。
 func Describe(cache, target string) (Description, error) {
 	d := Description{Target: target, Status: "unavailable"}
 	if target == platform.MSVCTarget {
@@ -73,12 +75,14 @@ func Describe(cache, target string) (Description, error) {
 	return d, nil
 }
 
+// RepairMSVC 从当前宿主 Visual Studio 安装重建受管理的 MSVC 快照，
+// 调用方使用完返回的工具后应释放租约。
 func RepairMSVC(ctx context.Context, cache string) (*Tools, error) {
 	return openStudio(ctx, cache, Candidate{}, true)
 }
 
-// Repair replaces only an owned, digest-addressed snapshot. Verify the
-// replacement in staging before switching it under the installation lock.
+// Repair 在安装锁内修复按摘要寻址的快照。先验证替换内容再切换目录，
+// 不改写无法证明归属的非空目录。
 func Repair(ctx context.Context, cache, target string, source Source, progress func(InstallEvent)) error {
 	if cache == "" {
 		return errors.New("toolchain cache path is empty")
@@ -103,6 +107,7 @@ func Repair(ctx context.Context, cache, target string, source Source, progress f
 	if err != nil {
 		return err
 	}
+	// 完成标记损坏时仍可通过租约标记确认归属。两者都无法核实时只允许接管空目录。
 	if hasDest && !marker(root, leaseName, id+"\n") && !marker(root, readyName, id+"\n") {
 		entries, err := os.ReadDir(root)
 		if err != nil {

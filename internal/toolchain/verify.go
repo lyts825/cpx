@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+// verifyInstalled 在安装根内选择关键文件校验或全树验证。成功后尽力更新完成标记的时间，
+// 供缓存回收估计最近使用时间。
 func verifyInstalled(ctx context.Context, directory string, metadata *index, full bool) error {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -45,12 +47,15 @@ func verifyInstalled(ctx context.Context, directory string, metadata *index, ful
 	return nil
 }
 
+// part 表示同一打开文件中的一个待验证区间，各协程可以按偏移读取而不共享文件游标。
 type part struct {
 	file        *os.File
 	start, size int64
 	digest      [sha256.Size]byte
 }
 
+// verify 小块直接读入缓冲区计算 SHA-256，较大的区间使用受限读取器分批计算。
+// 短读也视为校验失败。
 func (piece part) verify(buffer []byte, digest hash.Hash) error {
 	var sum [sha256.Size]byte
 	if piece.size <= int64(len(buffer)) {
@@ -75,6 +80,8 @@ func (piece part) verify(buffer []byte, digest hash.Hash) error {
 	return nil
 }
 
+// verifyCritical 按最终路径合并别名的分块任务，
+// 另行核对每个别名的文件身份、工具执行权限、许可证和运行库目录。
 func verifyCritical(ctx context.Context, root *os.Root, metadata *index) error {
 	executables := map[string]bool{
 		metadata.CC.Path: true, metadata.CXX.Path: true, metadata.AR.Path: true,
@@ -112,6 +119,7 @@ func verifyCritical(ctx context.Context, root *os.Root, metadata *index) error {
 				maxPart = max(maxPart, size)
 			}
 		}
+		// 文件内容只需验证一次，但每个入口仍要实际指向索引指定的文件。
 		if native != resolved {
 			alias, err := root.Stat(native)
 			if err != nil || !os.SameFile(alias, info) {
@@ -134,12 +142,13 @@ func verifyCritical(ctx context.Context, root *os.Root, metadata *index) error {
 			return fmt.Errorf("required runtime directory %s is unavailable", name)
 		}
 	}
+	// 工作协程写入各自任务对应的错误槽位，最终按任务原顺序报告错误，避免结果随调度顺序变化。
 	failures := make([]error, len(parts))
 	workers := min(4, runtime.GOMAXPROCS(0), len(parts))
 	readSize := maxPart
 	if runtime.GOOS != "windows" {
-		// POSIX pread does not have Windows' seek and descriptor locking
-		// cost. Smaller reads let the hash consume each block from CPU cache.
+		// POSIX 的 pread 没有 Windows 对应的定位和描述符锁开销。
+		// 用较小的读取块让哈希计算更好地利用 CPU 缓存。
 		readSize = min(readSize, 128<<10)
 	}
 	var group sync.WaitGroup
@@ -164,6 +173,8 @@ func verifyCritical(ctx context.Context, root *os.Root, metadata *index) error {
 	return ctx.Err()
 }
 
+// verifyParents 从目标文件的父目录逐级向上核实真实目录。遇到已经验证的祖先即可停止，
+// 同批文件可复用检查结果。
 func verifyParents(root *os.Root, dirs map[string]bool, name string) error {
 	for dir := filepath.Dir(name); dir != "." && !dirs[dir]; dir = filepath.Dir(dir) {
 		info, err := root.Lstat(dir)
@@ -175,6 +186,8 @@ func verifyParents(root *os.Root, dirs map[string]bool, name string) error {
 	return nil
 }
 
+// openRegular 打开后再次核对文件身份、类型、大小和模式，
+// 检测遍历与打开之间发生的替换或属性变化。
 func openRegular(root *os.Root, name string, info fs.FileInfo) (*os.File, error) {
 	file, err := openToolchainFile(root, name)
 	if err != nil {
@@ -189,11 +202,14 @@ func openRegular(root *os.Root, name string, info fs.FileInfo) (*os.File, error)
 	return file, nil
 }
 
+// verification 将索引中的预期内容与目录遍历时读到的元数据一起交给文件校验协程。
 type verification struct {
 	entry member
 	info  fs.FileInfo
 }
 
+// verifyTree 遍历实际安装目录并对照索引逐项检查。并行校验常规文件内容，
+// 任一失败都会取消后续工作，最后以条目总数和两个发布标记检查完整性。
 func verifyTree(ctx context.Context, root *os.Root, metadata *index, tree *treeIndex) error {
 	critical := make(map[string]criticalFile, len(metadata.CriticalFiles))
 	for name, file := range metadata.CriticalFiles {
@@ -217,6 +233,7 @@ func verifyTree(ctx context.Context, root *os.Root, metadata *index, tree *treeI
 					return
 				}
 				links, err := fileLinkCount(file)
+				// 常规文件自身占一个名称，其余链接数量必须与索引登记的硬链接数一致。
 				if err == nil && links != 1+tree.links[work.entry.Path] {
 					err = fmt.Errorf("hard link count mismatch: have %d, expected %d", links, 1+tree.links[work.entry.Path])
 				}
@@ -243,6 +260,7 @@ func verifyTree(ctx context.Context, root *os.Root, metadata *index, tree *treeI
 		switch name {
 		case ".":
 			return nil
+		// 两个发布标记由安装流程额外写入，单独检查其内容，不计入归档成员总数。
 		case readyName, leaseName:
 			ok, err := hasMarker(root, name, metadata.release.digest+"\n")
 			if err != nil || !ok {
@@ -289,6 +307,8 @@ func verifyTree(ctx context.Context, root *os.Root, metadata *index, tree *treeI
 	return nil
 }
 
+// verifyMember 先核对类型和平台能表达的权限，
+// 再检查文件长度、符号链接原文或硬链接的实际文件身份。
 func verifyMember(root *os.Root, entry member, info fs.FileInfo) error {
 	native := filepath.FromSlash(entry.Path)
 	mode := info.Mode()
@@ -304,7 +324,7 @@ func verifyMember(root *os.Root, entry member, info fs.FileInfo) error {
 	}
 	permissions := fs.FileMode(entry.Mode)
 	if runtime.GOOS == "windows" {
-		// Windows exposes the DOS read-only attribute as the owner write bit.
+		// Windows 将 DOS 只读属性反映在所有者写入位上，不能直接逐位比对 POSIX 权限。
 		if permissions&0o200 != mode.Perm()&0o200 {
 			return fmt.Errorf("mode mismatch for %s", entry.Path)
 		}
@@ -330,6 +350,8 @@ func verifyMember(root *os.Root, entry member, info fs.FileInfo) error {
 	return nil
 }
 
+// hasMarker 复核安装标记的文件身份和长度，再限量读取并精确比对内容。
+// 读取错误与单纯内容不符分别返回。
 func hasMarker(root *os.Root, name, expected string) (bool, error) {
 	info, err := root.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {

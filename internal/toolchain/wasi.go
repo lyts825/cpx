@@ -25,12 +25,18 @@ import (
 	"cpx/internal/platform"
 )
 
+// wasiSpec 固定各宿主的 SDK 归档摘要、目标选择规则及安装清单身份。
+//
 //go:embed wasi.json
 var wasiSpec []byte
 
+// wasiLicenses 保存随 SDK 安装的许可文件，解包前逐一核对其内嵌摘要。
+//
 //go:embed wasi-licenses
 var wasiLicenses embed.FS
 
+// wasiArchive 固定当前宿主使用的压缩包和工具重命名规则。
+// 单线程与多线程目标各有独立的安装文件数与清单摘要。
 type wasiArchive struct {
 	Tools        map[string]string
 	Filename     string
@@ -41,6 +47,8 @@ type wasiArchive struct {
 	ThreadsIndex string `json:"threads_index_sha256"`
 	ThreadsCount int    `json:"threads_count"`
 }
+
+// wasiRelease 描述一版 SDK 的目标、编译器参数、文件选择规则、许可材料及各宿主对应的归档。
 type wasiRelease struct {
 	Version, Target string
 	Compiler        string `json:"compiler_target"`
@@ -50,14 +58,14 @@ type wasiRelease struct {
 	Hosts           map[string]wasiArchive
 }
 
+// wasiPackage 按运行 cpx 的宿主选择归档，再按目标选择编译器目标、解包范围与校验清单。
 func wasiPackage(target string) (wasiRelease, wasiArchive) {
 	var spec wasiRelease
 	if err := json.Unmarshal(wasiSpec, &spec); err != nil {
 		return spec, wasiArchive{}
 	}
 	pin := spec.Hosts[runtime.GOOS+"-"+runtime.GOARCH]
-	// Never mix the thread-enabled sysroot and the original libraries. Keeping
-	// the original index also preserves already installed single-thread SDKs.
+	// 线程版系统根与原有库必须分开。保留原单线程清单身份，使已安装的单线程 SDK 仍可复用。
 	if target == platform.WASIThreadsTarget {
 		spec.Target, spec.Compiler = target, target
 		spec.Include = spec.ThreadsInclude
@@ -66,6 +74,8 @@ func wasiPackage(target string) (wasiRelease, wasiArchive) {
 	return spec, pin
 }
 
+// DigestForTarget 返回目标对应的缓存身份。WASI 使用选定文件集的索引摘要，
+// 普通发行版使用归档摘要，MSVC 需等宿主快照生成后才能确定。
 func DigestForTarget(target string) string {
 	if platform.IsWASI(target) {
 		_, pin := wasiPackage(target)
@@ -77,6 +87,8 @@ func DigestForTarget(target string) string {
 	return distributionFor(target).digest
 }
 
+// read 优先读取 CPX_WASI_SDK 或程序旁的归档。仅默认位置缺失且允许下载时才联网。
+// 返回前核实长度与摘要并回到文件开头，布尔值表示调用方是否需要删除临时文件。
 func (pin wasiArchive) read(ctx context.Context, version, target string, download bool) (*os.File, bool, error) {
 	source := os.Getenv("CPX_WASI_SDK")
 	explicit := source != ""
@@ -109,7 +121,8 @@ func (pin wasiArchive) read(ctx context.Context, version, target string, downloa
 		}
 		in = resp.Body
 	}
-	// Keep peak memory independent of the SDK archive size.
+	// 本地文件直接复用原句柄，下载数据边计算摘要边写入临时文件，
+	// 避免峰值内存随 SDK 归档大小增长。
 	var data *os.File
 	if file != nil {
 		data = file
@@ -145,6 +158,7 @@ func (pin wasiArchive) read(ctx context.Context, version, target string, downloa
 	return data, file == nil, err
 }
 
+// selected 以完整名称匹配单个文件，以带尾斜杠的规则匹配目录下的所有成员。
 func (spec wasiRelease) selected(name string) bool {
 	for _, rule := range spec.Include {
 		if name == rule || strings.HasSuffix(rule, "/") && strings.HasPrefix(name, rule) {
@@ -154,6 +168,8 @@ func (spec wasiRelease) selected(name string) bool {
 	return false
 }
 
+// unpack 将核实过的许可文件、选定工具和目标系统根解到暂存区。只提取允许的常规文件，
+// 按宿主映射重命名工具并拒绝重复写入。
 func (spec wasiRelease) unpack(ctx context.Context, stage string, data io.Reader, pin wasiArchive) error {
 	write := func(name string, r io.Reader) error {
 		if !validPath(name) {
@@ -213,17 +229,16 @@ func (spec wasiRelease) unpack(ctx context.Context, stage string, data io.Reader
 	}
 }
 
-// The index is pinned separately from the compressed archive. Enumerate all
-// files to reject additional search-path inputs as well as modified headers.
+// verify 单独验证解包后的完整文件清单。压缩包摘要不涵盖安装后的改动，
+// 枚举全部文件还能发现搜索路径中新加入的内容。
 func (pin wasiArchive) verify(ctx context.Context, dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	// Hash independent files concurrently, but preserve the SDK's canonical
-	// path order. The trusted file count bounds storage and keeps row
-	// addresses stable while the walker dispatches work.
+	// 各文件可以并行计算摘要，最终必须按规范路径排序。依据可信文件数预分配并限制条目数量，
+	// 保证发送给工作协程的元素地址在追加时保持有效。
 	type entry struct {
 		name string
 		info fs.FileInfo
@@ -296,6 +311,7 @@ func (pin wasiArchive) verify(ctx context.Context, dir string) error {
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
+	// 所有工作协程完成后才能移动切片中的元素。按发布端相同的顺序和行格式组合路径与文件摘要。
 	slices.SortFunc(rows, func(a, b entry) int { return strings.Compare(a.name, b.name) })
 	hash := sha256.New()
 	for _, row := range rows {
@@ -307,6 +323,7 @@ func (pin wasiArchive) verify(ctx context.Context, dir string) error {
 	return nil
 }
 
+// installWASI 仅在安装位置确实不存在时首次安装。已存在但不完整的目录交给显式修复流程处理。
 func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArchive, download bool, progress func(InstallEvent)) error {
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: incomplete WASI SDK %s", ErrUntrusted, root)
@@ -314,6 +331,8 @@ func installWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 	return replaceWASI(ctx, root, spec, pin, download, false, progress)
 }
 
+// replaceWASI 在目标同级目录暂存、解包并验证文件清单，写入两个身份标记后发布。
+// 仅对本次下载创建的临时归档负责删除。
 func replaceWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArchive, download, hasDest bool, progress func(InstallEvent)) error {
 	start := time.Now()
 	if progress != nil {
@@ -357,7 +376,8 @@ func replaceWASI(ctx context.Context, root string, spec wasiRelease, pin wasiArc
 	return nil
 }
 
-// OpenWASI permits network access only during an explicit online fetch.
+// OpenWASI 在读租约下复核 SDK，缺失时尝试独占安装。只有显式允许在线获取时才能联网，
+// 成功后由返回的工具对象保留租约。
 func OpenWASI(ctx context.Context, cache, target string, download bool, progress func(InstallEvent)) (*Tools, error) {
 	spec, pin := wasiPackage(target)
 	if !validDigest(pin.Index) || !platform.IsWASI(target) || spec.Target != target || cache == "" || len(spec.Licenses) == 0 {
@@ -401,6 +421,7 @@ func OpenWASI(ctx context.Context, cache, target string, download bool, progress
 		if err := release(); err != nil {
 			return nil, err
 		}
+		// 释放读锁后尝试独占安装，拿不到写锁就稍后回到读锁检查，避免等待其他执行方结束整个构建。
 		write, ok, err := platform.TryLeaseFile(root+".lock", platform.ExclusiveLease)
 		if err != nil {
 			return nil, err

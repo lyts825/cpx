@@ -15,8 +15,8 @@ import (
 	"cpx/internal/platform"
 )
 
-// Candidate describes a complete driver pair. Discovery inspects paths only.
-// Compiler arguments are always supplied by cpx, never by a project or PATH.
+// Candidate 记录一套完整的本机编译、归档和链接工具。发现阶段按路径识别，
+// 驱动参数由 cpx 决定，不接受项目或 PATH 中附带的参数。
 type Candidate struct {
 	ID     string `json:"id"`
 	Family string `json:"family"`
@@ -27,14 +27,19 @@ type Candidate struct {
 	Linker string `json:"linker"`
 }
 
+// nativeFile 检查候选程序是否为非空常规文件。非 Windows 平台还要求至少存在一个执行权限位。
 func nativeFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0 &&
 		(runtime.GOOS == "windows" || info.Mode()&0111 != 0)
 }
 
+// paths 固定 C、C++、归档器和链接器的遍历顺序，
+// 确保候选标识与后续内容摘要按相同次序处理工具。
 func (c Candidate) paths() []string { return []string{c.CC, c.CXX, c.AR, c.Linker} }
 
+// identity 用工具家族、目标和四个规范化路径生成短标识。
+// 原路径与解析链接后的路径都不得落在工程内，此标识只用于定位候选安装。
 func (c Candidate) identity(project, realProject string) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s", c.Family, c.Target)
@@ -57,6 +62,8 @@ func (c Candidate) identity(project, realProject string) (string, error) {
 	return fmt.Sprintf("%s-%x", c.Family, h.Sum(nil)[:8]), nil
 }
 
+// compilerInside 判断工具路径是否位于工程目录内。
+// 未指定工程或工程本身是卷根时跳过这一层筛选。
 func compilerInside(project, path string) bool {
 	if project == "" || filepath.Dir(project) == project {
 		return false
@@ -65,12 +72,13 @@ func compilerInside(project, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// sameToolName 按宿主的名称比较规则匹配驱动，Windows 还接受大小写不同的等价名称。
 func sameToolName(a, b string) bool {
 	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
 }
 
-// CC and CXX may be names or absolute paths. Use them as preferences among
-// recognized installations only. In particular, never split a shell command.
+// compilerPreference 按 CC、CXX 与已识别驱动的匹配数评分。
+// 环境变量可指定程序名或绝对路径，始终作为单个提示值处理，不按 shell 命令拆分。
 func compilerPreference(c Candidate, cc, cxx string) int {
 	matches := func(path, hint string) bool {
 		if hint == "" {
@@ -92,16 +100,19 @@ func compilerPreference(c Candidate, cc, cxx string) int {
 	return score
 }
 
-// Discover searches installations in a stable order, without recursively
-// walking user directories or executing a compiler to identify it.
+// Discover 按稳定顺序查找本机安装，不递归扫描用户目录，也不运行候选编译器来识别类型。
 func Discover(ctx context.Context, project string) ([]Candidate, error) {
 	return discover(ctx, project, "")
 }
 
+// DiscoverAt 将结果限制为 C 或 C++ 驱动路径与指定值匹配的完整工具组合，
+// 仍执行常规路径和来源检查。
 func DiscoverAt(ctx context.Context, project, path string) ([]Candidate, error) {
 	return discover(ctx, project, path)
 }
 
+// discover 合并环境变量、PATH、平台常用目录和 Visual Studio 候选。先按用户偏好稳定排序，
+// 再按规范路径标识去重。
 func discover(ctx context.Context, project, path string) ([]Candidate, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -169,7 +180,7 @@ func discover(ctx context.Context, project, path string) ([]Candidate, error) {
 			return compilerPreference(b, cc, cxx) - compilerPreference(a, cc, cxx)
 		})
 	}
-	// Keep the preferred spelling of a symlinked or versioned driver.
+	// 同一驱动可能同时有版本名和链接别名。排序后保留排在前面的写法，使用户选中的名称优先。
 	result = slices.DeleteFunc(result, func(c Candidate) bool {
 		duplicate := seen[c.ID]
 		seen[c.ID] = true
@@ -178,15 +189,17 @@ func discover(ctx context.Context, project, path string) ([]Candidate, error) {
 	return result, ctx.Err()
 }
 
-// Accept versioned pairs as well as distribution-prefixed executables.
-// The suffix is shared by CC and CXX so separate installations never mix.
+// compilerName 识别带目标前缀或版本后缀的驱动名。由同一个匹配结果构造 C++ 驱动路径，
+// 避免混用不同版本的安装。
 var compilerName = regexp.MustCompile(`^((?:x86_64-(?:w64-mingw32|linux-gnu)-)?)(gcc|clang)(-[0-9]+(?:\.[0-9]+)*)?$`)
 
+// compilerPairs 在候选目录中配对 GCC 或 Clang 驱动，并为每一对找到可用的归档器和链接器。
+// 任一工具缺失即跳过该组合。
 func compilerPairs(dir string) []Candidate {
 	suffix := ""
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
-		// Only stage a dedicated MinGW prefix, never a general PATH directory.
+		// Windows 只暂存具有明确安装根的工具链，不能把任意 PATH 目录整体当作 MinGW 前缀。
 		if !strings.EqualFold(filepath.Base(dir), "bin") {
 			return nil
 		}
@@ -236,6 +249,7 @@ func compilerPairs(dir string) []Candidate {
 		if !nativeFile(c.CC) || !nativeFile(c.CXX) {
 			continue
 		}
+		// 优先采用驱动所在目录的配套工具。非 Windows 安装还可从固定系统目录补齐归档器和链接器。
 		find := func(options ...string) string {
 			for _, base := range []string{dir, "/usr/bin", "/bin"} {
 				if base != dir && runtime.GOOS == "windows" {
@@ -264,8 +278,8 @@ func compilerPairs(dir string) []Candidate {
 	return found
 }
 
-// Windows installations of LLVM can use a separately installed Visual C++
-// toolset and SDK. They still need an archiver and the COFF linker.
+// standaloneLLVM 检查能否将独立 LLVM 与另行安装的 Visual C++ 工具集及 SDK 组合。
+// 除 Clang 外仍须同时具备归档器和 COFF 链接器。
 func standaloneLLVM(bin string) (Candidate, bool) {
 	c := Candidate{Family: "clang-msvc", Target: platform.MSVCTarget,
 		CC: filepath.Join(bin, "clang.exe"), CXX: filepath.Join(bin, "clang.exe"),
@@ -273,6 +287,7 @@ func standaloneLLVM(bin string) (Candidate, bool) {
 	return c, nativeFile(c.CC) && nativeFile(c.AR) && nativeFile(c.Linker)
 }
 
+// hasMinGWHeaders 查找几种常见目录布局中的 _mingw.h，用以区分 MinGW 前缀和独立 LLVM 安装。
 func hasMinGWHeaders(prefix string) bool {
 	for _, rel := range []string{"include/_mingw.h", "x86_64-w64-mingw32/include/_mingw.h", "x86_64-w64-windows-gnu/include/_mingw.h"} {
 		if info, err := os.Stat(filepath.Join(prefix, rel)); err == nil && info.Mode().IsRegular() {
@@ -282,13 +297,14 @@ func hasMinGWHeaders(prefix string) bool {
 	return false
 }
 
-// OpenLocal rechecks paths on every invocation. A binding cannot inject
-// command arguments or change the executable by reordering PATH.
+// OpenLocal 每次打开都重新核对已绑定的路径。绑定记录不能注入命令参数，
+// 改变 PATH 顺序也不会替换已选程序。
 func OpenLocal(ctx context.Context, cache, project string, c Candidate) (*Tools, error) {
 	return OpenLocalSnapshot(ctx, cache, project, c, false)
 }
 
-// OpenLocalSnapshot can regenerate the private MSVC copy, without modifying the host.
+// OpenLocalSnapshot 重新验证工具组合并生成内容身份。MSVC 可按 repair 要求重建私有快照，
+// 宿主安装保持不变。
 func OpenLocalSnapshot(ctx context.Context, cache, project string, c Candidate, repair bool) (*Tools, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -318,6 +334,8 @@ func OpenLocalSnapshot(ctx context.Context, cache, project string, c Candidate, 
 	}) {
 		return nil, fmt.Errorf("本机编译器组合已变化 %s", c.CC)
 	}
+	// 候选 ID 只描述安装位置。本次使用的工具链摘要还包括每个工具的路径与实际内容，
+	// 以识别原地更新。
 	h := sha256.New()
 	fmt.Fprintf(h, "cpx-local-v1\x00%s", id)
 	for _, p := range c.paths() {
