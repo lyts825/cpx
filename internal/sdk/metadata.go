@@ -1,4 +1,5 @@
-// Package sdk authenticates and opens relocatable cpx installation prefixes.
+// Package sdk 验证可迁移的 cpx 安装前缀，
+// 将其中的文件清单、组件接口与构建记录转换为可供构建使用的预编译包。
 package sdk
 
 import (
@@ -21,17 +22,20 @@ const (
 	BuildReceiptPath = "share/cpx/build-receipt.json"
 )
 
+// ownerRecord 对应安装根目录的归属记录，记录自身的内容摘要用于标识整代 SDK。
 type ownerRecord struct {
 	Format int         `json:"format"`
 	Files  []ownerFile `json:"files"`
 }
 
+// ownerFile 区分安装前缀内的文件名、内容摘要和权限。文件与目录的冲突在读取时统一检查。
 type ownerFile struct {
 	Path   string      `json:"path"`
 	SHA256 string      `json:"sha256"`
 	Mode   fs.FileMode `json:"mode"`
 }
 
+// installRecord 保存组件共用的目标、工具链和配置，作为构建记录与组件 ABI 的对照依据。
 type installRecord struct {
 	Format         int                `json:"format"`
 	Target         string             `json:"target"`
@@ -41,6 +45,7 @@ type installRecord struct {
 	Components     []installComponent `json:"components"`
 }
 
+// installComponent 关联单个已安装组件的来源版本、编译设置、消费接口、运行时文件和模块。
 type installComponent struct {
 	BinaryABI             *model.BinaryABI       `json:"binary_abi,omitempty"`
 	Export                *model.TargetExport    `json:"export,omitempty"`
@@ -59,17 +64,20 @@ type installComponent struct {
 	Interface             installInterface       `json:"interface"`
 }
 
+// installInterface 描述消费方可见的包含目录、宏、库文件和有序依赖边，
+// 保留格式 1 的字段名称。
 type installInterface struct {
 	Name, Kind, Library, ImportLibrary    string
 	IncludeDirs, Defines, SystemLibraries []string
 	Public, Private                       []model.PrebuiltDependency
 	CXX, CABI                             bool
 	CXXStandard                           int
-	// Older Windows and Linux format 1 exporters always wrote this key as null.
-	// Keep the reader strict without emitting the obsolete member in new SDKs.
+	// 旧版 Windows 和 Linux 导出器始终把 Frameworks 写成 null。严格读取时保留这个字段，
+	// 拒绝非空内容，新 SDK 可省略它。
 	LegacyPlaceholder *struct{} `json:"Frameworks,omitempty"`
 }
 
+// installOptions 接收安装清单中的编译选项。布尔指针用于区分显式设置与沿用缺省值。
 type installOptions struct {
 	CStandard        string   `json:"c_standard,omitempty"`
 	CXXStandard      string   `json:"cxx_standard,omitempty"`
@@ -88,6 +96,8 @@ type installOptions struct {
 	GCSections       *bool    `json:"gc_sections,omitempty"`
 }
 
+// buildReceipt 将安装清单的摘要与实际构建目标及动作关联，
+// 读取时检查两份文档指向同一次安装。
 type buildReceipt struct {
 	Format         int                `json:"format"`
 	InstallSHA256  string             `json:"install_sha256"`
@@ -100,11 +110,13 @@ type buildReceipt struct {
 	Prebuilt       []prebuiltEvidence `json:"prebuilt_components,omitempty"`
 }
 
+// prebuiltEvidence 记录复用的组件和原始 SDK 摘要，供核对组件来源。
 type prebuiltEvidence struct {
 	Component string `json:"component"`
 	SHA256    string `json:"sha256"`
 }
 
+// receiptAction 保存可迁移的动作描述，包含工具身份、逻辑参数和输入输出关系。
 type receiptAction struct {
 	Component   string           `json:"component"`
 	Kind        string           `json:"kind"`
@@ -119,22 +131,26 @@ type receiptAction struct {
 	Outputs     []string         `json:"outputs,omitempty"`
 }
 
+// receiptSetting 是动作携带的一项设置，独立存储名称和值以保持同名设置的顺序。
 type receiptSetting struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
+// receiptInput 用输入类型与逻辑路径区分构建动作所需的文件。
 type receiptInput struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
 }
 
+// receiptProbe 记录配置头中宏的探测值及生成方式，便于追溯生成结果。
 type receiptProbe struct {
 	Macro string `json:"macro"`
 	Value string `json:"value"`
 	Style string `json:"style,omitempty"`
 }
 
+// generatedHeader 记录配置头或生成器输出的摘要，公开头还可按安装路径与文件清单交叉校验。
 type generatedHeader struct {
 	Component   string         `json:"component"`
 	Path        string         `json:"path"`
@@ -146,6 +162,8 @@ type generatedHeader struct {
 	TemplateSHA string         `json:"template_sha256,omitempty"`
 }
 
+// projectInstall 将通过文件校验的安装记录投影为预编译组件。
+// 依次核对安装身份、单个接口、组件依赖图及构建记录。
 func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install installRecord, receipt *buildReceipt) error {
 	if install.Format != 1 || len(install.Components) == 0 || !model.SupportedTarget(install.Target) ||
 		!model.ValidName(install.Profile) || install.Toolchain == "" {
@@ -173,6 +191,7 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 			return fmt.Errorf("invalid SDK profile settings digest on %q", id)
 		}
 		names[folded] = true
+		// 同一包可以导出多个组件，但包名拼写、版本、修订号和 ABI 必须一致。
 		if prior, ok := packageID[strings.ToLower(item.Package)]; ok && (prior.Package != item.Package ||
 			prior.Version != item.Version || prior.Revision != item.Revision || prior.ABI != item.ABI) {
 			return fmt.Errorf("inconsistent SDK package identity %q", item.Package)
@@ -209,6 +228,8 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 				Assertions: item.Options.Assertions, Sanitize: item.Options.Sanitize},
 		}
 	}
+	// 先建完所有组件索引再检查依赖，允许声明向后引用。active 只表示当前路径，
+	// complete 用于复用已验证结果。
 	active, complete := make(map[string]bool), make(map[string]bool)
 	var verifyComponent func(id string) error
 	verifyComponent = func(id string) error {
@@ -254,6 +275,7 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 			return fmt.Errorf("invalid prebuilt SDK evidence for %q", evidence.Component)
 		}
 	}
+	// 私有生成头无需安装，公开头则必须在文件清单中找到内容相同的文件。
 	for _, header := range receipt.Generated {
 		if _, ok := pkg.Components[header.Component]; !ok || !digestValid(header.SHA256) ||
 			header.Public && pkg.Files[header.InstallPath].SHA256 != header.SHA256 {
@@ -266,6 +288,8 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 var macroName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 var moduleName = regexp.MustCompile(`^[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*(:[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*)?$`)
 
+// validateInterface 核实组件类型与安装布局，
+// 要求二进制、包含目录、许可和模块都能追溯到已验证的文件树。
 func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item installComponent) error {
 	iface := item.Interface
 	if iface.LegacyPlaceholder != nil {
@@ -319,6 +343,7 @@ func validateInterface(pkg *model.PrebuiltPackage, dirs map[string]bool, item in
 			return fmt.Errorf("invalid SDK system interface name %q", name)
 		}
 	}
+	// 同一组件不能重复声明模块，模块分区也不能单独标成公开入口。
 	modules := make(map[string]bool)
 	for _, module := range item.Modules {
 		extension := strings.ToLower(path.Ext(module.Source))

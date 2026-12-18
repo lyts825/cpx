@@ -10,8 +10,10 @@ import (
 	platformfs "cpx/internal/platform"
 )
 
+// distLeaseName 是整个工作区分发目录共用的锁文件名，与各应用自己的发布锁分离。
 const distLeaseName = "dist.lock"
 
+// distributionPath 取得共享分发租约后逐级准备平台和配置目录，检测与旧版平铺布局的冲突。
 func distributionPath(ctx context.Context, root, target, profile string) (_ string, release func() error, resultErr error) {
 	state, err := filepath.Abs(filepath.Join(root, ".cpx"))
 	if err != nil {
@@ -40,8 +42,7 @@ func distributionPath(ctx context.Context, root, target, profile string) (_ stri
 		if err != nil {
 			return "", nil, err
 		}
-		// A file is the marker of the old flat layout. The new layout may
-		// legitimately contain an application directory named bundle.json.
+		// 旧版用普通文件 bundle.json 标识发行根目录，新版允许存在同名的应用目录。
 		if entry.Mode().Type() != os.ModeDir {
 			return "", nil, fmt.Errorf("bundle profile directory %s overlaps an existing distribution; run cpx clean --dist", base)
 		}
@@ -49,8 +50,8 @@ func distributionPath(ctx context.Context, root, target, profile string) (_ stri
 	return base, unlock, nil
 }
 
-// CleanDist removes this workspace's distributions. An active publisher or
-// consumer reports contention without changing the published tree.
+// CleanDist 尝试独占并清理本工作区的分发目录。正在发布或仍有使用者时返回 busy，
+// 保留目录内容。
 func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -62,7 +63,7 @@ func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	if exists, err := bundleDirectoryExists(state); err != nil || !exists {
 		return false, err
 	}
-	// A first publisher can hold the lease before creating dist.
+	// 首次发布者可能已经取得租约但尚未创建 dist，必须先试锁再判断目录是否存在。
 	unlock, acquired, err := platformfs.TryLeaseFile(filepath.Join(state, distLeaseName), platformfs.ExclusiveLease)
 	if err != nil || !acquired {
 		return err == nil, err
@@ -78,6 +79,7 @@ func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	return false, platformfs.RemoveAll(dist)
 }
 
+// makeBundleDirectory 创建单级分发目录，路径已存在时仍需确认它是普通目录。
 func makeBundleDirectory(name string) error {
 	if err := os.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -91,6 +93,8 @@ func makeBundleDirectory(name string) error {
 	return nil
 }
 
+// bundleDirectoryExists 区分目录不存在和路径类型错误，
+// 拒绝把目录链接当作可替换或可清理的分发目录。
 func bundleDirectoryExists(name string) (bool, error) {
 	info, err := os.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {

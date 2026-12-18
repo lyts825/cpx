@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+// inspectELF 从 ELF 程序头判断目标架构和映像类别，检查解释器与动态段的唯一性，
+// 再解析装载依赖。
 func inspectELF(filename string, executable bool) (Image, error) {
 	var result Image
 	f, err := elf.Open(filename)
@@ -41,6 +43,7 @@ func inspectELF(filename string, executable bool) (Image, error) {
 			dynamic = program
 		}
 	}
+	// 没有动态段时，只接受有入口且不声明动态解释器的静态可执行文件。
 	if dynamic == nil {
 		if !executable || hasInterpreter || f.Entry == 0 {
 			return result, fmt.Errorf("invalid static ELF image")
@@ -50,6 +53,8 @@ func inspectELF(filename string, executable bool) (Image, error) {
 	return readELFDynamic(f, dynamic, executable, hasInterpreter)
 }
 
+// checkInterpreter 校验解释器段的长度和完整路径，包括结尾的空字节，
+// 使其符合支持的 glibc 部署基线。
 func checkInterpreter(program *elf.Prog) error {
 	const interpreter = "/lib64/ld-linux-x86-64.so.2\x00"
 	if program.Filesz == 0 || program.Filesz > 1024 {
@@ -65,11 +70,15 @@ func checkInterpreter(program *elf.Prog) error {
 	return nil
 }
 
+// dynamicEntry 表示一个 ELF64 动态段条目。Value 的含义由标签决定，
+// 可能是地址、长度、标志或字符串偏移。
 type dynamicEntry struct {
 	Tag   elf.DynTag
 	Value uint64
 }
 
+// readELFDynamic 逐项读取到 DT_NULL，收集依赖名、装载名、搜索路径与符号版本，
+// 拒绝超出分发策略的装载选项。
 func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter bool) (Image, error) {
 	var result Image
 	if dynamic.Filesz < 16 || dynamic.Filesz%16 != 0 || dynamic.Filesz > 1<<20 {
@@ -101,6 +110,7 @@ func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter b
 			versionAddress = entry.Value
 		case elf.DT_VERNEEDNUM:
 			versionCount = entry.Value
+		// 标签的排列顺序没有保证，先保留字符串偏移，等字符串表地址和长度都确定后再读取。
 		case elf.DT_NEEDED, elf.DT_FILTER, elf.DT_AUXILIARY, elf.DT_SONAME, elf.DT_RPATH, elf.DT_RUNPATH:
 			stringsToRead = append(stringsToRead, entry)
 		case elf.DT_AUDIT, elf.DT_DEPAUDIT:
@@ -114,6 +124,7 @@ func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter b
 	if flags&df1NoDefaultLib != 0 {
 		return result, fmt.Errorf("ELF image disables system library lookup")
 	}
+	// ET_DYN 也可能是位置无关的可执行文件，需结合入口、解释器与 PIE 标志判断其用途。
 	if executable {
 		if f.Entry == 0 || f.Type == elf.ET_DYN && !hasInterpreter && flags&df1PIE == 0 {
 			return result, fmt.Errorf("ELF image does not identify an executable entry point")
@@ -149,6 +160,7 @@ func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter b
 			runpath = append(runpath, strings.Split(value, ":")...)
 		}
 	}
+	// RUNPATH 存在时优先使用它，只有缺失时才回退到 RPATH。
 	result.Search = runpath
 	if len(runpath) == 0 {
 		result.Search = rpath
@@ -163,6 +175,7 @@ func readELFDynamic(f *elf.File, dynamic *elf.Prog, executable, hasInterpreter b
 	return result, nil
 }
 
+// elfLoadSegment 从虚拟地址定位 PT_LOAD 中实际存储的字节，仅返回到文件段结尾的受限读取器。
 func elfLoadSegment(f *elf.File, address uint64) *io.SectionReader {
 	for _, program := range f.Progs {
 		if program.Type != elf.PT_LOAD || address < program.Vaddr || program.Filesz > 1<<63-1 {
@@ -176,6 +189,8 @@ func elfLoadSegment(f *elf.File, address uint64) *io.SectionReader {
 	return nil
 }
 
+// elfDynamicString 在动态字符串表内按偏移限量读取，以首个空字节为界，
+// 拒绝越界、空串和未终止字符串。
 func elfDynamicString(table *io.SectionReader, offset uint64) (string, error) {
 	if offset >= uint64(table.Size()) {
 		return "", fmt.Errorf("ELF dynamic string offset is outside the table")
@@ -192,6 +207,7 @@ func elfDynamicString(table *io.SectionReader, offset uint64) (string, error) {
 	return string(data[:end]), nil
 }
 
+// elfGLIBC 遍历版本依赖表及其辅助记录，按数值选择所有 GLIBC_ 符号需求中最高的版本。
 func elfGLIBC(f *elf.File, needs, stringsTable *io.SectionReader, count uint64) (string, error) {
 	if needs == nil || count > 4096 {
 		return "", fmt.Errorf("invalid ELF symbol version table")
@@ -210,6 +226,7 @@ func elfGLIBC(f *elf.File, needs, stringsTable *io.SectionReader, count uint64) 
 		if format != 1 || versions == 0 || aux < 16 || (i+1 < count && next < 16) {
 			return "", fmt.Errorf("invalid ELF version dependency %d", i)
 		}
+		// 首条辅助记录相对主记录定位，后续项相对当前辅助记录推进。非末项的步长必须覆盖完整记录。
 		entry := offset + int64(aux)
 		for j := uint16(0); j < versions; j++ {
 			if _, err := needs.ReadAt(data[:], entry); err != nil {

@@ -12,6 +12,8 @@ import (
 	platformfs "cpx/internal/platform"
 )
 
+// publish 按应用名取得独占锁，恢复可能中断的发布，写好完整暂存目录后再替换目标。
+// 成功时把锁的释放权交给使用方，失败时由当前调用负责解锁。
 func publish(ctx context.Context, base, name string, write func(string) error) (release func() error, resultErr error) {
 	dest := filepath.Join(base, name)
 	id := sha256.Sum256([]byte(strings.ToLower(name)))
@@ -37,6 +39,7 @@ func publish(ctx context.Context, base, name string, write func(string) error) (
 			return nil, err
 		}
 	}
+	// 先恢复旧版本再清理上次遗留的暂存目录，避免在新版本写入失败时丢失可用版本。
 	hasDest, err := platformfs.RecoverDirectory(dest, backup)
 	if err != nil {
 		return nil, err

@@ -1,4 +1,4 @@
-// Package sbom writes SPDX 2.3 inventories for published distributions.
+// Package sbom 从实际构建组件和暂存产物生成 SPDX 2.3 软件物料清单，供发行包与 SDK 使用。
 package sbom
 
 import (
@@ -29,6 +29,8 @@ const (
 	toolchainID    = "SPDXRef-Toolchain"
 )
 
+// Inventory 记录构建目标、配置、工具链和实际参与的源码组件，
+// Roots 标出发行物直接来自哪些组件。
 type Inventory struct {
 	Target, Profile, Toolchain, ToolchainFlavor string
 	Components                                  []Component
@@ -36,12 +38,13 @@ type Inventory struct {
 	WASIRuntime                                 *GeneratorRuntime
 }
 
-// GeneratorRuntime describes the interpreter used to build generated sources.
-// ModuleSum is the Go module tree checksum, not an archive or binary checksum.
+// GeneratorRuntime 描述生成源码时使用的解释器。ModuleSum 表示 Go 模块树校验和，
+// 与归档及可执行文件摘要含义不同。
 type GeneratorRuntime struct {
 	Module, Version, ModuleSum string
 }
 
+// Component 保存源码节点的版本、ABI、依赖与来源证据，补丁摘要按实际应用顺序排列。
 type Component struct {
 	Key, Name, Version, ABI                   string
 	Revision                                  int
@@ -51,19 +54,22 @@ type Component struct {
 	OverlaySHA256                             string `json:",omitempty"`
 }
 
+// File 关联相对路径与发布方验证过的 SHA-256，许可声明文件另加用途标记。
 type File struct {
 	Path, SHA256  string
 	LicenseNotice bool
 }
 
+// Output 指定发布物身份、物料清单的安装位置和要逐项验证的文件集合。
 type Output struct {
 	Name, Purpose, Path string
 	Mode                fs.FileMode
 	Files               []File
-	// Ownership manifests contain the document digest and cannot be hashed by the document.
+	// 归属清单内含本文件的摘要，必须排除这些文件以免摘要循环依赖。
 	ExcludedFiles []string
 }
 
+// document 对应最终 SPDX JSON 文档，包、文件和关系通过稳定的元素标识关联。
 type document struct {
 	ID            string         `json:"SPDXID"`
 	Version       string         `json:"spdxVersion"`
@@ -76,12 +82,14 @@ type document struct {
 	Relationships []relationship `json:"relationships"`
 }
 
+// creation 记录生成工具与固定创建时间，避免同一输入因运行时间不同而得到不同的结果。
 type creation struct {
 	Created  string   `json:"created"`
 	Creators []string `json:"creators"`
 	Comment  string   `json:"comment"`
 }
 
+// spdxPackage 表示发行物、构建工具或源码包，只有实际分析过文件的包才会填写验证信息。
 type spdxPackage struct {
 	ID              string        `json:"SPDXID"`
 	Name            string        `json:"name"`
@@ -98,11 +106,13 @@ type spdxPackage struct {
 	Copyright       string        `json:"copyrightText"`
 }
 
+// verification 保存按文件摘要计算的包验证值和不参与该值计算的路径。
 type verification struct {
 	Value    string   `json:"packageVerificationCodeValue"`
 	Excluded []string `json:"packageVerificationCodeExcludedFiles"`
 }
 
+// spdxFile 记录发布目录中的一个普通文件及其校验和，许可信息没有依据时保持未断言状态。
 type spdxFile struct {
 	ID          string     `json:"SPDXID"`
 	Name        string     `json:"fileName"`
@@ -113,19 +123,21 @@ type spdxFile struct {
 	Copyright   string     `json:"copyrightText"`
 }
 
+// checksum 将算法名与对应的十六进制摘要绑定，避免混用文件校验和与包验证值。
 type checksum struct {
 	Algorithm string `json:"algorithm"`
 	Value     string `json:"checksumValue"`
 }
 
+// relationship 用有向关系描述文档、发布物、工具、源码组件和实际文件之间的联系。
 type relationship struct {
 	From string `json:"spdxElementId"`
 	Type string `json:"relationshipType"`
 	To   string `json:"relatedSpdxElement"`
 }
 
-// Write hashes the staged payload against the publisher's verified SHA-256s,
-// writes the new SPDX document and returns its SHA-256 for distribution metadata.
+// Write 按发布方提供的 SHA-256 核对暂存内容，
+// 生成 SPDX 文档并返回最终字节的 SHA-256 供发行元数据引用。
 func (inventory Inventory) Write(ctx context.Context, stage string, output Output) (string, error) {
 	doc := inventory.document(output)
 	files := slices.Clone(output.Files)
@@ -146,6 +158,8 @@ func (inventory Inventory) Write(ctx context.Context, stage string, output Outpu
 		doc.Relationships = append(doc.Relationships, relationship{distributionID, "CONTAINS", fileInfo.ID})
 		fileHashes = append(fileHashes, fileInfo.Checksums[0].Value)
 	}
+	// 包验证值使用排序后拼接的文件 SHA-1 列表。
+	// 文件是否和发布方确认的内容一致另由 SHA-256 检查。
 	slices.Sort(fileHashes)
 	excluded := []string{"./" + output.Path}
 	for _, name := range output.ExcludedFiles {
@@ -159,6 +173,7 @@ func (inventory Inventory) Write(ctx context.Context, stage string, output Outpu
 		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.Type, b.Type), cmp.Compare(a.To, b.To))
 	})
 	doc.Relationships = slices.Compact(doc.Relationships)
+	// 先对尚未填入命名空间的规范内容求摘要，避免文档标识引用自身。
 	identity, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -178,6 +193,7 @@ func (inventory Inventory) Write(ctx context.Context, stage string, output Outpu
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
+// document 构造包级条目和来源关系。仅在根组件唯一时将其版本用于发行物，构建工具单独标识。
 func (inventory Inventory) document(output Output) document {
 	distribution := newPackage(distributionID, output.Name, noAssertion, output.Purpose)
 	distribution.Analyzed = true
@@ -230,6 +246,8 @@ func (inventory Inventory) document(output Output) document {
 	return doc
 }
 
+// sourceInfo 依次列出可用的源码树、归档、逐文件摘要及补丁来源，
+// 缺失的树摘要保持未断言状态。
 func (component Component) sourceInfo() string {
 	info := []string{"cpx source tree SHA-256: " + cmp.Or(component.TreeSHA256, noAssertion)}
 	if component.ArchiveSHA256 != "" {
@@ -256,15 +274,19 @@ func (component Component) sourceInfo() string {
 	return strings.Join(info, "\n")
 }
 
+// newPackage 初始化一个 SPDX 包，对尚无证据的下载位置、许可和版权信息使用 NOASSERTION。
 func newPackage(id, name, version, purpose string) spdxPackage {
 	return spdxPackage{ID: id, Name: name, Version: version, Purpose: purpose, Download: noAssertion,
 		LicenseDeclared: noAssertion, License: noAssertion, Copyright: noAssertion}
 }
 
+// elementID 以元素种类和原始键的摘要生成稳定标识，避免包名或路径中的特殊字符进入引用。
 func elementID(kind, key string) string {
 	return fmt.Sprintf("SPDXRef-%s-%x", kind, sha256.Sum256([]byte(key)))
 }
 
+// hashFile 限制输入为暂存区内的规范相对路径，核对打开前后的文件身份，
+// 再一次性读取并计算两种摘要。
 func hashFile(stage string, file File) (spdxFile, error) {
 	if file.Path == "." || path.Clean(file.Path) != file.Path || !filepath.IsLocal(file.Path) || strings.ContainsAny(file.Path, "\\:\x00") {
 		return spdxFile{}, fmt.Errorf("invalid SBOM input path %q", file.Path)

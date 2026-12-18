@@ -1,4 +1,4 @@
-// Package sdkglue generates relocatable SDK adapters.
+// Package sdkglue 根据安装清单生成可迁移的 pkg-config 和 CMake 配置，供外部构建系统使用。
 package sdkglue
 
 import (
@@ -13,10 +13,12 @@ import (
 	"cpx/internal/model"
 )
 
+// legacyJSON 保存未显式声明导出元数据的旧包所使用的兼容名称。
+//
 //go:embed legacy.json
 var legacyJSON []byte
 
-// Generate writes adapters using paths relative to lib.
+// Generate 为组件分配主名称、检查别名冲突，再以相对于 lib 的路径回调写出配置文件。
 func Generate(components []envshim.Component, write func(name, content string) error) error {
 	var legacy map[string]model.TargetExport
 	if err := json.Unmarshal(legacyJSON, &legacy); err != nil {
@@ -29,6 +31,7 @@ func Generate(components []envshim.Component, write func(name, content string) e
 		counts[c.Package]++
 		targetCounts[c.Interface.Name]++
 	}
+	// 单组件包使用包名。多组件包只有同名目标保留包名，其余目标附加自身名称。
 	for _, c := range components {
 		name := c.Package
 		if counts[c.Package] != 1 && c.Interface.Name != name {
@@ -47,6 +50,7 @@ func Generate(components []envshim.Component, write func(name, content string) e
 		}
 		claimed[strings.ToLower(name)] = id
 	}
+	// 先登记显式别名，再生成便捷别名，避免组件的遍历顺序决定名称归属。
 	for _, c := range components {
 		if err := model.ValidateTargetExport(c.Export); err != nil {
 			return fmt.Errorf("%s: %w", c.ID(), err)
@@ -76,6 +80,7 @@ func Generate(components []envshim.Component, write func(name, content string) e
 			aliases = append(aliases, c.Interface.Name)
 		}
 		metadata := c.Export
+		// 仅在包级名称能指向明确组件时才采用旧映射，防止把同一套别名赋给整个多组件包。
 		if metadata == nil && (counts[c.Package] == 1 || c.Package == c.Interface.Name) {
 			if fallback, ok := legacy[c.Package]; ok {
 				metadata = &fallback
@@ -102,6 +107,7 @@ func Generate(components []envshim.Component, write func(name, content string) e
 			return fmt.Errorf("CMake package names %q and %q differ only by case", name, pkg)
 		}
 		cmakePackages[key] = pkg
+		// 同一 CMake 包的目标共用配置文件和版本信息，按包合并时必须核对版本一致性。
 		b := configs[pkg]
 		if b == nil {
 			b = new(strings.Builder)
@@ -149,6 +155,8 @@ endif()
 	return nil
 }
 
+// cmakeAliases 解析 CMake 包名与目标别名，将链接类型占位符替换成当前库类型，
+// 缺省时使用包名限定的目标名。
 func cmakeAliases(c envshim.Component, metadata *model.TargetExport) (string, []string) {
 	pkg := c.Package
 	if metadata != nil {
@@ -165,6 +173,8 @@ func cmakeAliases(c envshim.Component, metadata *model.TargetExport) (string, []
 	return pkg, []string{pkg + "::" + c.Interface.Name}
 }
 
+// pcText 用 .pc 文件所在位置反推安装前缀。公开依赖传给所有消费方，
+// 共享库的私有依赖不再向外展开。
 func pcText(c envshim.Component, names map[string]string) string {
 	i := c.Interface
 	var public, private, cflags, privateLibs []string
@@ -186,6 +196,7 @@ func pcText(c envshim.Component, names map[string]string) string {
 		privateLibs = append(privateLibs, "-l"+lib)
 	}
 	lib := ""
+	// 有导入库时应链接导入库，而运行时加载的动态库仍保留在安装目录中。
 	if file := cmp.Or(i.ImportLibrary, i.Library); file != "" {
 		lib = `"${prefix}/` + file + `"`
 	}

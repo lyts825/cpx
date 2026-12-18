@@ -1,4 +1,5 @@
-// Package bundle publishes relocatable application distributions.
+// Package bundle 根据实际装载依赖、资源声明和许可信息生成可迁移的应用发行目录，
+// 按目标平台检查运行时文件。
 package bundle
 
 import (
@@ -21,6 +22,7 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// binaryInfo 保存从本机二进制格式提取的导入、装载搜索路径、库标识、glibc 版本需求及签名存在标志。
 type binaryInfo struct {
 	imports   []string
 	search    []string
@@ -29,6 +31,8 @@ type binaryInfo struct {
 	signature bool
 }
 
+// bundledFile 将分发清单需要的路径和摘要与复制时的本地来源关联起来。
+// 小写字段只在打包期间使用。
 type bundledFile struct {
 	Path          string   `json:"path"`
 	SHA256        string   `json:"sha256"`
@@ -43,6 +47,7 @@ type bundledFile struct {
 	asset         *bundleAssetSource
 }
 
+// distribution 对应 bundle.json，记录入口、构建环境、分发状态和所有随附文件。
 type distribution struct {
 	Format    int           `json:"format"`
 	Target    string        `json:"target"`
@@ -53,11 +58,14 @@ type distribution struct {
 	Files     []bundledFile `json:"files"`
 }
 
+// inputFile 限定候选文件及其允许解析到的目录范围，避免沿符号链接引入范围外的运行库。
 type inputFile struct {
 	path string
 	root string
 }
 
+// closure 从应用入口逐步扩展依赖集合。products 与 runtimes 提供候选库，
+// pending 保存尚待检查导入的二进制。
 type closure struct {
 	target      platform
 	manifest    distribution
@@ -70,7 +78,8 @@ type closure struct {
 	usesRuntime bool
 }
 
-// Create assembles a distribution and returns the absolute path to its executable.
+// Create 组装应用发行目录，释放发布租约后返回入口的绝对路径。
+// 需持续占用该版本时使用 CreateLeasedContext。
 func Create(root, target string, product build.Product, tools *toolchain.Tools) (string, error) {
 	file, release, err := CreateLeasedContext(context.Background(), root, target, product, tools)
 	if err != nil {
@@ -79,8 +88,8 @@ func Create(root, target string, product build.Product, tools *toolchain.Tools) 
 	return file, release()
 }
 
-// CreateLeasedContext publishes a distribution and prevents another publisher
-// from replacing it until its consumer calls release.
+// CreateLeasedContext 按目标平台和构建配置发布应用，返回入口绝对路径与释放函数。
+// 使用方释放前，同名发布和整个分发目录的清理都不能替换正在使用的内容。
 func CreateLeasedContext(ctx context.Context, root, target string, product build.Product, tools *toolchain.Tools) (_ string, release func() error, resultErr error) {
 	p, err := platformFor(target)
 	if err != nil {
@@ -113,6 +122,7 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 		files: make(map[string]*bundledFile), binaries: make(map[string]*bundledFile),
 		byName: make(map[string]*bundledFile),
 	}
+	// 调试版 MSVC 运行库只在本地开发时使用，单独标记状态，并避免改动调用方的工具链配置。
 	if target == platformfs.MSVCTarget && product.CRT == "MDd" {
 		state.manifest.Status = "local-debug"
 		local := *tools
@@ -143,7 +153,8 @@ func CreateLeasedContext(ctx context.Context, root, target string, product build
 	}, nil
 }
 
-// RunEnvironment removes host library search overrides from the child process.
+// RunEnvironment 清除会改变子进程动态库查找结果的宿主环境设置。Windows 重建系统搜索路径，
+// Linux 去除加载器覆盖项。
 func RunEnvironment(env []string, target string) []string {
 	p, _ := platformFor(target)
 	result := make([]string, 0, len(env))
@@ -172,10 +183,10 @@ func RunEnvironment(env []string, target string) []string {
 	return result
 }
 
+// collect 将入口、运行库及其传递导入加入分发集合，检查装载路径、部署基线和许可证来源。
 func (c *closure) collect(root string, product build.Product, tools *toolchain.Tools) error {
-	// A local Linux toolchain may select the host's shared C++ runtime.
-	// Keep those imports explicit in the manifest, and never apply this
-	// exception to a release toolchain or an arbitrary host library.
+	// 本机 Linux 工具链可使用列出的宿主 C++ 运行库，清单仍明确记录这类导入。
+	// 该例外不适用于发行工具链或其他宿主库。
 	system := c.target.isSystem
 	if c.target == linux && tools.HostGNU() {
 		system = func(name string) bool {
@@ -187,6 +198,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 		}
 	}
 	appInput := inputFile{path: product.Path, root: filepath.Dir(product.Path)}
+	// WASI 不使用原生共享库，入口模块和同名描述文件必须一起打包。
 	if c.target == wasi {
 		if len(product.RuntimeFiles) != 0 || !strings.HasSuffix(c.manifest.Entry, ".wasm") {
 			return fmt.Errorf("TARGET_UNSUPPORTED: WASI bundle requires a command module without native libraries")
@@ -231,6 +243,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 	if err := c.indexRuntimes(tools); err != nil {
 		return err
 	}
+	// 解析导入时会向 pending 末尾追加新库。每轮重新读取长度，直到所有新发现的依赖都已检查。
 	for i := 0; i < len(c.pending); i++ {
 		file := c.pending[i]
 		if err := c.target.validateBaseline(file, tools.CompilerTarget); err != nil {
@@ -273,6 +286,7 @@ func (c *closure) collect(root string, product build.Product, tools *toolchain.T
 	return nil
 }
 
+// runtimePath 确定运行库相对于发行根目录的位置，Windows 与入口同级，Linux 放在 lib 中。
 func (c *closure) runtimePath(name string) string {
 	if c.target == windows {
 		return name
@@ -280,11 +294,13 @@ func (c *closure) runtimePath(name string) string {
 	return path.Join("lib", name)
 }
 
+// indexProduct 将产品按目标平台的名称规则加入索引，允许同一库同时用磁盘名与装载名查找。
 func (c *closure) indexProduct(name string, file inputFile) {
 	key := c.target.key(name)
 	c.products[key] = append(c.products[key], file)
 }
 
+// indexRuntimes 只索引工具链显式声明的运行库目录，保留所有同名候选供解析时核对内容。
 func (c *closure) indexRuntimes(tools *toolchain.Tools) error {
 	for _, dir := range tools.RuntimeDirs {
 		entries, err := os.ReadDir(dir)
@@ -307,6 +323,8 @@ func (c *closure) indexRuntimes(tools *toolchain.Tools) error {
 	return nil
 }
 
+// resolve 根据引用方的装载规则定位直接依赖。逐项核对产品库和工具链库，
+// 避免按搜索顺序掩盖同名冲突。
 func (c *closure) resolve(dependency string, from *bundledFile) error {
 	name, layout, err := c.target.location(dependency, from)
 	if err != nil {
@@ -331,6 +349,8 @@ func (c *closure) resolve(dependency string, from *bundledFile) error {
 	return nil
 }
 
+// addBinary 登记入口或运行库，检查目标路径及文件名冲突。相同来源和摘要可复用解析结果，
+// 新路径仍需检查其导入。
 func (c *closure) addBinary(name string, input inputFile, isApp bool) (*bundledFile, error) {
 	filename, err := input.regular()
 	if err != nil {
@@ -373,6 +393,8 @@ func (c *closure) addBinary(name string, input inputFile, isApp bool) (*bundledF
 	return file, nil
 }
 
+// addLicense 将许可证按项目和工具链分别存放。无法表示为项目相对路径的文件使用摘要隔离，
+// 防止同名覆盖。
 func (c *closure) addLicense(namespace, filename, sourceRoot, relative string) error {
 	regular, err := (inputFile{path: filename, root: sourceRoot}).regular()
 	if err != nil {
@@ -397,6 +419,8 @@ func (c *closure) addLicense(namespace, filename, sourceRoot, relative string) e
 	return nil
 }
 
+// write 最后补齐资源并检查目录关系，按目标名称顺序复制，写入可选的物料清单，
+// 再独占创建分发清单。
 func (c *closure) write(ctx context.Context, dir string, product build.Product) (resultErr error) {
 	assetRoots := make(map[string]*os.Root)
 	defer func() {
@@ -442,6 +466,7 @@ func (c *closure) write(ctx context.Context, dir string, product build.Product) 
 	return errors.Join(manifest.Sync(), manifest.Close())
 }
 
+// copyTo 重新打开来源并独占创建目标，在复制过程中计算摘要，确保写出的字节仍与收集时一致。
 func (file *bundledFile) copyTo(dir string) error {
 	dest := filepath.Join(dir, filepath.FromSlash(file.Path))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -484,6 +509,7 @@ func (file *bundledFile) copyTo(dir string) error {
 	return nil
 }
 
+// regular 解析实际文件和允许的根目录，只接纳解析后仍在根内的普通文件。
 func (input inputFile) regular() (string, error) {
 	filename, err := platformfs.CanonicalPath(input.path)
 	if err != nil {
@@ -506,6 +532,7 @@ func (input inputFile) regular() (string, error) {
 	return filename, nil
 }
 
+// newBundledFile 从路径打开并登记普通文件，返回后不继续持有源文件句柄。
 func newBundledFile(filename string) (*bundledFile, error) {
 	source, err := os.Open(filename)
 	if err != nil {
@@ -515,6 +542,8 @@ func newBundledFile(filename string) (*bundledFile, error) {
 	return readBundledFile(source, filename)
 }
 
+// readBundledFile 使用已打开的句柄取得内容摘要与权限，
+// 资源可借此复用先前经过身份检查的句柄。
 func readBundledFile(source *os.File, filename string) (*bundledFile, error) {
 	info, err := source.Stat()
 	if err != nil {
@@ -530,6 +559,7 @@ func readBundledFile(source *os.File, filename string) (*bundledFile, error) {
 	return &bundledFile{SHA256: hex.EncodeToString(hash.Sum(nil)), source: filename, mode: info.Mode().Perm()}, nil
 }
 
+// sameContent 只允许内容摘要相同的来源共用一个分发名称，否则同时指出两个来源供诊断。
 func sameContent(first, second *bundledFile) error {
 	if first.SHA256 != second.SHA256 {
 		return fmt.Errorf("conflicting bundle name %q: %s (%s) and %s (%s)", first.Path, first.source, first.SHA256, second.source, second.SHA256)
@@ -537,14 +567,16 @@ func sameContent(first, second *bundledFile) error {
 	return nil
 }
 
+// within 用本地相对路径判断文件是否位于已解析的根目录中，避免字符串前缀误匹配。
 func within(root, filename string) bool {
 	relative, err := filepath.Rel(root, filename)
 	return err == nil && filepath.IsLocal(relative)
 }
 
+// projectLicensePath 为注册表或工作区中的许可证生成可迁移的分发路径。外部来源返回空串，
+// 由调用方按摘要命名。
 func projectLicensePath(root, license string) string {
-	// Registry sources live at sources/<host OS>/<verified tree SHA-256>/tree.
-	// An explicit license-file can reside under a nested directory.
+	// 注册表源码位于 sources/<宿主系统>/<源码树摘要>/tree，许可证可能声明在其深层子目录中。
 	for tree := filepath.Dir(license); tree != filepath.Dir(tree); tree = filepath.Dir(tree) {
 		identity := filepath.Dir(tree)
 		if filepath.Base(tree) == "tree" && filepath.Base(filepath.Dir(filepath.Dir(identity))) == "sources" {
@@ -563,6 +595,7 @@ func projectLicensePath(root, license string) string {
 	return ""
 }
 
+// validLeaf 检查名称是否为单个可移植文件名，排除目录分量、保留字符及末尾的点或空格。
 func validLeaf(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.IsLocal(name) &&
 		!strings.ContainsAny(name, "/\\:\x00<>\"|?*") && !strings.HasSuffix(name, ".") && !strings.HasSuffix(name, " ")

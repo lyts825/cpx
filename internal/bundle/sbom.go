@@ -9,6 +9,8 @@ import (
 	"cpx/internal/sbom"
 )
 
+// addSBOM 从已经写出的文件生成应用物料清单，再把清单摘要并入 bundle.json，
+// 避免两份文档相互引用摘要。
 func (c *closure) addSBOM(ctx context.Context, dir string, inventory *sbom.Inventory) error {
 	if inventory == nil {
 		return nil

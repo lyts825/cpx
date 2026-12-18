@@ -8,6 +8,8 @@ import (
 	"io"
 )
 
+// inspectPE 核实 Windows x64 映像的 DLL 属性及可执行标志，合并即时与延迟导入，
+// 并记录安全目录是否非空。
 func inspectPE(filename string, executable bool) (Image, error) {
 	var result Image
 	f, err := pe.Open(filename)
@@ -49,6 +51,8 @@ func inspectPE(filename string, executable bool) (Image, error) {
 	return result, nil
 }
 
+// peImports 按导入表类型指定的描述符长度与名称偏移读取依赖库名，
+// 必须遇到全零描述符才正常结束。
 func peImports(f *pe.File, optional *pe.OptionalHeader64, directory pe.DataDirectory, descriptorSize, nameOffset int) ([]string, error) {
 	if directory.VirtualAddress == 0 || directory.Size < uint32(descriptorSize) || directory.Size > 1<<20 {
 		return nil, fmt.Errorf("invalid PE import directory")
@@ -68,6 +72,7 @@ func peImports(f *pe.File, optional *pe.OptionalHeader64, directory pe.DataDirec
 			return imports, nil
 		}
 		nameRVA := binary.LittleEndian.Uint32(descriptor[nameOffset:])
+		// 旧式延迟导入表可能存放虚拟地址。只有属性表明未使用相对地址时才减去映像基址。
 		if descriptorSize == 32 && binary.LittleEndian.Uint32(descriptor)&1 == 0 {
 			address := uint64(nameRVA)
 			if address <= optional.ImageBase {
@@ -94,6 +99,7 @@ func peImports(f *pe.File, optional *pe.OptionalHeader64, directory pe.DataDirec
 	}
 }
 
+// peRVA 将相对虚拟地址定位到实际存储在文件中的节，读取范围同时受节尾和调用方上限约束。
 func peRVA(f *pe.File, rva uint32, limit int64) (io.Reader, error) {
 	for _, section := range f.Sections {
 		if rva < section.VirtualAddress {

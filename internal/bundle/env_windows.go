@@ -2,9 +2,9 @@ package bundle
 
 import winapi "golang.org/x/sys/windows"
 
+// systemSearchPath 从操作系统查询系统目录和 Windows 根目录，忽略调用方传入的 SystemRoot。
 func systemSearchPath(_ string) string {
-	// Query the OS directly so a caller's PATH or SystemRoot cannot nominate a
-	// private compiler or DLL directory. An empty PATH fails closed on error.
+	// 避免从宿主 PATH 引入私有编译器或 DLL 目录。首项查询失败时保留空搜索路径。
 	sys, err := winapi.GetSystemDirectory()
 	if err != nil {
 		return ""
