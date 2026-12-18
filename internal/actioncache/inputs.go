@@ -55,8 +55,8 @@ type rootSnapshot struct {
 	reading bool
 }
 
-// SearchSnapshot 只在一次构建内共享目录名快照。复核请求可以合并，但必须保证共享读取
-// 开始于各调用方到达验证点之后，不能拿更早的扫描结果证明输入未变。
+// SearchSnapshot 只在一次构建内共享目录名快照。多个复核请求可以合并，
+// 但要等参与本批的调用方都到达验证点后再读取目录，避免用过早的扫描结果证明输入未变。
 type SearchSnapshot struct {
 	headers      *HeaderCache
 	mu           sync.Mutex

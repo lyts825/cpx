@@ -22,7 +22,12 @@ type WASIPermissions struct {
 	Optional WASICapabilities `json:"optional" toml:"optional,omitempty"`
 }
 
+// wasiVariable 只允许声明环境变量名称。实际取值由宿主运行时按授权提供，
+// 不随应用描述一起分发。
 var wasiVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// wasiDirectory 描述应用可请求的目录槽位名，使用受限的短名称，
+// 实际宿主路径在启动时另行绑定。
 var wasiDirectory = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 // Validate 在必需与可选声明间统一查重。环境变量和目录分别计名，

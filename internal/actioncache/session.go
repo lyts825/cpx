@@ -18,7 +18,7 @@ type Session struct {
 	store
 	mu      sync.RWMutex
 	release func() error
-	paths   sync.Map // normalized destination path -> *sync.Mutex
+	paths   sync.Map // 每个规范化的目标路径对应一把 *sync.Mutex。
 }
 
 // OpenSession 将缓存目录固定为绝对路径并取得共享锁，成功后由调用方负责关闭会话。

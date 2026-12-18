@@ -396,6 +396,8 @@ func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// 这里比较相对根目录的完整路径，只排除顶层的版本库与构建状态，
+		// 避免无意打包开发机的本地状态。
 		if name == ".git" || name == ".cpx" {
 			if entry.IsDir() {
 				return fs.SkipDir
@@ -421,6 +423,7 @@ func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 			return err
 		case entry.Type()&fs.ModeSymlink != 0:
 			header.SetMode(fs.ModeSymlink | 0o777)
+			// 归档保存链接目标文本，不能跟随链接读取目标内容。先按源码恢复时的规则检查链接写法。
 			target, err := root.Readlink(filepath.FromSlash(name))
 			if err != nil {
 				return err
@@ -440,6 +443,7 @@ func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 				return err
 			}
 			defer input.Close()
+			// 从目录遍历到打开文件之间可能发生替换，必须以已打开的文件身份和大小复核单项及累计限制。
 			opened, err := input.Stat()
 			if err != nil {
 				return err
@@ -454,6 +458,7 @@ func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 			if err != nil {
 				return err
 			}
+			// 多读一个字节可以识别复制期间增长的文件，读到的长度更短则说明文件被截断。
 			n, err := io.Copy(body, io.LimitReader(input, size+1))
 			if err == nil && n != size {
 				err = fmt.Errorf("source file %q changed size while packaging", name)

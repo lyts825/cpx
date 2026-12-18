@@ -32,7 +32,12 @@ type Probe struct {
 	ByteOrder       string   `toml:"byte-order" json:",omitempty"`
 }
 
+// includeSpelling 限定可写入探测代码的头文件名，按相对路径逐段匹配，
+// 避免将引号、换行或上级目录带入 include 指令。
 var includeSpelling = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*$`)
+
+// sizeofType 只允许由标识符、作用域限定、空白和指针标记组成的类型拼写，
+// 具体类型是否存在由编译探测确认。
 var sizeofType = regexp.MustCompile(`^(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*::[ \t]*[A-Za-z_][A-Za-z0-9_]*|[ \t]+[A-Za-z_][A-Za-z0-9_]*|[ \t]*\*)*$`)
 
 // configureDocument 把可缺省的模板路径保留为指针，以区分沿用默认行为与显式指定空路径。

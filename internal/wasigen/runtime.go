@@ -25,6 +25,7 @@ const PolicyVersion = "cpx-wasi-preview1-v2/wazero-" + RuntimeVersion
 // 避免仅因更新执行策略版本就改变已有生成器的输出。
 const randomDomain = "cpx-wasi-preview1-v1/wazero-" + RuntimeVersion
 
+// 指令预算只限制模块内的执行量，参数个数、参数总长度以及日志容量还需另外设限。
 const (
 	generatorFuel    = 10_000_000
 	maxArgumentBytes = 64 << 10

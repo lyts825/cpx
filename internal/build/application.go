@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// 内置生成器使用带版本的标识，区分应用信息头与嵌入资源头，供生成计划按类型选择处理逻辑。
 const (
 	infoGenerator   = "cpx-info-v1"
 	assetsGenerator = "cpx-assets-v1"

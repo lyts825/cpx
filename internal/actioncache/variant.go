@@ -94,6 +94,7 @@ func (s store) variantPath(id string) string {
 	return filepath.Join(s.dir, "variants", "sha256", id+".json")
 }
 
+// maxVariantBytes 同时限制组件变体收据的读写长度，避免写出缓存端无法再次加载的记录。
 const maxVariantBytes = 64 << 20
 
 // readVariant 对有大小限制的普通文件做严格 JSON 解码，并检查尾部没有其他值，

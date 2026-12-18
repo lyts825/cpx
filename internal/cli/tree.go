@@ -88,8 +88,8 @@ func walkTreeWithDepth(graph model.Graph, opt treeOptions, visit func(id, branch
 	if graph.Root == "" || graph.Nodes[graph.Root] == nil {
 		return fmt.Errorf("GRAPH_INVALID: %s 缺少根包", scope)
 	}
-	// visiting 中不存在表示首次访问，true 表示还在当前路径上，false 表示此前已访问完毕。
-	// 前者的回边形成依赖环，后者只需显示重复引用。
+	// 未登记的节点首次展开。再次遇到某个节点时，true 表示仍在当前路径上，形成依赖环。
+	// false 表示已经访问完毕，只需标记共享依赖，无需再次展开。
 	visiting := make(map[string]bool)
 	var writeNode func(id, branch, indent string, depth int) error
 	writeNode = func(id, branch, indent string, depth int) error {

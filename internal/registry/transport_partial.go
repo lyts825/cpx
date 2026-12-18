@@ -41,7 +41,8 @@ func fetchResourceDigest(u *url.URL) string {
 	return digestBytes([]byte(u.String()))
 }
 
-// loadFetchPartial 只有候选地址、资源标识、强 ETag、预期总长和本地前缀都符合要求时才启用续传。无效记录按无可用前缀处理。
+// loadFetchPartial 仅在候选地址、资源标识、强 ETag、预期总长和本地前缀均符合要求时启用续传。
+// 无效记录按无可用前缀处理。
 func loadFetchPartial(path, candidate string, limit int64) fetchPartial {
 	if path == "" {
 		return fetchPartial{}

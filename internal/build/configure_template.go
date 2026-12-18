@@ -18,6 +18,7 @@ import (
 // maxConfigureTemplateSize 限制配置模板的原始字节数，打开前后均检查文件大小或实际读取量。
 const maxConfigureTemplateSize = 1 << 20
 
+// 分别匹配模板变量、CMake 条件宏指令与宏名，保留指令前的缩进和宏名后的替换文本。
 var (
 	templateVariable  = regexp.MustCompile(`@[A-Za-z_][A-Za-z0-9_]*@`)
 	templateDirective = regexp.MustCompile(`^([ \t]*)#([ \t]*)(cmakedefine01|cmakedefine)\b[ \t]*(.*)$`)

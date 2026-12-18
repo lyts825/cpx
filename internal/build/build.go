@@ -24,6 +24,8 @@ import (
 // Options 描述整次构建的目标、工具链、并发度和输出用途。
 // SyncOnly 只同步开发信息，DependenciesOnly 排除根目标的编译，
 // 两者会影响需要准备的任务范围。
+// PreparedWASI 供同一命令的运行或测试阶段复用已验证的模块。
+// 留空时仍会生成模块描述文件，校验所用的运行时随即关闭。
 type Options struct {
 	LockSHA256                          string
 	Root, Target, Profile, CacheDir     string

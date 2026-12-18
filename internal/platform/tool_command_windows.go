@@ -185,7 +185,8 @@ func (s *WindowsToolSandbox) runToolProcess(ctx context.Context, cmd *exec.Cmd, 
 	return errors.Join(ctx.Err(), waitErr, terminateErr, copyErr)
 }
 
-// toolStartStrings 将可执行路径、按 Windows 参数规则组合的命令行和工作目录分别编码为 UTF-16，缺少参数时以程序路径作为 argv[0]。
+// toolStartStrings 将程序路径、Windows 命令行和工作目录分别编码为 UTF-16。
+// 未指定参数时以程序路径作为 argv[0]。
 func toolStartStrings(cmd *exec.Cmd, dir string) (path, line, cwd *uint16, err error) {
 	path, err = windows.UTF16PtrFromString(cmd.Path)
 	if err != nil {

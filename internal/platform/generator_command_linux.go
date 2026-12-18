@@ -31,7 +31,8 @@ func runConfinedGenerator(ctx context.Context, cmd *exec.Cmd, tools, input, outp
 // 不继承宿主已有的 LD_LIBRARY_PATH。
 func generatorRuntimeEnvironment(tools string) []string { return []string{"LD_LIBRARY_PATH=" + tools} }
 
-// linuxGeneratorMetadataSyscalls 列出生成器无需使用、且 Landlock 不管控的权限、所有者、时间戳与扩展属性操作，交给系统调用过滤器额外限制。
+// linuxGeneratorMetadataSyscalls 列出需要在 Landlock 之外单独过滤的系统调用，
+// 涵盖权限、所有者、时间戳和扩展属性等生成器无需更改的元数据。
 func linuxGeneratorMetadataSyscalls() []uint32 {
 	calls := []uint32{
 		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
@@ -49,7 +50,8 @@ func linuxGeneratorMetadataSyscalls() []uint32 {
 	return calls
 }
 
-// confineLinuxGenerator 在执行生成器前设置 Landlock 访问范围、清除进程能力并限制单个输出文件大小。任一步不受支持或失败都应终止启动。
+// confineLinuxGenerator 在执行生成器前设置 Landlock 访问范围、清除进程能力并限制单个输出文件大小。
+// 任一步不受支持或失败都应终止启动。
 func confineLinuxGenerator(program, tools, input, output string) error {
 	const queryABI = 1
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, queryABI)

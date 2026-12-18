@@ -12,11 +12,15 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// 会话目录记录预期的容器显示名，系统映射表记录实际的容器配置。
+// 回收中断的会话时需要核对两处身份。
 const (
 	windowsToolProfileReceipt  = "profile"
 	windowsToolProfileMappings = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings\`
 )
 
+// 延迟加载 AppContainer 配置管理接口，
+// 使创建、删除和按名称推导 SID 的操作能分别检查系统支持情况。
 var (
 	userenv           = windows.NewLazySystemDLL("userenv.dll")
 	createToolProfile = userenv.NewProc("CreateAppContainerProfile")

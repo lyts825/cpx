@@ -14,6 +14,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
+// 分别限定通用名称和预处理宏名。名称用于文件路径时还要排除 Windows 设备保留名，
+// 保证同一份清单能够跨平台使用。
 var (
 	identifier   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	macroName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

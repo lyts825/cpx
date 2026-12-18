@@ -15,6 +15,7 @@ import (
 	"cpx/internal/platform"
 )
 
+// 清单记录尚未确定归属的旧对象。待删除前缀标识已从内容地址移开的对象，供后续回收继续处理。
 const (
 	legacyInventory = "legacy-objects.json"
 	collectedPrefix = ".cpx-collected-"

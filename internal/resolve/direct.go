@@ -15,6 +15,9 @@ import (
 
 // directKind 在锁中标记按地址和内容摘要引入的包，区别于由注册表快照定位的包。
 const directKind = "direct"
+
+// directPrefix 用固定前缀区分直接来源与仓库、工作区或 SDK 前缀依赖，
+// 便于在锁文件和诊断中还原来源。
 const directPrefix = directKind + ":"
 
 // directID 用版本、修订、归档摘要和可选配方树摘要构造直连包身份。

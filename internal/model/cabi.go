@@ -16,6 +16,7 @@ type CABIContract struct {
 	Release   map[string]string `toml:"release"`
 }
 
+// cSymbol 限制 C 接口的符号名只能使用可直接写入声明的标识符，首字符不能是数字。
 var cSymbol = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ValidateCABI 在选取运行库前校验 C 接口声明，确认头文件公开、导出名唯一且所有权约定完整。

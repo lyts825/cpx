@@ -12,6 +12,8 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
+// 限制一次 WASI 调用传入的向量、缓冲区和路径长度，并为整次执行累计宿主工作量。
+// 错误值按 Preview 1 的 errno 返回给模块。
 const (
 	maxHostWork      = 1 << 20
 	maxHostIOVecs    = 1024

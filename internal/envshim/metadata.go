@@ -47,6 +47,10 @@ type Toolchain struct {
 
 // Metadata 描述当前环境的绑定目标、依赖选择、隔离和布局策略。
 // 代次与摘要把该记录绑定到组件索引和归属清单，项目环境还记录检查过期状态所需的输入身份。
+//
+// FilesSHA256 校验文件归属清单，InstallSHA256 校验组件索引，LockSHA256 对应依赖锁。
+// ProjectRoot 记录从环境目录到工程根的相对路径。恢复工程选项时，
+// FeaturesSelected 用来区分未指定特性与显式给出空列表。
 type Metadata struct {
 	Generation        string            `json:"generation,omitempty"`
 	FilesSHA256       string            `json:"files_sha256,omitempty"`

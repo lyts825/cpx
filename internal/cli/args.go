@@ -20,13 +20,25 @@ type command struct {
 	subcommands                     []command
 }
 
-// projectFlags 多个命令共享选项片段。拼接时保留片段之间的空格，
-// 保证按空白拆分后仍得到独立选项。
+// projectFlags 提供工程、缓存、仓库和目标选项。后续片段保留开头的空格，
+// 保证拼接后仍可按空白拆分出独立选项。
 const projectFlags = "project cache-dir registry-dir target"
+
+// matrixFlags 把特性与条件作为同一组选项复用，
+// 使构建、查询和准备依赖使用相同的矩阵选择入口。
 const matrixFlags = " features all-features no-default-features condition"
+
+// lockNetFlags 组合锁定策略与联网策略，选项之间的互斥关系在解析完一条命令后统一检查。
 const lockNetFlags = " locked frozen offline fetch"
+
+// graphFlags 汇集读取目标依赖图所需的公共参数，再由各命令补充专属筛选或输出选项。
 const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace-package env-name"
+
+// buildFlags 在依赖图选择之上增加编译配置、工具链检查和并发度，供需要生成产物的命令共用。
 const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools prebuilt"
+
+// compilerFlags 供编译器自检和版本管理复用。
+// 可能获取新工具链的子命令还会单独添加下载与来源选项。
 const compilerFlags = "project target cache-dir profile release workspace-package env-name offline frozen quiet verbose verify-toolchain compiler json"
 
 // commands 按帮助页显示顺序登记命令和选项。子命令各自声明 flags，

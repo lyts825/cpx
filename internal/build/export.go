@@ -18,6 +18,8 @@ import (
 	"cpx/internal/sbom"
 )
 
+// 导出根目录用独立标记声明归属，每个安装代再用清单逐项记录文件。
+// 更新前需要分别验证两个层级。
 const (
 	installOwner = ".cpx-install.json"
 	exportOwner  = ".cpx-export-output"

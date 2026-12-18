@@ -16,6 +16,8 @@ import (
 // windowsToolDriveReceipt 记录盘符和登录身份，使异常退出后的清理能够核实映射归属。
 const windowsToolDriveReceipt = "drive"
 
+// 临时盘符映射与登录会话关联。使用系统提供的设备映射和登录查询接口，
+// 查询返回的缓冲区由对应的 LSA 接口释放。
 var (
 	defineToolDevice = windows.NewLazySystemDLL("kernel32.dll").NewProc("DefineDosDeviceW")
 	toolLogonAPI     = windows.NewLazySystemDLL("secur32.dll")

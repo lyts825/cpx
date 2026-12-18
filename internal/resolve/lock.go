@@ -34,6 +34,10 @@ type registryLock = registry.LockRegistryReference
 
 // packageLock 固定一个具体包修订使用的对象。归档摘要验证下载字节，树摘要验证展开后的目录，
 // 有效源码树摘要只在应用覆盖文件或补丁后出现。
+//
+// 按文件获取源码时，SourceFiles 逐项记录路径和摘要，取代单一的 ArchiveSHA256。
+// 对于已签名的稀疏仓库，IndexProofSHA256 和 PortProofSHA256 分别固定索引和配方的签名证明。
+// 核对证明后仍须校验下载内容。
 type packageLock struct {
 	ID                        string                         `toml:"id"`
 	Kind                      string                         `toml:"kind,omitempty"`

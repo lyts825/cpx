@@ -12,6 +12,7 @@ import (
 // platform 将编译目标归并为使用相同分发布局、装载规则和命名规则的平台。
 type platform int
 
+// 根据最终产物平台选取运行库布局和启动方式，保留未知值，避免未识别的目标误用宿主规则。
 const (
 	unknown platform = iota
 	windows

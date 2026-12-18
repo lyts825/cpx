@@ -26,6 +26,8 @@ const (
 // wasmHeader 包含 WebAssembly 魔数和版本号，改写结果也必须保留相同文件头。
 const wasmHeader = "\x00asm\x01\x00\x00\x00"
 
+// 按 WebAssembly 二进制格式的标准节编号排列。编号零留给自定义节，
+// 插入新节时还要遵循实际布局顺序。
 const (
 	wasmTypeSection = iota + 1
 	wasmImportSection

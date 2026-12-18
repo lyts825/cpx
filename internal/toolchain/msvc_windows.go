@@ -88,7 +88,8 @@ func localToolDirs() []string {
 	return dirs
 }
 
-// studioInstallations 通过 Visual Studio 安装器目录中的 vswhere 查找含 x64 C++ 工具的安装，再选择带标准库头文件的工具集。返回时优先列出 Clang 组合。
+// studioInstallations 通过 Visual Studio 安装器提供的 vswhere 查找含 x64 C++ 工具的安装，
+// 再筛选具备标准库头文件的工具集，优先列出 Clang 组合。
 func studioInstallations(ctx context.Context) ([]studioInstallation, error) {
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX86, 0)
 	if err != nil {

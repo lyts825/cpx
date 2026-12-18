@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+// 原生生成器受运行时长和输出总量两项限制。即使进程成功退出，
+// 也要核对所有结果大小后才能交给后续动作。
 const (
 	generatorTimeout    = time.Minute
 	maxGeneratorOutputs = 64 << 20

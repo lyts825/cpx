@@ -13,6 +13,8 @@ import (
 	wazerosys "github.com/tetratelabs/wazero/sys"
 )
 
+// 固定虚拟文件时间，限制单个文件、目录树和句柄数量。累计读写量与操作次数还需独立计数，
+// 避免反复读写小文件绕过总量限制。
 const (
 	fixedEpoch   = int64(1_640_995_200)
 	maxFileBytes = 16 << 20

@@ -21,6 +21,8 @@ import (
 	"cpx/internal/version"
 )
 
+// 应用发行包和 SDK 共用物料清单文件名与固定节点标识。缺少声明时使用 SPDX 的 NOASSERTION，
+// 避免凭空推断许可证等信息。
 const (
 	Filename       = "sbom.spdx.json"
 	noAssertion    = "NOASSERTION"

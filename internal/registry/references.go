@@ -15,6 +15,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+// workspaceRecords 保存按工作区绝对路径摘要命名的引用记录，
+// 供缓存回收时定位需要复查的锁文件。
 const workspaceRecords = "workspace-refs"
 
 // workspaceRecord 按工作区登记已验证的锁引用、待发布的候选引用和导入镜像所含的快照。

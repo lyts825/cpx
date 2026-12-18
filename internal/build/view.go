@@ -13,6 +13,7 @@ import (
 	"cpx/internal/registry"
 )
 
+// 当前视图指针与各代实际目录分开保存。新目录只使用摘要前缀以缩短路径，复用时仍需核对内容。
 const (
 	currentView      = ".current"
 	viewDigestPrefix = 20

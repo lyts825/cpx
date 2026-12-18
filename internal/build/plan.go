@@ -23,6 +23,10 @@ type dependency struct {
 
 // unit 表示包中一个具体的目标，已合并平台条件和构建配置。
 // 私有编译输入与公开接口分开保存。生成文件、预编译组件和最终路径在后续阶段绑定。
+//
+// standard 是编译本单元时选定的 C++ 标准，publicStandard 是使用方须满足的最低标准。
+// compileFeatures 汇总编译时可见的特性，linkFeatures 按实际链接输入汇总。
+// 两组特性分别参与相应动作的缓存键计算。
 type unit struct {
 	export                              *model.TargetExport
 	key, pkg, name, kind, dir, standard string

@@ -18,6 +18,8 @@ import (
 // Engine 表示宿主执行偏好，不参与构建或锁文件的键计算。
 type Engine string
 
+// 自动模式按模块和运行条件选择执行方式。解释与编译模式表达调用方的偏好，
+// 共享内存模块还受引擎能力约束。
 const (
 	Auto        Engine = "auto"
 	Interpreter Engine = "interpreter"

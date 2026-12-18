@@ -12,12 +12,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// 会话名、归属记录和暂存目录各有固定格式，供新进程在清理异常退出的会话前识别并验证。
 const (
 	windowsToolPrefix  = "cpx-tool-"
 	windowsToolReceipt = "owner"
 	windowsToolStage   = "stage"
 )
 
+// getWindowsToolACE 逐条读取 Windows 访问控制列表中的权限项，
+// 供恢复流程核验目录是否仍由预期用户控制。
 var getWindowsToolACE = windows.NewLazySystemDLL("advapi32.dll").NewProc("GetAce")
 
 // openWindowsToolSession 在用户本地配置目录中建立私有会话区，尝试回收已失效的会话，

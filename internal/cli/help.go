@@ -125,6 +125,8 @@ func optionTakesValue(cmd command, key string) bool {
 		!(key == "env" && cmd.name == "clean")
 }
 
+// diagnosticOption 全局选项的拼写与说明在总览和各命令帮助中共用，
+// 实际解析发生在 ParseInvocation。
 const diagnosticOption = "--diagnostic-format json"
 const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
 const colorOption = "--color <auto|always|never>"

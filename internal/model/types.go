@@ -31,6 +31,8 @@ type Manifest struct {
 	Mirrors            map[string]string      `toml:"mirrors,omitempty" json:"-"`
 }
 
+// 工程入口有三种选择。cpx 使用自身清单，cmake-native 在进程内读取受支持的 CMake 声明，
+// cmake-external 使用外部配置流程。
 const (
 	BuildSystemCPX           = "cpx"
 	BuildSystemCMakeNative   = "cmake-native"
@@ -73,6 +75,9 @@ type Port struct {
 // Dependency 表示一条尚未求解的依赖请求。来源和版本用于筛选候选，
 // When 和 Optional 控制是否启用，Public 控制依赖如何向下游传播。
 // 特性参与包级求解，组件选择该依赖提供的具体库目标。
+//
+// Path 指向本地包目录，Prefix 指向已安装的 SDK。直接下载时用 URL 定位归档，
+// 用 SHA256 核对原始字节。可选的 Port 指向工作区中的配方目录。
 type Dependency struct {
 	Registry     string            `toml:"registry"`
 	Version      string            `toml:"version"`
@@ -111,6 +116,10 @@ type ResolveTarget struct {
 // 可选布尔值用指针区分沿用配置与显式关闭。
 // Dependencies 保留声明顺序。LocalDependencies 用键是否存在标识表形式的本地依赖，
 // 对应的布尔值表示该依赖是否公开。
+//
+// When 决定整个目标是否可用，Platform 中匹配的分支再补充源码、宏和依赖。
+// IncludeDirs 仅供自身编译，PublicHeaders 中的目录还会提供给使用方。
+// Assets 随产物分发，Embedded 在编译期嵌入数据。
 type Target struct {
 	WASI                  *WASIPermissions  `toml:"wasi,omitempty" json:",omitempty"`
 	Export                *TargetExport     `toml:"export,omitempty" json:",omitempty"`
@@ -184,6 +193,8 @@ type Synthesis struct {
 
 // Profile 汇总编译、链接和运行库选项。Name 取自配置表的键，
 // 不作为独立字段读写，合并前保留尚未指定的开关。
+// Linkage 决定通用 lib 目标生成静态库还是共享库。
+// CXXRuntime 单独控制 C++ 运行库的链接方式，CRT 指定 MSVC 运行库选项。
 type Profile struct {
 	CStandard        string   `toml:"c-standard"`
 	CXXStandard      string   `toml:"cxx-standard"`
@@ -245,6 +256,8 @@ type Graph struct {
 
 // Node 保存求解选中的包及构建时可用的输入。
 // 同名包可能分别用于主机和目标，沿边查找时应使用 ID。
+// NativeSourcePinned 表示已有锁记录固定了原生配方的源码归档和源码树。
+// 预编译组件无法使用时，自动回退到源码构建需要这项保证。
 type Node struct {
 	ID              string
 	Dir             string

@@ -13,6 +13,8 @@ import (
 // LeaseMode 指定资源可由多个使用者共享，还是必须由当前操作独占。零值为共享模式。
 type LeaseMode bool
 
+// 普通缓存使用者之间可共享租约，清理等需要排他的操作使用独占租约。
+// 等待锁时按固定间隔重新尝试并检查取消信号。
 const (
 	SharedLease    LeaseMode = false
 	ExclusiveLease LeaseMode = true

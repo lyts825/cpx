@@ -76,6 +76,8 @@ type resolved struct {
 // projectAction 区分读取依赖图、准备构建输入和修改工作区的操作，供共用流程决定读写范围。
 type projectAction int
 
+// 同一条解析流程按操作决定是否准备源码、更新锁或修改依赖声明。
+// 检查和元数据查询只读取工程状态。
 const (
 	buildProject projectAction = iota
 	inspectProject

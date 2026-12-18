@@ -15,6 +15,8 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
+// 线程限额包括主线程。启动入口与宿主导入名称由 WASI 线程接口约定，
+// 供模块校验和实际启动共用。
 const (
 	DefaultThreads = 16 // 包含主线程在内的活跃实例总数
 	MaxThreads     = 64

@@ -24,6 +24,8 @@ type Generator struct {
 	Args      []string          `toml:"args,omitempty"`
 }
 
+// generatorIdentifier 约束嵌入资源的符号名和生成器变量名，
+// 避免在生成源码时把任意文本当成标识符。
 var generatorIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // GeneratorArgument 只识别独占整个参数的输入或输出引用。这里检查引用语法和路径，

@@ -13,6 +13,7 @@ import (
 // Phase 同时用作计数器和输出标签的下标。增加阶段时要在 count 前声明并补齐 labels。
 type Phase int
 
+// 阶段编号直接索引记录数组，末尾的 count 仅表示容量，不能作为可计时的实际阶段。
 const (
 	Resolve Phase = iota
 	Toolchain

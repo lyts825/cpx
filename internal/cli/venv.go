@@ -186,7 +186,8 @@ func newEnvMetadata(kind, root, destination, member string, opt resolve.Options,
 // 是否显式指定特性由 FeaturesSelected 另行记录。
 func cloneFeatures(features []string) []string { return append([]string{}, features...) }
 
-// validateEnvDestination 排除文件系统根、可能覆盖工程或 Git 的目录及与共享缓存冲突的路径。工程的 .cpx 内只允许使用约定的环境位置。
+// validateEnvDestination 排除文件系统根、可能覆盖工程或 Git 的目录及与共享缓存冲突的路径。
+// 工程的 .cpx 内只允许使用约定的环境位置。
 func validateEnvDestination(path, project, cache string, m envshim.Metadata) error {
 	if filepath.Dir(path) == path || m.Kind != "ephemeral" && inside(cache, path) ||
 		inside(path, cache) || project != "" && (inside(path, project) || inside(filepath.Join(project, ".git"), path)) {

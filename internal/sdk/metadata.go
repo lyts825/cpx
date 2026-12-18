@@ -16,6 +16,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
+// 安装前缀内的三份记录分别声明文件归属、消费接口和构建来源，
+// 导出端与验证端需要约定相同的相对路径。
 const (
 	OwnerPath        = ".cpx-install.json"
 	InstallPath      = "share/cpx/install.json"
@@ -285,7 +287,11 @@ func projectInstall(pkg *model.PrebuiltPackage, dirs map[string]bool, install in
 	return nil
 }
 
+// macroName 限定预编译组件提供的宏名，只检查标识符部分，宏值由后续逻辑单独处理。
 var macroName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// moduleName 按点分隔的标识符检查 C++ 模块名称，允许冒号引出的模块分区，
+// 并保留合法的 Unicode 名称。
 var moduleName = regexp.MustCompile(`^[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*(:[\pL_][\pL\pM\p{Nd}_]*(\.[\pL_][\pL\pM\p{Nd}_]*)*)?$`)
 
 // validateInterface 核实组件类型与安装布局，

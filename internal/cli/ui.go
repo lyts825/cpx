@@ -10,6 +10,7 @@ import (
 	"cpx/internal/resolve"
 )
 
+// ANSI 样式可以组合使用，输出每个字段后由 style 统一复位，避免影响终端后续显示。
 const (
 	ansiReset  = "\x1b[0m"
 	ansiBold   = "\x1b[1m"

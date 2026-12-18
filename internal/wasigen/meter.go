@@ -2,6 +2,8 @@ package wasigen
 
 import "fmt"
 
+// 新增的全局变量通过保留名称导出给宿主。所有位均为一的值专门表示超出执行预算，
+// 不能用作普通初始额度。
 const (
 	meterFuelExport    = "__cpx_wasi_fuel_v1"
 	fuelExhaustedValue = ^uint64(0)

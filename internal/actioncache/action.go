@@ -46,6 +46,10 @@ const PrebuiltDependencySetting = "dependencies.prebuilt."
 // Action 描述一次实际构建动作。Args 用稳定的逻辑路径描述暂存输入输出，
 // Execute 必须写入调用方给出的路径。带扫描步骤的编译还要用 -MD 记录完整依赖，
 // 供执行后与扫描结果交叉核对。
+//
+// Inputs 按文件内容计算摘要。启用扫描时还要检查 SearchRoots 中的名称变化，
+// 因为新增的同名头文件可能遮蔽先前的选择。ImmutableRoots 由调用方保证不变，
+// 可直接沿用已经校验的树摘要。
 type Action struct {
 	CacheDir       string
 	Workspace      string
@@ -53,9 +57,9 @@ type Action struct {
 	Package        string
 	Name           string
 	Kind           string
-	Target         string // Identifies the diagnostic history for this target triple.
-	Profile        string // Identifies the diagnostic history for this build profile.
-	TargetName     string // Identifies the build target within its package.
+	Target         string // 按目标三元组区分诊断历史。
+	Profile        string // 按构建配置区分诊断历史。
+	TargetName     string // 标识包内的具体构建目标。
 	ToolID         string
 	Features       []string
 	Settings       []Setting
@@ -402,8 +406,8 @@ func run(ctx context.Context, a Action, staged *actionStage, fresh bool) (Result
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	// 扫描看到的依赖和真正编译时的依赖必须一致。前后两次输入校验还能识别
-	// 依赖列表未变、文件内容或搜索目录已经改变的情况。
+	// 编译时读取的依赖必须与扫描结果一致。即使依赖列表没变，
+	// 也要通过执行前后的输入校验，确认文件内容和搜索目录没有改变。
 	var observed []fileInput
 	var depErr error
 	if a.Scan != nil {

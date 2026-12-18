@@ -58,6 +58,7 @@ type Snapshot struct {
 
 // Version 用包名、版本和修订号定位条目，分别记录源码、配方树、传输归档与证明的摘要。
 // IndexProofSHA256 由加载流程补充，不写入版本 JSON。
+// Yanked 标记已撤回的版本。求解器会跳过它，除非要沿用旧锁中选定的同一修订。
 type Version struct {
 	Name              string `json:"name"`
 	Version           string `json:"version"`

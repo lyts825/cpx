@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// queryToolDevice 查询盘符对应的实际设备路径，
+// 供工作盘分配和清理时判断映射是否已被占用或更换。
 var queryToolDevice = windows.NewLazySystemDLL("kernel32.dll").NewProc("QueryDosDeviceW")
 
 // WindowsToolSandbox 管理一次本地 AppContainer 会话和临时工作盘。宿主通过 Root 暂存文件，
@@ -29,7 +31,8 @@ type WindowsToolSandbox struct {
 	closed      bool
 }
 
-// OpenWindowsToolSandbox 为当前用户创建独立的暂存目录、不带额外能力的 AppContainer 以及工作盘，不修改项目 ACL 或防火墙。创建过程中失败会回收已取得的资源。
+// OpenWindowsToolSandbox 为当前用户创建独立的暂存目录、不带额外能力的 AppContainer 和临时工作盘。
+// 无需更改工程目录的 ACL 或防火墙，初始化中途失败会释放已经取得的资源。
 func OpenWindowsToolSandbox(ctx context.Context) (_ *WindowsToolSandbox, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

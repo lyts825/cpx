@@ -20,6 +20,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// 使用保留宏区分基线探测与依赖扫描，缺失头文件的探测另设依赖目标名，
+// 便于读取扫描结果时识别。
 const (
 	probeBaseline      = "CPX_INTERNAL_PROBE_BASELINE"
 	probeScan          = "CPX_INTERNAL_PROBE_SCAN"
@@ -390,7 +392,12 @@ func probeHeaderPresent(ctx context.Context, marker string, run func(io.Writer) 
 	return found, errors.Join(ctx.Err(), <-finished)
 }
 
+// probeSourceError 只匹配带源码位置的普通编译错误，
+// 帮助区分探测代码不成立和工具本身无法正常工作。
 var probeSourceError = regexp.MustCompile(`^.+:[0-9]+:[0-9]+: error: .+$`)
+
+// probeAbsentInclude 单独识别头文件缺失诊断，
+// 避免把其他致命错误解释成目标平台缺少待探测的头文件。
 var probeAbsentInclude = regexp.MustCompile(`^.+:[0-9]+:[0-9]+: fatal error: '.+' file not found$`)
 
 // normalProbeExit 仅将未取消且进程以状态码 1 退出的错误交给普通编译诊断解析。

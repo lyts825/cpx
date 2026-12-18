@@ -13,6 +13,7 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// windowsASanDLL 指定 Windows 上 AddressSanitizer 使用的动态运行库名，供构建和分发时定位配套 DLL。
 const windowsASanDLL = "libclang_rt.asan_dynamic-x86_64.dll"
 
 // compileFlags 根据源文件后缀选取编译语言，真实任务与 IDE 共用同一套目标配置。

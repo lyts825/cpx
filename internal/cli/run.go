@@ -67,6 +67,8 @@ func phase(code string, err error) error {
 	return &phaseError{code, err}
 }
 
+// diagnostic 从诊断首行提取以大写字母开头的候选代码。
+// 只有能映射到已知退出状态的匹配才会生效。
 var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
 
 // Classify 将诊断映射为对外约定的退出状态。优先采用错误链中明确的诊断码，

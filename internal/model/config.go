@@ -11,6 +11,7 @@ import (
 	"cpx/internal/platform"
 )
 
+// 复用平台层的目标三元组，让清单条件、求解矩阵与工具链选择使用同一套平台标识。
 const (
 	WindowsTarget     = platform.WindowsTarget
 	MSVCTarget        = platform.MSVCTarget
@@ -134,6 +135,7 @@ func CXXLevel(edition string) int {
 	}
 }
 
+// cpuName 只校验 CPU 名称的字符范围，具体微架构是否可用还取决于所选编译器和目标平台。
 var cpuName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // validateProfile 校验配置中允许的运行库、优化和检测选项。空值留给默认配置补齐，

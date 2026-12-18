@@ -15,6 +15,8 @@ import (
 
 // ToolchainFile 是工程根目录内可选的工具链约束文件，与依赖锁分开维护。
 const ToolchainFile = "cpx-toolchain.toml"
+
+// maxPinBytes 限制工程工具链约束文件的最大长度，避免为少量宿主与目标记录读取异常大的输入。
 const maxPinBytes = 64 << 10
 
 // ToolchainPin 只约束独立选出的工具链身份。

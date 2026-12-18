@@ -5,6 +5,8 @@ import "fmt"
 // meterCost 区分不独立执行的结构标记、固定成本指令以及按字节、页或表项另行计费的指令。
 type meterCost uint8
 
+// 计量器根据指令类别决定是否追加扣费代码。涉及动态长度的操作需要在运行时读取实际参数，
+// 不能都按固定成本结算。
 const (
 	meterStructural meterCost = iota
 	meterUnit
@@ -116,7 +118,7 @@ func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 		if r.u32() >= globals {
 			r.reject("WASM global access is outside the original global space")
 		}
-	case op >= 0x28 && op <= 0x3e: // scalar loads and stores
+	case op >= 0x28 && op <= 0x3e: // 标量内存读写
 		if r.u32() > 3 {
 			r.reject("unsupported WASM memory alignment")
 		}
@@ -134,7 +136,7 @@ func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 		r.take(4)
 	case op == 0x44: // f64.const
 		r.take(8)
-	case op >= 0x45 && op <= 0xc4: // numeric Core 2 instructions
+	case op >= 0x45 && op <= 0xc4: // Core 2 数值指令
 	case op == 0xd0: // ref.null
 		r.referenceType()
 	case op == 0xfc:
@@ -149,7 +151,7 @@ func (r *meterReader) meterInstruction(op byte, globals uint32) meterCost {
 // 按栈顶长度所代表的字节数或表项数选择附加计量。
 func (r *meterReader) meterMiscInstruction() meterCost {
 	switch op := r.u32(); op {
-	case 0, 1, 2, 3, 4, 5, 6, 7: // saturating numeric conversions
+	case 0, 1, 2, 3, 4, 5, 6, 7: // 饱和数值转换
 	case 8: // memory.init
 		r.u32()
 		r.meterMemoryIndex()

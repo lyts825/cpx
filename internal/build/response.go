@@ -12,6 +12,8 @@ import (
 // responseThreshold 是按参数字节数估算的切换阈值，超过后尝试改用响应文件。
 const responseThreshold = 8000
 
+// gnuResponseEscapes 生成 GNU 风格响应文件时同时转义反斜杠和双引号，
+// 使带空格的路径仍能作为单一参数读取。
 var gnuResponseEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // responseArguments 将长参数序列按驱动支持的语法写入响应文件，保留必须直接传递的前缀。

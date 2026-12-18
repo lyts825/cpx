@@ -13,8 +13,7 @@ import (
 )
 
 // stageApplications 为 WASI 程序或测试模块生成随同一代视图发布的描述文件。
-// 即使链接命中也重新生成，
-// 使权限或锁文件变化能够独立生效。
+// 即使链接命中缓存也要重新生成描述文件，使权限或锁文件的变化能够独立生效。
 func stageApplications(ctx context.Context, stage string, outputs []stagedProduct, plans []*plan, opt Options) ([]stagedProduct, error) {
 	for _, p := range plans {
 		u := p.root

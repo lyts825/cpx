@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// 指定 Linux x86-64 工具链期望的动态加载器和 glibc 版本符号，
+// 宿主检查据此核实系统运行库是否兼容。
 const (
 	linuxInterpreter = "/lib64/ld-linux-x86-64.so.2"
 	glibcABI         = "GLIBC_2.17"

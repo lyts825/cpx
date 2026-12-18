@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+// 限制为审查汇编依赖而保留的字节数。读取范围不足以确认输入时应停用缓存，
+// 不能只依赖 C 编译器的依赖清单。
 const (
 	maxAssemblyAudit    = 8 << 20
 	assemblyAuditReason = "assembler dependencies are not covered by the C dependency file"

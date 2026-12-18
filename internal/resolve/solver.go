@@ -69,9 +69,8 @@ type pairing struct {
 	path         string
 }
 
-// solutionState 是从当前候选组合推导出的图。requirements 按子包聚合请求，
-// edges 按父包记录出边，
-// 便于分别计算特性并集和生成最终依赖关系。
+// solutionState 是从当前候选组合推导出的图。requirements 按子包聚合请求以计算特性并集，
+// edges 按父包记录出边，用于生成最终的依赖关系。
 type solutionState struct {
 	root         packageKey
 	requirements map[packageKey][]requirement
