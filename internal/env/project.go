@@ -21,6 +21,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// Toolchain 记录环境实际使用的工具和默认参数。工具路径相对工具链根目录保存，
+// 参数中的根目录改为可重定位占位符。
 func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	tools = tools.WithCompilerDefaults()
 	r := envshim.Toolchain{Digest: tools.ID, Flavor: tools.Flavor, CompilerTarget: tools.CompilerTarget, CacheDir: cache}
@@ -55,7 +57,9 @@ func Toolchain(cache string, tools *toolchain.Tools) envshim.Toolchain {
 	return r
 }
 
-// Project completes and publishes an export staged under the transaction root.
+// Project 在事务暂存区内把 SDK 转换成可激活的环境。先建立组件索引，
+// 再安装工具入口和适配文件，
+// 等归属清单完成后才切换可见目录。
 func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metadata, tools *toolchain.Tools,
 	executable string, state map[string][]byte, inputs map[string]model.ComponentEvidence, guard func(func() error) error) error {
 	m.Generation, m.FilesSHA256 = "", ""
@@ -74,6 +78,7 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 			return err
 		}
 	}
+	// 平铺布局只合并直接组件及其公开依赖的头文件，私有实现目录不应因此暴露给使用方。
 	if m.Layout == "flat" {
 		if err := flatHeaders(ctx, stage, envshim.PublicClosure(envshim.Index(installation), m.DirectComponents)); err != nil {
 			return err
@@ -114,6 +119,7 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 	if err := tx.publish(ctx, stage, m, state, guard); err != nil {
 		return err
 	}
+	// 临时环境以元数据修改时间记录最近一次发布，普通环境则登记到缓存中的环境注册表。
 	if m.Kind == "ephemeral" {
 		now := time.Now()
 		return os.Chtimes(filepath.Join(tx.Root, envshim.MetadataFile), now, now)
@@ -121,6 +127,8 @@ func (tx Transaction) Project(ctx context.Context, stage string, m envshim.Metad
 	return Register(ctx, m.Toolchain.CacheDir, tx.Root, m, installation.Components...)
 }
 
+// rewriteInstallation 将 SDK 的 include 移到 pkgs，逐项改写安装清单中的包含路径，
+// 为后续按组件投影预留布局。
 func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	include := filepath.Join(stage, "include")
 	if present, err := exists(include); err != nil {
@@ -171,8 +179,9 @@ func rewriteInstallation(stage string, m *envshim.Metadata) error {
 	return nil
 }
 
+// rewriteReceipt 将构建记录绑定到新的安装索引，并同步替换公开生成头在新环境中的实际路径。
 func rewriteReceipt(stage string, m *envshim.Metadata, mapping map[string]string) error {
-	// The SDK receipt is retained with the projected install identity.
+	// 只改动安装身份及路径相关字段，保留原 SDK 记录中的构建证据。
 	file := filepath.Join(stage, "share", "cpx", "build-receipt.json")
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -207,6 +216,8 @@ func rewriteReceipt(stage string, m *envshim.Metadata, mapping map[string]string
 	return platform.WriteFile(file, append(data, '\n'), 0o644)
 }
 
+// flatHeaders 将可见头文件合并到公共 include 目录。按不区分大小写的相对路径查重，
+// 内容不同时拒绝覆盖。
 func flatHeaders(ctx context.Context, root string, components []envshim.Component) error {
 	include := filepath.Join(root, "include")
 	if err := os.MkdirAll(include, 0o755); err != nil {
@@ -252,6 +263,8 @@ func flatHeaders(ctx context.Context, root string, components []envshim.Componen
 	return nil
 }
 
+// addRuntime 为 Windows 环境补入经验证的运行库并跳过 ASan 动态库，
+// Linux 共享模式则要求找到指定的 C++ 运行库。
 func addRuntime(stage string, m envshim.Metadata, tools *toolchain.Tools) error {
 	if runtime.GOOS == "windows" {
 		for _, dir := range tools.RuntimeDirs {
@@ -289,6 +302,7 @@ func addRuntime(stage string, m envshim.Metadata, tools *toolchain.Tools) error 
 	return nil
 }
 
+// copyRuntime 已有同名运行库只有摘要一致时才能复用，防止工具链文件覆盖组件自带的其他版本。
 func copyRuntime(source, dest string) error {
 	if present, err := exists(dest); err != nil {
 		return err
@@ -305,6 +319,7 @@ func copyRuntime(source, dest string) error {
 	return copyFile(source, dest, 0o755)
 }
 
+// checksum 流式读取文件计算 SHA-256，读取与关闭时的错误一并返回。
 func checksum(name string) (string, error) {
 	f, err := os.Open(name)
 	if err != nil {

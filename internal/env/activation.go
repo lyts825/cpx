@@ -10,6 +10,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// BuildChildEnv 为子进程生成环境副本。将当前工具入口放到搜索路径前端，
+// 严格隔离时移除宿主编译和包查找覆盖项。
 func BuildChildEnv(root string, m envshim.Metadata, current []string, runtimePath bool) []string {
 	value := func(name string) string { return envshim.Value(current, name) }
 	values := map[string]string{
@@ -27,6 +29,7 @@ func BuildChildEnv(root string, m envshim.Metadata, current []string, runtimePat
 	} else {
 		values["PKG_CONFIG_PATH"] = envshim.Prepend(pc, value("PKG_CONFIG_PATH"))
 	}
+	// 仅当调用方需要运行时路径且环境中确有 Linux 共享库时才修改动态库搜索顺序。
 	if runtimePath && strings.Contains(m.Target, "linux") {
 		lib := filepath.Join(root, "lib")
 		entries, _ := os.ReadDir(lib)
@@ -40,6 +43,8 @@ func BuildChildEnv(root string, m envshim.Metadata, current []string, runtimePat
 	return envshim.UpdateEnvironment(current, values, remove)
 }
 
+// activationVars 列出激活时会写入或清除的变量，退出时需一并还原，
+// 包括严格模式临时屏蔽的宿主设置。
 func activationVars(isolation string) []string {
 	vars := []string{"CPX_ENV", "PATH", "CC", "CXX", "AR", "CMAKE_TOOLCHAIN_FILE", "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH"}
 	if isolation == "strict" {
@@ -49,12 +54,19 @@ func activationVars(isolation string) []string {
 	return vars
 }
 
+// shellQuote 将值作为 Bash 或 Zsh 的单引号字面量写出，遇到内嵌单引号时切换引用方式。
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-func psQuote(s string) string    { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// psQuote 按 PowerShell 的单引号字面量规则把内部单引号写成两个。
+func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// fishQuote 在 fish 的单引号字符串中同时转义反斜杠与单引号，避免路径和提示符被错误解析。
 func fishQuote(s string) string {
 	return "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(s) + "'"
 }
 
+// Activation 按目标 Shell 生成激活脚本。指定 root 时可直接在当前会话求值，
+// 留空时由脚本自身位置推导根目录。
 func Activation(shell, root string, m envshim.Metadata) (string, error) {
 	vars := activationVars(m.Isolation)
 	var b strings.Builder
@@ -62,6 +74,7 @@ func Activation(shell, root string, m envshim.Metadata) (string, error) {
 	case "bash", "zsh":
 		b.WriteString("if [ \"${_CPX_ACTIVE-}\" = 1 ] && command -v deactivate >/dev/null 2>&1; then deactivate nondestructive; fi\n")
 		b.WriteString("deactivate() {\n")
+		// 分别记录变量是否存在及原值，退出时才能区分原本未定义和已定义为空串的变量。
 		for _, v := range append(vars, "PS1") {
 			fmt.Fprintf(&b, "  if [ \"${_CPX_OLD_HAS_%[1]s-}\" = 1 ]; then %[1]s=\"$_CPX_OLD_%[1]s\"; export %[1]s; else unset %[1]s; fi\n  unset _CPX_OLD_HAS_%[1]s _CPX_OLD_%[1]s\n", v)
 		}
@@ -135,6 +148,7 @@ func Activation(shell, root string, m envshim.Metadata) (string, error) {
 		}
 		fmt.Fprintf(&b, "if not set -q CPX_ENV_DISABLE_PROMPT; and functions -q fish_prompt\n  functions -c fish_prompt _cpx_old_prompt\n  function fish_prompt\n    printf '%%s' %s\n    _cpx_old_prompt\n  end\nend\nset -g _CPX_ACTIVE 1\n", fishQuote("(cpx:"+m.Prompt+") "))
 	case "cmd":
+		// 批处理依赖脚本自身位置。直接激活时转为调用已安装的脚本，路径中的百分号必须转义。
 		if root != "" {
 			return fmt.Sprintf("@call \"%s\"\r\n", strings.ReplaceAll(filepath.Join(root, "activate.bat"), "%", "%%")), nil
 		}
@@ -160,6 +174,8 @@ func Activation(shell, root string, m envshim.Metadata) (string, error) {
 	return b.String(), nil
 }
 
+// writeBatchDeactivate 为 cmd 单独生成退出脚本，逐项恢复或清除激活前的变量与提示符，
+// 最后移除活动标记。
 func writeBatchDeactivate(root string, m envshim.Metadata) error {
 	var b strings.Builder
 	for _, v := range append(activationVars(m.Isolation), "PROMPT") {

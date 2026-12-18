@@ -12,16 +12,24 @@ import (
 	"strings"
 )
 
+// pcFile 保存单个 .pc 文件中的字段和变量，延迟到查询时再展开变量引用。
 type pcFile struct {
 	fields, variables map[string]string
 }
 
+// pcVariable 识别以美元符号和花括号包围的变量名，供字段及嵌套变量展开。
 var pcVariable = regexp.MustCompile(`\$\{([^}]+)\}`)
+
+// pcRequirement 从剩余文本开头读取一个包名及其可选的版本比较表达式。
 var pcRequirement = regexp.MustCompile(`^\s*([A-Za-z0-9_.+\-]+)\s*(?:(<=|>=|!=|=|<|>)\s*([^\s,]+))?`)
+
+// versionPart 为版本比较分别提取连续数字和英文字母，标点仅分隔各段。
 var versionPart = regexp.MustCompile(`[0-9]+|[a-zA-Z]+`)
 
+// requirement 表示一次包查询或 Requires 声明中的单项版本约束，操作符为空表示未限制版本。
 type requirement struct{ name, operator, version string }
 
+// requirements 按逗号或空白分隔连续读取依赖，解析不了的剩余文本作为错误返回。
 func requirements(text string) ([]requirement, error) {
 	var result []requirement
 	for text = strings.Trim(text, " ,\t\r\n"); text != ""; text = strings.Trim(text, " ,\t\r\n") {
@@ -35,6 +43,8 @@ func requirements(text string) ([]requirement, error) {
 	return result, nil
 }
 
+// compareVersion 依次比较数字段和字母段。两侧都是数字时先去前导零再比较长度，
+// 避免大整数解析溢出。
 func compareVersion(a, b string) int {
 	x, y := versionPart.FindAllString(a, -1), versionPart.FindAllString(b, -1)
 	for i := range min(len(x), len(y)) {
@@ -52,6 +62,7 @@ func compareVersion(a, b string) int {
 	return cmp.Compare(len(x), len(y))
 }
 
+// meets 将版本比较结果应用到给定约束，未指定约束时直接接受。
 func meets(version, operator, expected string) bool {
 	n := compareVersion(version, expected)
 	switch operator {
@@ -73,6 +84,8 @@ func meets(version, operator, expected string) bool {
 	return false
 }
 
+// readPC 按路径顺序读取首个存在的 .pc 文件，合并续行并区分变量与字段，
+// 最后应用命令行变量覆盖项。
 func readPC(dirs []string, name string, overrides map[string]string) (pcFile, error) {
 	for _, dir := range dirs {
 		file := filepath.Join(dir, name+".pc")
@@ -103,6 +116,7 @@ func readPC(dirs []string, name string, overrides map[string]string) (pcFile, er
 	return pcFile{}, fmt.Errorf("未找到 pkg-config 包 %q", name)
 }
 
+// expand 迭代展开嵌套变量，结果稳定就提前结束，限制轮数与下一轮的输入长度以约束循环引用。
 func (p pcFile) expand(text string) string {
 	for i := 0; i < 32 && len(text) <= 1<<20; i++ {
 		next := pcVariable.ReplaceAllStringFunc(text, func(s string) string { return p.variables[s[2:len(s)-1]] })
@@ -114,6 +128,7 @@ func (p pcFile) expand(text string) string {
 	return text
 }
 
+// pcWords 按引号、空白与受支持的转义拆分参数，保留被引用的路径内空格，不调用外部 Shell。
 func pcWords(s string) []string {
 	var words []string
 	var b strings.Builder
@@ -146,6 +161,8 @@ func pcWords(s string) []string {
 	return words
 }
 
+// pcFlags 根据查询类型筛选编译或链接参数。静态查询还要合并 Libs.private，
+// 带独立值的选项成组处理。
 func pcFlags(files []pcFile, flag string, static bool, selection string) []string {
 	var result []string
 	seen := make(map[string]bool)
@@ -173,6 +190,7 @@ func pcFlags(files []pcFile, flag string, static bool, selection string) []strin
 			key := strings.Join(tokens, "\x00")
 			if (selection == "" || selection == group) && !seen[key] {
 				result = append(result, tokens...)
+				// 编译参数和库目录只保留首次出现的位置，重复的链接库可能影响解析顺序，需要保留。
 				if flag == "Cflags" || group == "L" {
 					seen[key] = true
 				}
@@ -182,6 +200,8 @@ func pcFlags(files []pcFile, flag string, static bool, selection string) []strin
 	return result
 }
 
+// PkgConfig 处理环境中的 pkg-config 查询，
+// 支持按指定搜索范围读取包、递归核对版本并输出所需字段或参数。
 func PkgConfig(root, isolation string, args []string, out, errOut io.Writer) int {
 	var requested []string
 	var cflags, libs, static, versions, list, silent, errorsToStdout bool
@@ -254,6 +274,7 @@ func PkgConfig(root, isolation string, args []string, out, errOut io.Writer) int
 		}
 		return 1
 	}
+	// 显式设置的 PKG_CONFIG_LIBDIR 替换默认搜索列表。否则仅在继承模式下前置宿主的额外路径。
 	dirs := []string{filepath.Join(root, "lib", "pkgconfig")}
 	if value, present := os.LookupEnv("PKG_CONFIG_LIBDIR"); present {
 		dirs = filepath.SplitList(value)
@@ -297,6 +318,7 @@ func PkgConfig(root, isolation string, args []string, out, errOut io.Writer) int
 				return err
 			}
 		}
+		// 同一个包可能经不同依赖边获得不同约束。即使已读过文件，也要逐次核对本条边的版本要求。
 		if !meets(p.expand(p.fields["Version"]), r.operator, r.version) {
 			return fmt.Errorf("pkg-config: %s 不满足 %s %s", r.name, r.operator, r.version)
 		}
@@ -343,6 +365,7 @@ func PkgConfig(root, isolation string, args []string, out, errOut io.Writer) int
 			fmt.Fprintln(out, p.expand(p.variables[variable]))
 		}
 	}
+	// 逆序递归得到的是依赖优先的后序列表。反转后引用方排在库之前，便于链接器按顺序解析符号。
 	slices.Reverse(ordered)
 	var flags []string
 	if cflags {

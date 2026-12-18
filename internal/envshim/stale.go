@@ -14,10 +14,9 @@ import (
 	"cpx/internal/model"
 )
 
-// WorkspaceDigest covers the actual root and member declarations used by the
-// compiler even when a user edits cpx.toml without regenerating the lock.
-// Environment inheritance is tracked separately, so editing one unrelated
-// profile or environment does not invalidate every other environment.
+// WorkspaceDigest 对实际使用的工作区、成员声明和工具链固定信息取摘要，
+// 即使锁文件未更新也能识别清单变化。
+// 只纳入选定配置，环境继承另行跟踪，避免无关配置的编辑令所有环境过期。
 func WorkspaceDigest(root, profile string) (string, error) {
 	m, err := model.LoadManifest(root)
 	if err != nil {
@@ -50,12 +49,14 @@ func WorkspaceDigest(root, profile string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// 同时写入目录和序列化内容的字节数，避免不同成员边界产生相同的拼接结果。
 		fmt.Fprintf(h, "%d:%s%d:", len(dir), dir, len(data))
 		h.Write(data)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
+// lockMatches 比较锁文件与环境记录的摘要。只有原来就没有记录摘要时，锁文件缺失才算一致。
 func lockMatches(file, expected string) bool {
 	f, err := os.Open(file)
 	if err != nil {
@@ -69,8 +70,8 @@ func lockMatches(file, expected string) bool {
 	return fmt.Sprintf("%x", h.Sum(nil)) == expected
 }
 
-// A moved project environment can still be used as a read-only snapshot.
-// If the project is present, never silently mix new declarations with old files.
+// StaleReasons 列出命名环境、工作区或锁文件的变化。项目已移走时允许保留只读快照，
+// 项目仍存在时则检查现有声明是否与环境匹配。
 func StaleReasons(root string, m Metadata) []string {
 	var result []string
 	lock := filepath.Join(root, "cpx-env.lock")
@@ -103,6 +104,8 @@ func StaleReasons(root string, m Metadata) []string {
 	return result
 }
 
+// RequireCurrent 在启动工具前检查组件来源撤销策略和环境过期状态。旧环境即使没有代次，
+// 也必须先经过撤销检查。
 func RequireCurrent(root string, m Metadata) error {
 	policy, err := model.LoadRevocations()
 	if err != nil {

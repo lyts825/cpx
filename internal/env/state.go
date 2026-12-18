@@ -17,6 +17,7 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// Entry 保存环境注册表条目，记录目录、平台、工具链和被该环境引用的组件构建身份。
 type Entry struct {
 	Path      string    `json:"path"`
 	Kind      string    `json:"kind"`
@@ -27,11 +28,13 @@ type Entry struct {
 	Updated   time.Time `json:"updated"`
 }
 
+// hasEnvironment 通过元数据文件是否存在快速筛选注册表记录，不在此处做完整的内容校验。
 func hasEnvironment(root string) bool {
 	ok, _ := exists(filepath.Join(root, envshim.MetadataFile))
 	return ok
 }
 
+// registry 对环境注册表的读、改、写全过程持独占锁。只在编辑回调确认内容变化时写回。
 func registry(ctx context.Context, cache string, create bool, edit func([]Entry) ([]Entry, bool)) ([]Entry, error) {
 	dir := filepath.Join(cache, "envs")
 	file := filepath.Join(dir, "registry.json")
@@ -69,10 +72,12 @@ func registry(ctx context.Context, cache string, create bool, edit func([]Entry)
 	return entries, nil
 }
 
+// samePath 清理路径后按宿主文件名规则比较，Windows 上忽略大小写差异。
 func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b) || os.PathSeparator == '\\' && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
+// Register 按环境路径替换旧登记，稳定排序组件构建标识和环境列表，保留更新时间。
 func Register(ctx context.Context, cache, root string, m envshim.Metadata, components ...envshim.Component) error {
 	var builds []string
 	for _, c := range components {
@@ -90,6 +95,8 @@ func Register(ctx context.Context, cache, root string, m envshim.Metadata, compo
 	return err
 }
 
+// List 只返回仍有元数据的绝对路径记录。keepExpired 控制是否保留磁盘上的失效条目，
+// 不改变返回结果。
 func List(ctx context.Context, cache string, keepExpired bool) ([]Entry, error) {
 	return registry(ctx, cache, false, func(entries []Entry) ([]Entry, bool) {
 		old := len(entries)
@@ -100,6 +107,7 @@ func List(ctx context.Context, cache string, keepExpired bool) ([]Entry, error) 
 	})
 }
 
+// unregister 仅移除匹配路径的登记，不存在时不创建注册表，也不重写已有内容。
 func unregister(ctx context.Context, cache, root string) error {
 	_, err := registry(ctx, cache, false, func(entries []Entry) ([]Entry, bool) {
 		old := len(entries)
@@ -109,6 +117,8 @@ func unregister(ctx context.Context, cache, root string) error {
 	return err
 }
 
+// Clean 独占并重新读取项目环境，在确认整个目录的归属后删除并注销。
+// 独立环境及其可编辑状态会保留。
 func Clean(ctx context.Context, root string) error {
 	m, err := envshim.LoadMetadata(root)
 	if strings.HasPrefix(fmt.Sprint(err), "ENV_NOT_FOUND:") {
@@ -141,6 +151,8 @@ func Clean(ctx context.Context, root string) error {
 	return unregister(ctx, m.Toolchain.CacheDir, root)
 }
 
+// PruneEphemeral 筛选早于截止时间的受管临时环境。预演只计数，
+// 实际删除前取得租约并再次核对归属。
 func PruneEphemeral(cache string, cutoff time.Time, dry bool) (int, error) {
 	base := filepath.Join(cache, "envs")
 	entries, err := os.ReadDir(base)
@@ -193,6 +205,7 @@ func PruneEphemeral(cache string, cutoff time.Time, dry bool) (int, error) {
 	return count, nil
 }
 
+// Info 汇总环境身份、组件数量、工具链可用性和项目状态，另列需要重新同步的原因。
 type Info struct {
 	envshim.Metadata
 	Path            string   `json:"path"`
@@ -203,6 +216,7 @@ type Info struct {
 	Stale           bool     `json:"stale"`
 }
 
+// Inspect 核验元数据和组件索引，查看当前工具文件及项目清单。项目已移走时保留只读环境信息。
 func Inspect(root, bundle string) (Info, error) {
 	m, err := envshim.LoadMetadata(root)
 	if err != nil {
@@ -239,6 +253,8 @@ func Inspect(root, bundle string) (Info, error) {
 	return info, nil
 }
 
+// PrepareState 将独立环境的外部清单和锁映射到内部求解目录。初次创建提供缺省清单，
+// 外层锁已删除时同步移除旧副本。
 func (tx Transaction) PrepareState(target, name string) (string, error) {
 	dir := filepath.Join(tx.Root, ".cpx-state")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -270,6 +286,8 @@ func (tx Transaction) PrepareState(target, name string) (string, error) {
 	return dir, nil
 }
 
+// StateFiles 读取求解目录中的两份状态文件，按独立环境使用的外部文件名返回，
+// 供事务一起发布。
 func StateFiles(dir string) (map[string][]byte, error) {
 	state := make(map[string][]byte)
 	for _, ext := range []string{"toml", "lock"} {
@@ -282,6 +300,7 @@ func StateFiles(dir string) (map[string][]byte, error) {
 	return state, nil
 }
 
+// writeChanged 只在内容摘要变化或目标不存在时写入文件，避免无关修改时间导致环境过期。
 func writeChanged(name string, data []byte) error {
 	before, err := os.ReadFile(name)
 	if err == nil && envshim.Digest(before) == envshim.Digest(data) {
@@ -293,6 +312,8 @@ func writeChanged(name string, data []byte) error {
 	return platform.WriteFile(name, data, 0o644)
 }
 
+// SyncState 将求解结果写回独立环境。先保留旧清单，
+// 若第二步写锁失败则回滚清单并报告两步错误。
 func (tx Transaction) SyncState(dir string) error {
 	state, err := StateFiles(dir)
 	if err != nil {

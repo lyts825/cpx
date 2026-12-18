@@ -12,6 +12,8 @@ import (
 	"cpx/internal/sdkglue"
 )
 
+// writeGlue 在环境的 lib 目录生成工具链入口和组件适配文件，
+// 共用 SDK 的别名、版本和依赖处理规则。
 func writeGlue(root string, m envshim.Metadata, install envshim.Installation) error {
 	write := func(name, text string) error {
 		return platform.WriteFile(filepath.Join(root, "lib", filepath.FromSlash(name)), []byte(text), 0o644)
@@ -22,6 +24,8 @@ func writeGlue(root string, m envshim.Metadata, install envshim.Installation) er
 	return sdkglue.Generate(install.Components, write)
 }
 
+// cmakeToolchain 生成 CMake 工具链文件，从脚本所在目录定位当前环境，
+// 设置编译器、包查找路径及目标运行库选项。
 func cmakeToolchain(m envshim.Metadata) string {
 	var b strings.Builder
 	b.WriteString("get_filename_component(_cpx_env \"${CMAKE_CURRENT_LIST_DIR}/../..\" ABSOLUTE)\n")
@@ -46,6 +50,7 @@ func cmakeToolchain(m envshim.Metadata) string {
 		fmt.Fprintf(&b, "set(CMAKE_MSVC_RUNTIME_LIBRARY %q)\n", value)
 		b.WriteString("set(CMAKE_C_COMPILER_TARGET x86_64-pc-windows-msvc)\nset(CMAKE_CXX_COMPILER_TARGET x86_64-pc-windows-msvc)\n")
 	}
+	// WASI 交叉编译使用静态库试编译，在此结束以免追加仅适用于宿主的动态装载设置。
 	if model.IsWASI(m.Target) {
 		b.WriteString("set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_SYSTEM_PROCESSOR wasm32)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\nset(CMAKE_EXECUTABLE_SUFFIX_C .wasm)\nset(CMAKE_EXECUTABLE_SUFFIX_CXX .wasm)\n")
 		return b.String()
@@ -54,8 +59,8 @@ func cmakeToolchain(m envshim.Metadata) string {
 		b.WriteString("list(APPEND CMAKE_BUILD_RPATH \"${_cpx_env}/lib\")\n")
 	}
 	if m.Toolchain.Flavor == "zig" {
-		// Zig 0.14's linker driver rejects the dependency-file argument
-		// emitted by recent CMake when it identifies the driver as Clang.
+		// 较新的 CMake 把驱动识别为 Clang 后会请求链接依赖文件，
+		// Zig 0.14 的链接驱动无法接收该参数。
 		b.WriteString("set(CMAKE_LINK_DEPENDS_USE_LINKER FALSE)\n")
 	}
 	if runtime.GOOS == "linux" && m.CXXRuntime == "shared" {

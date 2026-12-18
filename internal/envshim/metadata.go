@@ -1,4 +1,5 @@
-// Package envshim implements the standalone environment executables.
+// Package envshim 实现环境目录中的独立工具入口，
+// 负责读取环境和组件索引、检查状态并转交编译、链接或包查询命令。
 package envshim
 
 import (
@@ -18,14 +19,19 @@ import (
 	"cpx/internal/platform"
 )
 
+// MetadataFile 是环境的根元数据文件，也是发布事务最后切换的标记。
 const MetadataFile = "cpx-env.json"
+
+// InstallFile 是安装清单的兼容路径，未使用代次索引的旧环境从这里读取。
 const InstallFile = "share/cpx/install.json"
 
+// Tool 保存工具链根内的程序路径与默认参数，参数中的工具链占位符在启动前展开。
 type Tool struct {
 	Path string   `json:"path"`
 	Args []string `json:"args,omitempty"`
 }
 
+// Toolchain 提供独立工具入口所需的工具身份、定位信息和每种驱动的调用方式。
 type Toolchain struct {
 	Digest         string   `json:"digest"`
 	Flavor         string   `json:"flavor"`
@@ -39,6 +45,8 @@ type Toolchain struct {
 	RuntimeDirs    []string `json:"runtime_dirs"`
 }
 
+// Metadata 描述当前环境的绑定目标、依赖选择、隔离和布局策略。
+// 代次与摘要把该记录绑定到组件索引和归属清单，项目环境还记录检查过期状态所需的输入身份。
 type Metadata struct {
 	Generation        string            `json:"generation,omitempty"`
 	FilesSHA256       string            `json:"files_sha256,omitempty"`
@@ -74,13 +82,16 @@ type Metadata struct {
 	RegistryDir       string            `json:"registry_dir,omitempty"`
 }
 
+// Edge 描述组件间的依赖关系，WholeArchive 表示该目标需要整库链接。
 type Edge struct {
 	Package, Target string
 	WholeArchive    bool
 }
 
+// ID 将依赖边转换为与组件索引一致的包名和目标名组合。
 func (e Edge) ID() string { return e.Package + "/" + e.Target }
 
+// Interface 汇总一个组件提供的编译和链接接口，保留公开与私有依赖的区别及各自顺序。
 type Interface struct {
 	Name, Kind, Library, ImportLibrary    string
 	IncludeDirs, Defines, SystemLibraries []string
@@ -90,6 +101,8 @@ type Interface struct {
 	CABI                                  bool `json:",omitempty"`
 }
 
+// Component 将组件来源、构建身份和产物摘要与消费接口关联，
+// 供工具入口解析实际头文件及库路径。
 type Component struct {
 	BuildID         string                 `json:"build_id,omitempty"`
 	ArtifactDigest  string                 `json:"artifact_sha256,omitempty"`
@@ -112,8 +125,11 @@ type Component struct {
 	Interface       Interface              `json:"interface"`
 }
 
+// ID 返回组件在当前安装索引中的键，区分同一包的多个目标。
 func (c Component) ID() string { return c.Package + "/" + c.Interface.Name }
 
+// Installation 保存同一代次的全部组件和共同的构建身份，既可从 SDK 清单读取，
+// 也可从环境索引读取。
 type Installation struct {
 	Generation     string      `json:"generation,omitempty"`
 	Target         string      `json:"target,omitempty"`
@@ -124,13 +140,16 @@ type Installation struct {
 	Components     []Component `json:"components"`
 }
 
+// Digest 计算原始字节的 SHA-256，使用与环境元数据一致的小写十六进制格式。
 func Digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// isDigest 检查代次和组件摘要是否为完整的小写十六进制值。
 func isDigest(value string) bool {
 	_, err := hex.DecodeString(value)
 	return len(value) == 64 && err == nil && value == strings.ToLower(value)
 }
 
+// IndexFile 为已校验的代次选择组件索引路径，旧环境没有代次字段时回退到安装清单。
 func (m Metadata) IndexFile() string {
 	if m.Generation == "" {
 		return InstallFile
@@ -138,11 +157,14 @@ func (m Metadata) IndexFile() string {
 	return path.Join("generations", m.Generation[:20], "components.json")
 }
 
+// relative 验证记录中的文件名为规范的本地相对路径，禁止卷名和上级目录越界。
 func relative(name string) bool {
 	return name != "." && filepath.IsLocal(filepath.FromSlash(name)) &&
 		!strings.ContainsAny(name, "\\:\x00") && path.Clean(name) == name
 }
 
+// LoadMetadata 限量读取环境元数据，检查格式、环境类型、工具路径和各组摘要。
+// 缺少环境与内容损坏分别报告。
 func LoadMetadata(root string) (Metadata, error) {
 	var m Metadata
 	data, err := readLimit(filepath.Join(root, MetadataFile), 1<<20)
@@ -176,6 +198,8 @@ func LoadMetadata(root string) (Metadata, error) {
 	return m, nil
 }
 
+// LoadInstallation 验证组件索引的字节摘要和代次，
+// 再核对组件唯一性、目录范围、依赖边及直接组件。
 func LoadInstallation(root string, m Metadata) (Installation, error) {
 	var install Installation
 	if m.Generation != "" && !isDigest(m.Generation) {
@@ -198,6 +222,7 @@ func LoadInstallation(root string, m Metadata) (Installation, error) {
 	for _, c := range install.Components {
 		i := c.Interface
 		prefix := ""
+		// 新布局中每个组件只引用本次构建记录所在目录内的头文件和库，不能串用其他组件或代次的路径。
 		if m.Generation != "" {
 			if !isDigest(c.BuildID) || !isDigest(c.ArtifactDigest) || !relative(c.Receipt) || !strings.HasPrefix(c.Receipt, path.Dir(m.IndexFile())+"/pkgs/") ||
 				!strings.HasSuffix(c.Receipt, "/"+c.BuildID[:20]+"/receipt.json") {
@@ -229,6 +254,7 @@ func LoadInstallation(root string, m Metadata) (Installation, error) {
 	return install, nil
 }
 
+// readLimit 要求普通文件且读取量不超过上限，避免检查文件大小之后内容增长导致超量读取。
 func readLimit(file string, limit int64) ([]byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -249,6 +275,7 @@ func readLimit(file string, limit int64) ([]byte, error) {
 	return data, err
 }
 
+// CacheDir 按环境变量、记录的缓存位置和平台默认目录的顺序定位缓存。
 func (m Metadata) CacheDir() string {
 	if dir := os.Getenv("CPX_CACHE_DIR"); dir != "" {
 		return dir
@@ -263,6 +290,7 @@ func (m Metadata) CacheDir() string {
 	return dir
 }
 
+// ToolRoot 显式工具目录优先，否则按工具链摘要定位缓存。MSVC 使用独立目录。
 func (m Metadata) ToolRoot() string {
 	if m.Toolchain.Root != "" {
 		return m.Toolchain.Root
@@ -273,6 +301,7 @@ func (m Metadata) ToolRoot() string {
 	return filepath.Join(m.CacheDir(), "toolchains", m.Toolchain.Digest)
 }
 
+// Program 按宿主平台生成环境 bin 目录下的程序路径，在 Windows 上补齐可执行后缀。
 func Program(root, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -280,6 +309,7 @@ func Program(root, name string) string {
 	return filepath.Join(root, "bin", name)
 }
 
+// Index 以组件标识建立查找表。加载时还会比较表长与原列表长度以发现重复项。
 func Index(install Installation) map[string]Component {
 	index := make(map[string]Component, len(install.Components))
 	for _, c := range install.Components {
@@ -288,6 +318,7 @@ func Index(install Installation) map[string]Component {
 	return index
 }
 
+// PublicClosure 从直接组件按声明顺序广度优先遍历公开依赖，每个组件只贡献一次编译接口。
 func PublicClosure(index map[string]Component, roots []string) []Component {
 	var result []Component
 	seen := make(map[string]bool)

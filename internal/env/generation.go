@@ -18,8 +18,8 @@ import (
 	"cpx/internal/platform"
 )
 
-// The build identity never incorporates its own binary outputs. Header contents
-// are public inputs, including for packages that perform no compiler actions.
+// variantInput 界定组件构建身份的输入范围，避免把本次二进制输出纳入自身身份。
+// 公开头属于输入，即使纯头文件包没有编译动作也要参与计算。
 type variantInput struct {
 	Schema    int                     `json:"schema"`
 	Target    string                  `json:"target"`
@@ -30,6 +30,8 @@ type variantInput struct {
 	Headers   []ownedFile             `json:"public_headers,omitempty"`
 }
 
+// componentReceipt 分别保存构建输入身份与实际产物集合的摘要，
+// 使消费方可以区分配置变化和产物变化。
 type componentReceipt struct {
 	BuildID        string       `json:"build_id"`
 	ArtifactDigest string       `json:"artifact_sha256"`
@@ -37,12 +39,14 @@ type componentReceipt struct {
 	Files          []ownedFile  `json:"files"`
 }
 
+// componentPlan 保存组件记录及源路径、组件内路径之间的双向映射，供复制和改写消费接口共用。
 type componentPlan struct {
 	receipt componentReceipt
 	paths   map[string]string
 	sources map[string]string
 }
 
+// contentID 对结构化内容的紧凑 JSON 字节计算摘要，统一组件、文件集合和代次的身份算法。
 func contentID(v any) (string, error) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -51,6 +55,8 @@ func contentID(v any) (string, error) {
 	return envshim.Digest(body), nil
 }
 
+// componentFiles 收集组件公开头、库、运行库、许可证及模块文件，
+// 检查目标重名并分开计算输入和产物的摘要。
 func componentFiles(ctx context.Context, stage string, c envshim.Component, input model.ComponentEvidence, m envshim.Metadata) (componentPlan, error) {
 	p := componentPlan{paths: map[string]string{}, sources: map[string]string{}}
 	seen := map[string]string{}
@@ -86,6 +92,7 @@ func componentFiles(ctx context.Context, stage string, c envshim.Component, inpu
 		p.sources[dst] = src
 		return nil
 	}
+	// 按包含目录的原先顺序分配编号，使同名头各自保留路径且不改变编译器的查找顺序。
 	for i, dir := range c.Interface.IncludeDirs {
 		base := fmt.Sprintf("include/%d", i)
 		p.paths[dir] = base
@@ -126,6 +133,8 @@ func componentFiles(ctx context.Context, stage string, c envshim.Component, inpu
 	return p, err
 }
 
+// project 把组件变体投影到按包名、版本和构建标识组织的目录，
+// 在安装索引中改写库、头文件和模块路径。
 func (p componentPlan) project(ctx context.Context, stage, base, cache string, c *envshim.Component, mapping map[string]string) error {
 	r := p.receipt
 	version := cmp.Or(c.Version, "0.0.0")
@@ -166,7 +175,7 @@ func (p componentPlan) project(ctx context.Context, stage, base, cache string, c
 	}
 	c.Interface.Library = rewrite(c.Interface.Library)
 	c.Interface.ImportLibrary = rewrite(c.Interface.ImportLibrary)
-	// Receipts retain their logical, generation-independent paths.
+	// 组件记录需保留与代次无关的逻辑路径，改写安装索引之前先复制各个切片。
 	remap := func(values []string) []string {
 		result := slices.Clone(values)
 		for i, v := range result {
@@ -185,6 +194,7 @@ func (p componentPlan) project(ctx context.Context, stage, base, cache string, c
 	return err
 }
 
+// writeDocument 将带缩进和末尾换行的完整 JSON 字节写到指定位置，返回与磁盘内容对应的摘要。
 func writeDocument(root, name string, v any) (string, error) {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -194,8 +204,8 @@ func writeDocument(root, name string, v any) (string, error) {
 	return envshim.Digest(data), platform.WriteFile(filepath.Join(root, filepath.FromSlash(name)), data, 0644)
 }
 
-// The CLI, compiler shims and CMake bridge read byte-identical component
-// indexes. The old install path is a private compatibility copy.
+// createGeneration 根据组件构建身份和产物摘要生成环境代次，再创建统一的组件索引。
+// CLI、编译器入口及 CMake 读取相同字节，旧的安装路径保留一份兼容副本。
 func createGeneration(ctx context.Context, stage string, m *envshim.Metadata, install *envshim.Installation, inputs map[string]model.ComponentEvidence) error {
 	plans := make([]componentPlan, len(install.Components))
 	var ids [][2]string
@@ -223,6 +233,7 @@ func createGeneration(ctx context.Context, stage string, m *envshim.Metadata, in
 			return err
 		}
 	}
+	// 所有组件的相对路径都已切换到新代次，此时才可计算最终索引摘要并更新构建记录。
 	if m.InstallSHA256, err = writeDocument(stage, m.IndexFile(), install); err != nil {
 		return err
 	}

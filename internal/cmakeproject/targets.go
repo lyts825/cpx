@@ -9,16 +9,19 @@ import (
 	"cpx/internal/model"
 )
 
+// usage 保存头文件目录、预处理宏和最低语言标准，同一结构分别表示自身与消费方的需求。
 type usage struct {
 	includes, defines []string
 	c, cxx            string
 }
 
+// link 暂存链接项、声明位置和可见性，等全部目标声明完成后再解析别名和引用。
 type link struct {
 	decl        command
 	name, scope string
 }
 
+// target 关联原始声明和原生目标，将编译本目标所需的配置与传给下游的公开接口分开。
 type target struct {
 	decl    command
 	model   model.Target
@@ -27,6 +30,8 @@ type target struct {
 	links   []link
 }
 
+// addTarget 注册可执行目标、库或指向已声明目标的别名，
+// 按显式库类型或 BUILD_SHARED_LIBS 确定链接方式。
 func (p *project) addTarget(c command, dir string, args []string, scope map[string]string) error {
 	if len(args) == 0 {
 		return c.invalid("需要目标名")
@@ -63,6 +68,7 @@ func (p *project) addTarget(c command, dir string, args []string, scope map[stri
 		return c.unsupported("目标类型或选项 %q", rest[0])
 	}
 	t := &target{decl: c, model: model.Target{Name: name, Kind: kind}}
+	// 在目标声明处捕获默认语言标准，后续作用域变化不应回写已建立的目标。
 	if kind != "header-only" {
 		var err error
 		if standard, exists := p.lookup(scope, "CMAKE_C_STANDARD"); exists && standard != "" {
@@ -84,6 +90,8 @@ func (p *project) addTarget(c command, dir string, args []string, scope map[stri
 	return nil
 }
 
+// addSource 只把可编译的源文件加入目标，并将其规范为项目相对路径。
+// 纯接口库不允许带编译单元。
 func (p *project) addSource(t *target, c command, dir, source string) error {
 	file, err := p.path(c, dir, source, false)
 	if err != nil {
@@ -94,7 +102,7 @@ func (p *project) addSource(t *target, c command, dir, source string) error {
 	}
 	switch strings.ToLower(filepath.Ext(file)) {
 	case ".h", ".hh", ".hpp", ".hxx", ".inl":
-		return nil // These entries are already discovered through include dependencies.
+		return nil // 头文件由包含依赖发现，无需单独编译。
 	case ".c", ".cc", ".cpp", ".cxx", ".c++", ".cp":
 		if t.model.Kind == "header-only" {
 			return c.unsupported("INTERFACE 库的可编译源码")
@@ -107,6 +115,8 @@ func (p *project) addSource(t *target, c command, dir, source string) error {
 	return nil
 }
 
+// targetCommand 解析 target_* 命令中可重复切换的作用域，
+// 按属性类型分别登记源码、包含目录、宏、标准和链接项。
 func (p *project) targetCommand(c command, dir string, args []string) error {
 	if len(args) == 0 || p.targets[args[0]] == nil {
 		return c.invalid("需要已声明的目标")
@@ -117,7 +127,7 @@ func (p *project) targetCommand(c command, dir string, args []string) error {
 	}
 	scope := ""
 	if c.name == "target_link_libraries" && !visibility(args[1]) {
-		scope = "PUBLIC" // Plain signature propagates link dependencies.
+		scope = "PUBLIC" // 未写作用域的形式默认向下游传递链接依赖。
 	}
 	for _, value := range args[1:] {
 		if visibility(value) {
@@ -130,6 +140,7 @@ func (p *project) targetCommand(c command, dir string, args []string) error {
 		if t.model.Kind == "header-only" && scope != "INTERFACE" {
 			return c.invalid("INTERFACE 库需要 INTERFACE 作用域")
 		}
+		// 本次只规划源码树内的构建，跳过安装接口，展开构建接口，其他未实现的生成器表达式报错。
 		if c.name == "target_include_directories" && strings.HasPrefix(value, "$<INSTALL_INTERFACE:") && strings.HasSuffix(value, ">") {
 			continue
 		}
@@ -179,10 +190,13 @@ func (p *project) targetCommand(c command, dir string, args []string) error {
 	return nil
 }
 
+// visibility 识别可以切换后续目标属性传播范围的三个关键字。
 func visibility(value string) bool {
 	return value == "PRIVATE" || value == "PUBLIC" || value == "INTERFACE"
 }
 
+// applyUsage 将 PRIVATE 属性用于本目标，将 INTERFACE 属性传给消费方，
+// PUBLIC 同时作用于两侧。
 func (t *target) applyUsage(scope string, apply func(*usage)) {
 	if scope != "INTERFACE" {
 		apply(&t.compile)
@@ -192,8 +206,10 @@ func (t *target) applyUsage(scope string, apply func(*usage)) {
 	}
 }
 
+// cStandards 按标准演进顺序排列支持的 C 语言版本，空串代表尚未指定。
 var cStandards = []string{"", "c90", "c99", "c11", "c17", "c23"}
 
+// standard 接受语言标准形式的编译特性，重复声明时为 C 与 C++ 分别保留最高要求。
 func (u *usage) standard(value string) error {
 	if version, ok := strings.CutPrefix(value, "cxx_std_"); ok && model.CXXLevel("c++"+version) != 0 {
 		if model.CXXLevel("c++"+version) > model.CXXLevel(u.cxx) {
@@ -210,6 +226,7 @@ func (u *usage) standard(value string) error {
 	return fmt.Errorf("编译特性 %q", value)
 }
 
+// merge 合并传递的公开编译要求，目录和宏保留首次出现的次序，标准只升不降。
 func (u *usage) merge(v usage) {
 	for _, dir := range v.includes {
 		if !slices.Contains(u.includes, dir) {
@@ -229,6 +246,8 @@ func (u *usage) merge(v usage) {
 	}
 }
 
+// graphs 在全部目标声明后解析依赖并检测环，分别计算自身编译配置与向下游传播的接口。
+// 所有可编译目标共用一个包节点，各自生成一张以本目标为入口的构建图。
 func (p *project) graphs(triple string) ([]model.Graph, error) {
 	manifest := &model.Manifest{Format: 1, Package: model.Package{Name: p.name, Version: "0.0.0"}}
 	var roots []string
@@ -253,6 +272,7 @@ func (p *project) graphs(triple string) ([]model.Graph, error) {
 				name = alias
 			}
 			dep := p.targets[name]
+			// 未命中本地目标的普通名称可作为系统库，无法解析的命名空间目标不能直接作为库名传给链接器。
 			if dep == nil {
 				if !model.ValidName(name) {
 					return usage{}, link.decl.unsupported("未解析的导入目标 %q", name)
@@ -267,6 +287,7 @@ func (p *project) graphs(triple string) ([]model.Graph, error) {
 			if err != nil {
 				return usage{}, err
 			}
+			// 依赖的公开接口如何使用取决于当前这条边，私有依赖只影响本目标的实际编译。
 			if link.scope != "INTERFACE" {
 				effective.merge(dependentUsage)
 			}

@@ -17,23 +17,32 @@ import (
 	"cpx/internal/envshim"
 )
 
+// inventoryPath 指向当前代的文件归属清单，其摘要单独保存在环境元数据中。
 const inventoryPath = "share/cpx/files.json"
 
+// ownedFile 沿用动作缓存的文件记录格式，使环境验证与组件投影使用一致的文件属性表示。
 type ownedFile = actioncache.FileRecord
+
+// inventory 将归属清单绑定到具体代次，防止把上次发布的文件列表用于新目录。
 type inventory struct {
 	Format     int         `json:"format"`
 	Generation string      `json:"generation"`
 	Files      []ownedFile `json:"files"`
 }
 
+// validRelative 限制清单项为已规范化的本地相对路径，
+// 不能指向环境根自身或包含平台特有的路径分隔符。
 func validRelative(name string) bool {
 	return name != "." && filepath.IsLocal(filepath.FromSlash(name)) && !strings.ContainsAny(name, "\\:\x00") && path.Clean(name) == name
 }
 
+// sortFiles 按环境内相对路径排序，让相同的文件集合产生可重复的清单摘要。
 func sortFiles(files []ownedFile) {
 	slices.SortFunc(files, func(a, b ownedFile) int { return cmp.Compare(a.Path, b.Path) })
 }
 
+// fileRecord 目录记录类型，普通文件记录权限、大小和摘要。
+// 符号链接只允许出现在 bin 下并指向同级文件名。
 func fileRecord(root, name string) (ownedFile, error) {
 	f := ownedFile{Path: name}
 	file := filepath.Join(root, filepath.FromSlash(name))
@@ -59,8 +68,8 @@ func fileRecord(root, name string) (ownedFile, error) {
 	return f, err
 }
 
-// Walk the managed slots only. The editable state of a standalone environment,
-// lock files and external project files are intentionally outside the inventory.
+// walkManaged 只遍历受管理的顶层路径，跳过归属清单自身。
+// 独立环境的可编辑状态、锁文件和外部项目不参与清单。
 func walkManaged(ctx context.Context, root string, visit func(name string, d fs.DirEntry) error) error {
 	for _, slot := range managed {
 		dir := filepath.Join(root, slot)
@@ -92,6 +101,7 @@ func walkManaged(ctx context.Context, root string, visit func(name string, d fs.
 	return nil
 }
 
+// writeInventory 从实际暂存内容生成有序的归属清单，并把写出的文档摘要存入环境元数据。
 func writeInventory(ctx context.Context, stage string, m *envshim.Metadata) error {
 	doc := inventory{Format: 1, Generation: m.Generation}
 	err := walkManaged(ctx, stage, func(name string, _ fs.DirEntry) error {
@@ -109,6 +119,7 @@ func writeInventory(ctx context.Context, stage string, m *envshim.Metadata) erro
 	return err
 }
 
+// knownFiles 核对清单摘要、格式和代次后建立路径索引，拒绝越界或重复的清单项。
 func knownFiles(root string, m envshim.Metadata) (map[string]ownedFile, error) {
 	file := filepath.Join(root, inventoryPath)
 	data, err := os.ReadFile(file)
@@ -129,8 +140,8 @@ func knownFiles(root string, m envshim.Metadata) (map[string]ownedFile, error) {
 	return files, nil
 }
 
-// Verify checks the complete visible tree. A damaged owned file can be
-// replaced by repair. An unowned file must never be overwritten or deleted.
+// Verify 核对有代次记录的环境中所有托管条目。已登记但损坏的文件可修复，
+// 未登记的文件不能覆盖或删除。
 func Verify(ctx context.Context, root string, m envshim.Metadata) error {
 	if m.Generation == "" {
 		return nil
@@ -167,10 +178,13 @@ func Verify(ctx context.Context, root string, m envshim.Metadata) error {
 	return nil
 }
 
+// unowned 标识必须保留的未登记条目，让调用方区分用户文件与可替换的损坏产物。
 func unowned(root, name string) error {
 	return fmt.Errorf("ENV_UNOWNED: 保留未登记的文件 %s，请先移出环境目录", filepath.Join(root, filepath.FromSlash(name)))
 }
 
+// checkOwnership 在替换或清理前核实已有路径的归属与类型。允许修复托管文件的内容，
+// 禁止误删不属于环境的文件。
 func checkOwnership(ctx context.Context, root, stage string, old, next envshim.Metadata) error {
 	var files map[string]ownedFile
 	var err error
@@ -181,8 +195,7 @@ func checkOwnership(ctx context.Context, root, stage string, old, next envshim.M
 		if _, err := os.Lstat(filepath.Join(root, inventoryPath)); !errors.Is(err, os.ErrNotExist) {
 			return unowned(root, inventoryPath)
 		}
-		// A legacy installation has no full inventory. Only migrate paths
-		// reproduced by the staged environment. Keep everything else.
+		// 旧环境没有完整的归属清单，迁移时只认可新暂存区能够重建的路径，其他内容一律保留。
 		files, err = knownFiles(stage, next)
 	default:
 		return fmt.Errorf("ENV_UNOWNED: 旧环境缺少文件归属清单，请先用 cpx venv 迁移或备份 %s", root)
@@ -190,6 +203,7 @@ func checkOwnership(ctx context.Context, root, stage string, old, next envshim.M
 	if err != nil {
 		return err
 	}
+	// 删除整个环境时还需核对根目录中的额外条目，更新时则仅涉及要切换的托管路径。
 	if stage == "" {
 		entries, err := os.ReadDir(root)
 		if err != nil {

@@ -14,6 +14,8 @@ import (
 	"cpx/internal/model"
 )
 
+// project 保存同一项目的目标、别名、缓存变量和解析预算。
+// 各列表文件的普通变量由调用时的作用域单独维护。
 type project struct {
 	ctx                   context.Context
 	root, name, buildType string
@@ -25,8 +27,8 @@ type project struct {
 	remaining             int
 }
 
-// Load evaluates local project files and builds an in-memory manifest. The
-// caller supplies the target and profile used for native compilation.
+// Load 在调用方指定的平台与配置下解析本地项目文件，
+// 结合命令行定义构造内存清单和各目标的原生构建图。
 func Load(ctx context.Context, root, targetTriple, profile string, definitions map[string]string) ([]model.Graph, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -52,6 +54,7 @@ func Load(ctx context.Context, root, targetTriple, profile string, definitions m
 	}
 	p.cache["CMAKE_BUILD_TYPE"] = buildType
 	scope := map[string]string{"CMAKE_SOURCE_DIR": filepath.ToSlash(root), "PROJECT_SOURCE_DIR": filepath.ToSlash(root)}
+	// 项目中的平台条件按编译目标求值，交叉编译时不能沿用运行 cpx 的宿主平台。
 	switch model.OSForTarget(targetTriple) {
 	case "windows":
 		scope["WIN32"], scope["CMAKE_SYSTEM_NAME"] = "1", "Windows"
@@ -72,6 +75,8 @@ func Load(ctx context.Context, root, targetTriple, profile string, definitions m
 	return p.graphs(targetTriple)
 }
 
+// read 读取单个列表文件，限制递归深度、文本大小与整个项目的命令总数。
+// 条件栈在每个文件内独立配对。
 func (p *project) read(file, source string, scope map[string]string, depth int) error {
 	if depth > 64 || p.active[file] {
 		return fmt.Errorf("CMAKE_INVALID: %s: CMake 文件递归过深或循环引用", file)
@@ -99,7 +104,8 @@ func (p *project) read(file, source string, scope map[string]string, depth int) 
 		return fmt.Errorf("CMAKE_UNSUPPORTED: %s: 超出 CMake 命令数量上限", file)
 	}
 	p.remaining -= len(commands)
-	// Includes share the caller's variable scope, but the current file changes.
+	// include 共用调用方作用域，但当前文件与目录只在本次读取期间有效，
+	// 返回时恢复原值或未定义状态。
 	for k, value := range map[string]string{"CMAKE_CURRENT_LIST_FILE": file, "CMAKE_CURRENT_LIST_DIR": filepath.Dir(file), "CMAKE_CURRENT_SOURCE_DIR": source} {
 		old, present := scope[k]
 		scope[k] = filepath.ToSlash(value)
@@ -134,6 +140,7 @@ func (p *project) read(file, source string, scope map[string]string, depth int) 
 	return nil
 }
 
+// lookup 普通作用域优先于缓存变量，允许局部声明遮蔽命令行传入的默认值。
 func (p *project) lookup(scope map[string]string, key string) (string, bool) {
 	if value, ok := scope[key]; ok {
 		return value, true
@@ -142,6 +149,8 @@ func (p *project) lookup(scope map[string]string, key string) (string, bool) {
 	return value, ok
 }
 
+// expand 展开当前作用域的变量并保留引用语义。括号参数保持原样，双引号参数保持为一项，
+// 无引号参数可拆成列表。
 func (p *project) expand(c command, scope map[string]string) ([]argument, error) {
 	const maxArguments = 10000
 	var results []argument
@@ -186,6 +195,7 @@ func (p *project) expand(c command, scope map[string]string) ([]argument, error)
 			results = append(results, argument{unescape(v), '"'})
 			continue
 		}
+		// 在还原转义字符前先按分号分隔，避免把字面分号误拆成两个参数。
 		for part := range strings.SplitSeq(v, ";") {
 			if part != "" {
 				results = append(results, argument{unescape(part), 0})
@@ -198,11 +208,13 @@ func (p *project) expand(c command, scope map[string]string) ([]argument, error)
 	return results, nil
 }
 
+// unescape 在变量和列表处理结束后恢复词法阶段临时保存的分号与美元符号。
 func unescape(s string) string {
 	s = strings.ReplaceAll(s, string(escapedSemicolon), ";")
 	return strings.ReplaceAll(s, string(escapedDollar), "$")
 }
 
+// variableName 按解析器支持的标识符语法检查整个变量名，空名称不合法。
 func variableName(key string) bool {
 	if key == "" {
 		return false
@@ -215,6 +227,7 @@ func variableName(key string) bool {
 	return true
 }
 
+// writableVariable 将可修改的 CMake 内置变量限定为构建类型、语言标准和扩展开关等受支持项。
 func writableVariable(key string) error {
 	if !variableName(key) {
 		return fmt.Errorf("变量名 %q 无效", key)
@@ -230,6 +243,8 @@ func writableVariable(key string) error {
 	return nil
 }
 
+// execute 将活动分支中的命令分派到本地解释器。未实现的命令明确报告，
+// 不转交外部 CMake 进程。
 func (p *project) execute(c command, source string, scope map[string]string, depth int) error {
 	args, err := p.expand(c, scope)
 	if err != nil {
@@ -258,6 +273,7 @@ func (p *project) execute(c command, source string, scope map[string]string, dep
 		if len(values) != 1 {
 			return c.unsupported("仅支持一个项目内路径参数")
 		}
+		// 子目录获得作用域副本并更换源码根。include 相对当前列表文件解析，继续使用调用方的作用域。
 		if c.name == "add_subdirectory" {
 			dir, err := p.path(c, source, values[0], true)
 			if err != nil {
@@ -283,6 +299,8 @@ func (p *project) execute(c command, source string, scope map[string]string, dep
 	}
 }
 
+// nameProject 更新当前目录的项目名称、源码目录和可选版本，
+// 只有根目录的 project 命令才能确定全局项目名。
 func (p *project) nameProject(c command, source string, args []string, scope map[string]string) error {
 	if len(args) == 0 || !model.ValidName(args[0]) {
 		return c.invalid("需要可移植的项目名")
@@ -315,6 +333,8 @@ func (p *project) nameProject(c command, source string, args []string, scope map
 	return nil
 }
 
+// setVariable 处理 option 默认值与 set 局部赋值，保留已有选项，
+// 拒绝更改选定的构建类型或启用 GNU 扩展。
 func (p *project) setVariable(c command, args []string, scope map[string]string) error {
 	if len(args) == 0 {
 		return c.invalid("需要变量名")
@@ -355,6 +375,7 @@ func (p *project) setVariable(c command, args []string, scope map[string]string)
 	return nil
 }
 
+// path 仅解析明确给出的本地文件或目录，解析符号链接后再次检查项目边界及文件类型。
 func (p *project) path(c command, dir, name string, directory bool) (string, error) {
 	if name == "" || strings.ContainsAny(name, "*?[;\x00") || strings.Contains(name, "$<") {
 		return "", c.unsupported("路径 %q", name)
@@ -381,6 +402,7 @@ func (p *project) path(c command, dir, name string, directory bool) (string, err
 	return file, nil
 }
 
+// truth 按受支持的 CMake 假值、数字零和 -NOTFOUND 后缀解释变量值。
 func truth(value string) bool {
 	switch strings.ToUpper(value) {
 	case "", "0", "FALSE", "OFF", "NO", "N", "IGNORE", "NOTFOUND":

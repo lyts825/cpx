@@ -15,19 +15,19 @@ import (
 	"cpx/internal/platform"
 )
 
+// LeaseFile 是工具入口与环境更新事务共用的锁文件名，独立于记录解析结果的依赖锁。
 const LeaseFile = ".cpx-env.lock"
 
-// Acquire a shared lease before opening metadata so a reader cannot observe
-// an index and files from different publications.
+// ReadLease 先持有共享文件租约再读元数据，避免跨代读取索引与文件。
+// 发现待恢复日志时保留现场并拒绝启动。
 func ReadLease(root string) (func() error, error) {
 	if _, err := os.Lstat(filepath.Join(root, LeaseFile)); os.IsNotExist(err) {
 		if _, err := os.Stat(filepath.Join(root, MetadataFile)); err != nil {
 			return nil, fmt.Errorf("ENV_NOT_FOUND: %s", root)
 		}
 	}
-	// Admission closes the gap between unlinking the lease file and
-	// removing an environment on Windows. Other readers hold this directory
-	// mutex only until they have acquired their shared file lease.
+	// Windows 删除环境时必须先解除文件锁。目录锁覆盖这段间隙，
+	// 读者拿到共享文件锁即可释放目录锁。
 	var admit func() error
 	for attempt := 0; attempt < 20; attempt++ {
 		unlock, ok, err := platform.TryDirectoryLease(root)
@@ -70,21 +70,28 @@ func ReadLease(root string) (func() error, error) {
 	return release, nil
 }
 
+// Roles 列出基础工具入口名，安装环境和判断当前程序角色使用同一份列表。
 var Roles = []string{"cc", "c++", "clang", "clang++", "ar", "ranlib", "ld.lld", "pkg-config", "cpx-cc", "cpx-c++"}
 
+// MSVCRoles 列出只随 MSVC 环境安装的资源编译和清单工具入口。
 var MSVCRoles = []string{"rc", "mt"}
 
+// HostVariables 列出会向驱动注入宿主包含路径、库路径或额外选项的变量，严格模式下须移除。
 var HostVariables = []string{"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CCC_OVERRIDE_OPTIONS", "INCLUDE", "LIB"}
 
+// roleOf 从启动文件名提取工具角色，统一大小写并忽略 Windows 的 .exe 后缀。
 func roleOf(arg string) string {
 	return strings.TrimSuffix(strings.ToLower(filepath.Base(arg)), ".exe")
 }
 
+// IsShimInvocation 识别多名称共用的工具入口，Windows 还识别 MSVC 的专用角色。
 func IsShimInvocation(arg string) bool {
 	role := roleOf(arg)
 	return role == "cpx-shim" || slices.Contains(Roles, role) || runtime.GOOS == "windows" && slices.Contains(MSVCRoles, role)
 }
 
+// Main 根据调用名定位环境与真实工具。先确认环境有效并取得缓存租约，
+// 再合并默认参数、用户参数和依赖接口。
 func Main(argv []string) int {
 	role := roleOf(argv[0])
 	if override := os.Getenv("CPX_SHIM_TOOL"); override != "" {
@@ -158,8 +165,7 @@ func Main(argv []string) int {
 	for _, arg := range tool.Args {
 		args = append(args, strings.ReplaceAll(arg, "${TOOLCHAIN_ROOT}", toolRoot))
 	}
-	// External CMake and cpx-c++ must link the same importable shared
-	// memory that the project builder and VM expect.
+	// 外部 CMake 与 cpx-c++ 链接的 WASI 模块也要遵守项目构建器和虚拟机约定的内存导入方式。
 	if platform.IsWASI(m.Target) && (tool.Path == m.Toolchain.CC.Path || tool.Path == m.Toolchain.CXX.Path) && driverLinks(argv[1:]) {
 		args = append(args, platform.WASILinkArgs(m.Target)...)
 	}
@@ -173,6 +179,7 @@ func Main(argv []string) int {
 			args = append(args, "s")
 		}
 	}
+	// 只有 cpx 专用驱动自动注入组件参数。编译接口放在用户参数之前，库放在引用它们的输入之后。
 	if role == "cpx-cc" || role == "cpx-c++" {
 		installation, err := LoadInstallation(root, m)
 		if err != nil {
@@ -206,14 +213,15 @@ func Main(argv []string) int {
 		values["ZIG_GLOBAL_CACHE_DIR"], values["ZIG_LOCAL_CACHE_DIR"] = filepath.Join(zig, "global"), filepath.Join(zig, "local")
 	}
 	if m.Generation != "" {
-		// Keep the lease holder alive even where exec closes lock descriptors.
+		// 某些平台替换进程时会关闭锁描述符。启动子进程并等待退出，
+		// 使父进程在工具使用期间一直持有租约。
 		return child(file, args, UpdateEnvironment(env, values, remove))
 	}
 	return invoke(file, args, UpdateEnvironment(env, values, remove))
 }
 
-// Clang's GNU driver uses -MD and -MT for dependency files. Only
-// inspect explicit runtime and target selections, never those switches.
+// validateMSVCFlags 只检查显式指定的运行库和目标。
+// Clang 的 GNU 驱动把 -MD 与 -MT 用于生成依赖文件，不能当作 CRT 选择。
 func validateMSVCFlags(crt string, args []string) error {
 	expected := map[string]string{"MT": "static", "MD": "dll", "MDd": "dll_dbg"}[crt]
 	for i, arg := range args {
@@ -234,6 +242,7 @@ func validateMSVCFlags(crt string, args []string) error {
 	return nil
 }
 
+// failure 统一打印独立工具入口的错误和可用的恢复提示，并映射到对应的进程退出码。
 func failure(w io.Writer, code string, err error) int {
 	detail := strings.TrimPrefix(err.Error(), code+": ")
 	fmt.Fprintf(w, "error[%s]: %s\n", code, detail)
@@ -259,8 +268,10 @@ func failure(w io.Writer, code string, err error) int {
 	return 3
 }
 
+// sameKey 按宿主环境变量的大小写规则匹配键名，Windows 上同名变量忽略大小写。
 func sameKey(a, b string) bool { return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) }
 
+// Value 从环境快照中取第一个匹配值，只在首个等号处分隔，保留值中其余等号。
 func Value(env []string, name string) string {
 	for _, item := range env {
 		key, value, _ := strings.Cut(item, "=")
@@ -271,6 +282,7 @@ func Value(env []string, name string) string {
 	return ""
 }
 
+// Prepend 将目录放到路径列表首位。原列表为空时不额外附加可能表示当前目录的空项。
 func Prepend(first, rest string) string {
 	if rest == "" {
 		return first
@@ -278,6 +290,8 @@ func Prepend(first, rest string) string {
 	return first + string(os.PathListSeparator) + rest
 }
 
+// UpdateEnvironment 创建环境副本，先剔除需删除和即将被覆盖的旧键，再添加新值，
+// 避免同一变量出现多份定义。
 func UpdateEnvironment(env []string, values map[string]string, remove []string) []string {
 	next := make([]string, 0, len(env)+len(values))
 	for _, item := range env {
@@ -296,6 +310,8 @@ func UpdateEnvironment(env []string, values map[string]string, remove []string) 
 	return next
 }
 
+// child 在当前标准流上运行真实工具并传递它的退出码，
+// 启动失败或无法取得正常退出码时报告执行错误。
 func child(file string, args, env []string) int {
 	cmd := exec.Command(file, args...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
