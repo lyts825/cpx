@@ -8,12 +8,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TryDirectoryLease coordinates use of an existing directory without writing
-// a lock file. An interrupted process releases the lease through the kernel.
+// TryDirectoryLease 直接锁定已有目录，不创建额外锁文件。进程异常终止后，
+// 内核会随描述符关闭而释放租约。
 func TryDirectoryLease(path string) (func() error, bool, error) {
 	return tryDirectoryLease(path, false)
 }
 
+// tryDirectoryLease 用不跨 exec 继承的目录描述符尝试独占锁。默认不跟随末级链接，
+// 成功时由返回的函数关闭描述符。
 func tryDirectoryLease(path string, followLinks bool) (func() error, bool, error) {
 	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
 	if !followLinks {

@@ -12,9 +12,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// CreateProcessW can reject a long working directory even with a Win32
-// extended path prefix. A temporary junction shortens the launch spelling
-// without moving the directory or any of its contents.
+// ShortProcessPath 为过长的启动路径创建临时目录别名，不移动任何实际内容。
+// 即使带有 Win32 扩展路径前缀，CreateProcessW 也可能拒绝过长的工作目录。
 func ShortProcessPath(path, root string) (string, func() error, error) {
 	if pathLength(path) < maxProcessPath {
 		return path, nil, nil
@@ -22,13 +21,14 @@ func ShortProcessPath(path, root string) (string, func() error, error) {
 	return aliasProcessPath(path, root)
 }
 
+// maxProcessPath 为启动路径预留的长度边界，以 UTF-16 代码单元计。
 const maxProcessPath = 248
 
+// executableProcessPath 除长度外还检查工具根能否逐级解析，必要时用临时别名启动程序。
 func executableProcessPath(path, root string) (string, func() error, error) {
 	if root != "" {
-		// Windows can open paths in a mounted namespace even when the
-		// junction's stored target is unavailable. LLVM tools can fail
-		// when launched directly through that spelling.
+		// Windows 可以打开挂载路径，但联接中记录的目标不一定能按路径解析，
+		// 直接用这种写法启动 LLVM 工具可能失败。
 		if _, err := filepath.EvalSymlinks(root); err != nil {
 			if info, statErr := os.Stat(root); statErr == nil && info.IsDir() {
 				return aliasProcessPath(path, root)
@@ -38,6 +38,8 @@ func executableProcessPath(path, root string) (string, func() error, error) {
 	return ShortProcessPath(path, root)
 }
 
+// aliasProcessPath 将根目录映射到短路径并保留根下的相对结构。
+// 确认路径没有逃出根目录后才创建别名，返回的清理函数只删除别名及其临时父目录。
 func aliasProcessPath(path, root string) (string, func() error, error) {
 	if root == "" {
 		root = filepath.Dir(path)
@@ -53,7 +55,7 @@ func aliasProcessPath(path, root string) (string, func() error, error) {
 	parent, err := shortProcessTemp(rel, maxProcessPath)
 	if err != nil {
 		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
-			// A very long final directory component needs an alias of its own.
+			// 末级目录名本身过长时，直接为该目录创建别名，省去相对路径后缀。
 			root, rel = path, "."
 			parent, err = shortProcessTemp(rel, maxProcessPath)
 		}
@@ -70,10 +72,12 @@ func aliasProcessPath(path, root string) (string, func() error, error) {
 	}, nil
 }
 
+// shortProcessTemp 从宿主临时目录及用户目录中选择可写且足够短的位置，
+// 创建后还要按解析出的真实路径复核长度。
 func shortProcessTemp(suffix string, limit int) (string, error) {
 	temp := os.TempDir()
-	// A sanitized caller may have no TEMP or profile variables. In that
-	// case GetTempPath falls back to Windows itself, which is not writable.
+	// 经清理的环境可能没有 TEMP 或用户配置变量，
+	// GetTempPath 会退回通常不可写的 Windows 系统目录。
 	local, _ := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DEFAULT)
 	profile, _ := windows.KnownFolderPath(windows.FOLDERID_Profile, windows.KF_FLAG_DEFAULT)
 	system, _ := windows.GetWindowsDirectory()
@@ -84,7 +88,7 @@ func shortProcessTemp(suffix string, limit int) (string, error) {
 	candidates = append(candidates, profile)
 	var errs error
 	for _, dir := range candidates {
-		// MkdirTemp adds a decimal suffix of at most ten characters.
+		// 为 MkdirTemp 最多十位的十进制随机后缀预留空间。
 		if dir == "" || strings.EqualFold(filepath.Clean(dir), filepath.Clean(system)) ||
 			pathLength(filepath.Join(dir, "cpx-1234567890", "d", suffix)) >= limit {
 			continue
@@ -103,13 +107,15 @@ func shortProcessTemp(suffix string, limit int) (string, error) {
 	return "", errors.Join(errors.New("no writable short Windows temporary directory"), errs)
 }
 
+// pathLength 按 Windows API 使用的 UTF-16 代码单元计数，
+// 避免把 UTF-8 字节数误当作路径长度。
 func pathLength(path string) int {
 	return len(utf16.Encode([]rune(path)))
 }
 
+// createDirectoryAlias 创建指向现有目录的别名。若设置联接失败，移除为其创建的空目录。
 func createDirectoryAlias(alias, target string) error {
-	// UNC targets require a directory symlink. NTFS junctions work with
-	// local directories and require no symbolic-link privilege.
+	// UNC 目标需要目录符号链接。本地目录可用 NTFS 联接，无需符号链接特权。
 	if strings.HasPrefix(target, `\\?\UNC\`) {
 		target = `\\` + target[len(`\\?\UNC\`):]
 	} else {
@@ -136,13 +142,15 @@ func createDirectoryAlias(alias, target string) error {
 	return nil
 }
 
+// setDirectoryJunction 将新目录设置为指向本地目标的联接，
+// 写入前检查重解析缓冲区是否超过系统上限。
 func setDirectoryJunction(name *uint16, target string) error {
 	substitute, err := windows.UTF16FromString(`\??\` + target)
 	if err != nil {
 		return err
 	}
-	// REPARSE_DATA_BUFFER with an empty print name and a NUL-terminated
-	// substitute name. Its path offsets are relative to PathBuffer.
+	// REPARSE_DATA_BUFFER 采用空显示名和以 NUL 结束的替代路径。
+	// 路径偏移量相对 PathBuffer 起点，以字节计。
 	const headerSize = 16
 	data := make([]byte, headerSize+2*len(substitute)+2)
 	if len(data) > windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE {

@@ -17,6 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// 内部启动协议使用自执行入口和独立的状态管道。
+// ExtraFiles 中第一个文件在子进程中的描述符为 3。
 const (
 	offlineToolArgument = "--cpx-internal-offline-tool"
 	offlineToolSelf     = "/proc/self/exe"
@@ -24,12 +26,14 @@ const (
 	offlineToolErrorMax = 1024
 )
 
-// RunToolCommand applies network isolation to the tool and its descendants.
-// Compiler input, output and errors may still use files and local pipes.
+// RunToolCommand 为工具及其后代启用网络隔离，
+// 编译所需的文件和本地管道仍可用于输入、输出和诊断。
 func RunToolCommand(ctx context.Context, cmd *exec.Cmd) error {
 	return runLinuxToolCommand(ctx, cmd, nil)
 }
 
+// runLinuxToolCommand 重新执行当前程序，在子进程中安装限制后才替换为目标工具。
+// 传入生成器目录时额外启用文件系统和进程限制。
 func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []string) error {
 	staged := timings.Start(ctx, timings.Sandbox)
 	if err := ctx.Err(); err != nil {
@@ -41,6 +45,7 @@ func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []st
 	if !filepath.IsAbs(cmd.Path) || len(cmd.ExtraFiles) != 0 {
 		return fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: network isolation unavailable: tool requires an absolute path and cannot inherit extra descriptors")
 	}
+	// 标准流也可能绑定套接字。启动前检查显式传入的文件描述符，禁止通过标准流继承已有网络连接。
 	for _, stream := range []any{cmd.Stdin, cmd.Stdout, cmd.Stderr} {
 		if f, ok := stream.(*os.File); ok {
 			info, err := f.Stat()
@@ -73,6 +78,7 @@ func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []st
 	staged()
 	commandErr := RunCommand(ctx, cmd)
 	_ = writer.Close()
+	// 启动错误通过单独的有界管道返回，避免与编译器自身的标准错误和退出状态混淆。
 	status, readErr := io.ReadAll(io.LimitReader(reader, offlineToolErrorMax))
 	if ctx.Err() != nil {
 		return errors.Join(ctx.Err(), commandErr)
@@ -93,6 +99,8 @@ func runLinuxToolCommand(ctx context.Context, cmd *exec.Cmd, generatorPaths []st
 	return commandErr
 }
 
+// init 只处理内部工具启动参数。核实状态管道后将当前协程固定到系统线程，
+// 在同一线程应用隔离规则并执行目标程序。
 func init() {
 	if len(os.Args) < 4 || os.Args[1] != offlineToolArgument && os.Args[1] != offlineGeneratorArgument {
 		return
@@ -102,7 +110,7 @@ func init() {
 		fmt.Fprintln(os.Stderr, "OFFLINE_TOOL_UNSUPPORTED: network isolation unavailable: missing internal tool startup pipe")
 		os.Exit(125)
 	}
-	// The compiler inherits the seccomp program, but never the startup pipe.
+	// 编译器继承 seccomp 过滤规则，但不能继承内部启动管道。exec 成功后写端自动关闭。
 	unix.CloseOnExec(offlineToolStatusFD)
 	runtime.LockOSThread()
 	args := os.Args[2:]
@@ -124,16 +132,22 @@ func init() {
 	}
 }
 
+// offlineToolStartupFailed 把阶段标识和截断后的错误写入启动管道，以固定状态退出。
+// 调用方据首字节区分隔离配置失败和工具启动失败。
 func offlineToolStartupFailed(kind byte, err error) {
 	status := append([]byte{kind}, err.Error()...)
 	_, _ = unix.Write(offlineToolStatusFD, status[:min(len(status), offlineToolErrorMax)])
 	os.Exit(125)
 }
 
+// installOfflineToolFilter 安装适用于普通工具的离线规则，
+// 不附加生成器特有的进程和文件元数据限制。
 func installOfflineToolFilter() error {
 	return installLinuxToolFilter(false)
 }
 
+// installLinuxToolFilter 按当前架构构造 seccomp 过滤程序，先核对系统调用架构，
+// 再拒绝网络相关调用。生成器还要限制子进程、跨进程访问和文件元数据操作。
 func installLinuxToolFilter(generator bool) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("set no_new_privs: %w", err)
@@ -153,8 +167,8 @@ func installLinuxToolFilter(generator bool) error {
 		{Code: load, K: 0}, // seccomp_data.nr
 	}
 	if runtime.GOARCH == "amd64" {
-		// x32 uses the same audit architecture with bit 30 set in the syscall.
-		// Kernels before 5.4 also accepted bare x32 syscall numbers 512–547.
+		// x32 与 x86-64 共用审计架构标识，但调用号带第 30 位标记。
+		// 5.4 以前的内核也接受未带标记的 512 至 547 号调用。
 		const atLeast = unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K
 		filter = append(filter,
 			unix.SockFilter{Code: atLeast, K: 1 << 30, Jf: 1}, deny,
@@ -167,8 +181,8 @@ func installLinuxToolFilter(generator bool) error {
 		unix.SYS_BIND, unix.SYS_LISTEN, unix.SYS_SENDTO, unix.SYS_RECVFROM, unix.SYS_SENDMSG, unix.SYS_RECVMSG,
 		unix.SYS_SENDMMSG, unix.SYS_RECVMMSG, unix.SYS_SHUTDOWN, unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME,
 		unix.SYS_GETSOCKOPT, unix.SYS_SETSOCKOPT,
-		// io_uring can create and operate on sockets without a socket syscall.
-		// pidfd_getfd can duplicate a descriptor from another process.
+		// io_uring 能在没有直接调用 socket 的情况下操作套接字，
+		// pidfd_getfd 能复制其他进程的文件描述符，因此一并限制。
 		unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER, unix.SYS_PIDFD_GETFD,
 	}
 	if generator {
@@ -181,8 +195,8 @@ func installLinuxToolFilter(generator bool) error {
 			const nativeFork, nativeVfork = 57, 58
 			blocked = append(blocked, nativeFork, nativeVfork)
 		}
-		// clone3 accepts a pointer whose flags seccomp cannot inspect. ENOSYS
-		// permits libc to use clone for threads with readable flag bits.
+		// clone3 的标志位通过指针传入，seccomp 无法直接判断。
+		// 返回 ENOSYS 让 libc 改用可检查标志位的 clone 创建线程。
 		const argsLow = 16
 		const bitsSet = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
 		filter = append(filter,
@@ -205,6 +219,8 @@ func installLinuxToolFilter(generator bool) error {
 	}
 	filter = append(filter, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})
 	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+	// 要求线程组同步安装过滤规则。即使 errno 为零，非零线程号也表示某个线程未能同步，
+	// 不能继续启动。
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER,
 		unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&program)))
 	runtime.KeepAlive(filter)

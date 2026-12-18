@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// AssetPathInfo rejects links and irregular files in a package asset path.
+// AssetPathInfo 从包根开始逐级执行 Lstat，拒绝路径中间的链接和非常规条目。
+// 末级类型由 directory 决定，其余各级都必须是目录。
 func AssetPathInfo(root *os.Root, name string, directory bool) (fs.FileInfo, error) {
 	parts := strings.Split(name, "/")
 	var info fs.FileInfo
@@ -31,9 +32,10 @@ func AssetPathInfo(root *os.Root, name string, directory bool) (fs.FileInfo, err
 	return info, nil
 }
 
-// AssetMatches walks only relevant parts of the tree. Root.FS confines the
-// traversal even when a package changes while its assets are being read.
+// AssetMatches 返回资源匹配清单和去除通配部分后的目录前缀。通配模式只遍历可能匹配的子树，
+// Root.FS 将遍历限制在包内，即使读取期间包内容发生变化也一样。
 func AssetMatches(ctx context.Context, root *os.Root, patternPath string) (names []string, prefix string, err error) {
+	// 字面路径无需遍历，直接交给后续资源读取步骤检查。
 	if !strings.ContainsAny(patternPath, "*?[") {
 		return []string{patternPath}, path.Dir(patternPath), nil
 	}
@@ -74,6 +76,7 @@ func AssetMatches(ctx context.Context, root *os.Root, patternPath string) (names
 		}
 		components := strings.Split(relative, "/")
 		if entry.IsDir() || entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			// 目录能匹配任一模式前缀才值得继续下降。同样的判定也用于区分相关路径上的链接与无关条目。
 			reachable := false
 			for i := 1; i <= len(pattern); i++ {
 				if MatchPathGlob(pattern[:i], components) {

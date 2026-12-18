@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// startCommand 在 Linux 上为非交互式命令创建独立进程组，取消时通过负进程号终止整个组。
+// 交互式命令只直接终止子进程。
 func startCommand(cmd *exec.Cmd) (terminate func() error, release func(), err error) {
 	foreground := false
 	if input, ok := cmd.Stdin.(*os.File); ok {
@@ -29,8 +31,7 @@ func startCommand(cmd *exec.Cmd) (terminate func() error, release func(), err er
 		return nil, nil, err
 	}
 	if foreground {
-		// Keep an interactive child in the foreground group so it can read the
-		// controlling terminal. Keyboard interrupts reach that group directly.
+		// 让交互式子进程留在前台组以便读取控制终端。键盘中断也会直接送达该组。
 		return func() error {
 			err := cmd.Process.Kill()
 			if errors.Is(err, os.ErrProcessDone) {

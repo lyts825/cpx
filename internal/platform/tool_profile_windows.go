@@ -24,8 +24,12 @@ var (
 	deriveToolProfile = userenv.NewProc("DeriveAppContainerSidFromAppContainerName")
 )
 
+// windowsToolProfileDisplay 构造创建与恢复流程共用的显示名，
+// 供恢复时核对系统中注册的容器身份。
 func windowsToolProfileDisplay(name string) string { return "cpx tool sandbox " + name }
 
+// createWindowsToolProfile 先保存本次会话预期的显示名，
+// 再创建无额外能力的 AppContainer 配置。成功返回的 SID 由会话负责释放。
 func createWindowsToolProfile(session, name string) (*windows.SID, error) {
 	if err := createToolProfile.Find(); err != nil {
 		return nil, err
@@ -52,12 +56,14 @@ func createWindowsToolProfile(session, name string) (*windows.SID, error) {
 	runtime.KeepAlive(name16)
 	runtime.KeepAlive(display16)
 	if err := appContainerResult(status); err != nil {
-		// A failed creation does not authorize deletion of an existing profile.
+		// 创建失败不能证明同名配置属于本次会话。撤销恢复记录，以免后续清理误删已有配置。
 		return nil, errors.Join(err, Remove(receipt))
 	}
 	return sid, nil
 }
 
+// recoverWindowsToolProfile 将恢复记录与会话名、派生的 SID 及系统登记的信息交叉核对。
+// 配置已经消失时只移除记录，身份不符时拒绝删除。
 func recoverWindowsToolProfile(root *os.Root, session string) error {
 	name := filepath.Base(session)
 	expected := windowsToolProfileDisplay(name)
@@ -85,8 +91,8 @@ func recoverWindowsToolProfile(root *os.Root, session string) error {
 		return err
 	}
 	defer windows.FreeSid(sid)
-	// Inspect only the current user's AppContainer mapping and require the
-	// expected cpx display name before deleting the profile registered by Windows.
+	// 仅查询当前用户的 AppContainer 映射。实际注册名和显示名都要与本次会话匹配，
+	// 才能删除 Windows 中的配置。
 	key, err := registry.OpenKey(registry.CURRENT_USER, windowsToolProfileMappings+sid.String(), registry.QUERY_VALUE)
 	if errors.Is(err, os.ErrNotExist) {
 		return root.Remove(windowsToolProfileReceipt)

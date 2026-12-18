@@ -5,16 +5,19 @@ import (
 	"strings"
 )
 
+// systemLibraryName 限制系统库标识符的首字符和后续字符，
+// 排除路径分隔符及以短横线开头的选项。
 var systemLibraryName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
 
-// ParseSystemLibrary accepts an optional sys: prefix and validates a library name.
+// ParseSystemLibrary 去掉可选的 sys: 前缀，验证名称字符及末尾句点。
+// 调用方应先检查返回的布尔值，再将名称传入链接阶段。
 func ParseSystemLibrary(value string) (string, bool) {
 	value = strings.TrimPrefix(value, "sys:")
 	return value, systemLibraryName.MatchString(value) && !strings.HasSuffix(value, ".")
 }
 
-// WASISystemLibrary only admits static libraries in the pinned WASI sysroot.
-// The emulation archives implement guest APIs without host process access.
+// WASISystemLibrary 只允许固定版本 WASI 系统根目录提供的静态库。
+// 模拟库在应用内实现相关接口，不授予宿主进程访问权，pthread 仅供线程目标使用。
 func WASISystemLibrary(target, name string) bool {
 	if !IsWASI(target) {
 		return false
@@ -28,6 +31,8 @@ func WASISystemLibrary(target, name string) bool {
 	return false
 }
 
+// WindowsSystemDLL 忽略大小写匹配已知系统 DLL 与 API 集名称。
+// 未列入清单的依赖需要由上层继续检查。
 func WindowsSystemDLL(name string) bool {
 	switch strings.ToLower(name) {
 	case "advapi32.dll", "bcrypt.dll", "cfgmgr32.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",

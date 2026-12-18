@@ -2,8 +2,8 @@ package platform
 
 import "path"
 
-// MatchPathGlob matches path components using path.Match. A whole **
-// component matches any number of path components, including zero.
+// MatchPathGlob 按路径分量调用 path.Match。独立的双星号可以匹配零个或多个分量，
+// 普通通配符不会跨目录。
 func MatchPathGlob(pattern, file []string) bool {
 	patternIndex, fileIndex := 0, 0
 	star, starEnd := -1, 0
@@ -24,10 +24,11 @@ func MatchPathGlob(pattern, file []string) bool {
 		if star == -1 {
 			return false
 		}
-		// Extend the last recursive wildcard by one component and retry its suffix.
+		// 双星号先按空串尝试。后缀失配时，让最近的双星号多吞一个分量并重新匹配后缀。
 		starEnd++
 		fileIndex, patternIndex = starEnd, star+1
 	}
+	// 路径已耗尽，剩下的模式只有全部为双星号时才可能匹配。
 	for patternIndex < len(pattern) && pattern[patternIndex] == "**" {
 		patternIndex++
 	}

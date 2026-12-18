@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 )
 
-// ShortDirectory creates a working-directory alias wholly inside the stage.
-// The caller owns the alias under work and removes it with its action state.
+// ShortDirectory 在暂存区内部为工作目录创建短路径。目标必须位于会话根内，
+// 别名必须位于 work 下并由调用方随该次操作的状态一起清理。
 func (s *WindowsToolSandbox) ShortDirectory(physical, alias string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

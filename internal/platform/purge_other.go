@@ -7,11 +7,14 @@ import (
 	"os"
 )
 
+// plainPurgeEntry 通过 Lstat 只接受常规文件和目录，不跟随末级链接。
 func plainPurgeEntry(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && (info.Mode().IsRegular() || info.IsDir())
 }
 
+// tryPurgeFileLease 尝试独占旧版锁文件。预演时不创建缺失的文件，
+// 实际清理后可以在仍持锁的情况下移除文件名。
 func tryPurgeFileLease(path string, dryRun bool) (*purgeFileLease, bool, error) {
 	flags := os.O_RDONLY
 	if !dryRun {

@@ -8,15 +8,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// CanonicalPath returns the real path to an existing filesystem entry.
+// CanonicalPath 从已打开的文件句柄取得最终路径，
+// 并将扩展长度路径和 UNC 路径还原为常规写法。
 func CanonicalPath(name string) (string, error) {
 	file, err := os.Open(name)
 	if err != nil {
 		return "", err
 	}
 	defer file.Close()
-	// A mounted path can open successfully even when its junction's stored
-	// target cannot be resolved by traversing each ancestor's reparse data.
+	// 挂载路径可能可以正常打开，但逐级解析祖先目录中的重解析数据却找不到目标。
+	// 查询句柄可直接取得系统实际打开的位置。
 	var initial [256]uint16
 	buffer := initial[:]
 	for {

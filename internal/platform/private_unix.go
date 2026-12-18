@@ -10,6 +10,8 @@ import (
 	"syscall"
 )
 
+// PrivateDirectory 创建或核实仅当前有效用户可用的目录。
+// 既有条目必须是本人所有、权限恰为 0700 的真实目录。
 func PrivateDirectory(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -25,6 +27,7 @@ func PrivateDirectory(path string) error {
 	return nil
 }
 
+// Detach 让子进程建立独立会话，脱离调用方的控制终端。
 func Detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }

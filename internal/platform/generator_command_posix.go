@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 )
 
+// openGeneratorSandbox 在解析过的临时根目录下分开创建工具、输入和输出目录。
+// 初始化失败立即清理，成功后由调用方在运行结束时关闭。
 func openGeneratorSandbox(ctx context.Context) (_ *generatorSandbox, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

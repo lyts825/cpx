@@ -11,28 +11,33 @@ import (
 	"strings"
 )
 
+// 清理暂存区与所有权标记使用固定的版本化名称，以便中断后识别未完成的操作。
 const (
 	purgeStageName  = ".cpx-purge-v1"
 	purgeMarkerName = ".cpx-cache-purge-v1.owner"
 )
 
+// purgeEntry 保存已识别条目的原始名称和类型。删除时据此选择目录清理器或单文件删除。
 type purgeEntry struct {
 	name string
 	dir  bool
 }
 
+// purgePlan 区分仍在使用位置的条目与上次已移入暂存区的条目，
+// 同时记录旧版锁文件和暂存区是否存在。
 type purgePlan struct {
 	live, detached []purgeEntry
 	legacy, staged bool
 }
 
+// purgeFileLease 将释放文件锁与移除锁文件分开，只有全部缓存清理成功后才移除旧锁文件。
 type purgeFileLease struct {
 	close, remove func() error
 }
 
-// PurgeCache empties an existing cache while preserving its directory. It
-// coordinates with both current readers and readers using the 0.2.0 lock file.
-// remove deletes an already detached cache directory, including sealed sources.
+// PurgeCache 清空现有缓存但保留根目录，同时协调当前读者和仍使用 0.2.0 锁文件的读者。
+// dryRun 只检查和计数，busy 表示租约竞争。remove 负责删除已移入暂存区的目录，
+// 包括已封存的源码。
 func PurgeCache(ctx context.Context, cacheDir string, dryRun bool, remove func(string) error) (count int, busy bool, resultErr error) {
 	root, exists, err := purgeRoot(cacheDir)
 	if err != nil || !exists {
@@ -69,8 +74,8 @@ func PurgeCache(ctx context.Context, cacheDir string, dryRun bool, remove func(s
 	if lease != nil {
 		defer func() { resultErr = errors.Join(resultErr, lease.close()) }()
 	}
-	// An older cpx can change the cache between the read-only preflight and
-	// acquisition of its lock. Recheck while holding both forms of exclusion.
+	// 旧版 cpx 可能在只读预检与取得文件锁之间改动缓存。持有目录租约并处理旧版锁后重新检查，
+	// 再决定清理范围。
 	plan, err = inspectPurge(root)
 	if err != nil {
 		return 0, false, err
@@ -86,6 +91,7 @@ func PurgeCache(ctx context.Context, cacheDir string, dryRun bool, remove func(s
 		return count, false, nil
 	}
 	stage := filepath.Join(root, purgeStageName)
+	// 先完成上次中断的清理，避免新旧两批同名条目在同一个暂存目录中冲突。
 	if plan.staged {
 		if err := clearPurgeStage(ctx, stage, plan.detached, remove); err != nil {
 			return 0, false, err
@@ -99,14 +105,14 @@ func PurgeCache(ctx context.Context, cacheDir string, dryRun bool, remove func(s
 			return 0, false, err
 		}
 	}
-	// A 0.2.0 reader may enter a new generation after this unlink. All of
-	// the old contents must already be gone before we allow it to do so.
+	// 解除旧锁文件的名称后，0.2.0 读者可能立即创建新锁并进入下一轮操作。因此必须先清完旧数据。
 	if err := lease.remove(); err != nil {
 		return 0, false, err
 	}
 	return count, false, nil
 }
 
+// validate 分别按缓存布局验证原位置和暂存区中的内容，任一处存在未知条目都停止清理。
 func (p purgePlan) validate(root string) error {
 	if err := validateNamespaces(root, p.live); err != nil {
 		return err
@@ -114,6 +120,8 @@ func (p purgePlan) validate(root string) error {
 	return validateNamespaces(filepath.Join(root, purgeStageName), p.detached)
 }
 
+// purgeRoot 解析待清理路径并排除文件系统根、系统目录、用户目录和非普通目录。
+// 缓存尚未创建时直接返回不存在。
 func purgeRoot(path string) (string, bool, error) {
 	if path == "" {
 		return "", false, errors.New("cache directory is empty")
@@ -146,6 +154,7 @@ func purgeRoot(path string) (string, bool, error) {
 	} else {
 		protected = append(protected, "/bin", "/dev", "/etc", "/home", "/opt", "/proc", "/run", "/sbin", "/sys", "/usr", "/var", "/Applications", "/Library", "/System", "/Users")
 	}
+	// 按文件系统身份比较受保护目录，避免同一目录的其他路径写法绕过保护。
 	for _, dir := range protected {
 		if dir != "" {
 			if other, err := os.Stat(dir); err == nil && os.SameFile(info, other) {
@@ -156,6 +165,8 @@ func purgeRoot(path string) (string, bool, error) {
 	return root, true, nil
 }
 
+// inspectPurge 只读扫描顶层条目，分离旧版锁、可恢复的暂存区和待移出的缓存内容。
+// 意外名称或类型会中止操作。
 func inspectPurge(root string) (purgePlan, error) {
 	var plan purgePlan
 	entries, err := os.ReadDir(root)
@@ -190,6 +201,8 @@ func inspectPurge(root string) (purgePlan, error) {
 	return plan, nil
 }
 
+// inspectPurgeStage 允许刚创建的空暂存区。非空时必须存在零字节常规标记文件，
+// 剩余条目也须符合缓存布局。
 func inspectPurgeStage(dir string) ([]purgeEntry, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) == 0 {
@@ -214,6 +227,8 @@ func inspectPurgeStage(dir string) ([]purgeEntry, error) {
 	return result, nil
 }
 
+// cachePurgeEntry 按名称和类型共同识别缓存顶层目录或锁文件，
+// 拒绝把未知的用户内容加入清理计划。
 func cachePurgeEntry(root string, entry fs.DirEntry) (purgeEntry, error) {
 	path := filepath.Join(root, entry.Name())
 	if plainPurgeEntry(path) {
@@ -232,6 +247,8 @@ func cachePurgeEntry(root string, entry fs.DirEntry) (purgeEntry, error) {
 	return purgeEntry{}, fmt.Errorf("refusing to purge unrecognized cache entry %s", path)
 }
 
+// validateNamespaces 逐一检查各缓存目录的直接子项，
+// 名称、类型和链接属性均符合约定后才能移动。
 func validateNamespaces(root string, entries []purgeEntry) error {
 	for _, entry := range entries {
 		if !entry.dir {
@@ -252,6 +269,7 @@ func validateNamespaces(root string, entries []purgeEntry) error {
 	return nil
 }
 
+// cacheNamespaceChild 按各缓存子系统的实际布局识别哈希目录、锁文件和中断操作可能留下的过渡名称。
 func cacheNamespaceChild(namespace, name string, child fs.DirEntry) bool {
 	switch namespace {
 	case "actions":
@@ -298,10 +316,14 @@ func cacheNamespaceChild(namespace, name string, child fs.DirEntry) bool {
 	}
 }
 
+// isHexCacheID 同时检查标识符长度和小写十六进制字符集，
+// 防止把普通同名后缀文件当作缓存对象。
 func isHexCacheID(name string, size int) bool {
 	return len(name) == size && strings.Trim(name, "0123456789abcdef") == ""
 }
 
+// purgeEntryName 在 Windows 上忽略大小写比较已知名称。
+// 实际移动和删除仍使用遍历时取得的原名称。
 func purgeEntryName(name string) string {
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(name)
@@ -309,6 +331,8 @@ func purgeEntryName(name string) string {
 	return name
 }
 
+// detachCacheEntries 先创建并同步所有权标记，再逐项把内容移进同一缓存根下的暂存区。
+// 操作中断后可根据两侧实际条目继续清理。
 func detachCacheEntries(ctx context.Context, root, stage string, entries []purgeEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -342,6 +366,8 @@ func detachCacheEntries(ctx context.Context, root, stage string, entries []purge
 	return nil
 }
 
+// clearPurgeStage 仅删除计划中已移出的条目并核实它们确实消失。确认没有意外剩余内容后，
+// 最后移除标记和暂存目录。
 func clearPurgeStage(ctx context.Context, stage string, entries []purgeEntry, remove func(string) error) error {
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {

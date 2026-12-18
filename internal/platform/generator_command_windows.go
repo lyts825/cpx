@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 )
 
+// openGeneratorSandbox 复用 Windows 工具沙箱，工具和输入目录对应用容器只读，
+// 工作目录用于写入输出。传给子进程的路径换成会话映射的盘符。
 func openGeneratorSandbox(ctx context.Context) (_ *generatorSandbox, resultErr error) {
 	session, err := OpenWindowsToolSandbox(ctx)
 	if err != nil {
@@ -29,4 +31,6 @@ func openGeneratorSandbox(ctx context.Context) (_ *generatorSandbox, resultErr e
 	return sandbox, nil
 }
 
+// generatorRuntimeEnvironment 这里不额外设置运行库搜索变量，
+// 可执行文件与运行库已暂存到同一目录。
 func generatorRuntimeEnvironment(string) []string { return nil }

@@ -8,12 +8,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TryDirectoryLease coordinates use of an existing directory without writing
-// a lock file. The mutex object exists only while a process holds a handle.
+// TryDirectoryLease 为已有目录创建命名互斥对象，无需写入锁文件。最后一个句柄关闭后，
+// 系统自动回收对象。
 func TryDirectoryLease(path string) (func() error, bool, error) {
 	return tryDirectoryLease(path, false)
 }
 
+// tryDirectoryLease 根据目录句柄取得卷序列号和文件索引，
+// 确保同一目录的不同路径共用一个互斥对象。默认拒绝末级重解析点。
 func tryDirectoryLease(path string, followLinks bool) (func() error, bool, error) {
 	name, err := windowsPath(path)
 	if err != nil {
@@ -42,8 +44,8 @@ func tryDirectoryLease(path string, followLinks bool) (func() error, bool, error
 	if err != nil {
 		return nil, false, err
 	}
-	// Only the process that creates the named object may proceed. Holding
-	// its handle avoids a dependency on ownership by a specific OS thread.
+	// 只有首次创建该对象的进程能继续。用句柄存活期表示租约，
+	// 避免依赖特定操作系统线程对互斥量的所有权。
 	mutex, err := windows.CreateMutex(nil, false, mutexName)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return nil, false, windows.CloseHandle(mutex)

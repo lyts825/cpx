@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// startCommand 用作业对象管理子进程及其后代。
+// 返回的两个回调分别用于终止整个作业和释放宿主句柄。
 func startCommand(cmd *exec.Cmd) (terminate func() error, release func(), err error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -19,7 +21,7 @@ func startCommand(cmd *exec.Cmd) (terminate func() error, release func(), err er
 	if cmd.SysProcAttr != nil {
 		attrs = *cmd.SysProcAttr
 	}
-	// Associate the child before it can create descendants.
+	// 先挂起初始线程，确保在子进程有机会创建后代之前将其纳入作业。
 	attrs.CreationFlags |= windows.CREATE_SUSPENDED
 	cmd.SysProcAttr = &attrs
 	if err := cmd.Start(); err != nil {
@@ -36,6 +38,8 @@ func startCommand(cmd *exec.Cmd) (terminate func() error, release func(), err er
 	return func() error { return windows.TerminateJobObject(job, 1) }, closeJob, nil
 }
 
+// attachAndResume 按进程号打开仍挂起的进程，成功加入作业后才允许执行。
+// 失败由调用方终止并回收该进程。
 func attachAndResume(job windows.Handle, pid uint32) error {
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {
@@ -51,9 +55,10 @@ func attachAndResume(job windows.Handle, pid uint32) error {
 	return nil
 }
 
+// resumeInitialThread 从线程快照定位目标进程的初始线程，并以恢复所需的权限重新打开句柄。
 func resumeInitialThread(pid uint32) error {
-	// os/exec closes the initial thread handle. Find the thread of the still
-	// suspended process before resuming it.
+	// os/exec 已关闭创建时返回的线程句柄。进程仍处于挂起状态，
+	// 可在恢复前按所属进程号查找初始线程。
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return err
