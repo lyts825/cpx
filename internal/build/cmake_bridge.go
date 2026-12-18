@@ -2,8 +2,8 @@ package build
 
 import _ "embed"
 
-// The consumer's CMake reads the SDK interface at configure time. cpx only
-// installs this file and never invokes CMake during a build or export.
+// cmakeConfig 随 SDK 安装，由消费方在 CMake 配置阶段读取。
+// cpx 在构建和导出期间均不执行 CMake。
 //
 //go:embed cmake/cpxConfig.cmake
 var cmakeConfig []byte

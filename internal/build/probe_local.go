@@ -21,12 +21,14 @@ import (
 	"cpx/internal/platform"
 )
 
-// GCC reports absent includes as fatal diagnostics. Require a source location
-// so a missing compiler helper is not mistaken for an optional header. MSVC
-// localizes diagnostics, but keeps the source location and numeric code.
+// gccMissingInclude 匹配 GCC 带源码位置的头文件缺失诊断，
+// 避免把编译器自身缺少辅助程序误判为可选头缺失。
 var gccMissingInclude = regexp.MustCompile(`(?m)^.+:[0-9]+:[0-9]+: fatal error: .+: No such file or directory\r?$`)
+
+// clSourceError 依靠源位置和数字错误码识别 MSVC 诊断，不依赖本地化后的报错文本。
 var clSourceError = regexp.MustCompile(`(?m)^.+\([0-9]+(?:,[0-9]+)?\)\s*:\s*.*\bC(?:1083|1189|[23][0-9]{3})\s*:`)
 
+// localProbeRejected 按实际驱动识别可作为阴性结果的编译错误及缺失头文件诊断。
 func localProbeRejected(ctx context.Context, err error, cl bool) bool {
 	if cl {
 		return clSourceError.MatchString(err.Error())
@@ -35,8 +37,8 @@ func localProbeRejected(ctx context.Context, err error, cl bool) bool {
 		normalProbeExit(ctx, err) && gccMissingInclude.MatchString(err.Error())
 }
 
-// A native compiler need not emit LLVM IR. Put a fixed-width value in an
-// isolated object section so that configuration never executes project code.
+// localProbeSource 原生编译器不一定生成 LLVM 中间表示，将固定宽度常量放在独立对象节中，
+// 配置时无需执行项目代码。
 func localProbeSource(probe model.Probe, marker string) string {
 	if probe.Kind == "compile" {
 		return probe.Code + "\n"
@@ -74,6 +76,8 @@ func localProbeSource(probe model.Probe, marker string) string {
 	return text.String()
 }
 
+// readLocalConstant 从 PE 或 ELF 对象的 .cpxchk 节读取八字节常量，
+// 字节序探测直接检查常量一的首字节。
 func readLocalConstant(path string, probe model.Probe, windows bool) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -111,10 +115,12 @@ func readLocalConstant(path string, probe model.Probe, windows bool) (string, er
 		}
 		return "0", nil
 	}
-	// The native targets supported by cpx are both x86-64.
+	// 这里支持的两种原生目标均为 x86-64，其他常量按小端解码。
 	return strconv.FormatUint(binary.LittleEndian.Uint64(buf[:]), 10), nil
 }
 
+// runLocalProbe 使用本机驱动做语法、常量或链接探测。宿主头文件和库可随环境变化，
+// 这类动作每次重新运行。
 func (b executor) runLocalProbe(ctx context.Context, p *plan, u *unit, config model.Configure, probe model.Probe, root, source, marker string) (string, bool, error) {
 	if err := platform.WriteFile(source, []byte(localProbeSource(probe, marker)), 0644); err != nil {
 		return "", false, err
@@ -162,8 +168,7 @@ func (b executor) runLocalProbe(ctx context.Context, p *plan, u *unit, config mo
 					return err
 				}
 			case "link":
-				// Only a missing declaration or unresolved symbol may be a
-				// negative result. Confirm the same libraries work without it.
+				// 诊断必须涉及待测符号，并且同一组库能链接不引用该符号的对照程序，才能返回零。
 				if !strings.Contains(err.Error(), probe.Symbol) {
 					return err
 				}

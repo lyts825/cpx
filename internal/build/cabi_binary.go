@@ -16,11 +16,14 @@ import (
 	"cpx/internal/model"
 )
 
+// cABIImage 记录可见定义及其是否符合函数要求，同时保留共享库导入的运行时依赖。
 type cABIImage struct {
 	functions map[string]bool
 	imports   []string
 }
 
+// checkCABIBinary 比对共享库导出与合约，逐项确认符号由本库自己的 C 对象定义，
+// 并检查导入的运行库。
 func checkCABIBinary(target string, u *unit, objects []actioncache.Input, library string) error {
 	system := model.OSForTarget(target)
 	image, err := readCABIImage(system, library, false)
@@ -40,6 +43,7 @@ func checkCABIBinary(target string, u *unit, objects []actioncache.Input, librar
 			return cABIConflict(u, "linked export %q is not a local function", name)
 		}
 	}
+	// 导出表能说明对外暴露了什么，却无法判定实现归属。再核对本单元各对象文件的定义。
 	defined := make(map[string]bool, len(names))
 	for _, object := range objects {
 		definitions, err := readCABIImage(system, object.Path, true)
@@ -63,12 +67,14 @@ func checkCABIBinary(target string, u *unit, objects []actioncache.Input, librar
 	return nil
 }
 
+// cXXRuntimeImport 统一路径分隔符与大小写后，按库文件名前缀识别受限制的 C++ 运行时组件。
 func cXXRuntimeImport(imported string) bool {
 	name := strings.ToLower(path.Base(strings.ReplaceAll(imported, `\`, "/")))
 	return slices.ContainsFunc([]string{"libc++", "libstdc++", "libcpx-cxx", "libunwind", "libgcc_s", "msvcp", "vcruntime"},
 		func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 }
 
+// readCABIImage 打开目标文件并在句柄有效期内解析其符号，object 区分可重定位对象与共享库。
 func readCABIImage(system, file string, object bool) (cABIImage, error) {
 	input, err := os.Open(file)
 	if err != nil {
@@ -78,6 +84,8 @@ func readCABIImage(system, file string, object bool) (cABIImage, error) {
 	return readCABISymbols(system, input, object)
 }
 
+// readCABISymbols 在文件或归档成员上统一解析符号。先排除不能按原生符号验证的位码，
+// 再按目标平台分派。
 func readCABISymbols(system string, input io.ReaderAt, object bool) (cABIImage, error) {
 	if object {
 		var magic [4]byte
@@ -96,6 +104,8 @@ func readCABISymbols(system string, input io.ReaderAt, object bool) (cABIImage, 
 	}
 }
 
+// readCABILinux 对 ELF 对象使用完整符号表，对共享库只读取动态可见定义和所依赖的库。
+// 弱定义不算强函数。
 func readCABILinux(input io.ReaderAt, object bool) (cABIImage, error) {
 	result := cABIImage{functions: make(map[string]bool)}
 	f, err := elf.NewFile(input)
@@ -135,6 +145,8 @@ func readCABILinux(input io.ReaderAt, object bool) (cABIImage, error) {
 	return result, nil
 }
 
+// readCABICOFF 分别解析 COFF 对象与 PE 动态库。对象依据节号、存储类别和类型，
+// 动态库依据导出表与可执行节。
 func readCABICOFF(input io.ReaderAt, object bool) (cABIImage, error) {
 	result := cABIImage{functions: make(map[string]bool)}
 	f, err := pe.NewFile(input)
@@ -169,6 +181,7 @@ func readCABICOFF(input io.ReaderAt, object bool) (cABIImage, error) {
 		return result, fmt.Errorf("invalid PE export table")
 	}
 	u32 := binary.LittleEndian.Uint32
+	// 要求每个导出都有名称，限制表项数后再计算三张表的字节数。
 	count := u32(head[24:])
 	if count == 0 || count > 1<<20 || count != u32(head[20:]) {
 		return result, fmt.Errorf("invalid PE export counts or ordinal-only exports")
@@ -200,6 +213,7 @@ func readCABICOFF(input io.ReaderAt, object bool) (cABIImage, error) {
 			return result, fmt.Errorf("repeated PE export %q", name)
 		}
 		rva := u32(addresses[int(ordinal)*4:])
+		// 地址落在导出目录内表示转发到别处。只有本映像中可执行节里的地址才能作为本地函数。
 		forwarded := uint64(rva) >= uint64(exports.VirtualAddress) && uint64(rva) < uint64(exports.VirtualAddress)+uint64(exports.Size)
 		section, _ := cABIPESection(f, rva)
 		result.functions[name] = !forwarded && section != nil && section.Characteristics&pe.IMAGE_SCN_MEM_EXECUTE != 0
@@ -208,6 +222,8 @@ func readCABICOFF(input io.ReaderAt, object bool) (cABIImage, error) {
 	return result, err
 }
 
+// cABIPEImports 遍历普通导入和延迟导入目录，按各自记录大小和名称偏移取出依赖库名，
+// 要求以全零记录结束。
 func cABIPEImports(f *pe.File, opt *pe.OptionalHeader64) ([]string, error) {
 	var names []string
 	for _, table := range []struct{ index, size, nameOffset int }{
@@ -236,6 +252,7 @@ func cABIPEImports(f *pe.File, opt *pe.OptionalHeader64) ([]string, error) {
 				break
 			}
 			rva := binary.LittleEndian.Uint32(data[table.nameOffset:])
+			// 旧式延迟导入记录可能保存绝对虚拟地址，先减去映像基址再定位文件内容。
 			if table.index == pe.IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT && binary.LittleEndian.Uint32(data)&1 == 0 {
 				if uint64(rva) <= opt.ImageBase {
 					return nil, fmt.Errorf("invalid PE delayed import address")
@@ -253,6 +270,7 @@ func cABIPEImports(f *pe.File, opt *pe.OptionalHeader64) ([]string, error) {
 	return names, nil
 }
 
+// cABIPESection 将相对虚拟地址映射到有文件数据的节和节内偏移，排除仅在装载后分配的区域。
 func cABIPESection(f *pe.File, rva uint32) (*pe.Section, int64) {
 	if rva != 0 {
 		for _, section := range f.Sections {
@@ -264,6 +282,8 @@ func cABIPESection(f *pe.File, rva uint32) (*pe.Section, int64) {
 	return nil, 0
 }
 
+// cABIPERange 从同一节内读取目标区间。固定结构必须完整，
+// 允许截断的字符串最多读取到该节末尾。
 func cABIPERange(f *pe.File, rva uint32, size int, partial bool) ([]byte, error) {
 	section, offset := cABIPESection(f, rva)
 	if section == nil || !partial && int64(size) > int64(section.Size)-offset {
@@ -274,6 +294,7 @@ func cABIPERange(f *pe.File, rva uint32, size int, partial bool) ([]byte, error)
 	return data, err
 }
 
+// cABIPEString 在有限的节数据中寻找首个零字节，拒绝空名称和未终止的符号或库名。
 func cABIPEString(f *pe.File, rva uint32) (string, error) {
 	data, err := cABIPERange(f, rva, 512, true)
 	if err != nil {

@@ -12,8 +12,10 @@ import (
 	"cpx/internal/model"
 )
 
+// exportReceiptPath 指定 SDK 中构建记录的安装位置，供消费方与安装清单交叉核对。
 const exportReceiptPath = "share/cpx/build-receipt.json"
 
+// exportTrace 收集选中组件的动作、生成头和预编译来源。并发任务追加记录时由互斥锁保护。
 type exportTrace struct {
 	evidence      map[string]model.ComponentEvidence
 	components    map[string]bool
@@ -24,6 +26,7 @@ type exportTrace struct {
 	prebuilt      []exportPrebuiltComponent
 }
 
+// exportBuildReceipt 将可迁移的构建信息与安装清单的摘要关联，保留工具链及目标身份。
 type exportBuildReceipt struct {
 	Format             int                       `json:"format"`
 	InstallationSHA256 string                    `json:"install_sha256"`
@@ -36,11 +39,13 @@ type exportBuildReceipt struct {
 	PrebuiltComponents []exportPrebuiltComponent `json:"prebuilt_components,omitempty"`
 }
 
+// exportPrebuiltComponent 通过组件名和 SDK 摘要记录直接复用的二进制来源。
 type exportPrebuiltComponent struct {
 	Component string `json:"component"`
 	SHA256    string `json:"sha256"`
 }
 
+// exportAction 保存一个构建动作的规范化参数和路径，供检查工具与输入关系，不含本机动作键。
 type exportAction struct {
 	Component   string              `json:"component"`
 	Kind        string              `json:"kind"`
@@ -55,16 +60,20 @@ type exportAction struct {
 	Outputs     []string            `json:"outputs,omitempty"`
 }
 
+// exportActionInput 保留输入种类和逻辑位置，区分源文件、生成头、对象及其他工具输入。
 type exportActionInput struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
 }
 
+// exportSetting 将动作设置表示为可排序的键值项，允许同名设置有多条记录。
 type exportSetting struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
+// exportGeneratedHeader 记录头文件来源、内容摘要和公开性。配置头可包含探测与模板信息，
+// 公开头另有安装路径。
 type exportGeneratedHeader struct {
 	Component   string                 `json:"component"`
 	Path        string                 `json:"path"`
@@ -76,12 +85,15 @@ type exportGeneratedHeader struct {
 	TemplateSHA string                 `json:"template_sha256,omitempty"`
 }
 
+// exportGeneratedProbe 保存宏的实际探测值及写出方式，区分值为零和保持未定义的宏。
 type exportGeneratedProbe struct {
 	Macro string `json:"macro"`
 	Value string `json:"value"`
 	Style string `json:"style,omitempty"`
 }
 
+// addDependencyRoot 在调度前登记组件来源与工作区外的逻辑目录，
+// 预编译依赖另行保留 SDK 摘要。
 func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
 	if t.evidence == nil {
 		t.evidence = map[string]model.ComponentEvidence{}
@@ -113,15 +125,15 @@ func (t *exportTrace) addDependencyRoot(workspace string, u *unit) {
 	}
 }
 
+// recordAction 仅记录选中组件的动作。对可发布记录规范化参数与路径，
+// 本地证据另外保存动作键。
 func (t *exportTrace) recordAction(action actioncache.Action, stage string, keys ...string) {
 	component := action.Package + "/" + action.TargetName
 	if !t.components[component] {
 		return
 	}
-	// Extra mappings belong only to the receipt. The actual action continues
-	// hashing mutable dependencies and its own canonical arguments unchanged.
-	// Cache keys also cover directory discovery, including earlier SDK
-	// generations written beneath workspace search roots.
+	// 附加映射只用于构建记录。实际动作仍按原有参数和可变依赖计算缓存键，
+	// 包括搜索目录中可能出现的先前 SDK 安装代。
 	action.ImmutableRoots = append(slices.Clone(action.ImmutableRoots), t.externalRoots...)
 	action.StagingRoot = stage
 	record := exportAction{
@@ -139,6 +151,7 @@ func (t *exportTrace) recordAction(action actioncache.Action, stage string, keys
 		}
 		return cmp.Compare(a.Value, b.Value)
 	})
+	// 复用参数的路径规范化规则，一次处理工作目录、搜索根、输出和输入，再按原始边界拆分。
 	paths := []string{action.Directory}
 	paths = append(paths, action.SearchRoots...)
 	paths = append(paths, action.Outputs...)
@@ -162,6 +175,8 @@ func (t *exportTrace) recordAction(action actioncache.Action, stage string, keys
 	}
 }
 
+// recordHeader 记录配置头及其探测值和模板摘要。私有头只保留构建位置，
+// 公开头同时记录安装位置。
 func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exportGeneratedProbe, contents, templateSHA string) {
 	component := u.pkg + "/" + u.name
 	if !t.components[component] {
@@ -180,6 +195,7 @@ func (t *exportTrace) recordHeader(u *unit, config model.Configure, probes []exp
 	t.generated = append(t.generated, record)
 }
 
+// recordDeclaredHeader 记录声明式生成器产出的头文件，公开输出按生成器分目录安装。
 func (t *exportTrace) recordDeclaredHeader(u *unit, group generatedGroup, name, checksum string) {
 	component := u.pkg + "/" + u.name
 	if !t.components[component] {
@@ -195,8 +211,9 @@ func (t *exportTrace) recordDeclaredHeader(u *unit, group generatedGroup, name, 
 	t.generated = append(t.generated, record)
 }
 
+// receipt 汇总安装清单摘要与组件构建信息。调用前所有原生任务都应结束。
 func (t *exportTrace) receipt(opt Options, installSHA256 string) exportBuildReceipt {
-	// Native tasks are complete. Sorting is independent of the scheduler.
+	// 按稳定字段排序，使并发任务的完成顺序不影响导出记录。
 	slices.SortFunc(t.actions, func(a, b exportAction) int {
 		if order := cmp.Compare(a.Component, b.Component); order != 0 {
 			return order
@@ -221,6 +238,7 @@ func (t *exportTrace) receipt(opt Options, installSHA256 string) exportBuildRece
 	}
 }
 
+// exportReceiptValues 就地处理待导出的字符串序列，需要保留原值的调用方应先复制切片。
 func exportReceiptValues(values []string) []string {
 	for i, value := range values {
 		values[i] = exportReceiptValue(value)
@@ -228,9 +246,9 @@ func exportReceiptValues(values []string) []string {
 	return values
 }
 
-// Key normalization marks recognized path arguments with NUL. Unknown absolute
-// values may also occur inside user-defined macros and environment variables.
-// Keep their identity by digest without publishing the physical spelling.
+// exportReceiptValue 识别规范化参数中的空字节路径标记，
+// 并检查宏和环境变量中夹带的绝对路径。
+// 无法安全公开的值改记摘要，以保留区分不同输入的能力。
 func exportReceiptValue(value string) string {
 	if strings.Contains(value, "\x00native:") {
 		return redactedReceiptValue(value)
@@ -250,8 +268,7 @@ func exportReceiptValue(value string) string {
 				continue
 			}
 		}
-		// Debug flags already use well-known logical destinations. Other
-		// values must come through the action mapper to be treated as paths.
+		// 调试选项已使用约定的逻辑目标。其他路径须由动作映射器显式标记后才可保留。
 		debugPath := strings.HasPrefix(value, "-ffile-prefix-map=") || strings.HasPrefix(value, "-fdebug-compilation-dir=")
 		if !debugPath || !strings.HasPrefix(value[i:], "/cpx-") {
 			return redactedReceiptValue(value)
@@ -260,6 +277,8 @@ func exportReceiptValue(value string) string {
 	return strings.ReplaceAll(value, "\x00", "")
 }
 
+// redactedReceiptValue 对原始值整体计算摘要，
+// 只有赋值名称本身不含路径或内部标记时才保留名称。
 func redactedReceiptValue(value string) string {
 	checksum := "sha256:" + digest(value)
 	if key, _, assigned := strings.Cut(value, "="); assigned && !strings.ContainsAny(key, "/\\\x00") {

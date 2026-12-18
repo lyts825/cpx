@@ -26,6 +26,8 @@ const (
 	probeMissingTarget = "cpx-probe-missing"
 )
 
+// probeCompiler 按目标的编译环境构造探测命令，去掉尚未生成的本单元配置头和 C ABI 约束，
+// 避免循环依赖。
 func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) (string, []string) {
 	probeUnit := *u
 	probeUnit.generatedDir = ""
@@ -44,19 +46,18 @@ func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) 
 	} else {
 		tool, flags = b.nativeCompileFlags(p, &probeUnit, source)
 	}
-	// The probe itself lives in the native stage. Preserve the package-local
-	// quoted lookup it would have had as a package translation unit.
+	// 探测源码在暂存区，显式补回包目录以保留原本针对引号包含的查找位置。
 	if b.opt.Tools.CL() {
 		return tool, append(flags, "/I", u.dir)
 	}
 	flags = append(flags, "-iquote", u.dir)
 	if b.opt.Tools.HostGNU() {
-		// Read constant results from ordinary native objects, never LTO IR.
+		// 从普通原生对象读取常量，禁用可能令对象只含中间表示的链接时优化。
 		return tool, append(flags, "-fno-lto", "-fdiagnostics-color=never")
 	}
 	flags = append(flags, "-fno-color-diagnostics", "-fno-caret-diagnostics", "-ferror-limit=0")
 	if !zigToolchain(b.opt.Tools) {
-		// Windows Clang's private resource directories are exhaustive.
+		// Windows Clang 的私有资源目录已覆盖所需头文件，关闭默认搜索以排除宿主环境干扰。
 		flags = append(flags, "-nostdinc")
 		if !forIDE {
 			flags = append(flags, ideFlags(b.opt.Tools, language)...)
@@ -65,6 +66,8 @@ func (b executor) probeCompiler(p *plan, u *unit, language string, forIDE bool) 
 	return tool, flags
 }
 
+// probeSource 根据探测类型生成源码。头文件标记用于识别条件包含，
+// 链接探测还能切换为不引用待测符号的对照程序。
 func probeSource(probe model.Probe, marker string) string {
 	if staticProbe(probe.Kind) {
 		return staticProbeSource(probe, marker)
@@ -96,6 +99,8 @@ func probeSource(probe model.Probe, marker string) string {
 	return source.String()
 }
 
+// probeSettings 将探测声明和头文件输出语义写入缓存设置。自定义代码用摘要标识，
+// 类型与字节序按需登记。
 func probeSettings(config model.Configure, probe model.Probe) []actioncache.Setting {
 	settings := []actioncache.Setting{
 		{Name: "configure.header", Value: config.Header},
@@ -118,6 +123,7 @@ func probeSettings(config model.Configure, probe model.Probe) []actioncache.Sett
 	return settings
 }
 
+// probeOutputStyle 区分输出实际大小的 sizeof 探测与布尔探测，后者默认使用零或一。
 func probeOutputStyle(probe model.Probe) string {
 	if probe.Kind == "sizeof" {
 		return ""
@@ -125,12 +131,16 @@ func probeOutputStyle(probe model.Probe) string {
 	return cmp.Or(probe.Style, "01")
 }
 
+// probeLinkCommand 将链接工具和实际库文件与参数构造函数绑定，
+// 便于动作键、实际链接和对照试验共用。
 type probeLinkCommand struct {
 	tool         string
 	arguments    func(object, output string) []string
 	libraryFiles []string
 }
 
+// probeLinkCommand 使用目标运行环境和探测声明的系统库构造独立控制台程序，
+// 不继承原目标的库类型或 C ABI。
 func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLinkCommand, error) {
 	libraries, libraryFiles, err := systemLibraries(b.opt.Tools, probe.SystemLibraries)
 	if err != nil {
@@ -160,6 +170,7 @@ func (b executor) probeLinkCommand(p *plan, u *unit, probe model.Probe) (probeLi
 		}}, nil
 }
 
+// probeGuardFlags 在预处理扫描时启用头文件标记并要求时间宏诊断覆盖系统头。
 func probeGuardFlags(flags []string, probe model.Probe, source string) []string {
 	guard := scanFlags(flags)
 	if probe.Header != "" && !staticProbe(probe.Kind) {
@@ -168,23 +179,26 @@ func probeGuardFlags(flags []string, probe model.Probe, source string) []string 
 	return append(guard, "-Wsystem-headers", "-Werror=date-time", source)
 }
 
+// probeCompileArguments 为编译能力和常量探测生成可读取的 LLVM 中间表示。
 func probeCompileArguments(flags []string, source, output string) []string {
-	// Generate target code without passing arbitrary inline assembly
-	// directives to an assembler that can read files beyond the depfile.
+	// 停在 LLVM 输出阶段，避免把任意内联汇编交给可读取依赖清单以外文件的汇编器。
 	return append(slices.Clone(flags), "-S", "-emit-llvm", "-o", output, source)
 }
 
+// probeKey 用配置头路径和宏名区分同一构建单元的不同探测。
 func probeKey(config model.Configure, probe model.Probe) string {
 	return digest(config.Header + "\x00" + probe.Macro)[:20]
 }
 
+// probeRoot 为每项探测划分独立目录，使源码、临时输出与最终结果可以分开放置。
 func (b executor) probeRoot(u *unit, config model.Configure, probe model.Probe) string {
 	return filepath.Join(b.stage, "probe", filepath.Base(u.generatedDir), probeKey(config, probe))
 }
 
+// runProbe 运行并验证单项配置探测，返回供宏定义使用的值和缓存命中状态。
+// 将可识别的能力缺失与工具故障分开，后者必须中止配置。
 func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.Configure, probe model.Probe) (string, bool, error) {
-	// Each probe's search root contains only its source. Temporary outputs
-	// and concurrent probes cannot change the lookup fingerprint.
+	// 搜索目录只放本次探测源码，避免临时输出或并发探测影响头文件查找指纹。
 	root := b.probeRoot(u, config, probe)
 	source := filepath.Join(root, "source", "probe.c")
 	if probe.Language == "c++" {
@@ -210,6 +224,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		args := append(slices.Clone(guardFlags), mode...)
 		return append(args, "-MF", dep, "-MT", target)
 	}
+	// 将可能执行的扫描、编译和链接参数一起纳入动作键，用固定占位名代表运行时路径。
 	canonical := append(scanArgs("@cpx-probe-dependencies", false), "@cpx-probe-"+probe.Kind+"-v2")
 	if !static {
 		canonical = append(canonical, scanArgs("@cpx-probe-dependencies", true)...)
@@ -262,8 +277,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 			return false, err
 		}
 		if probeMissingInclude(ctx, err) {
-			// A fatal missing include aborts Clang before it writes the
-			// normal depfile. -MG records remaining lookups and inputs.
+			// 遇到缺失头文件时 Clang 可能来不及写正常的依赖文件。用 -MG 记录缺失项和其余依赖。
 			second := b.commandOutput(ctx, u.dir, tool, scanArgs(dep, true), io.Discard)
 			if second != nil && !probeCompileRejected(ctx, second) {
 				return false, second
@@ -271,7 +285,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 			return false, nil
 		}
 		if probeCompileRejected(ctx, err) {
-			// #error keeps Clang's complete depfile even on exit 1.
+			// 遇到 #error 时 Clang 即使以状态码 1 退出，仍可留下完整的依赖文件。
 			return false, nil
 		}
 		return false, err
@@ -281,6 +295,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		return err
 	}
 	a.Execute = func(ctx context.Context, outputs []string, dep string) error {
+		// 静态探测从目标的中间表示取值，不在宿主运行交叉编译出来的代码。
 		if static {
 			if _, err := scan(ctx, dep, io.Discard); err != nil {
 				return err
@@ -314,6 +329,7 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 		if err != nil {
 			return err
 		}
+		// 只有头文件可见且预处理通过，才有继续探测目标符号的意义。
 		supported := header && accepted
 		if probe.Kind == "compile" && accepted {
 			ir := filepath.Join(filepath.Dir(outputs[0]), "probe.ll")
@@ -349,6 +365,8 @@ func (b executor) runProbe(ctx context.Context, p *plan, u *unit, config model.C
 	return string(value), result.Hit, nil
 }
 
+// probeHeaderPresent 从预处理流中查找独占一行的标记。找到后仍读到流结束，
+// 避免生产方阻塞并保留最终错误。
 func probeHeaderPresent(ctx context.Context, marker string, run func(io.Writer) error) (bool, error) {
 	reader, writer := io.Pipe()
 	finished := make(chan error, 1)
@@ -375,11 +393,14 @@ func probeHeaderPresent(ctx context.Context, marker string, run func(io.Writer) 
 var probeSourceError = regexp.MustCompile(`^.+:[0-9]+:[0-9]+: error: .+$`)
 var probeAbsentInclude = regexp.MustCompile(`^.+:[0-9]+:[0-9]+: fatal error: '.+' file not found$`)
 
+// normalProbeExit 仅将未取消且进程以状态码 1 退出的错误交给普通编译诊断解析。
 func normalProbeExit(ctx context.Context, err error) bool {
 	var exit *exec.ExitError
 	return ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
+// probeCompileRejected 判断源码是否被编译器正常拒绝。
+// 时间宏、路径访问或无法归类的工具错误不能解释为特性缺失。
 func probeCompileRejected(ctx context.Context, err error) bool {
 	if !normalProbeExit(ctx, err) {
 		return false
@@ -400,6 +421,7 @@ func probeCompileRejected(ctx context.Context, err error) bool {
 	return found
 }
 
+// probeMissingInclude 从带源位置的致命诊断中识别缺失头文件，供依赖扫描决定是否启用 -MG。
 func probeMissingInclude(ctx context.Context, err error) bool {
 	if !normalProbeExit(ctx, err) {
 		return false
@@ -412,6 +434,7 @@ func probeMissingInclude(ctx context.Context, err error) bool {
 	return false
 }
 
+// probeUndeclared 只在所有源码错误都指向待测符号未声明时，才接受该符号可能不存在的解释。
 func probeUndeclared(ctx context.Context, err error, symbol string) bool {
 	if !probeCompileRejected(ctx, err) {
 		return false
@@ -424,6 +447,7 @@ func probeUndeclared(ctx context.Context, err error, symbol string) bool {
 	return true
 }
 
+// probeUndefined 核实链接失败只涉及待测符号，同时识别平台添加的前导下划线和导入符号前缀。
 func probeUndefined(ctx context.Context, err error, symbol string) bool {
 	if !normalProbeExit(ctx, err) {
 		return false
@@ -444,6 +468,7 @@ func probeUndefined(ctx context.Context, err error, symbol string) bool {
 	return found
 }
 
+// linkProbe 先尝试真实符号，再对符合条件的失败做对照链接，区分符号不可用和工具链本身失效。
 func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags []string, cmd probeLinkCommand, output, symbol string) (supported bool, resultErr error) {
 	link := func(baseline bool) (bool, error) {
 		args := slices.Clone(flags)
@@ -463,8 +488,7 @@ func (b executor) linkProbe(ctx context.Context, dir, source, tool string, flags
 	if linked && !probeUndefined(ctx, err, symbol) || !linked && !probeUndeclared(ctx, err, symbol) {
 		return false, err
 	}
-	// Require the same compiler, target runtime and libraries to link a
-	// control program before accepting an absent symbol as a negative result.
+	// 对照程序必须能用同一编译器、目标运行库和系统库链接成功，才能把缺失符号记为阴性结果。
 	if _, err := link(true); err != nil {
 		return false, fmt.Errorf("linker control program: %w", err)
 	}

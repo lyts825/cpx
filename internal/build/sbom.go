@@ -10,8 +10,8 @@ import (
 	"cpx/internal/wasigen"
 )
 
-// Use the units selected for the build, which can be a subset of the lock's
-// dependency graph. Only the library units contribute to an exported SDK.
+// inventoryForBuild 根据实际参与构建的单元收集物料清单，锁图中未选中的目标不会进入清单。
+// 导出 SDK 时只计入库目标，同一节点的多个单元合并为一个组件。
 func inventoryForBuild(opt Options, graphs []model.Graph, plans []*plan) *sbom.Inventory {
 	inventory := &sbom.Inventory{
 		Target: opt.Target, Profile: opt.Profile, Toolchain: opt.Tools.ID, ToolchainFlavor: opt.Tools.Flavor,
@@ -48,6 +48,8 @@ func inventoryForBuild(opt Options, graphs []model.Graph, plans []*plan) *sbom.I
 	return inventory
 }
 
+// wasiRuntimeInventory 记录生成器使用的 WASI 运行时。
+// 只有构建信息中的模块未被替换且版本匹配才采用其校验和。
 func wasiRuntimeInventory() *sbom.GeneratorRuntime {
 	runtime := &sbom.GeneratorRuntime{Module: "github.com/tetratelabs/wazero", Version: wasigen.RuntimeVersion}
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -61,6 +63,8 @@ func wasiRuntimeInventory() *sbom.GeneratorRuntime {
 	return runtime
 }
 
+// sourceComponent 提取包标识与版本。不可变源码树有摘要时，
+// 再记录归档、原始文件和补丁的来源证据。
 func sourceComponent(u *unit, node *model.Node) *sbom.Component {
 	component := &sbom.Component{
 		Key: u.nodeID, Name: u.pkg, Version: u.packageVersion, ABI: u.packageABI, Revision: u.packageRevision,

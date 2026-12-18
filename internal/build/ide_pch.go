@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 )
 
+// idePCHCommand 为编译数据库生成独立的预编译头命令。按语言、目录、参数和特性分配输出，
+// 避免互相覆盖。
 func idePCHCommand(opt Options, p *plan, u *unit, source, base string) compileCommand {
 	language := pchLanguage(source) + "-header"
 	tool, flags := compileLanguageFlags(opt, p, u, source, language, true)

@@ -16,16 +16,20 @@ import (
 	"cpx/internal/platform"
 )
 
+// cABIPlan 保存 C ABI 合约的公开头路径、规范化摘要、预期导出符号和分配函数对应的释放函数。
 type cABIPlan struct {
 	header, key string
 	exports     []string
 	release     map[string]string
 }
 
+// cABIConflict 给合约错误统一附上冲突类别和目标键，使调用方能定位违反声明的库。
 func cABIConflict(u *unit, format string, args ...any) error {
 	return fmt.Errorf("RUNTIME_ABI_CONFLICT: %s: %s", u.key, fmt.Sprintf(format, args...))
 }
 
+// planCABI 核实公开头及实现依赖后，按排序后的导出列表计算合约身份，
+// 不改变清单中原来的声明顺序。
 func planCABI(u *unit, contract *model.CABIContract) (*cABIPlan, error) {
 	root, err := os.OpenRoot(u.dir)
 	if err != nil {
@@ -46,6 +50,8 @@ func planCABI(u *unit, contract *model.CABIContract) (*cABIPlan, error) {
 	return &cABIPlan{filepath.Join(u.dir, filepath.FromSlash(contract.Header)), digest(string(value)), canonical.Exports, canonical.Release}, nil
 }
 
+// checkCABIClosure 沿依赖图检查实现语言与共享库边界，
+// 防止通过间接依赖或合成源文件混入非 C 实现。
 func checkCABIClosure(owner, current *unit, seen map[*unit]bool) error {
 	if seen[current] {
 		return nil
@@ -72,6 +78,8 @@ func checkCABIClosure(owner, current *unit, seen map[*unit]bool) error {
 	return nil
 }
 
+// bindCABIAction 把合约版本、公开头、验证源码和两种编译环境纳入归档或链接动作，
+// 返回验证源码的暂存路径。
 func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
 	a.Settings = append(a.Settings,
 		actioncache.Setting{Name: "c-abi.check", Value: "v2"},
@@ -90,9 +98,8 @@ func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
 	witnessRoot := filepath.Join(b.stage, "c-abi", digest(u.output)[:24])
 	witness := filepath.Join(witnessRoot, "witness.c")
 	checksum := digest(contents)
-	// The stage is private to this build. The generated source is fully
-	// determined by the contract and can be authenticated without rewriting it
-	// during a cache hit.
+	// 验证源码完全由合约决定，所在暂存区为本次构建私有。用内容摘要标识该目录，
+	// 缓存命中时无需为检查身份重写源码。
 	a.ImmutableRoots = append(b.compileRoots(u), actioncache.ImmutableRoot{
 		Path: witnessRoot, Digest: checksum, LogicalPath: actioncache.StagingPath + "/c-abi/" + checksum,
 	})
@@ -111,6 +118,8 @@ func (b executor) bindCABIAction(a *actioncache.Action, u *unit) string {
 	return witness
 }
 
+// cABIPublicInterface 从库自身和公开依赖收集消费方能看到的头文件目录和宏，
+// 排除私有实现配置。
 func cABIPublicInterface(u *unit) compilationInterface {
 	var inputs compilationInterface
 	seen := make(map[*unit]bool)
@@ -140,6 +149,8 @@ func cABIPublicInterface(u *unit) compilationInterface {
 	return inputs.unique()
 }
 
+// cABICompilerArgs 以严格的 C17 规则强制包含公开头，
+// 根据 producer 选择实现方或消费方的编译接口。
 func (b executor) cABICompilerArgs(u *unit, producer bool) []string {
 	args := append(slices.Clone(b.opt.Tools.CCArgs), "-x", "c", "-std=c17", "-pedantic-errors",
 		"-Werror=strict-prototypes", "-include", u.cABI.header)
@@ -157,6 +168,8 @@ func (b executor) cABICompilerArgs(u *unit, producer bool) []string {
 	return args
 }
 
+// readCABIHeader 按需创建验证源码。仅扫描依赖时执行预处理，
+// 核对签名时让 Clang 输出按前缀筛选的语法树。
 func (b executor) readCABIHeader(ctx context.Context, u *unit, witness string, producer bool, depfile string, output io.Writer) error {
 	contract := u.cABI
 	if _, err := os.Stat(witness); os.IsNotExist(err) {
@@ -180,9 +193,8 @@ func (b executor) readCABIHeader(ctx context.Context, u *unit, witness string, p
 	if output == io.Discard {
 		args = append(args, "-E", "-Wsystem-headers", "-Werror=date-time")
 	} else if zigToolchain(b.opt.Tools) {
-		// Zig supplies the selected sysroot and writes the dependency file.
-		// Its C driver expects a compiled artifact from the AST dump, so
-		// run the frontend directly on the target-preprocessed source.
+		// Zig 负责选择目标系统根目录并生成依赖文件。它的 C 驱动期望得到编译产物，
+		// 因此先预处理，再用前端直接读取预处理结果并输出语法树。
 		preprocessed := filepath.Join(b.stage, "c-abi", filepath.Base(filepath.Dir(witness))+".i")
 		if err := b.command(ctx, u.dir, b.opt.Tools.CC, append(args, "-E", "-o", preprocessed, witness)); err != nil {
 			return cABIHeaderError(ctx, u, err)
@@ -199,6 +211,7 @@ func (b executor) readCABIHeader(ctx context.Context, u *unit, witness string, p
 	return nil
 }
 
+// cABIHeaderError 优先保留上下文取消原因，只有实际的头文件检查失败才归类为合约冲突。
 func cABIHeaderError(ctx context.Context, u *unit, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -206,8 +219,11 @@ func cABIHeaderError(ctx context.Context, u *unit, err error) error {
 	return cABIConflict(u, "C header %q: %v", u.cABI.header, err)
 }
 
+// prefix 从合约摘要派生验证声明的专用前缀，供生成源码和筛选语法树共同使用。
 func (p *cABIPlan) prefix() string { return "cpx_cabi_witness_" + p.key[:12] + "_" }
 
+// source 为每个导出项生成静态断言和编号类型别名，拒绝宏或非函数，
+// 并保留可供解析的类型声明。
 func (p *cABIPlan) source() string {
 	var source strings.Builder
 	prefix := p.prefix()
@@ -219,6 +235,8 @@ func (p *cABIPlan) source() string {
 	return source.String()
 }
 
+// checkCABIHeader 检查公开声明的类型。若编译接口不同，
+// 再验证实现方看到的每个签名与消费方一致。
 func (b executor) checkCABIHeader(ctx context.Context, u *unit, witness, depfile string) error {
 	var output bytes.Buffer
 	if err := b.readCABIHeader(ctx, u, witness, false, depfile, &output); err != nil {
@@ -248,12 +266,16 @@ func (b executor) checkCABIHeader(ctx context.Context, u *unit, witness, depfile
 	return nil
 }
 
+// cABIProducerDiffers 比较两侧有序的查找目录和宏定义，
+// 任何一项不同都可能改变头文件的条件声明。
 func cABIProducerDiffers(u *unit) bool {
 	public, producer := cABIPublicInterface(u), u.compilerInterface()
 	return !slices.Equal(public.local, producer.local) || !slices.Equal(public.system, producer.system) ||
 		!slices.Equal(public.defines, producer.defines)
 }
 
+// mergeCABIProducerReads 单独收集实现方读到的头文件，与公开接口的依赖合并，
+// 防止任一侧变化时误用缓存。
 func mergeCABIProducerReads(depfile string, read func(string) error) error {
 	if depfile == "" {
 		return read("")
@@ -275,12 +297,13 @@ func mergeCABIProducerReads(depfile string, read func(string) error) error {
 	if !found {
 		return fmt.Errorf("invalid C ABI implementation depfile")
 	}
-	// Retain the compiler's escaped paths in a single dependency rule.
+	// 两次读取共用一条依赖规则，只移除第二个目标前缀，保留编译器对路径的转义。
 	combined := append(bytes.TrimRight(publicReads, "\r\n"), ' ')
 	combined = append(combined, reads...)
 	return os.WriteFile(depfile, combined, 0o600)
 }
 
+// abiAST 只接收判定 C 函数原型、调用约定及参数类型所需的 Clang 语法树字段。
 type abiAST struct {
 	Kind, Name, CC, Qualifiers string
 	Variadic                   bool
@@ -288,6 +311,8 @@ type abiAST struct {
 	Inner                      []abiAST
 }
 
+// signatures 按合约顺序找回类型别名，要求非变参的 cdecl 原型。每个签名的首项是返回类型，
+// 后面依次为参数。
 func (p *cABIPlan) signatures(source io.Reader) (map[string][]string, error) {
 	declarations := make(map[string]abiAST, len(p.exports))
 	decoder := json.NewDecoder(source)
@@ -312,6 +337,7 @@ func (p *cABIPlan) signatures(source io.Reader) (map[string][]string, error) {
 			result[name] = append(result[name], typ)
 		}
 	}
+	// 对有所有权约定的接口，释放函数必须只接收分配函数返回的同型指针，并且没有返回值。
 	for _, allocate := range p.exports {
 		release, found := p.release[allocate]
 		if !found {
@@ -325,6 +351,7 @@ func (p *cABIPlan) signatures(source io.Reader) (map[string][]string, error) {
 	return result, nil
 }
 
+// unwrap 穿过类型别名、括号和编译器调整节点，保留影响 ABI 的实际类型层级。
 func (n abiAST) unwrap() abiAST {
 	for len(n.Inner) != 0 {
 		switch n.Kind {
@@ -337,6 +364,7 @@ func (n abiAST) unwrap() abiAST {
 	return n
 }
 
+// valueType 递归编码标量、枚举、指针和限定符，记录类型仅在指针间接访问时允许跨边界传递。
 func (n abiAST) valueType(indirect bool) (string, bool) {
 	n = n.unwrap()
 	switch n.Kind {

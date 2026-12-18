@@ -18,6 +18,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// executor 保存一次构建共享的工具环境、输入快照和缓存会话。
+// 各任务按值复制执行器，借助 outputs 在不同任务间传递尚未写到磁盘的产物。
 type executor struct {
 	opt             Options
 	stage           string
@@ -30,10 +32,13 @@ type executor struct {
 	modulesPrepared bool
 }
 
+// logical 按目标平台、配置、运行库和构建单元构造稳定路径，避免随机暂存目录进入动作键。
 func (b executor) logical(p *plan, u *unit, file string) string {
 	return filepath.Join(b.opt.Root, ".cpx", "work", "actions", b.opt.Target, b.opt.Profile, p.runtime, stem(u), file)
 }
 
+// action 汇集编译、归档和链接共用的缓存参数。调用方再声明具体输入、输出和执行回调。
+// 默认按需写出产物，只有需要实际文件的步骤才主动要求落盘。
 func (b executor) action(tool, kind, name string, p *plan, u *unit, args []string) actioncache.Action {
 	features := u.compileFeatures
 	if kind == "link" {
@@ -46,6 +51,7 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	if len(u.componentSelection) != 0 {
 		settings = append(settings, actioncache.Setting{Name: "dependencies.components", Value: strings.Join(u.componentSelection, ", ")})
 	}
+	// 预编译组件即使路径相同，内容或选择条件也可能变化，需将依赖身份纳入键。
 	providers := u.linkInputs()
 	for _, provider := range providers {
 		if provider.prebuilt != nil {
@@ -62,6 +68,7 @@ func (b executor) action(tool, kind, name string, p *plan, u *unit, args []strin
 	}
 }
 
+// runAction 只登记成功动作的导出记录和产物。缓存返回的产物按声明的输出顺序一一对应。
 func (b executor) runAction(ctx context.Context, action actioncache.Action) (actioncache.Result, error) {
 	result, err := b.cache.Run(ctx, action)
 	if err == nil {
@@ -77,6 +84,7 @@ func (b executor) runAction(ctx context.Context, action actioncache.Action) (act
 	return result, err
 }
 
+// artifact 查询输出路径对应的延迟产物。未登记的路径仍由下游当作普通文件读取。
 func (b executor) artifact(file string) *actioncache.Artifact {
 	value, ok := b.outputs.Load(file)
 	if !ok {
@@ -85,15 +93,19 @@ func (b executor) artifact(file string) *actioncache.Artifact {
 	return value.(*actioncache.Artifact)
 }
 
+// compile 走无模块引用的常规编译路径，返回可供归档或链接的对象文件输入及缓存命中状态。
 func (b executor) compile(ctx context.Context, p *plan, u *unit, source, outputDir, tool string, flags []string) (actioncache.Input, bool, error) {
 	return b.compileWithModules(ctx, p, u, source, outputDir, tool, flags, moduleReferences{})
 }
 
+// compileWithModules 将单个翻译单元及其模块、预编译头和生成文件绑定到编译动作。
+// 查缓存和执行工具分别使用逻辑路径与实际路径，依赖扫描还需一组等价的文本包含参数。
 func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, source, outputDir, tool string, flags []string, modules moduleReferences, pchInputs ...*nativePCH) (actioncache.Input, bool, error) {
 	name := u.objectName(source)
 	output := filepath.Join(outputDir, name)
 	logicalOutput := b.logical(p, u, name)
 	sourceName := filepath.ToSlash(source)
+	// 生成文件的物理位置随构建变化，动作名采用生成器身份及其内部的相对路径。
 	generated, synthetic := u.syntheticSources[source]
 	if synthetic {
 		sourceName = "synthesize/" + generated.file
@@ -115,8 +127,8 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 	}
 	a := b.action(tool, "compile", sourceName, p, u, compileArguments(logical, source, logicalOutput, ""))
 	if b.opt.Tools.HostGNU() || b.opt.Tools.CL() {
-		// System include paths and the native CL driver cannot certify a
-		// Clang depfile. Preserve object content tracking for downstream jobs.
+		// 宿主系统的头文件搜索路径和原生 CL 驱动无法通过这里的 Clang 依赖清单校验。
+		// 跳过本次复用，下游仍按对象文件的实际内容判断输入是否一致。
 		a.UncachedReason = "native compiler inputs are not covered by a verified dependency manifest"
 		a.OmitUncachedDepfile = true
 	}
@@ -143,6 +155,7 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		a.Settings = append(a.Settings, generated.settings...)
 		a.Inputs[0].Kind = "synthetic-source"
 	}
+	// 路径映射用等号分隔源和目标，根路径中已有等号时无法可靠地还原映射。
 	if strings.ContainsRune(b.opt.Root, '=') || slices.ContainsFunc(a.ImmutableRoots, func(root actioncache.ImmutableRoot) bool {
 		return strings.ContainsRune(root.Path, '=')
 	}) {
@@ -156,6 +169,7 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		a.Settings = append(a.Settings, actioncache.Setting{Name: "assembly.lexical-audit", Value: "v1"})
 		a.OmitUncachedDepfile = true
 	}
+	// 原始汇编没有预处理阶段，直接检查源字节。带预处理的汇编在扫描时检查展开结果。
 	if language == "assembler" && a.UncachedReason == "" {
 		digest, reason := rawAssemblyDigest(source)
 		if reason != "" {
@@ -174,8 +188,7 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 	a.Execute = func(ctx context.Context, outputs []string, dep string) error {
 		runner := b
 		if assembly && zigToolchain(b.opt.Tools) {
-			// Zig also caches assembled objects internally. Their cache keys
-			// miss assembler-only inputs, so use this action's temporary cache.
+			// Zig 自己的缓存键可能漏掉仅由汇编器读取的输入，因而将两级缓存都限制在本次动作内。
 			cache := filepath.Join(filepath.Dir(outputs[0]), "zig-assembler-cache")
 			runner.env = append(slices.Clone(b.env),
 				"ZIG_GLOBAL_CACHE_DIR="+filepath.Join(cache, "global"),
@@ -188,10 +201,8 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 		if err := runner.command(ctx, u.dir, tool, compileArguments(physical, source, outputs[0], "")); err != nil || dep == "" {
 			return err
 		}
-		// A native PCH's recorded file names can refer to the producer's
-		// private sandbox. Discover the current source and header lookup
-		// paths through Clang's equivalent textual forced include.
-		// The PCH producer's certified inputs are also checked after use.
+		// 原生预编译头可能记录了生产任务的私有目录。用等价的文本强制包含重新扫描，
+		// 获取当前环境的查找路径。使用后还会核验生成预编译头时记录的输入。
 		args := append(scanFlags(textual), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", source)
 		return runner.commandOutput(ctx, u.dir, tool, args, io.Discard)
 	}
@@ -205,6 +216,8 @@ func (b executor) compileWithModules(ctx context.Context, p *plan, u *unit, sour
 	return actioncache.Input{Path: output, LogicalPath: logicalOutput, Kind: "object", Artifact: b.artifact(output)}, result.Hit, nil
 }
 
+// compileArguments 克隆基础参数，再按驱动补上输出选项。
+// 仅在请求依赖清单时指定固定的依赖目标名。
 func compileArguments(flags []string, source, output, dep string) []string {
 	args := slices.Clone(flags)
 	if clFlags(flags) {
@@ -214,12 +227,13 @@ func compileArguments(flags []string, source, output, dep string) []string {
 		args = append(args, "-MD", "-MF", dep, "-MT", "cpx-target")
 	}
 	if sourceLanguage(source) == "assembler-with-cpp" {
-		// Keep Windows backslashes out of the preprocessor's line markers.
+		// 避免 Windows 反斜杠进入预处理器生成的行标记。
 		source = filepath.ToSlash(source)
 	}
 	return append(args, "-c", "-o", output, source)
 }
 
+// archive 将对象文件按计划顺序归档。声明 C ABI 的库在生成和缓存恢复后都要检查归档符号。
 func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
 	tool := b.opt.Tools.AR
 	args := func(output string, logical bool) []string {
@@ -231,7 +245,7 @@ func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actio
 	var witness string
 	if u.cABI != nil {
 		witness = b.bindCABIAction(&a, u)
-		// Inspect the restored archive in the private stage before it is used.
+		// 复用时也要在私有暂存区读取归档，必须在返回给下游前将文件写出。
 		a.DeferOutputs = false
 	}
 	a.Execute = func(ctx context.Context, outputs []string, depfile string) error {
@@ -260,6 +274,7 @@ func (b executor) archive(ctx context.Context, p *plan, u *unit, objects []actio
 	return result.Hit, nil
 }
 
+// archiveArguments 在动作键与真实命令之间切换输入路径，并对兼容的归档器启用确定性模式 D。
 func archiveArguments(opt Options, output string, objects []actioncache.Input, logical bool) []string {
 	if opt.Tools.CL() {
 		return addInputs([]string{"/nologo", "/out:" + output}, objects, logical)
@@ -267,12 +282,15 @@ func archiveArguments(opt Options, output string, objects []actioncache.Input, l
 	return addInputs(append(slices.Clone(opt.Tools.ARArgs), "rcsD", output), objects, logical)
 }
 
+// linkInput 在文件身份之外保留依赖来源和整库链接要求，以便构造不同平台的链接参数。
 type linkInput struct {
 	actioncache.Input
 	dependency   *unit
 	wholeArchive bool
 }
 
+// plannedLinkInputs 先放本目标的对象文件，再按依赖顺序选择库。共享库自行承担其系统库依赖，
+// 有导入库时链接导入库，跨 C ABI 边界时不附加计划的运行库。
 func plannedLinkInputs(p *plan, u *unit, objects []actioncache.Input) ([]linkInput, []string) {
 	inputs := make([]linkInput, 0, len(objects))
 	for _, object := range objects {
@@ -299,6 +317,8 @@ func plannedLinkInputs(p *plan, u *unit, objects []actioncache.Input) ([]linkInp
 	return inputs, system
 }
 
+// linkArguments 保持输入次序和整库链接的作用范围。
+// 相同的组装过程同时服务于动作键和工具执行。
 func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script string, inputs []linkInput, libraries []string, canonical bool) (string, []string) {
 	if opt.Target == model.MSVCTarget {
 		return msvcLinkArguments(opt, p, u, output, implib, inputs, libraries, canonical)
@@ -329,8 +349,10 @@ func linkArguments(opt Options, p *plan, u *unit, output, implib, linker, script
 	return tool, args
 }
 
+// link 将依赖产物、系统库和链接脚本绑定为一个链接动作，成功后保留供导出使用的动作键。
 func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actioncache.Input) (bool, error) {
 	inputs, system := plannedLinkInputs(p, u, objects)
+	// 预编译库从 SDK 取得稳定路径，项目内构建的库还可按产物句柄延迟写出。
 	for i := range inputs {
 		if input := &inputs[i]; input.dependency != nil {
 			if sdk := input.dependency.prebuilt; sdk != nil {
@@ -353,7 +375,7 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	linker, _ := b.opt.Tools.VerifiedFile("bin/ld.lld.exe")
 	var script string
 	if reproducibleELF(b.opt) {
-		// Include the embedded script's content identity in the action key.
+		// 脚本在执行时才写入临时目录。键中使用内容摘要，确保脚本有变化时重新链接。
 		script = "cpx-" + digest(reproducibleELFScript) + ".ld"
 	}
 	tool, canonical := linkArguments(b.opt, p, u, main, importLib, linker, script, inputs, libraries, true)
@@ -409,6 +431,7 @@ func (b executor) link(ctx context.Context, p *plan, u *unit, objects []actionca
 	return result.Hit, nil
 }
 
+// addInputs 依次追加输入路径，只有构造规范参数且输入声明了逻辑路径时才替换真实路径。
 func addInputs(args []string, inputs []actioncache.Input, canonical bool) []string {
 	for _, input := range inputs {
 		path := input.Path
@@ -420,10 +443,13 @@ func addInputs(args []string, inputs []actioncache.Input, canonical bool) []stri
 	return args
 }
 
+// command 运行无需单独消费标准输出的工具，失败时将输出并入诊断。
 func (b executor) command(ctx context.Context, dir, tool string, args []string) error {
 	return b.commandOutput(ctx, dir, tool, args, nil)
 }
 
+// commandOutput 优先交给平台沙箱处理。直接运行时准备进程路径和响应文件，
+// 即使命令失败也要清理临时文件，并保留路径释放时的错误。
 func (b executor) commandOutput(ctx context.Context, dir, tool string, args []string, stdout io.Writer) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -452,8 +478,7 @@ func (b executor) commandOutput(ctx context.Context, dir, tool string, args []st
 		defer func() { resultErr = errors.Join(resultErr, release()) }()
 	}
 	if cmd.Path != tool && toolRoot != "" {
-		// Move only the verified executable handed off to Clang. Source
-		// and library paths retain the stable spellings used by the cache.
+		// 只调整转交给 Clang 的已校验链接器路径。源文件和库保持缓存所用的路径拼写。
 		if linker, ok := b.opt.Tools.VerifiedFile("bin/ld.lld.exe"); ok && filepath.Dir(tool) == filepath.Dir(linker) {
 			if at := slices.Index(args, "--ld-path="+linker); at >= 0 {
 				args = slices.Clone(args)
@@ -477,6 +502,7 @@ func (b executor) commandOutput(ctx context.Context, dir, tool string, args []st
 	return toolCommandError(tool, output.String(), err)
 }
 
+// toolCommandError 为失败附加工具名和非空诊断，保留原始错误供上层判断取消或退出状态。
 func toolCommandError(tool, output string, err error) error {
 	if err == nil {
 		return nil

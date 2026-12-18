@@ -15,6 +15,8 @@ import (
 	"cpx/internal/actioncache"
 )
 
+// nativeTask 表示调度图中的一个动作。pending 是还未成功完成的前置动作数，
+// dependents 反向记录当前动作完成后需要唤醒的任务。
 type nativeTask struct {
 	kind, name string
 	run        func(context.Context) (bool, error)
@@ -22,22 +24,29 @@ type nativeTask struct {
 	dependents []*nativeTask
 }
 
+// after 在建图阶段登记依赖的两端。计数和反向引用必须同步增加，
+// 否则任务会提前执行或永远等待。
 func (task *nativeTask) after(prerequisite *nativeTask) {
 	task.pending++
 	prerequisite.dependents = append(prerequisite.dependents, task)
 }
 
+// compiledObject 代表能由多个根目标共用的编译结果。生产任务完成后才允许消费 input。
 type compiledObject struct {
 	key   string
 	task  *nativeTask
 	input actioncache.Input
 }
 
+// nativeArtifact 保存归档或链接动作的共享结果，
+// 实际执行位置与每个根目标最终需要的安装位置分开记录。
 type nativeArtifact struct {
 	key, output, importLibrary string
 	task                       *nativeTask
 }
 
+// executePlans 先跨计划合并相同配置的编译、预编译头和链接任务，再并发执行。
+// 一个动作可服务多个根目标，但每个目的路径必须只对应一种配置。
 func (b executor) executePlans(ctx context.Context, plans []*plan, products string) ([]stagedProduct, bool, error) {
 	type placement struct {
 		unit                  *unit
@@ -61,6 +70,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
+		// 每个根目标有独立的运行目录。相同运行库可复用，名称相同但来源不同则必须报冲突。
 		domain := filepath.Join(products, storageStem(p.root))
 		if p.runtimeLibrary != "" {
 			p.runtimeFile = filepath.Join(domain, "lib", filepath.Base(p.runtimeLibrary))
@@ -108,6 +118,8 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 						pchChecks = append(pchChecks, pch)
 					}
 				}
+				// 这里只做本轮任务去重。模块引用、预编译头和组件选择都可能改变编译结果，
+				// 因此不能只用源文件路径合并任务。持久缓存还要核验实际文件内容。
 				signatureFlags := flags
 				if pch == nil {
 					signatureFlags = pchTextualFlags(u, source, flags)
@@ -169,6 +181,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 				if u.kind == "staticlib" {
 					task.kind = "archive"
 				}
+				// 在任务执行时读取各对象的输出。创建闭包时生产动作尚未开始，此时不能提前取值。
 				task.run = func(ctx context.Context) (bool, error) {
 					inputs := make([]actioncache.Input, len(objects))
 					for i, object := range objects {
@@ -190,6 +203,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 				tasks = append(tasks, task)
 			}
 			assigned[u] = artifact
+			// 链接阶段引用共享动作的真实输出。等全部任务结束后，再把各单元改回本计划的安装路径。
 			u.output, u.importLibrary = artifact.output, artifact.importLibrary
 			for _, file := range []pendingProduct{{source: u.output, destination: output}, {source: u.importLibrary, destination: implib}} {
 				if file.destination == "" {
@@ -216,6 +230,7 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 	}); err != nil {
 		return nil, false, err
 	}
+	// 先复核预编译头的输入，再整理产物，避免把编译期间已失效的头文件结果交给发布阶段。
 	for _, pch := range pchChecks {
 		if err := pch.verify(); err != nil {
 			return nil, false, fmt.Errorf("PCH_CHANGED: %s: %w", pch.task.name, err)
@@ -228,6 +243,8 @@ func (b executor) executePlans(ctx context.Context, plans []*plan, products stri
 	return outputs, allHits, err
 }
 
+// artifactConfig 同时计算本轮产物的去重键和必须先完成的任务。
+// 静态归档只收录本单元对象，最终链接还需考虑有序依赖、系统库、运行库及 SDK 身份。
 func (b executor) artifactConfig(p *plan, u *unit, output, implib string, objects []*compiledObject, assigned map[*unit]*nativeArtifact) (string, []*nativeTask) {
 	var key strings.Builder
 	fmt.Fprintf(&key, "%q\n", []string{u.key, u.kind, u.dir, filepath.Base(output)})
@@ -269,6 +286,7 @@ func (b executor) artifactConfig(p *plan, u *unit, output, implib string, object
 	return digest(key.String()), prerequisites
 }
 
+// progressSource 进度信息优先显示包内相对路径，无法相对化时仍保留原路径并统一分隔符。
 func progressSource(dir, file string) string {
 	if relative, err := filepath.Rel(dir, file); err == nil {
 		file = relative
@@ -276,6 +294,8 @@ func progressSource(dir, file string) string {
 	return filepath.ToSlash(file)
 }
 
+// copyBuildProduct 将普通文件复制到新的独占目的路径，未显式给定权限时沿用源文件权限，
+// 并报告关闭错误。
 func copyBuildProduct(source, destination string, mode os.FileMode) error {
 	in, err := os.Open(source)
 	if err != nil {
@@ -306,6 +326,8 @@ func copyBuildProduct(source, destination string, mode os.FileMode) error {
 	return errors.Join(err, out.Close())
 }
 
+// runNativeTasks 仅派发前置任务全部成功的动作。调度协程独占就绪队列、计数器和进度回调，
+// 工作协程只运行任务并回送结果，因而无需并发修改依赖图。
 func runNativeTasks(ctx context.Context, tasks []*nativeTask, jobs int, progress func(Event)) error {
 	if jobs == 0 {
 		jobs = runtime.NumCPU()
@@ -325,6 +347,7 @@ func runNativeTasks(ctx context.Context, tasks []*nativeTask, jobs int, progress
 			ready = append(ready, task)
 		}
 	}
+	// 就绪列表从尾部取出，先反转可让首批独立任务按建图顺序启动。
 	slices.Reverse(ready)
 	running, completed := 0, 0
 	var firstErr error
@@ -344,6 +367,8 @@ func runNativeTasks(ctx context.Context, tasks []*nativeTask, jobs int, progress
 		}
 		result := <-results
 		running--
+		// 首次失败后停止派发并取消同批任务，仍要收完已启动任务的结果，
+		// 防止调用方清理暂存目录时仍有工具在写入。
 		if result.err != nil {
 			if firstErr == nil {
 				firstErr = result.err
@@ -368,6 +393,7 @@ func runNativeTasks(ctx context.Context, tasks []*nativeTask, jobs int, progress
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// 没有失败或取消，却仍有未完成的任务，说明剩余节点在互相等待。
 	if completed != len(tasks) {
 		return fmt.Errorf("build task dependency cycle")
 	}

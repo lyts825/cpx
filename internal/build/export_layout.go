@@ -23,8 +23,11 @@ import (
 	"cpx/internal/sdkglue"
 )
 
+// exportViewFiles 隔离构建视图中专供安装使用的文件，真正安装时会去掉这一层目录。
 const exportViewFiles = ".export"
 
+// exportSnapshot 保存导出前捕获的源码、头文件和许可信息，
+// 以及构建后绑定的安装文件、组件接口和运行库选择。
 type exportSnapshot struct {
 	opt              Options
 	protected        []string
@@ -39,16 +42,19 @@ type exportSnapshot struct {
 	cxxRuntime       string
 }
 
+// exportHeaderTree 关联一个公开包含目录与安装位置。文件数用于构建后发现目录中条目的增减。
 type exportHeaderTree struct {
 	packageDir, directory, destination string
 	files                              int
 }
 
+// installCopy 把已经验证的视图文件映射到 SDK 内的最终相对位置。
 type installCopy struct {
 	destination string
 	file        productFile
 }
 
+// exportManifest 描述整份安装的格式、目标、工具链与组件列表，序列化后的摘要写入构建记录。
 type exportManifest struct {
 	Format         int                 `json:"format"`
 	Target         string              `json:"target"`
@@ -58,6 +64,7 @@ type exportManifest struct {
 	Components     []exportedComponent `json:"components"`
 }
 
+// exportedComponent 将单个库的消费接口与来源版本、编译选项、ABI、模块、运行库及许可文件关联起来。
 type exportedComponent struct {
 	BinaryABI             *model.BinaryABI       `json:"binary_abi,omitempty"`
 	Export                *model.TargetExport    `json:"export,omitempty"`
@@ -76,7 +83,8 @@ type exportedComponent struct {
 	Modules               []model.PrebuiltModule `json:"modules,omitempty"`
 }
 
-// Keep the format 1 manifest's field names and serialization order.
+// exportedInterface 保存消费方需要的头文件、宏和链接依赖。
+// 字段名称及序列化顺序须与格式 1 清单保持一致。
 type exportedInterface struct {
 	Name, Kind, Library, ImportLibrary    string
 	IncludeDirs, Defines, SystemLibraries []string
@@ -86,11 +94,14 @@ type exportedInterface struct {
 	CABI                                  bool `json:",omitempty"`
 }
 
+// exportedDependency 通过包名和目标名定位依赖，另存静态库是否需要整库链接。
 type exportedDependency struct {
 	Package, Target string
 	WholeArchive    bool `json:",omitempty"`
 }
 
+// exportedOptions 记录生成二进制时生效的编译和链接策略，
+// 指针字段保留未指定和显式关闭之间的区别。
 type exportedOptions struct {
 	CStandard        string   `json:"c_standard,omitempty"`
 	CXXStandard      string   `json:"cxx_standard,omitempty"`
@@ -109,6 +120,8 @@ type exportedOptions struct {
 	GCSections       *bool    `json:"gc_sections,omitempty"`
 }
 
+// prepareExport 在编译前确定可导出的库，捕获公开头和许可证快照，
+// 拒绝同一包名对应不同来源或版本。
 func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnapshot, error) {
 	s := &exportSnapshot{opt: opt, protected: []string{opt.Root}, inputs: make(map[string]stagedProduct), licenses: make(map[licenseSource][]string),
 		installFiles: make(map[string]installCopy), trace: exportTrace{components: make(map[string]bool)}}
@@ -134,6 +147,7 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 			}
 			packages[key] = source
 			s.trace.components[u.pkg+"/"+u.name] = true
+			// 多个根目标可能共享同一库。这里只收集一次源文件，构建后还会核对各计划下的组件配置。
 			if seenUnits[u.key] {
 				continue
 			}
@@ -183,10 +197,12 @@ func prepareExport(ctx context.Context, plans []*plan, opt Options) (*exportSnap
 	return s, nil
 }
 
+// exportIncludeDir 按包名、目标和头文件来源分配安装子目录，保持不同包含根的查找顺序。
 func exportIncludeDir(u *unit, name string) string {
 	return path.Join("include", u.pkg, u.name, name)
 }
 
+// walk 解析目录实际位置并检查其仍在包根内，跳过构建与仓库元数据，只把普通文件交给回调。
 func (tree exportHeaderTree) walk(ctx context.Context, visit func(file, relative string) error) error {
 	root, err := platform.CanonicalPath(tree.packageDir)
 	if err != nil {
@@ -223,6 +239,7 @@ func (tree exportHeaderTree) walk(ctx context.Context, visit func(file, relative
 	})
 }
 
+// addInput 取得原始文件摘要，分别登记其在构建视图与最终安装目录中的位置。
 func (s *exportSnapshot) addInput(source, destination string, mode os.FileMode) error {
 	if !exportRelative(destination) {
 		return fmt.Errorf("unsafe export path %q", destination)
@@ -232,7 +249,7 @@ func (s *exportSnapshot) addInput(source, destination string, mode os.FileMode) 
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		// Go reports only the Windows read-only bit as part of Mode().Perm().
+		// Windows 下 Go 的权限位只反映只读属性，普通可写文件统一按 0666 记录。
 		mode = 0o666
 	}
 	file := stagedProduct{source: source, productFile: productFile{path.Join(exportViewFiles, destination), sum, mode}}
@@ -246,6 +263,8 @@ func (s *exportSnapshot) addInput(source, destination string, mode os.FileMode) 
 	return nil
 }
 
+// addInstallFile 按大小写不敏感的目标路径检查冲突。
+// 只有原始拼写、内容和权限都一致时才允许重复登记。
 func (s *exportSnapshot) addInstallFile(destination string, file stagedProduct) error {
 	if !exportRelative(destination) {
 		return fmt.Errorf("unsafe export path %q", destination)
@@ -258,6 +277,7 @@ func (s *exportSnapshot) addInstallFile(destination string, file stagedProduct) 
 	return nil
 }
 
+// hasHeaders 通过快照中已有文件判断是否需要向消费方公布该包含目录，避免引用空目录。
 func (s *exportSnapshot) hasHeaders(dir string) bool {
 	for name := range s.inputs {
 		if strings.HasPrefix(name, path.Join(exportViewFiles, dir)+"/") {
@@ -267,6 +287,8 @@ func (s *exportSnapshot) hasHeaders(dir string) bool {
 	return false
 }
 
+// finish 在原生构建结束后将库、导入库及运行时文件绑定到已核实的输出。
+// 合并各计划的组件和运行库配置，生成安装清单、构建记录及可选的 CMake 接口。
 func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan, outputs []stagedProduct) ([]stagedProduct, error) {
 	if err := s.checkSources(ctx); err != nil {
 		return nil, err
@@ -275,6 +297,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	for _, file := range outputs {
 		native[file.path] = file
 	}
+	// 只能从本次视图收集到的产物建立安装映射，不能临时在工作区寻找同名文件替代。
 	bind := func(source, destination string) error {
 		relative, err := filepath.Rel(stage, source)
 		file, found := native[filepath.ToSlash(relative)]
@@ -359,6 +382,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 				return nil, err
 			}
 			id := u.pkg + "/" + u.name
+			// 同一组件由多份计划导出时，完整的接口与构建配置都必须一致。
 			if previous, ok := components[id]; ok && !reflect.DeepEqual(previous, component) {
 				return nil, fmt.Errorf("incompatible configurations for exported target %s", id)
 			}
@@ -387,6 +411,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 			s.directComponents = append(s.directComponents, id)
 		}
 	}
+	// 先冻结安装清单，再用它的实际字节摘要生成构建记录，便于消费时发现两份文件不匹配。
 	description, err := exportMetadata("share/cpx/install.json", manifest)
 	if err != nil {
 		return nil, err
@@ -420,8 +445,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// A public file changed while the native DAG was running. In particular,
-		// a warm view hit must not skip this check against the source snapshot.
+		// 即使能够直接复用已发布的视图，也要排除公开文件在原生任务执行期间发生变化的情况。
 		sum, _, err := readProduct(input.source)
 		if err != nil {
 			return nil, err
@@ -434,6 +458,7 @@ func (s *exportSnapshot) finish(ctx context.Context, stage string, plans []*plan
 	return outputs, nil
 }
 
+// exportMetadata 以固定缩进和末尾换行编码安装元数据，使摘要与最终写出的文件字节一致。
 func exportMetadata(destination string, value any) (stagedProduct, error) {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -442,11 +467,14 @@ func exportMetadata(destination string, value any) (stagedProduct, error) {
 	return exportData(destination, append(data, '\n')), nil
 }
 
+// exportData 将内存数据包装成带内容摘要、安装权限和视图内路径的产物。
 func exportData(destination string, data []byte) stagedProduct {
 	sum := sha256.Sum256(data)
 	return stagedProduct{productFile: productFile{path.Join(exportViewFiles, destination), hex.EncodeToString(sum[:]), exportMetadataMode()}, data: data}
 }
 
+// component 从构建单元提取可迁移的消费接口，登记公开头和可导出的模块，
+// 并保留依赖的可见性与链接语义。
 func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtimeFiles []string) (exportedComponent, error) {
 	target := exportedInterface{Name: u.name, Kind: u.kind, Library: lib, ImportLibrary: implib, CXX: u.cxx, CABI: u.cABIBoundary(),
 		CXXStandard: model.CXXLevel(u.publicStandard), Defines: slices.Clone(u.publicDefines)}
@@ -507,6 +535,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 			target.Private = append(target.Private, dependency)
 		}
 	}
+	// 公开宏直接传给 SDK 消费方，冲突赋值和含本机绝对路径的值都会破坏接口的可复用性。
 	definitions := make(map[string]string)
 	for _, define := range target.Defines {
 		name, value, _ := strings.Cut(define, "=")
@@ -542,6 +571,7 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		options = exportedOptions{}
 	}
 	abi := componentABI(u, p, s.opt.Tools)
+	// 重新导出预编译组件时保留原先的 ABI 与实际编译选项，避免把消费方配置误记为生产方配置。
 	if u.prebuilt != nil {
 		prior := u.prebuilt.component
 		runtimeMode, notices = prior.Runtime, slices.Clone(prior.Licenses)
@@ -563,11 +593,14 @@ func (s *exportSnapshot) component(p *plan, u *unit, lib, implib string, runtime
 		Interface: target, DefaultExport: u.defaultExport, ProfileSettingsSHA256: profileSettingsSHA256, Modules: modules}, nil
 }
 
+// exportLicense 按包名隔离许可文件，保留包内相对路径以区分来自不同子目录的同名文件。
 func (u *unit) exportLicense(input string) string {
 	rel, _ := filepath.Rel(u.dir, input)
 	return path.Join("share/licenses/packages", u.pkg, filepath.ToSlash(rel))
 }
 
+// checkSources 再次枚举头文件和许可证集合，捕获新增、删除或替换路径，
+// 文件内容稍后按摘要逐一检查。
 func (s *exportSnapshot) checkSources(ctx context.Context) error {
 	for _, tree := range s.headerTrees {
 		count := 0
@@ -596,6 +629,8 @@ func (s *exportSnapshot) checkSources(ctx context.Context) error {
 	return nil
 }
 
+// windowsRuntimeFiles 收集经工具链校验的 Windows 运行库。按需附带 ASan，
+// 调试 CRT 只允许用于本地开发环境。
 func (s *exportSnapshot) windowsRuntimeFiles(usesASan bool) ([]string, error) {
 	var files []string
 	dirs := s.opt.Tools.RuntimeDirs
@@ -638,6 +673,7 @@ func (s *exportSnapshot) windowsRuntimeFiles(usesASan bool) ([]string, error) {
 	return unique(files), nil
 }
 
+// exportMetadataMode 返回与当前平台实际读取结果一致的元数据文件权限。
 func exportMetadataMode() os.FileMode {
 	if runtime.GOOS == "windows" {
 		return 0o666
@@ -645,6 +681,8 @@ func exportMetadataMode() os.FileMode {
 	return 0o644
 }
 
+// exportRelative 校验安装相对路径已规范化且可跨平台使用，
+// 排除保留字符和以点或空格结尾的路径分量。
 func exportRelative(name string) bool {
 	if name == "." || path.Clean(name) != name || !packageRelative(name) || !filepath.IsLocal(name) || strings.ContainsAny(name, "<>\"|?*\r\n") {
 		return false
@@ -657,6 +695,8 @@ func exportRelative(name string) bool {
 	return true
 }
 
+// exportWithin 用相对路径判定目录包含关系，Windows 上先折叠大小写，
+// 避免把不同拼写当作不同目录。
 func exportWithin(dir, name string) bool {
 	if runtime.GOOS == "windows" {
 		dir, name = strings.ToLower(dir), strings.ToLower(name)

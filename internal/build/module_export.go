@@ -16,8 +16,9 @@ import (
 	"cpx/internal/model"
 )
 
-// An installed module needs its entire import closure, including partitions
-// implemented by a different installed component.
+// sdkModuleProviders 从公开库模块出发递归收集安装时需要的全部导入，
+// 包括其他组件提供的分区。
+// 导入链若经过无法随 SDK 安装的非库目标则报错。
 func sdkModuleProviders(p *plan) (map[string]bool, error) {
 	wanted := make(map[string]bool)
 	var require func(*moduleUnit) error
@@ -46,6 +47,8 @@ func sdkModuleProviders(p *plan) (map[string]bool, error) {
 	return wanted, nil
 }
 
+// exportModules 向导出快照加入该单元的模块接口。预编译包沿用已验证的文件，
+// 本次生成的接口按模块名分配安装路径，并再次核对捕获时的摘要。
 func (s *exportSnapshot) exportModules(p *plan, u *unit) ([]model.PrebuiltModule, error) {
 	if p.modules == nil {
 		return nil, nil
@@ -86,6 +89,8 @@ func (s *exportSnapshot) exportModules(p *plan, u *unit) ([]model.PrebuiltModule
 	return modules, nil
 }
 
+// captureSDKModule 捕获可供 SDK 使用的预处理接口，复核时间宏、提供者及导入集合，
+// 再用消费方参数试编译。
 func (b executor) captureSDKModule(ctx context.Context, provider *moduleUnit, tool string, flags, imports []string, output string) error {
 	u, source := provider.source.unit, provider.source.path
 	var stdout bytes.Buffer
@@ -114,14 +119,15 @@ func (b executor) captureSDKModule(ctx context.Context, provider *moduleUnit, to
 	if err := os.WriteFile(output, payload, 0o600); err != nil {
 		return err
 	}
-	// Exercise the same compiler invocation used by an SDK consumer. Run it
-	// from the staging directory without the producer's includes or defines.
+	// 在暂存目录中重放 SDK 消费方的编译过程，确认接口不再依赖生产方的包含目录和宏定义。
 	replay := append(sdkModuleFlags(flags), imports...)
 	check := filepath.Join(filepath.Dir(output), filepath.Base(output)+".pcm")
 	defer os.Remove(check)
 	return b.executeModuleBMI(ctx, filepath.Dir(output), tool, replay, output, check, "")
 }
 
+// modulePreprocessArgs 选择驱动能识别的语言模式，
+// 预处理时也对系统头中展开的日期和时间宏报错。
 func modulePreprocessArgs(opt Options, flags []string, source string) []string {
 	language := "c++-module"
 	if zigToolchain(opt.Tools) {
@@ -130,6 +136,8 @@ func modulePreprocessArgs(opt Options, flags []string, source string) []string {
 	return append(scanFlags(flags), "-x", language, "-E", "-Wsystem-headers", "-Werror=date-time", source)
 }
 
+// sdkModuleFlags 移除生产方的强制包含、包含目录与宏定义，限制预定义宏，
+// 避免再次解释已经展开的配置。
 func sdkModuleFlags(flags []string) []string {
 	var replay []string
 	for i := 0; i < len(flags); i++ {
@@ -146,8 +154,8 @@ func sdkModuleFlags(flags []string) []string {
 	return append(replay, "-undef", "-Werror=date-time")
 }
 
-// Keep include depth, source locations and system-header attributes while
-// removing the supplier's filesystem paths from the compiler's line markers.
+// sdkModulePayload 将行标记里的生产方文件路径按首次出现的顺序改为模块内编号，
+// 保留包含层级、行号和系统头属性。
 func sdkModulePayload(input *bytes.Buffer, module string) ([]byte, error) {
 	var payload bytes.Buffer
 	var lexer moduleLexer
@@ -162,6 +170,7 @@ func sdkModulePayload(input *bytes.Buffer, module string) ([]byte, error) {
 			break
 		}
 		line = strings.TrimRight(line, "\r\n")
+		// 原始字符串或块注释中也可能出现形似指令的文本，只有处于两者之外时才能改写行标记。
 		if lexer.rawEnd == "" && !lexer.comment {
 			if _, _, marker := moduleLineMarker(line); marker {
 				start := strings.IndexByte(line, '"')

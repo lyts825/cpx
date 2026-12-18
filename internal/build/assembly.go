@@ -14,9 +14,8 @@ const (
 	assemblyAuditReason = "assembler dependencies are not covered by the C dependency file"
 )
 
-// rawAssemblyDigest binds the lexical proof to the bytes read by the action
-// cache when it verifies the source. An unavailable proof leaves the ordinary
-// compiler responsible for reporting syntax and I/O errors.
+// rawAssemblyDigest 对通过词法检查的原始汇编计算摘要，缓存以此确认读取的仍是同一份源文件。
+// 无法确认时返回停用缓存的原因，语法和读写错误仍由正常编译流程报告。
 func rawAssemblyDigest(source string) (string, string) {
 	file, err := os.Open(source)
 	if err != nil {
@@ -33,13 +32,14 @@ func rawAssemblyDigest(source string) (string, string) {
 	return fmt.Sprintf("%x", sha256.Sum256(data)), ""
 }
 
-// Keep preprocessing streaming even when a large source exceeds the proof
-// budget. The compiler still writes the depfile and reports its diagnostics.
+// assemblyAudit 在预处理器输出流中保留有限字节供检查。超限后继续消费输出，
+// 让工具完成依赖清单和诊断。
 type assemblyAudit struct {
 	data     []byte
 	tooLarge bool
 }
 
+// Write 超出上限即释放已有缓冲，仍报告已接收全部字节，避免中途阻断预处理。
 func (a *assemblyAudit) Write(data []byte) (int, error) {
 	if !a.tooLarge && len(data) <= maxAssemblyAudit-len(a.data) {
 		a.data = append(a.data, data...)
@@ -50,6 +50,7 @@ func (a *assemblyAudit) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// reason 返回不能复用的具体原因，空串表示在限定语法下未发现无法追踪的输入。
 func (a *assemblyAudit) reason() string {
 	if a.tooLarge {
 		return "assembler output exceeds the audit size limit"
@@ -57,8 +58,8 @@ func (a *assemblyAudit) reason() string {
 	return auditAssembly(a.data, true)
 }
 
-// Audit the common integrated-assembler syntax used by the supported
-// toolchains. Unknown directives and expansions are left to uncached assembly.
+// auditAssembly 仅认可受支持工具链中可识别的集成汇编语法。
+// 未知指令和展开方式交由禁用缓存的编译路径处理。
 func auditAssembly(data []byte, preprocessed bool) string {
 	if len(data) > maxAssemblyAudit {
 		return "assembler input exceeds the audit size limit"
@@ -66,6 +67,7 @@ func auditAssembly(data []byte, preprocessed bool) string {
 	if bytes.IndexByte(data, 0) >= 0 {
 		return "assembler input contains a NUL byte"
 	}
+	// start 表示下一项处于语句开头。分号、换行和标签之后都可能紧跟一条读文件的指令。
 	start := true
 	for len(data) != 0 {
 		c := data[0]
@@ -75,6 +77,7 @@ func auditAssembly(data []byte, preprocessed bool) string {
 		case assemblyLineEnd(c) || c == ';':
 			start = true
 			data = data[1:]
+		// 预处理器会写入行标记，原始源文件自带的数字行标记则超出了这里可确认的语法。
 		case c == '#' && start:
 			end := assemblyEndOfLine(data)
 			if !preprocessed {
@@ -117,6 +120,7 @@ func auditAssembly(data []byte, preprocessed bool) string {
 					continue
 				}
 			}
+			// .include 和 .incbin 可引入 C 依赖文件里没有的内容，即使出现在非语句开头也拒绝复用。
 			if c == '.' {
 				directive := strings.ToLower(word)
 				if directive == ".include" || directive == ".incbin" || start && !safeAssemblyDirective(directive) {
@@ -134,8 +138,10 @@ func auditAssembly(data []byte, preprocessed bool) string {
 	return ""
 }
 
+// assemblyLineEnd 分别识别回车和换行，使扫描同时适用于不同平台的文本。
 func assemblyLineEnd(c byte) bool { return c == '\n' || c == '\r' }
 
+// assemblyEndOfLine 返回首个换行符的位置，最后一行没有换行符时返回缓冲区长度。
 func assemblyEndOfLine(data []byte) int {
 	if end := bytes.IndexAny(data, "\r\n"); end >= 0 {
 		return end
@@ -143,6 +149,8 @@ func assemblyEndOfLine(data []byte) int {
 	return len(data)
 }
 
+// assemblyEndOfString 从起始引号扫描到闭引号之后，跳过转义字符。
+// 跨行、含空字节或未闭合时返回零。
 func assemblyEndOfString(data []byte) int {
 	for i := 1; i < len(data); i++ {
 		switch data[i] {
@@ -160,11 +168,14 @@ func assemblyEndOfString(data []byte) int {
 	return 0
 }
 
+// assemblyNameByte 规定标签和指令名可以连续消费的字节，避免把带点号的完整名字拆开。
 func assemblyNameByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
 		c == '.' || c == '_' || c == '$'
 }
 
+// safeAssemblyDirective 列出审查范围内不另读外部文件的汇编指令，
+// 未列入的指令会阻止缓存复用。
 func safeAssemblyDirective(name string) bool {
 	switch name {
 	case ".text", ".data", ".bss", ".section", ".subsection", ".pushsection", ".popsection", ".previous",

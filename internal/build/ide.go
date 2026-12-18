@@ -20,6 +20,7 @@ import (
 	"cpx/internal/timings"
 )
 
+// compileCommand 对应编译数据库中的一条记录。参数逐项保存，以免调用方再次解释引号和空格。
 type compileCommand struct {
 	Directory string   `json:"directory"`
 	File      string   `json:"file"`
@@ -27,6 +28,7 @@ type compileCommand struct {
 	Arguments []string `json:"arguments"`
 }
 
+// debugPathMaps 将可重现构建写入调试信息的逻辑路径映射回本机工作区、生成目录及工具链位置。
 type debugPathMaps struct {
 	Format   int               `json:"format"`
 	Target   string            `json:"target"`
@@ -34,10 +36,13 @@ type debugPathMaps struct {
 	Mappings map[string]string `json:"mappings"`
 }
 
+// syncIDE 单独同步 IDE 所需文件，无需同时激活新的构建视图。
 func syncIDE(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs) error {
 	return syncIDEAnd(ctx, opt, work, plans, generated, nil)
 }
 
+// syncIDEAnd 准备配置头和路径映射，再汇集源码、生成器、探测及 ABI 检查的命令。
+// 可将发布推迟到外层事务，届时再复核生成输入并切换视图。
 func syncIDEAnd(ctx context.Context, opt Options, work string, plans []*plan, generated *generatedInputs, activateView func() error) error {
 	defer timings.Start(ctx, timings.IDE)()
 	if err := makeBuildDirectory(work); err != nil {
@@ -97,6 +102,8 @@ func syncIDEAnd(ctx context.Context, opt Options, work string, plans []*plan, ge
 	return publish()
 }
 
+// ideMappedHeaderCommands 为纯头文件库的声明头和映射头创建语法检查记录，
+// 按扩展名和公开语言标准选择解析方式。
 func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
 	var commands []compileCommand
 	seen := make(map[string]bool)
@@ -137,6 +144,8 @@ func ideMappedHeaderCommands(opt Options, plans []*plan) []compileCommand {
 	return commands
 }
 
+// ideCABICommands 持久化 C ABI 验证源码及语法检查命令。
+// 公开接口与实现配置不同的库会留下两组记录。
 func ideCABICommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
 	b := executor{opt: opt}
 	var commands []compileCommand
@@ -178,6 +187,8 @@ func ideCABICommands(ctx context.Context, opt Options, work string, plans []*pla
 	return commands, nil
 }
 
+// ideProbeCommands 按目标、配置、可见性、输出风格和宏名划分探测目录，
+// 跨计划复用相同目录的命令记录。
 func ideProbeCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
 	b := executor{opt: opt}
 	var commands []compileCommand
@@ -213,6 +224,7 @@ func ideProbeCommands(ctx context.Context, opt Options, work string, plans []*pl
 	return commands, nil
 }
 
+// ideProbe 写出 IDE 可访问的探测源码，返回与探测方式相应的预处理、编译或链接命令。
 func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker string) ([]compileCommand, error) {
 	source := filepath.Join(dir, "probe.c")
 	if probe.Language == "c++" {
@@ -257,6 +269,8 @@ func (b executor) ideProbe(p *plan, u *unit, probe model.Probe, dir, marker stri
 	}
 }
 
+// ideCommands 从计划推导编译数据库记录。源码按完整编译环境去重，
+// 对象和库放入独立的 IDE 工作目录。
 func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
 	commands := []compileCommand{}
 	var artifactCommands []compileCommand
@@ -306,6 +320,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 					flags = append(flags, "-x", "c++-module")
 				}
 				flags = pchTextualFlags(u, source, flags)
+				// 同一源文件可能在多个目标下使用不同的宏或模块参数，不能只按文件路径合并命令。
 				key := strings.Join(append([]string{u.dir, source, tool}, flags...), "\x00")
 				object := objects[key]
 				if object == "" {
@@ -336,8 +351,7 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 				}
 				tool, args = linkArguments(opt, p, u, u.output, u.importLibrary, linker, linkScript, linkInputs, libraries, false)
 			}
-			// An artifact command belongs to its input object. A source-file
-			// entry would compete with that source's clang tooling command.
+			// 归档和链接记录以输入对象为索引，避免与 Clang 工具为同一源文件选择的编译命令竞争。
 			artifactCommands = append(artifactCommands, compileCommand{
 				Directory: u.dir, File: inputs[0].Path, Output: u.output, Arguments: append([]string{tool}, args...),
 			})
@@ -353,6 +367,8 @@ func ideCommands(ctx context.Context, opt Options, work string, plans []*plan) (
 	return commands, nil
 }
 
+// publishIDE 在独占锁内恢复上次中断的发布，比较并成组更新编译数据库和调试映射，
+// 必要时一并激活构建视图。
 func publishIDE(ctx context.Context, work string, commands []compileCommand, debugMaps debugPathMaps, activateView func() error) (resultErr error) {
 	state := filepath.Dir(work)
 	dest, backup := filepath.Join(state, "ide"), filepath.Join(work, "ide-previous")
@@ -386,6 +402,7 @@ func publishIDE(ctx context.Context, work string, commands []compileCommand, deb
 				break
 			}
 		}
+		// IDE 文件未变时跳过目录替换，但本次构建仍可能产生需要激活的新视图。
 		if unchanged {
 			if activateView != nil {
 				return activateView()
@@ -399,8 +416,7 @@ func publishIDE(ctx context.Context, work string, commands []compileCommand, deb
 	}
 	defer func() { resultErr = errors.Join(resultErr, platform.RemoveAll(stage)) }()
 	if hasDest {
-		// Keep earlier generated headers and any other tools' IDE files
-		// available when publishing the two cpx documents together.
+		// 保留旧的生成头文件和其他工具放在 IDE 目录中的内容，再一起替换本次维护的两份文档。
 		if err := os.CopyFS(stage, os.DirFS(dest)); err != nil {
 			return err
 		}

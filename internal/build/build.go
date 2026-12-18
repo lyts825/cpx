@@ -1,4 +1,5 @@
-// Package build plans and executes native cpx targets with the selected private toolchain.
+// Package build 将已经求解的依赖图转成编译、归档和链接任务。先在私有目录准备产物，
+// 待输入复核通过后再发布可供运行、导出或 IDE 使用的视图。
 package build
 
 import (
@@ -20,6 +21,9 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// Options 描述整次构建的目标、工具链、并发度和输出用途。
+// SyncOnly 只同步开发信息，DependenciesOnly 排除根目标的编译，
+// 两者会影响需要准备的任务范围。
 type Options struct {
 	LockSHA256                          string
 	Root, Target, Profile, CacheDir     string
@@ -32,20 +36,21 @@ type Options struct {
 	Progress                            func(Event)
 	AllowNativeTools                    bool
 	PreparedWASI                        *wasirun.PreparedModules
-	// IDEReplay holds the complete CLI command that produced the IDE database.
+	// 保存生成编译数据库的完整命令，便于 IDE 按原来的选择重新生成配置。
 	IDEReplay []string
-	// DeferView lets the caller finish consuming products before switching the
-	// current view. Activate the generation while its read lease is still held.
+	// 允许调用方先消费新产物，稍后再切换当前视图。激活时必须仍持有新一代视图的读锁。
 	DeferView func(activate func() error)
 }
 
-// Event reports the result of one completed build action.
+// Event 在一个动作成功结束后报告进度。Hit 表示该动作复用了已验证的结果。
 type Event struct {
 	Completed, Total int
 	Kind, Name       string
 	Hit              bool
 }
 
+// Product 将根目标的最终路径与运行时文件、许可证、资源和可选的物料清单一起交给消费方。
+// 导出时另外持有安装视图，使用期限受构建返回的释放函数约束。
 type Product struct {
 	CRT                         string
 	Name, Kind, Path            string
@@ -56,17 +61,19 @@ type Product struct {
 	install                     *exportView
 }
 
-// BundleAsset is a runtime asset declared by a package in the linked build graph.
+// BundleAsset 将资源声明与提供它的包目录绑定，打包时从各自的声明目录解释相对路径。
 type BundleAsset struct {
 	Directory string
 	model.Asset
 }
 
+// Build 用默认上下文完成一次构建。
+// 需要在构建后继续持锁读取产物时应使用 BuildLeasedContext。
 func Build(graphs []model.Graph, opt Options) ([]Product, error) {
 	return BuildContext(context.Background(), graphs, opt)
 }
 
-// BuildContext plans and builds native targets with cancellation.
+// BuildContext 接受取消信号并在返回前释放构建持有的视图和工作区锁，同时保留释放时的错误。
 func BuildContext(ctx context.Context, graphs []model.Graph, opt Options) ([]Product, error) {
 	products, release, err := BuildLeasedContext(ctx, graphs, opt)
 	if release != nil {
@@ -75,7 +82,8 @@ func BuildContext(ctx context.Context, graphs []model.Graph, opt Options) ([]Pro
 	return products, err
 }
 
-// BuildLeasedContext keeps returned products available until release is called.
+// BuildLeasedContext 在校验工具链后生成计划、准备输入、执行任务并发布产物。
+// 成功时由调用方在用完产物后调用 release，失败时本函数负责清理已取得的资源。
 func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) (products []Product, release func() error, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -128,6 +136,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err := os.MkdirAll(opt.Root, 0o755); err != nil {
 		return nil, nil, err
 	}
+	// 先锁缓存再锁工作区。缓存只保护构建过程，工作区和选中视图的读锁需要延续到消费结束。
 	ctx, cacheRelease, err := platform.LeaseCacheContext(ctx, opt.CacheDir, platform.SharedLease)
 	if err != nil {
 		return nil, nil, err
@@ -149,6 +158,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		}
 		return errors.Join(err, generated.close(), workspaceRelease())
 	}
+	// 缓存释放失败也会使构建失败。统一在返回前处理，避免让调用方接手状态不完整的视图。
 	defer func() {
 		resultErr = errors.Join(resultErr, cacheRelease())
 		if resultErr != nil {
@@ -169,6 +179,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	var installation *exportSnapshot
 	var trace *exportTrace
+	// 导出需要在生成和编译开始前记录输入，结束后才能用实际动作证据生成安装清单。
 	if opt.Export {
 		installation, err = prepareExport(ctx, plans, opt)
 		if err != nil {
@@ -180,6 +191,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	if err != nil {
 		return nil, nil, err
 	}
+	// 命名模块的 IDE 条目依赖扫描和模块产物。普通同步可以提前返回，含模块时要先准备模块图。
 	moduleBuild := moduleBuildCandidate(plans)
 	if opt.Tools.CL() || opt.Tools.HostGNU() {
 		moduleBuild = false
@@ -220,8 +232,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}
 	buildPlans := plans
 	if opt.DependenciesOnly && opt.AutoIDE {
-		// Keep the full graph for the IDE, but omit root compile and link
-		// actions from the dependency build.
+		// IDE 仍需要根目标的命令。只复制执行用的单元列表并去掉根目标，保持原计划完整。
 		buildPlans = make([]*plan, len(plans))
 		for i, p := range plans {
 			dependencies := *p
@@ -236,6 +247,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, err
 	}
 	allHits = allHits && moduleHits
+	// 下游运行期间模块、预编译头目录或生成文件可能变化，发布视图前统一复查这些输入。
 	if err := verifyModuleInputs(plans); err != nil {
 		return nil, nil, err
 	}
@@ -295,6 +307,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	for i, output := range outputs {
 		files[i] = output.productFile
 	}
+	// 完整命中动作缓存只说明产物可复用。当前视图还要匹配本次文件清单，才能跳过重新安装。
 	generation := viewDigest(files)
 	if allHits {
 		view, viewRelease, err = reuseCurrentView(ctx, state, opt.Target, opt.Profile, generation, files)
@@ -309,6 +322,8 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		if err := stageProducts(ctx, stagedProducts, outputs); err != nil {
 			return nil, nil, err
 		}
+		// 在切换可见视图之前再次确认生成输入，并结束临时输出的生命周期。
+		// IDE 同步或外层事务需要协调切换时，只保存激活函数。
 		finishStage := func() error { return errors.Join(generated.verify(ctx), scratch.close()) }
 		var deferView func(func() error)
 		if opt.DeferView != nil || opt.AutoIDE {
@@ -332,6 +347,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 			products = append(products, Product{})
 		}
 	}
+	// 执行计划中的路径仍指向暂存区。交付前要将主产物和运行时文件一起映射到选定的视图。
 	for i := range products {
 		p := &products[i]
 		p.install = install
@@ -345,8 +361,8 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	return products, closeBuild, nil
 }
 
-// CheckInputs validates the build graph and binary requirements without
-// invoking generators, compilers or linkers, or publishing build views.
+// CheckInputs 在调用生成器、编译器或链接器前检查构建图、二进制要求、系统库与原生工具授权。
+// 此入口不发布构建视图。
 func CheckInputs(ctx context.Context, graphs []model.Graph, opt Options) error {
 	if opt.Tools == nil || opt.Target != opt.Tools.Target {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: no toolchain for %s", opt.Target)
@@ -371,6 +387,8 @@ func CheckInputs(ctx context.Context, graphs []model.Graph, opt Options) error {
 	return nil
 }
 
+// preparePlans 为每个根目标选择生效配置和运行库，随后核对已安装 SDK 的兼容要求，
+// 防止执行阶段才发现工具链、平台或运行库不匹配。
 func preparePlans(ctx context.Context, graphs []model.Graph, opt Options) ([]*plan, error) {
 	var workspaceProfiles map[string]model.Profile
 	workspace, err := model.LoadManifest(opt.Root)
@@ -400,8 +418,7 @@ func preparePlans(ctx context.Context, graphs []model.Graph, opt Options) ([]*pl
 		}
 		dependenciesOnly := opt.DependenciesOnly && !opt.AutoIDE
 		if opt.ExportAllowEmpty && !dependenciesOnly {
-			// Environments may export their own library targets. The external
-			// build still owns root executables and tests.
+			// 环境允许导出工程自己的库目标。根程序和测试仍由外部构建负责，只准备它们依赖的库。
 			dependenciesOnly = !slices.ContainsFunc(root.Manifest.Targets, func(target model.Target) bool {
 				return target.Name == graph.TargetName && library(target.Kind)
 			})
@@ -421,14 +438,17 @@ func preparePlans(ctx context.Context, graphs []model.Graph, opt Options) ([]*pl
 	return plans, nil
 }
 
+// stem 将目标名与单元键摘要组合成可辨识的文件名前缀，区分不同包中的同名目标。
 func stem(u *unit) string {
 	return u.name + "-" + digest(u.key)[:12]
 }
 
+// storageStem 使用固定长度的摘要作为工作目录名，控制深层依赖路径的长度。
 func storageStem(u *unit) string {
 	return digest(u.key)[:16]
 }
 
+// digest 计算完整小写 SHA-256 文本。需要短目录名的调用方自行截取前缀。
 func digest(input string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
 }

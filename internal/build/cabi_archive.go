@@ -11,6 +11,8 @@ import (
 	"cpx/internal/model"
 )
 
+// checkCABIArchive 比对静态归档实际定义的完整符号集合，
+// 要求每个声明的导出都是强定义的 C 函数。
 func checkCABIArchive(target string, u *unit, file string) error {
 	definitions, err := readCABIArchive(model.OSForTarget(target), file)
 	if err != nil {
@@ -32,6 +34,8 @@ func checkCABIArchive(target string, u *unit, file string) error {
 	return nil
 }
 
+// readCABIArchive 逐个分析归档成员，汇总符号与函数属性。即使两份定义类型相同，
+// 同名定义仍会造成歧义。
 func readCABIArchive(system, file string) (map[string]bool, error) {
 	definitions := make(map[string]bool)
 	err := walkNativeArchive(file, func(_ string, member io.ReaderAt) error {
@@ -53,6 +57,8 @@ func readCABIArchive(system, file string) (map[string]bool, error) {
 	return definitions, nil
 }
 
+// walkNativeArchive 以受限的分段读取器向回调提供普通归档成员，跳过索引和名称表，
+// 避免解析越过成员边界。
 func walkNativeArchive(file string, visit func(string, io.ReaderAt) error) error {
 	archive, err := os.Open(file)
 	if err != nil {
@@ -83,11 +89,12 @@ func walkNativeArchive(file string, visit func(string, io.ReaderAt) error) error
 		size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
 		data := offset + int64(len(header))
 		remaining := length - data
+		// 除成员数据外还需为奇数字节长度保留一个对齐字节，先核对剩余空间再推进偏移。
 		if name == "" || err != nil || size < 0 || size > remaining || size%2 > remaining-size {
 			return fmt.Errorf("invalid archive member %q at offset %d", name, offset)
 		}
 		offset = data + size + size%2
-		// BSD archives store a long name at the beginning of the member data.
+		// BSD 归档把长文件名放在成员数据开头。取出名称后再把余下内容作为对象文件。
 		if length, ok := strings.CutPrefix(name, "#1/"); ok {
 			nameSize, err := strconv.ParseInt(length, 10, 64)
 			if err != nil || nameSize <= 0 || nameSize > size || nameSize > 4096 {
@@ -102,7 +109,7 @@ func walkNativeArchive(file string, visit func(string, io.ReaderAt) error) error
 		}
 		switch name {
 		case "/", "//", "/SYM64/", "__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED":
-			// GNU/COFF or BSD symbol and long-name tables.
+			// 跳过 GNU、COFF 或 BSD 使用的符号表和长名称表。
 			continue
 		}
 		if err := visit(name, io.NewSectionReader(archive, data, size)); err != nil {

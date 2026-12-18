@@ -23,6 +23,8 @@ const (
 	exportOwner  = ".cpx-export-output"
 )
 
+// exportView 将安装清单和已验证的文件树绑定到构建租约。读取期间持有共享锁，
+// 防止安装中途释放视图。
 type exportView struct {
 	mu       sync.RWMutex
 	closed   bool
@@ -31,25 +33,28 @@ type exportView struct {
 	verified []productFile
 }
 
+// close 等待正在进行的安装读取结束，标记视图已关闭，阻止新的调用继续使用它。
 func (view *exportView) close() {
 	view.mu.Lock()
 	defer view.mu.Unlock()
 	view.closed = true
 }
 
+// installFile 记录安装前缀内的相对路径、内容摘要和预期权限，供安装后逐项核对。
 type installFile struct {
 	Path   string      `json:"path"`
 	SHA256 string      `json:"sha256"`
 	Mode   os.FileMode `json:"mode"`
 }
 
+// installOwnerFile 列出当前安装代拥有的文件。该记录自身的摘要同时是安装代的目录名。
 type installOwnerFile struct {
 	Format int           `json:"format"`
 	Files  []installFile `json:"files"`
 }
 
-// ExportContext returns an immutable, relocatable cpx installation prefix for
-// a build requested with Options.Export. The build lease must remain open.
+// ExportContext 从启用 Options.Export 的同一次构建导出可迁移的只读快照，返回实际安装前缀。
+// 调用方在导出完成前必须保持构建租约有效。
 func ExportContext(ctx context.Context, products []Product, base string) (prefix string, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -80,6 +85,8 @@ func ExportContext(ctx context.Context, products []Product, base string) (prefix
 	})
 }
 
+// publishInstallContext 按目标目录串行发布。先在同级临时目录生成并验证安装树，
+// 再按清单摘要复用或发布完整的一代。
 func publishInstallContext(ctx context.Context, base string, stageInstall func(string) error) (_ string, resultErr error) {
 	parent := filepath.Dir(base)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -110,6 +117,7 @@ func publishInstallContext(ctx context.Context, base string, stageInstall func(s
 		return "", err
 	}
 	prefix := filepath.Join(base, name)
+	// 暂存可能耗时，发布前再次核对目录归属，避免占用期间出现的非托管目录。
 	owned, err := checkExportBase(base)
 	if err != nil {
 		return "", err
@@ -125,6 +133,7 @@ func publishInstallContext(ctx context.Context, base string, stageInstall func(s
 	if exists, err := platform.DirectoryExists(prefix); err != nil {
 		return "", err
 	} else if exists {
+		// 同名目录的内容可能已被外部改动，只有完整校验和目录名都匹配时才能复用。
 		sum, err := verifyInstallGeneration(ctx, prefix)
 		if err != nil {
 			return "", err
@@ -143,6 +152,7 @@ func publishInstallContext(ctx context.Context, base string, stageInstall func(s
 	return prefix, nil
 }
 
+// destination 解析导出位置并拒绝覆盖源码、管理目录或与头文件、缓存和工具链重叠的路径。
 func (s *exportSnapshot) destination(prefix string) (string, error) {
 	if prefix == "" {
 		return "", fmt.Errorf("export output prefix is empty")
@@ -176,7 +186,7 @@ func (s *exportSnapshot) destination(prefix string) (string, error) {
 	}
 	protectedTrees := []string{s.opt.CacheDir, s.opt.Tools.Root}
 	for _, tree := range s.headerTrees {
-		// Header discovery ignores the workspace state directory.
+		// 头文件扫描会跳过工作区状态目录，工作区根本身作为包含目录时仍可使用托管导出位置。
 		if !managedExport || filepath.Clean(tree.directory) != s.opt.Root {
 			protectedTrees = append(protectedTrees, tree.directory)
 		}
@@ -196,6 +206,8 @@ func (s *exportSnapshot) destination(prefix string) (string, error) {
 	return abs, nil
 }
 
+// resolveExportPath 从最深的现有祖先解析真实路径，再拼回尚未创建的后缀，
+// 使新目录也能参与重叠检查。
 func resolveExportPath(name string) (string, error) {
 	var suffix []string
 	for {
@@ -217,6 +229,8 @@ func resolveExportPath(name string) (string, error) {
 	}
 }
 
+// checkExportBase 判断导出根目录的归属。空目录可初始化，
+// 非空目录须同时具有有效标记且只包含可识别的安装代。
 func checkExportBase(base string) (bool, error) {
 	exists, err := platform.DirectoryExists(base)
 	if err != nil || !exists {
@@ -246,6 +260,8 @@ func checkExportBase(base string) (bool, error) {
 	return true, nil
 }
 
+// stageInstallation 按快照复制已验证的安装文件，按需为最终路径生成物料清单，
+// 最后写出目录归属记录。
 func stageInstallation(ctx context.Context, stage string, view *exportView) error {
 	owner := installOwnerFile{Format: 1, Files: make([]installFile, 0, len(view.snapshot.installFiles))}
 	for _, input := range view.snapshot.installFiles {
@@ -282,8 +298,9 @@ func stageInstallation(ctx context.Context, stage string, view *exportView) erro
 	return writeInstallOwner(stage, owner)
 }
 
+// writeInstallOwner 将安装记录写入暂存目录，内容决定后续安装代的身份。
 func writeInstallOwner(stage string, owner installOwnerFile) error {
-	// Preserve the ownership record's directory walk order across exports.
+	// 按目录分量排序以重现目录遍历顺序，避免映射迭代顺序导致重复导出的摘要不同。
 	slices.SortFunc(owner.Files, func(a, b installFile) int {
 		return slices.Compare(strings.Split(a.Path, "/"), strings.Split(b.Path, "/"))
 	})
@@ -294,6 +311,8 @@ func writeInstallOwner(stage string, owner installOwnerFile) error {
 	return platform.WriteFile(filepath.Join(stage, installOwner), append(data, '\n'), exportMetadataMode())
 }
 
+// verifyInstallGeneration 校验归属记录的格式及全部目录内容。
+// 拒绝大小写冲突、额外文件和被改动的产物，返回记录摘要。
 func verifyInstallGeneration(ctx context.Context, prefix string) (string, error) {
 	marker := filepath.Join(prefix, installOwner)
 	data, err := readInstallRecord(marker, 32<<20)
@@ -314,6 +333,7 @@ func verifyInstallGeneration(ctx context.Context, prefix string) (string, error)
 		seen[name] = true
 		files = append(files, productFile{file.Path, file.SHA256, file.Mode})
 	}
+	// 归属记录不在自身列出的文件中，核对整棵目录树时需单独加入。
 	sum := sha256.Sum256(data)
 	name := hex.EncodeToString(sum[:])
 	files = append(files, productFile{installOwner, name, exportMetadataMode()})
@@ -323,10 +343,12 @@ func verifyInstallGeneration(ctx context.Context, prefix string) (string, error)
 	return name, nil
 }
 
+// exportDigestName 限定导出代名为完整的小写十六进制 SHA-256 摘要。
 func exportDigestName(name string) bool {
 	return len(name) == 64 && strings.Trim(name, "0123456789abcdef") == ""
 }
 
+// readInstallRecord 只从大小在指定范围内的普通文件读取安装记录，拒绝符号链接等特殊条目。
 func readInstallRecord(file string, maxSize int64) ([]byte, error) {
 	info, err := os.Lstat(file)
 	if err != nil {

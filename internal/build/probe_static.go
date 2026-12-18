@@ -9,10 +9,13 @@ import (
 	"cpx/internal/model"
 )
 
+// staticProbe 判断能否从目标数据布局或编译期常量得到结果，无需链接或运行程序。
 func staticProbe(kind string) bool {
 	return kind == "sizeof" || kind == "endian" || kind == "define"
 }
 
+// staticProbeSource 将类型大小或宏存在性编码为保留的全局常量，
+// 字节序探测只需要目标数据布局。
 func staticProbeSource(probe model.Probe, marker string) string {
 	var source strings.Builder
 	if probe.Header != "" {
@@ -40,8 +43,11 @@ func staticProbeSource(probe model.Probe, marker string) string {
 	return source.String()
 }
 
+// staticProbeSymbol 给每个探测的常量加专用后缀，便于在中间表示里精确定位。
 func staticProbeSymbol(marker string) string { return marker + "_value" }
 
+// readStaticProbeResult 解析 LLVM 数据布局的大小端标志或具名 i64 常量。
+// 缺少记录或格式错误时不推测默认值。
 func readStaticProbeResult(probe model.Probe, marker, ir string) (string, error) {
 	key := "@" + staticProbeSymbol(marker) + " = "
 	if probe.Kind == "endian" {
@@ -76,6 +82,7 @@ func readStaticProbeResult(probe model.Probe, marker, ir string) (string, error)
 	return "", fmt.Errorf("LLVM probe output is missing %s", strings.TrimSpace(key))
 }
 
+// validProbeResult 要求布尔结果严格为零或一，sizeof 结果须为无前导零的正十进制整数。
 func validProbeResult(kind, value string) bool {
 	if kind != "sizeof" {
 		return value == "0" || value == "1"

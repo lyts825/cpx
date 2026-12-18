@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 )
 
-// scanPreprocessedModule reads active tokens from the translation unit,
-// including declarations from textually included headers.
+// scanPreprocessedModule 从预处理后的有效词法单元中提取模块关系，
+// 也处理以文本方式包含的头文件中的声明。
 func scanPreprocessedModule(input io.Reader) (moduleUnit, error) {
 	reader := bufio.NewReader(input)
 	var lexer moduleLexer
@@ -32,6 +32,8 @@ func scanPreprocessedModule(input io.Reader) (moduleUnit, error) {
 	return scan.unit, nil
 }
 
+// moduleLineMarker 解析预处理器行标记，跳过文件名内的转义引号，
+// 区分进入头文件和返回上级文件的标志。
 func moduleLineMarker(line string) (enter, leave, marker bool) {
 	line = strings.TrimSpace(line)
 	value, directive := strings.CutPrefix(line, "#")
@@ -67,15 +69,17 @@ func moduleLineMarker(line string) (enter, leave, marker bool) {
 	return false, false, false
 }
 
+// moduleLexer 保存跨行的原始字符串结束符和块注释状态，避免在文字内容中误认模块声明。
 type moduleLexer struct {
 	rawEnd  string
 	comment bool
 }
 
-// Literal tokens are opaque, including raw strings spanning multiple lines.
-// A single quote inside a preprocessing number is a C++ digit separator.
+// moduleLiteral 用单一标记代替完整字面量，
+// 保留其语法位置并避免解析跨行原始字符串里的关键词。
 const moduleLiteral = "\x00literal"
 
+// line 从一行预处理结果中发出标识符和标点。跳过注释与指令，按实际分隔符恢复跨行状态。
 func (l *moduleLexer) line(line string, emit func(string) error) error {
 	for line != "" {
 		if l.rawEnd != "" {
@@ -128,6 +132,7 @@ func (l *moduleLexer) line(line string, emit func(string) error) error {
 				size += width
 			}
 		} else if unicode.IsDigit(r) {
+			// C++ 数字中的单引号是数位分隔符，需随数字一起消费，不能当作字符字面量起点。
 			for size < len(line) {
 				next, width := utf8.DecodeRuneInString(line[size:])
 				if !moduleIdentContinue(next) && next != '\'' && next != '.' {
@@ -144,6 +149,8 @@ func (l *moduleLexer) line(line string, emit func(string) error) error {
 	return nil
 }
 
+// moduleQuote 识别带编码前缀的字符串和字符字面量，
+// 返回含起始引号的字节数及是否为原始字符串。
 func moduleQuote(line string) (prefix int, raw bool) {
 	for _, start := range []string{`R"`, `u8R"`, `uR"`, `UR"`, `LR"`} {
 		if strings.HasPrefix(line, start) {
@@ -158,6 +165,7 @@ func moduleQuote(line string) (prefix int, raw bool) {
 	return 0, false
 }
 
+// moduleQuotedRest 跳过普通字面量和其中的转义字符，返回闭引号之后的文本。
 func moduleQuotedRest(line string, prefix int) string {
 	quote := line[prefix-1]
 	for pos := prefix; pos < len(line); pos++ {
@@ -171,6 +179,8 @@ func moduleQuotedRest(line string, prefix int) string {
 	return ""
 }
 
+// moduleStatements 只为可能的顶层模块声明暂存词法单元。
+// member 记录所属模块以解析相对分区名。
 type moduleStatements struct {
 	unit     moduleUnit
 	member   string
@@ -179,10 +189,9 @@ type moduleStatements struct {
 	tokens   []string
 }
 
+// token 跟踪花括号深度，在顶层分号处提交一条候选声明，其他普通语句不累积内容。
 func (s *moduleStatements) token(token string) error {
-	// Clang 23 emits reserved tokens to preserve contextual module keywords
-	// when its preprocessed output is compiled again. Older Clang and Zig
-	// emit ordinary module/import tokens.
+	// Clang 23 使用保留字保存预处理后的模块语义。将其还原成旧版 Clang 和 Zig 使用的关键词。
 	switch token {
 	case "__preprocessed_module":
 		token = "module"
@@ -218,6 +227,8 @@ func (s *moduleStatements) token(token string) error {
 	return nil
 }
 
+// statement 解析可选的 export 和属性，区分提供模块、导入模块及分区引用，
+// 拒绝不支持的头文件单元。
 func (s *moduleStatements) statement() error {
 	tokens := s.tokens
 	exported := len(tokens) != 0 && tokens[0] == "export"
@@ -255,8 +266,7 @@ func (s *moduleStatements) statement() error {
 		s.unit.requires = append(s.unit.requires, name)
 		return nil
 	}
-	// module :private marks a fragment of the current interface. It is
-	// distinct from a named partition, which has an explicit primary name.
+	// module :private 标记当前接口的私有片段。具名分区声明必须显式给出主模块名。
 	if relative {
 		return nil
 	}
@@ -267,13 +277,14 @@ func (s *moduleStatements) statement() error {
 	if exported || strings.Contains(name, ":") {
 		s.unit.provides, s.unit.exported = name, exported
 	} else {
-		// A non-partition implementation implicitly imports its primary
-		// interface even when the source has no explicit import declaration.
+		// 非分区实现单元隐式导入主接口，即使源码中没有单独的 import 声明也要记录这条边。
 		s.unit.requires = append(s.unit.requires, name)
 	}
 	return nil
 }
 
+// moduleNameTokens 按标识符与分隔符交替的规则重组模块名。最多允许一个分区分隔符，
+// 并单独标识相对分区。
 func moduleNameTokens(tokens []string) (name string, relative bool) {
 	if len(tokens) == 0 {
 		return "", false
@@ -301,6 +312,7 @@ func moduleNameTokens(tokens []string) (name string, relative bool) {
 	return strings.Join(tokens, ""), relative
 }
 
+// validModuleName 分别检查主模块和可选分区中以点分隔的每一段，不接受空段。
 func validModuleName(name string) bool {
 	primary, partition, qualified := strings.Cut(name, ":")
 	valid := func(value string) bool {
@@ -314,6 +326,8 @@ func validModuleName(name string) bool {
 	return valid(primary) && (!qualified || valid(partition))
 }
 
+// validModuleIdentifier 逐个 Unicode 码点检查模块名的单段标识符，
+// 对首字符施加更严格的限制。
 func validModuleIdentifier(value string) bool {
 	first, size := utf8.DecodeRuneInString(value)
 	if !moduleIdentStart(first) {
@@ -327,10 +341,12 @@ func validModuleIdentifier(value string) bool {
 	return true
 }
 
+// moduleIdentStart 允许下划线和 Unicode 字母作为标识符首字符。
 func moduleIdentStart(r rune) bool {
 	return r == '_' || unicode.IsLetter(r)
 }
 
+// moduleIdentContinue 在首字符集合之外允许数字和组合标记出现在标识符后部。
 func moduleIdentContinue(r rune) bool {
 	return moduleIdentStart(r) || unicode.IsDigit(r) || unicode.IsMark(r)
 }

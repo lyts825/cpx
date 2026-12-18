@@ -8,6 +8,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// validateLocalPlan 提前拒绝本机 GNU 或 CL 驱动无法支持的组合，
+// 涵盖 ThinLTO、CPU 选项、ABI 检查、模块和汇编。
 func validateLocalPlan(t *toolchain.Tools, p *plan) error {
 	if !t.HostGNU() && !t.CL() {
 		return nil
@@ -35,10 +37,10 @@ func validateLocalPlan(t *toolchain.Tools, p *plan) error {
 	return nil
 }
 
-// Keep the driver's language, runtime, diagnostics and include arguments
-// identical in the native action and in compile_commands.json.
+// clCompileFlags 为原生动作与编译数据库生成同一套 CL 参数，
+// 统一语言标准、运行库、诊断和头文件查找顺序。
 func clCompileFlags(opt Options, p *plan, u *unit, source, language string) []string {
-	// Search project and dependency headers before the VC and SDK headers.
+	// 先拆出默认包含目录，等加入项目和依赖目录后再追加 VC 和 SDK 的头文件路径。
 	defaults := opt.Tools.CCArgs
 	includes := slices.Index(defaults, "/I")
 	if includes < 0 {
@@ -109,8 +111,10 @@ func clCompileFlags(opt Options, p *plan, u *unit, source, language string) []st
 	return args
 }
 
+// clFlags 识别本包以 /nologo 开头构造的 CL 参数，供包含选项和输出选项选择对应语法。
 func clFlags(flags []string) bool { return len(flags) > 0 && flags[0] == "/nologo" }
 
+// syntaxOnlyFlag 选择只做语法检查的驱动选项，让本机编译能力探测无需产生对象文件。
 func syntaxOnlyFlag(t *toolchain.Tools) string {
 	if t.CL() {
 		return "/Zs"

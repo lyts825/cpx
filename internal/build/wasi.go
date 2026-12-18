@@ -12,8 +12,9 @@ import (
 	"cpx/internal/wasirun"
 )
 
-// Publish a sidecar in the same leased generation as each module, even when
-// all link actions hit. Permissions and lock changes do not require a relink.
+// stageApplications 为 WASI 程序或测试模块生成随同一代视图发布的描述文件。
+// 即使链接命中也重新生成，
+// 使权限或锁文件变化能够独立生效。
 func stageApplications(ctx context.Context, stage string, outputs []stagedProduct, plans []*plan, opt Options) ([]stagedProduct, error) {
 	for _, p := range plans {
 		u := p.root
@@ -31,6 +32,7 @@ func stageApplications(ctx context.Context, stage string, outputs []stagedProduc
 		}
 		module := outputs[index]
 		var descriptor wasirun.Manifest
+		// 尚未写出的模块可从缓存产物限量读取。两种读取路径都要核对目标平台与已收集的内容摘要。
 		if module.artifact != nil {
 			data, err := module.artifact.ReadBounded(ctx, wasirun.MaxModuleSize)
 			if err != nil {
@@ -55,6 +57,7 @@ func stageApplications(ctx context.Context, stage string, outputs []stagedProduc
 		if u.wasi != nil {
 			descriptor.Permissions = *u.wasi
 		}
+		// 将链接动作身份与本次工具链、锁摘要及目标参数写在一起，供运行前核对。
 		descriptor.BuildID = strings.TrimPrefix(u.linkKey, "sha256:")
 		descriptor.Toolchain = opt.Tools.ID
 		descriptor.Lock = opt.LockSHA256

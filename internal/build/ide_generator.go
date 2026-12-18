@@ -12,6 +12,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// ideGeneratorAction 描述 IDE 中可追溯的一次生成操作，
+// 记录声明、命中依据或不能复用的原因以及实际输入输出。
 type ideGeneratorAction struct {
 	Format      int                `json:"format"`
 	Kind        string             `json:"kind"`
@@ -27,6 +29,8 @@ type ideGeneratorAction struct {
 	Outputs     []ideGeneratorFile `json:"outputs"`
 }
 
+// ideGeneratorFile 同时保存文件内容身份和可用路径，
+// 临时工具在本次构建结束后仅凭逻辑身份追溯。
 type ideGeneratorFile struct {
 	Kind        string `json:"kind"`
 	Path        string `json:"path,omitempty"`
@@ -34,6 +38,8 @@ type ideGeneratorFile struct {
 	SHA256      string `json:"sha256"`
 }
 
+// recordIDEGenerator 从执行过的动作提取生成器记录，
+// 按声明顺序列出已固定到生成目录的输出及其摘要。
 func recordIDEGenerator(a actioncache.Action, result actioncache.Result, declaration model.Generator,
 	root actioncache.ImmutableRoot, outputs map[string][]byte) (*ideGeneratorAction, error) {
 	record := &ideGeneratorAction{Format: 1, Kind: a.Kind, Name: a.Name, Target: a.Target, Profile: a.Profile,
@@ -47,7 +53,7 @@ func recordIDEGenerator(a actioncache.Action, result actioncache.Result, declara
 	for _, input := range a.Inputs {
 		file := ideGeneratorFile{Kind: input.Kind, Path: input.Path, LogicalPath: input.LogicalPath, SHA256: input.ExpectedSHA256}
 		if input.Kind == "generator-tool" {
-			// The verified host tool is held in a temporary build stage.
+			// 宿主程序仅在本次构建的暂存区中有效。保留其内容摘要并去掉随后会失效的物理路径。
 			checksum, _, err := readProduct(input.Path)
 			if err != nil {
 				return nil, fmt.Errorf("record generator tool input: %w", err)
@@ -63,6 +69,8 @@ func recordIDEGenerator(a actioncache.Action, result actioncache.Result, declara
 	return record, nil
 }
 
+// ideGeneratorCommands 按记录内容去重并写出生成器描述文件，
+// 为每个输出关联一条可重新同步的 IDE 命令。
 func ideGeneratorCommands(ctx context.Context, opt Options, work string, plans []*plan) ([]compileCommand, error) {
 	var commands []compileCommand
 	seen := make(map[string]bool)
@@ -97,6 +105,8 @@ func ideGeneratorCommands(ctx context.Context, opt Options, work string, plans [
 	return commands, nil
 }
 
+// generatorIDEReplay 优先沿用调用方提供的同步命令。缺省时从根目标和配置重建，
+// 并保留原生工具授权选择。
 func generatorIDEReplay(opt Options, p *plan) []string {
 	if len(opt.IDEReplay) != 0 {
 		return opt.IDEReplay

@@ -15,6 +15,7 @@ import (
 	"cpx/internal/platform"
 )
 
+// maxConfigureTemplateSize 限制配置模板的原始字节数，打开前后均检查文件大小或实际读取量。
 const maxConfigureTemplateSize = 1 << 20
 
 var (
@@ -23,6 +24,8 @@ var (
 	templateMacro     = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)([ \t].*)?$`)
 )
 
+// readConfigureTemplate 限定在包根目录下读取模板，逐级拒绝非目录父项，
+// 防止检查与打开之间文件被替换。
 func readConfigureTemplate(directory, name string) ([]byte, error) {
 	if err := model.ValidateConfigureTemplate(name); err != nil {
 		return nil, err
@@ -71,6 +74,8 @@ func readConfigureTemplate(directory, name string) ([]byte, error) {
 	return data, nil
 }
 
+// renderConfigureTemplate 统一换行后按行渲染，错误带模板行号。按原有行边界拼回结果，
+// 保留末尾换行状态。
 func renderConfigureTemplate(template string, values map[string]string) (string, error) {
 	if strings.ContainsRune(template, 0) {
 		return "", fmt.Errorf("template contains a NUL byte")
@@ -86,6 +91,8 @@ func renderConfigureTemplate(template string, values map[string]string) (string,
 	return strings.Join(lines, "\n"), nil
 }
 
+// renderConfigureLine 先替换 @名称@ 形式的变量，再处理受支持的 CMake 宏定义指令，
+// 未提供的探测变量会报错。
 func renderConfigureLine(line string, values map[string]string) (string, error) {
 	var missing string
 	line = templateVariable.ReplaceAllStringFunc(line, func(token string) string {
@@ -111,6 +118,7 @@ func renderConfigureLine(line string, values map[string]string) (string, error) 
 	if !ok {
 		return "", fmt.Errorf("unknown template variable %q", macro[1])
 	}
+	// cmakedefine01 始终写出零或一。普通 cmakedefine 在假值时只写注释，真值时保留后缀。
 	if directive[3] == "cmakedefine01" {
 		if value != "0" {
 			value = "1"
@@ -123,6 +131,8 @@ func renderConfigureLine(line string, values map[string]string) (string, error) 
 	return directive[1] + "#" + directive[2] + "define " + macro[1] + macro[2], nil
 }
 
+// configureFromTemplate 将模板快照和每项探测结果作为渲染动作输入，
+// 返回模板摘要与命中状态供导出和进度统计。
 func (b executor) configureFromTemplate(ctx context.Context, p *plan, u *unit, config model.Configure, probes []model.Probe, values map[string]string) (string, bool, error) {
 	data, err := readConfigureTemplate(u.dir, config.Template)
 	if err != nil {
@@ -138,6 +148,7 @@ func (b executor) configureFromTemplate(ctx context.Context, p *plan, u *unit, c
 	a := b.action("cpx-configure-render", "configure-render", u.name+"/"+config.Header, p, u, nil)
 	a.Environment, a.DeferOutputs, a.RequireTracked = nil, false, true
 	a.StagingRoot, a.ImmutableRoots = b.stage, b.compileRoots(u)
+	// 以快照为实际输入，保留原模板的逻辑路径，让随机暂存目录不影响动作身份。
 	a.Inputs = []actioncache.Input{{Path: snapshot, LogicalPath: input, Kind: "configure-template"}}
 	a.Outputs = []string{u.generatedHeader(config)}
 	a.Settings = append(a.Settings,
@@ -156,6 +167,7 @@ func (b executor) configureFromTemplate(ctx context.Context, p *plan, u *unit, c
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// 渲染使用此前读取的内存值。先核对快照与探测结果文件，避免产物与动作记录的输入不一致。
 		current, err := os.ReadFile(snapshot)
 		if err != nil {
 			return err

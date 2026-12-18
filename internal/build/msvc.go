@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+// msvcCompileRuntime 将配置中的 CRT 选择转换为编译驱动使用的运行库名称，
+// 区分动态调试版与发布版。
 func msvcCompileRuntime(profile model.Profile) string {
 	switch profile.CRT {
 	case "MD":
@@ -20,6 +22,8 @@ func msvcCompileRuntime(profile model.Profile) string {
 	}
 }
 
+// msvcLinkArguments 组装 x64 链接命令，限定 VC 和 SDK 库目录。共享库同时指定导入库，
+// 整库选项仅作用于对应输入。
 func msvcLinkArguments(opt Options, p *plan, u *unit, output, implib string, inputs []linkInput, libraries []string, canonical bool) (string, []string) {
 	args := []string{"/nologo", "/Brepro", "/machine:x64", "/out:" + output}
 	for _, directory := range []string{"vc/lib", "sdk/lib/ucrt", "sdk/lib/um"} {
@@ -50,6 +54,8 @@ func msvcLinkArguments(opt Options, p *plan, u *unit, output, implib string, inp
 	return opt.Tools.Linker, append(args, libraries...)
 }
 
+// selectMSVCRuntime 按 CRT 推导 C++ 运行库模式，
+// 拒绝未提供的运行时资源及共享 C++ 组件与静态 CRT 的组合。
 func selectMSVCRuntime(p *plan) error {
 	if len(p.profile.Sanitize) != 0 || p.profile.LTO == "thin" || p.profile.LTO == "full" {
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: MSVC sanitizer and LTO runtime support is unavailable")
@@ -71,6 +77,8 @@ func selectMSVCRuntime(p *plan) error {
 	return nil
 }
 
+// msvcSystemLibrary 按约定顺序在 SDK 和 VC 目录中查找普通导入库文件，
+// 缺失时不回退到宿主全局目录。
 func msvcSystemLibrary(root, name string) (string, error) {
 	for _, dir := range []string{"sdk/lib/um", "sdk/lib/ucrt", "vc/lib"} {
 		filename := filepath.Join(root, filepath.FromSlash(dir), strings.ToLower(name)+".lib")

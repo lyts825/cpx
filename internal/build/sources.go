@@ -12,6 +12,7 @@ import (
 	"cpx/internal/platform"
 )
 
+// sourceLanguage 由扩展名选择编译语言。先区分 .C、.S 和 .s，再处理不区分大小写的其他后缀。
 func sourceLanguage(file string) string {
 	ext := filepath.Ext(file)
 	switch ext {
@@ -32,10 +33,12 @@ func sourceLanguage(file string) string {
 	}
 }
 
+// cxxLanguage 判断源文件是否需要 C++ 编译路径，汇编的预处理步骤不会使其成为 C++ 源文件。
 func cxxLanguage(language string) bool {
 	return language == "c++"
 }
 
+// includeDirs 按声明顺序解析并去重包含目录，每项都必须是包相对路径且指向已有目录。
 func includeDirs(dir string, entries []string) ([]string, error) {
 	var result []string
 	for _, entry := range entries {
@@ -55,6 +58,8 @@ func includeDirs(dir string, entries []string) ([]string, error) {
 	return unique(result), nil
 }
 
+// sourceFiles 展开显式文件和通配模式，再统一应用排除规则。每个包含模式都须有结果，
+// 排除后也须保留至少一个源文件。最终按包相对路径排序，确保任务顺序可重复。
 func sourceFiles(dir string, patterns, exclusions []string) ([]string, error) {
 	if len(patterns) == 0 {
 		return nil, fmt.Errorf("no sources specified")
@@ -117,11 +122,13 @@ func sourceFiles(dir string, patterns, exclusions []string) ([]string, error) {
 	return sources, nil
 }
 
+// packageRelative 对路径做词法检查，拒绝卷名、绝对路径、越界的上级目录及不允许的分隔符。
 func packageRelative(value string) bool {
 	cleaned := path.Clean(filepath.ToSlash(value))
 	return value != "" && !filepath.IsAbs(value) && filepath.VolumeName(value) == "" && cleaned != ".." && !strings.HasPrefix(cleaned, "../") && !strings.ContainsAny(value, "\\:\x00")
 }
 
+// sourceGlob 拆分模式并逐段检查语法，即使目录为空也能报告无效模式。
 func sourceGlob(pattern string) ([]string, error) {
 	parts := strings.Split(pattern, "/")
 	for _, part := range parts {
@@ -132,6 +139,8 @@ func sourceGlob(pattern string) ([]string, error) {
 	return parts, nil
 }
 
+// expandSources 从首个通配符之前的固定目录开始遍历，跳过下层 .cpx 与 .git，
+// 只接纳受支持的普通源文件。
 func expandSources(dir, pattern string) ([]string, error) {
 	parts, err := sourceGlob(pattern)
 	if err != nil {

@@ -21,7 +21,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
-// CMakeCapture describes an installed target observed by an author-side probe.
+// CMakeCapture 汇总包作者侧探测到的已安装 CMake 目标、消费接口、依赖环境和构建参数，
+// 供转换为 SDK。
 type CMakeCapture struct {
 	Project, Prefix, Environment, Cache, Output string
 	Package                                     model.Package
@@ -34,6 +35,8 @@ type CMakeCapture struct {
 	ConfigureArguments                          []string
 }
 
+// ExportCapturedCMake 检查输出位置与项目、安装前缀及依赖环境的关系，
+// 再按标准的安装代发布流程导出。
 func ExportCapturedCMake(ctx context.Context, capture CMakeCapture) (string, error) {
 	snapshot := exportSnapshot{opt: Options{Root: capture.Project, CacheDir: capture.Cache, Tools: capture.Toolchain},
 		protected: []string{capture.Project, capture.Prefix, capture.Environment}}
@@ -46,6 +49,8 @@ func ExportCapturedCMake(ctx context.Context, capture CMakeCapture) (string, err
 	})
 }
 
+// stageCMakeCapture 从已经验证的依赖环境和探测结果重建安装清单，复制目标及可达依赖，
+// 最后按 SDK 消费流程复核。
 func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) error {
 	env, err := envshim.LoadMetadata(capture.Environment)
 	if err != nil {
@@ -84,6 +89,8 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 	}
 	owner := installOwnerFile{Format: 1}
 	origins := make(map[string]string)
+	// 在各自的输入根目录内打开普通文件。相同来源可重复登记，
+	// 大小写等价的目的路径不能指向不同文件。
 	transfer := func(root, from, to string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -144,6 +151,7 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 			return transfer(root, name, path.Join(dest, relative))
 		})
 	}
+	// 为每个包含目录保留独立的编号和顺序，避免把同名头合并到同一个安装目录中。
 	for i, dir := range capture.Includes {
 		include := path.Join("include", component.Package, component.Interface.Name, fmt.Sprint(i))
 		if err := copyTree(capture.Prefix, dir, include); err != nil {
@@ -172,6 +180,7 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 		component.Licenses = append(component.Licenses, dest)
 	}
 
+	// 从已安装组件建立 CMake 目标名到依赖边的映射，展开链接类型占位符并拒绝含义不唯一的别名。
 	dependencies := make(map[string]exportedComponent)
 	aliases := make(map[string]exportedDependency)
 	for _, dep := range install.Components {
@@ -191,6 +200,7 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 			aliases[alias] = edge
 		}
 	}
+	// LINK_ONLY 表示只传递链接需求，归入私有依赖。无法映射的目标须明确报错，避免遗漏链接输入。
 	for _, link := range capture.LinkLibraries {
 		target, private := link, false
 		if dependency, ok := strings.CutPrefix(link, "$<LINK_ONLY:"); ok {
@@ -213,6 +223,7 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 		return fmt.Errorf("CMAKE_UNSUPPORTED: exported target uses uncaptured link dependency %q", target)
 	}
 
+	// 清空原环境的组件列表，从当前目标重新遍历公开和私有依赖，仅带入需要安装的组件及其文件。
 	install.Components = nil
 	seen := make(map[string]bool)
 	var visit func(exportedDependency) error
@@ -310,6 +321,7 @@ func stageCMakeCapture(ctx context.Context, stage string, capture CMakeCapture) 
 	if err := writeInstallOwner(stage, owner); err != nil {
 		return err
 	}
+	// 对写出的内容重新读取清单与构建记录，再检查库格式及运行时依赖是否齐全。
 	verified, err := sdk.LoadWithReceipt(ctx, stage, "", nil)
 	if err != nil {
 		return err

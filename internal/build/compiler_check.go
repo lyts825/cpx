@@ -15,8 +15,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
-// CheckCompiler verifies the C and C++ headers, drivers, linker and runtimes
-// with fixed sources in the same isolation used for native builds.
+// CheckCompiler 使用与原生构建相同的隔离环境和固定源码，
+// 验证 C 与 C++ 的头文件、驱动、链接器和运行库。
 func CheckCompiler(ctx context.Context, cache string, tools *toolchain.Tools, profile model.Profile) (resultErr error) {
 	stage := newNativeStage(filepath.Join(cache, "tool-tmp"))
 	if err := stage.prepare(); err != nil {
@@ -33,8 +33,7 @@ func CheckCompiler(ctx context.Context, cache string, tools *toolchain.Tools, pr
 		return err
 	}
 	if tools.HostGNU() {
-		// Report the version obtained inside the existing sandbox. A listing
-		// or info request must never start a compiler merely to identify it.
+		// 只在本次自检已有的沙箱内查询版本，普通列表或信息查询不应为识别版本而启动编译器。
 		var output bytes.Buffer
 		if err := b.commandOutput(ctx, stage.path, tools.CC, []string{"--version"}, &output); err == nil {
 			line, _, _ := strings.Cut(output.String(), "\n")
@@ -44,8 +43,8 @@ func CheckCompiler(ctx context.Context, cache string, tools *toolchain.Tools, pr
 	return ctx.Err()
 }
 
-// Link two entry points against a C archive with the project's effective
-// runtime flags, without running any program produced by the compiler.
+// probeDrivers 先创建 C 归档，再按项目运行库配置分别链接 C 与 C++ 入口。只检查输出格式，
+// 不运行编译产物。
 func (b executor) probeDrivers(ctx context.Context, dir string, profile model.Profile) error {
 	t := b.opt.Tools
 	u := &unit{dir: dir, kind: "bin", standard: "c++17", cStandard: "c11"}
@@ -53,6 +52,7 @@ func (b executor) probeDrivers(ctx context.Context, dir string, profile model.Pr
 	if err := selectRuntime(t, p); err != nil {
 		return err
 	}
+	// 在编译阶段用预定义宏核实目标架构与所选编译器家族，避免同名驱动指向错误的工具。
 	guard := "#if !defined(__x86_64__) && !defined(_M_X64)\n#error x86_64 required\n#endif\n"
 	if model.IsWASI(t.Target) {
 		guard = "#ifndef __wasm32__\n#error wasm32 required\n#endif\n"
@@ -109,6 +109,7 @@ func (b executor) probeDrivers(ctx context.Context, dir string, profile model.Pr
 		if err := b.command(ctx, dir, tool, args); err != nil {
 			return fmt.Errorf("%s 链接失败: %w", probe.name, err)
 		}
+		// 最后核实驱动实际生成的文件类型。WASI 检查模块头，原生平台按目标格式检查可执行文件。
 		if model.IsWASI(t.Target) {
 			data, err := os.ReadFile(output)
 			if err != nil || !bytes.HasPrefix(data, []byte("\x00asm\x01\x00\x00\x00")) {

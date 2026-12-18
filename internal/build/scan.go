@@ -13,9 +13,9 @@ import (
 	"cpx/internal/actioncache"
 )
 
-// Query the actual compiler on demand, never assume a project-specific
-// macro is absent. A failed probe keeps the compile uncached. This does
-// not compile code, load user headers, or run an external configure script.
+// undefinedMacroProbe 按需向实际编译器查询预定义宏，首次查询结果由后续调用共享。
+// 只预处理空文件，不载入项目头文件或运行配置脚本。探测失败时无法证明宏未定义，
+// 编译将放弃复用。
 func (b executor) undefinedMacroProbe(ctx context.Context, dir, tool string, flags []string) func(string) bool {
 	probe := sync.OnceValue(func() map[string]bool {
 		for _, arg := range flags {
@@ -61,6 +61,8 @@ func (b executor) undefinedMacroProbe(ctx context.Context, dir, tool string, fla
 	return func(name string) bool { defined := probe(); return defined != nil && !defined[name] }
 }
 
+// scanCompileInputs 用一次预处理收集头文件依赖和时间宏诊断。
+// 对带预处理的汇编同时审查展开后的汇编指令。
 func (b executor) scanCompileInputs(ctx context.Context, dir, tool string, flags []string, source, dep string, preprocessedAssembly bool) error {
 	var dates datePragmaAudit
 	var assembler assemblyAudit
@@ -69,7 +71,7 @@ func (b executor) scanCompileInputs(ctx context.Context, dir, tool string, flags
 		source = filepath.ToSlash(source)
 		output = io.MultiWriter(&dates, &assembler)
 	}
-	// -M suppresses warnings, including active date and time expansions.
+	// 单独用 -M 会抑制警告，包括实际展开的日期和时间宏，因此用 -E 配合 -MD。
 	args := append(scanFlags(flags), "-E", "-MD", "-MF", dep, "-MT", "cpx-target", "-Wsystem-headers", "-Werror=date-time", source)
 	if err := b.commandOutput(ctx, dir, tool, args, output); err != nil {
 		if strings.Contains(err.Error(), "[-Werror,-Wdate-time]") {
@@ -89,15 +91,16 @@ func (b executor) scanCompileInputs(ctx context.Context, dir, tool string, flags
 	return nil
 }
 
-// Clang can lower -Werror=date-time from source, including through an
-// expanded _Pragma. Its preprocessed output prints the resulting pragma.
-// Inspect directive prefixes while discarding the rest of the output.
+// datePragmaAudit 在预处理输出中检查可能降低时间宏诊断级别的 pragma，
+// 包括宏展开后的 _Pragma。
+// 只保留每行的开头，避免把整个翻译单元载入内存。
 type datePragmaAudit struct {
 	line       [512]byte
 	size       int
 	suppressed bool
 }
 
+// Write 组合跨写入边界的行前缀。发现诊断被抑制后继续接收数据，以便编译器正常完成输出。
 func (a *datePragmaAudit) Write(data []byte) (int, error) {
 	size := len(data)
 	for len(data) > 0 && !a.suppressed {
@@ -112,6 +115,8 @@ func (a *datePragmaAudit) Write(data []byte) (int, error) {
 	return size, nil
 }
 
+// finishLine 识别 Clang 和 GCC 的诊断调整指令，检查后重置行缓冲，
+// 最后一行也可由调用方主动提交。
 func (a *datePragmaAudit) finishLine() {
 	if a.suppressed {
 		return
@@ -128,8 +133,7 @@ func (a *datePragmaAudit) finishLine() {
 	if fields[3] != "ignored" && fields[3] != "warning" {
 		return
 	}
-	// A truncated option cannot be used as evidence that the warning
-	// remained enabled. Clang normally prints this as a short directive.
+	// 选项被截断时无法确认诊断仍然有效，按可能被抑制处理。Clang 通常输出短指令。
 	a.suppressed = len(fields) < 5 || !strings.HasSuffix(fields[4], `"`) ||
 		fields[4] == `"-Wdate-time"` || fields[4] == `"-Weverything"`
 }

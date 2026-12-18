@@ -13,12 +13,16 @@ import (
 	"cpx/internal/model"
 )
 
+// dependency 描述构建单元之间的边。public 控制编译接口传播，wholeArchive 要求整库链接，
+// componentSelected 标记组件筛选对消费方输入的影响。
 type dependency struct {
 	unit                 *unit
 	public, wholeArchive bool
 	componentSelected    bool
 }
 
+// unit 表示包中一个具体的目标，已合并平台条件和构建配置。
+// 私有编译输入与公开接口分开保存。生成文件、预编译组件和最终路径在后续阶段绑定。
 type unit struct {
 	export                              *model.TargetExport
 	key, pkg, name, kind, dir, standard string
@@ -62,6 +66,7 @@ type unit struct {
 	defaultExport                       *bool
 }
 
+// plan 聚合一个根目标的可达单元、公共运行库和模块图。units 按依赖先于使用方的次序保存。
 type plan struct {
 	graph          model.Graph
 	root           *unit
@@ -76,6 +81,8 @@ type plan struct {
 	moduleProducts map[string]*builtModule
 }
 
+// planner 在一次递归展开中缓存已完成的目标，并单独标记当前路径上的目标，
+// 以区分共享依赖和依赖环。
 type planner struct {
 	graph            model.Graph
 	target           string
@@ -86,6 +93,8 @@ type planner struct {
 	order            []*unit
 }
 
+// planGraph 从指定根目标出发规划构建，收集运行库需求和许可证。
+// 共享库最终进入同一运行目录，因此必须提前检查不同包是否生成同名库。
 func planGraph(graph model.Graph, target string, profile model.Profile, dependenciesOnly bool) (*plan, error) {
 	root := graph.Nodes[graph.Root]
 	if root == nil || root.Manifest == nil {
@@ -112,6 +121,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 	for _, built := range p.units {
 		p.useCXX = p.useCXX || built.cxx
 		if built.kind == "sharedlib" {
+			// 有明确 C 接口边界的库可以独立管理运行库，不因它是动态库就要求其他单元共用 C++ 运行库。
 			shared = shared || !built.cABIBoundary()
 			name := built.name
 			if model.OSForTarget(target) == "windows" {
@@ -140,6 +150,7 @@ func planGraph(graph model.Graph, target string, profile model.Profile, dependen
 	return p, nil
 }
 
+// packageName 统一读取工程包与注册表配方的名称，优先使用工程包字段。
 func packageName(node *model.Node) string {
 	if node.Manifest.Package.Name != "" {
 		return node.Manifest.Package.Name
@@ -147,6 +158,7 @@ func packageName(node *model.Node) string {
 	return node.Manifest.Port.Name
 }
 
+// findTarget 在指定节点内按名称和当前特性条件定位目标，不从未启用的分支借用同名目标。
 func (b *planner) findTarget(node *model.Node, name string) *model.Target {
 	for i := range node.Manifest.Targets {
 		target := &node.Manifest.Targets[i]
@@ -157,20 +169,26 @@ func (b *planner) findTarget(node *model.Node, name string) *model.Target {
 	return nil
 }
 
+// matches 用求解时选定的主机、目标、矩阵条件和当前包特性判断分支。
 func (b *planner) matches(node *model.Node, when map[string]string) bool {
 	return model.MatchesFeatureConditions(when, b.graph.Host, b.target, b.graph.Conditions, node.Features)
 }
 
+// library 复用清单层的库类型定义，保持组件选择和构建计划对目标种类的判断一致。
 func library(kind string) bool {
 	return model.LibraryTarget(kind)
 }
 
+// visit 从求解图取得节点，交给同一递归入口处理本地、注册表和 SDK 目标。
 func (b *planner) visit(id string, selected *model.Target) (*unit, error) {
 	return b.visitNode(id, b.graph.Nodes[id], selected)
 }
 
+// visitNode 展开目标及其依赖并计算实际编译接口。活动路径用于检测环，
+// 只有依赖处理成功后才把单元加入可复用的结果表和执行顺序。
 func (b *planner) visitNode(id string, node *model.Node, selected *model.Target) (*unit, error) {
 	key := id + "/" + selected.Name
+	// 本地 SDK 的安装位置可以改变。用凭据摘要、包名和目标名识别同一份安装内容。
 	if node.Prebuilt != nil && node.Prebuilt.LocalPrefix {
 		key = "sdk/" + node.Prebuilt.SHA256 + "/" + packageName(node) + "/" + selected.Name
 	}
@@ -211,6 +229,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 		defaultExport:    selected.DefaultExport,
 		export:           selected.Export,
 	}
+	// 只有在构建期间保持不可变的目录，才能用整棵源码树的摘要代替逐文件检查。
 	if node.SourceTreeImmutable {
 		u.sourceTreeSHA256 = node.SourceTreeSHA256
 	}
@@ -223,6 +242,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	if u.subsystem != "" && (u.kind != "bin" || model.OSForTarget(b.target) != "windows") {
 		return nil, fmt.Errorf("TARGET_UNSUPPORTED: %s subsystem requires a Windows bin target", key)
 	}
+	// 多个根计划可能共用同一份清单。合并平台增量前先复制切片和映射，避免修改其他计划的输入。
 	selectedSources := slices.Clone(selected.Sources)
 	u.assets = slices.Clone(selected.Assets)
 	excludedSources := slices.Clone(selected.Exclude)
@@ -238,6 +258,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	localWhole := make(map[string]bool, len(selected.LocalWholeArchive))
 	maps.Copy(localWhole, selected.LocalWholeArchive)
 	buildOnlyDeps := make(map[string]string)
+	// 先用实际配置补足平台选择条件。构建期的链接方式或配置可以选择已有依赖，
+	// 不能凭空把求解图以外的包引入本次链接。
 	conditions := model.TargetPlatformConditions(b.graph.Conditions, *selected, b.profile)
 	_, legacyLinkage := b.graph.Conditions["linkage"]
 	for _, platform := range selected.Platform {
@@ -288,10 +310,12 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	}
 	u.componentSelection = unique(u.componentSelection)
 	u.setFeatureInputs(id, node.Features)
+	// 只构建依赖时仍须沿根的出边解析组件，但不读取根的源码或为它加入生成与编译任务。
 	if b.dependenciesOnly && id == b.graph.Root {
 		b.units[key] = u
 		return u, nil
 	}
+	// 已验证的组件直接提供头文件、库和链接接口。仍需核对本单元与依赖要求的 C++ 标准。
 	if node.Prebuilt != nil {
 		if err := u.bindPrebuilt(node.Prebuilt, selected, node.Features); err != nil {
 			return nil, err
@@ -336,6 +360,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	if err != nil {
 		return nil, fmt.Errorf("%s includes: %w", key, err)
 	}
+	// 生成器尚未执行，只能按声明的输出扩展名预判语言和模块要求，
+	// 确保完全由生成源码组成的目标也能进入计划。
 	generatedSources, requiresModules := false, false
 	for _, generator := range u.generators {
 		for _, output := range generator.Outputs {
@@ -388,6 +414,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			u.publicStandard = newerStandard(u.publicStandard, "c++20")
 		}
 	}
+	// 编译本单元必须满足所有直接依赖的最低标准。
+	// 向消费方公开的最低要求只沿公开依赖传播，避免泄漏实现细节。
 	minimum := u.publicStandard
 	for _, dep := range u.dependencies {
 		minimum = newerStandard(minimum, dep.unit.publicStandard)
@@ -401,7 +429,7 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 			return nil, fmt.Errorf("MODULE_UNSUPPORTED: %s module interfaces require C++20 or newer", key)
 		}
 		if isPort && configured == "" {
-			// The compilation default is not part of the port's public minimum.
+			// 默认用于编译配方的语言标准不会自动抬高它对外声明的最低版本。
 			minimum = newerStandard(minimum, "c++20")
 		}
 		u.standard, err = standardFor(minimum, configured)
@@ -414,6 +442,8 @@ func (b *planner) visitNode(id string, node *model.Node, selected *model.Target)
 	return u, nil
 }
 
+// resolveDependencies 将依赖名字绑定到包内库或求解图中选中的库组件。
+// 排除独立的构建工具和不适用的开发依赖，只对静态库启用整库链接。
 func (b *planner) resolveDependencies(id string, node *model.Node, names []string, localPublic, localWhole map[string]bool, buildOnlyDeps map[string]string, includeAll, allowDev bool) ([]dependency, error) {
 	var result []dependency
 	edges := make(map[string]model.Edge, len(node.Deps))
@@ -435,6 +465,7 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 			names = append(names, name)
 		}
 	}
+	// 先查找本地库。调用清单校验时已排除同名内外部依赖，因而此处无需猜测来源。
 	for _, name := range unique(names) {
 		if local := b.findTarget(node, name); local != nil && library(local.Kind) {
 			target, err := b.visit(id, local)
@@ -448,7 +479,8 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 			continue
 		}
 		edge, ok := edges[name]
-		if !ok { // An optional or platform-specific package can be absent from the graph.
+		// 可选包或平台专用包可能未进入图。若构建配置新选中图外依赖，要指出引入它的条件。
+		if !ok { // 可选依赖或仅适用于其他平台的包可能不在当前依赖图中。
 			if condition := buildOnlyDeps[name]; condition != "" {
 				return nil, fmt.Errorf("LINK_SEMANTICS_UNAVAILABLE: %s selects dependency %q outside the resolved graph; select it through ordinary dependencies", condition, name)
 			}
@@ -466,6 +498,7 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 			return nil, fmt.Errorf("TARGET_UNSUPPORTED: dependency %s %s for %s", edge.ID,
 				model.ComponentSelectionError(edge.Components, missing), b.target)
 		}
+		// 组件列表和关闭默认导出都会改变实际消费的库，必须把该选择纳入动作身份。
 		componentSelected := len(edge.Components) != 0 || slices.ContainsFunc(other.Manifest.Targets, func(target model.Target) bool {
 			return library(target.Kind) && target.DefaultExport != nil && !*target.DefaultExport
 		})
@@ -489,6 +522,8 @@ func (b *planner) resolveDependencies(id string, node *model.Node, names []strin
 	return result, nil
 }
 
+// setFeatureInputs 按可见的编译接口和实际的链接输入分别汇总特性。
+// 特性名带包标识，防止不同依赖的同名特性互相抵消。
 func (u *unit) setFeatureInputs(packageID string, features []string) {
 	if len(features) == 0 && !slices.ContainsFunc(u.dependencies, func(dep dependency) bool {
 		return len(dep.unit.compileFeatures) != 0 || len(dep.unit.linkFeatures) != 0
@@ -512,15 +547,20 @@ func (u *unit) setFeatureInputs(packageID string, features []string) {
 	u.linkFeatures = slices.Compact(u.linkFeatures)
 }
 
+// compilationInterface 区分本地头文件和依赖方提供的系统头文件，
+// 以保留搜索优先级和警告策略。
 type compilationInterface struct {
 	local, system, defines []string
 }
 
+// compileInterface 为只需要目录列表的调用方展开编译接口，先返回本地目录，再返回依赖目录。
 func (u *unit) compileInterface() (includes, defines []string) {
 	inputs := u.compilerInterface()
 	return append(inputs.local, inputs.system...), inputs.defines
 }
 
+// compilerInterface 汇总本单元全部可见输入和依赖的公开接口。
+// 依赖的私有宏、配置头及生成目录不会自动向上传播。
 func (u *unit) compilerInterface() compilationInterface {
 	inputs := compilationInterface{
 		local:   append(append(append(u.generatedIncludeDirs(), u.declaredIncludeDirs(false)...), u.includes...), u.publicHeaderDirs()...),
@@ -537,6 +577,7 @@ func (u *unit) compilerInterface() compilationInterface {
 	return inputs.unique()
 }
 
+// declaredIncludeDirs 收集声明式生成器实际产出头文件的目录，供本单元或外部使用方选择。
 func (u *unit) declaredIncludeDirs(publicOnly bool) []string {
 	var dirs []string
 	for _, group := range u.generatedGroups {
@@ -547,6 +588,7 @@ func (u *unit) declaredIncludeDirs(publicOnly bool) []string {
 	return dirs
 }
 
+// publicHeaderDirs 映射头目录优先于包直接导出的目录，允许按公开别名找到对应头文件。
 func (u *unit) publicHeaderDirs() []string {
 	if u.mappedHeaders.Path != "" {
 		return append([]string{u.mappedHeaders.Path}, u.publicIncludes...)
@@ -554,6 +596,7 @@ func (u *unit) publicHeaderDirs() []string {
 	return u.publicIncludes
 }
 
+// unique 保留各项首次出现的顺序。同一目录同时出现在两组时优先保留本地搜索语义。
 func (inputs compilationInterface) unique() compilationInterface {
 	inputs.local = unique(inputs.local)
 	inputs.system = slices.DeleteFunc(unique(inputs.system), func(root string) bool { return slices.Contains(inputs.local, root) })
@@ -561,6 +604,7 @@ func (inputs compilationInterface) unique() compilationInterface {
 	return inputs
 }
 
+// includeFlags 将目录类别转换为编译参数，本地目录用 -I，依赖目录用 -isystem。
 func (inputs compilationInterface) includeFlags(args []string) []string {
 	for _, dir := range inputs.local {
 		args = append(args, "-I", dir)
@@ -571,6 +615,7 @@ func (inputs compilationInterface) includeFlags(args []string) []string {
 	return args
 }
 
+// generatedHeader 按公开性把配置头放到不同子目录，避免消费方通过包含路径访问私有配置。
 func (u *unit) generatedHeader(config model.Configure) string {
 	dir := "private"
 	if config.Public {
@@ -579,6 +624,7 @@ func (u *unit) generatedHeader(config model.Configure) string {
 	return filepath.Join(u.generatedDir, dir, filepath.FromSlash(config.Header))
 }
 
+// generatedIncludeDirs 仅加入确实会生成配置头的目录，本单元的私有配置排在公开配置之前。
 func (u *unit) generatedIncludeDirs() []string {
 	if u.generatedDir == "" {
 		return nil
@@ -593,6 +639,8 @@ func (u *unit) generatedIncludeDirs() []string {
 	return dirs
 }
 
+// publicGeneratedDir 当存在公开配置头时才返回可传给消费方的目录，
+// 避免空搜索根改变查找结果。
 func (u *unit) publicGeneratedDir() string {
 	if u.generatedDir == "" || !slices.ContainsFunc(u.configure, func(config model.Configure) bool { return config.Public }) {
 		return ""
@@ -600,6 +648,7 @@ func (u *unit) publicGeneratedDir() string {
 	return filepath.Join(u.generatedDir, "public")
 }
 
+// publicGeneratedHeaders 只列出向下游公开的配置头文件，供依赖方声明实际编译输入。
 func (u *unit) publicGeneratedHeaders() []string {
 	var paths []string
 	if u.generatedDir != "" {
@@ -612,6 +661,8 @@ func (u *unit) publicGeneratedHeaders() []string {
 	return paths
 }
 
+// generatedHeaders 汇总编译前需要可用的所有生成头，包含本地配置与生成器输出，
+// 以及可见依赖的公开部分。
 func (u *unit) generatedHeaders() []string {
 	var paths []string
 	if u.generatedDir != "" {
@@ -627,6 +678,7 @@ func (u *unit) generatedHeaders() []string {
 	return unique(paths)
 }
 
+// declaredHeaders 把生成组内的头文件名还原为实际路径，按公开性控制是否传给其他单元。
 func (u *unit) declaredHeaders(publicOnly bool) []string {
 	var files []string
 	for _, group := range u.generatedGroups {
@@ -639,6 +691,8 @@ func (u *unit) declaredHeaders(publicOnly bool) []string {
 	return files
 }
 
+// visitCompileDependencies 访问所有直接依赖，再沿它们的公开边递归。共享库目标只访问一次，
+// 私有的间接依赖不会泄漏到下游编译接口。
 func (u *unit) visitCompileDependencies(visit func(*unit)) {
 	seen := map[*unit]bool{}
 	var collect func(*unit)
@@ -659,8 +713,8 @@ func (u *unit) visitCompileDependencies(visit func(*unit)) {
 	}
 }
 
-// Visit providers in reverse order so reversing the resulting postorder places every
-// archive after all of the consumers that can reference it, even in a diamond.
+// linkInputs 按链接器需要的顺序返回库单元。每个提供符号的静态库都放在使用它的单元之后，
+// 即使多个分支共同引用它也能保持这个顺序。
 func (u *unit) linkInputs() []*unit {
 	dependencies := u.linkDependencies()
 	result := make([]*unit, len(dependencies))
@@ -670,6 +724,8 @@ func (u *unit) linkInputs() []*unit {
 	return result
 }
 
+// linkDependencies 逆序访问依赖再反转后序结果，保留独立库的相对顺序。
+// 共享库已经消化自身的私有依赖，只有它的公开边需要继续传给下游链接器。
 func (u *unit) linkDependencies() []dependency {
 	var result []dependency
 	seen := map[*unit]bool{}
@@ -677,6 +733,7 @@ func (u *unit) linkDependencies() []dependency {
 	var visit func(dependency)
 	visit = func(incoming dependency) {
 		current := incoming.unit
+		// 必须先合并整库链接要求再检查是否访问过。同一静态库的另一路引用可能提出更强的要求。
 		if incoming.wholeArchive {
 			whole[current] = true
 		}
@@ -702,6 +759,8 @@ func (u *unit) linkDependencies() []dependency {
 	return result
 }
 
+// standardFor 验证显式 C++ 标准不低于所需版本。未配置时使用声明的最低标准，
+// 二者都缺省时使用 C++20。
 func standardFor(edition, configured string) (string, error) {
 	if configured == "" {
 		if edition == "" {
@@ -715,6 +774,7 @@ func standardFor(edition, configured string) (string, error) {
 	return configured, nil
 }
 
+// newerStandard 按标准对应的年份取较新版本，供多层公开接口合并最低语言要求。
 func newerStandard(current, required string) string {
 	if model.CXXLevel(required) > model.CXXLevel(current) {
 		return required
@@ -722,10 +782,14 @@ func newerStandard(current, required string) string {
 	return current
 }
 
+// licenseSource 将包根目录与显式许可证路径关联，供构建和导出统一收集许可文件。
 type licenseSource struct{ dir, declared string }
 
+// licenseSource 从当前单元取得许可证声明和用于解释相对路径的包根。
 func (u *unit) licenseSource() licenseSource { return licenseSource{u.dir, u.licenseFile} }
 
+// files 先查找包根目录中常见的许可证文件，再补充显式声明的文件。
+// 声明路径逐层检查，拒绝链接、非普通文件和空文件，避免误收包外内容。
 func (source licenseSource) files() ([]string, error) {
 	dir := source.dir
 	entries, err := os.ReadDir(dir)
@@ -766,6 +830,7 @@ func (source licenseSource) files() ([]string, error) {
 	return paths, nil
 }
 
+// unique 去重时保留首次出现的顺序，避免排序改变头文件查找或链接器解析顺序。
 func unique[T comparable](values []T) []T {
 	result := make([]T, 0, len(values))
 	seen := make(map[T]bool, len(values))

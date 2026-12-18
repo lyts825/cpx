@@ -17,8 +17,10 @@ import (
 	"cpx/internal/registry"
 )
 
+// generatedPath 是生成目录在动作键中的逻辑前缀，不随工作区或缓存目录移动。
 const generatedPath = "/cpx-generated/"
 
+// syntheticSource 描述由包含列表合成的翻译单元，保留它独有的宏和参与缓存计算的生成设置。
 type syntheticSource struct {
 	file     string
 	defines  []string
@@ -26,10 +28,13 @@ type syntheticSource struct {
 	root     actioncache.ImmutableRoot
 }
 
+// mappedInput 记录映射头的原始位置与快照摘要，以便校验生成后源文件是否发生变化。
 type mappedInput struct {
 	dir, relative, checksum string
 }
 
+// generatedInputs 汇总一批计划使用的生成目录、输入复核回调和目录租约，
+// 生命周期延续到消费方验证结束。
 type generatedInputs struct {
 	inputs   []mappedInput
 	checks   []func(context.Context) error
@@ -37,6 +42,7 @@ type generatedInputs struct {
 	releases []func() error
 }
 
+// close 按逆序释放各生成目录的租约并合并错误，允许没有生成任务时直接调用。
 func (g *generatedInputs) close() (err error) {
 	if g != nil {
 		for _, release := range slices.Backward(g.releases) {
@@ -46,6 +52,7 @@ func (g *generatedInputs) close() (err error) {
 	return err
 }
 
+// readMappedHeader 在包目录约束下读取映射头，打开前后都要求是普通文件。
 func readMappedHeader(dir, relative string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -75,6 +82,7 @@ func readMappedHeader(dir, relative string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
+// checkSources 对比原始映射头的摘要，再运行声明式生成器登记的输入检查。
 func (g *generatedInputs) checkSources(ctx context.Context) error {
 	if g == nil {
 		return nil
@@ -99,6 +107,7 @@ func (g *generatedInputs) checkSources(ctx context.Context) error {
 	return nil
 }
 
+// verify 同时检查提供数据的源文件和编译实际使用的生成目录，覆盖两者之间的变更。
 func (g *generatedInputs) verify(ctx context.Context) error {
 	if err := g.checkSources(ctx); err != nil || g == nil {
 		return err
@@ -111,6 +120,8 @@ func (g *generatedInputs) verify(ctx context.Context) error {
 	return nil
 }
 
+// prepareGeneratedInputs 按需准备构建所用的映射头、合成源码和声明式生成结果，
+// 临时会话结束后仍保留生成目录的租约。
 func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans []*plan, trace *exportTrace) (generated *generatedInputs, resultErr error) {
 	var needed bool
 	for _, p := range plans {
@@ -145,6 +156,7 @@ func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans
 	ready := make(map[unitIdentity]*unit)
 	for _, p := range plans {
 		for _, u := range p.units {
+			// 目标键和源码目录都相同的单元可以共享映射头与合成源码，其他生成器仍按各自计划执行。
 			if len(u.headerMap)+len(u.synthesis) != 0 {
 				key := unitIdentity{u.key, u.dir}
 				previous := ready[key]
@@ -172,6 +184,8 @@ func prepareGeneratedInputs(ctx context.Context, opt Options, work string, plans
 	return g, g.checkSources(ctx)
 }
 
+// generateUnit 将公开头映射为指定别名，并从有序的包含列表合成 C 或 C++ 源文件，
+// 宏定义留给对应编译动作。
 func (b executor) generateUnit(ctx context.Context, p *plan, u *unit, g *generatedInputs, base string) error {
 	if len(u.headerMap) != 0 {
 		files := make(map[string][]byte, len(u.headerMap))
@@ -236,6 +250,8 @@ func (b executor) generateUnit(ctx context.Context, p *plan, u *unit, g *generat
 	return nil
 }
 
+// generateFiles 把预先计算的映射或合成结果登记为可跟踪的动作，
+// 核对返回产物后再写入按内容寻址的目录。
 func (b executor) generateFiles(ctx context.Context, p *plan, u *unit, g *generatedInputs, base, group, kind, name string,
 	files map[string][]byte, inputs []actioncache.Input, settings []actioncache.Setting, check func(context.Context) error) (actioncache.ImmutableRoot, error) {
 	a := b.action("cpx/"+kind, kind, name, p, u, []string{name})
@@ -273,6 +289,7 @@ func (b executor) generateFiles(ctx context.Context, p *plan, u *unit, g *genera
 	if err != nil {
 		return actioncache.ImmutableRoot{}, err
 	}
+	// 生成内容已在内存中确定，即使命中缓存也逐项比对，避免把不匹配的结果交给编译器。
 	for i, file := range names {
 		if len(result.Artifacts) != len(names) || result.Artifacts[i] == nil || result.Artifacts[i].Digest() != "sha256:"+digest(string(files[file])) {
 			return actioncache.ImmutableRoot{}, fmt.Errorf("ARTIFACT_UNTRUSTED: generated output %q does not match its inputs", file)

@@ -17,12 +17,14 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// prebuiltUnit 将单个预编译组件与 SDK 文件清单、消费方要求的 C ABI 合约绑定。
 type prebuiltUnit struct {
 	sdk       *model.PrebuiltPackage
 	component model.PrebuiltComponent
 	contract  *model.CABIContract
 }
 
+// sdkModule 按完整源文件路径查找 SDK 模块声明，供扫描和编译阶段识别已预处理的接口。
 func (u *unit) sdkModule(source string) (model.PrebuiltModule, bool) {
 	if u.prebuilt != nil {
 		for _, module := range u.prebuilt.component.Modules {
@@ -34,10 +36,12 @@ func (u *unit) sdkModule(source string) (model.PrebuiltModule, bool) {
 	return model.PrebuiltModule{}, false
 }
 
+// cABIBoundary 同时识别从源码构建和预编译组件声明的 C ABI 边界，决定是否传递 C++ 运行库。
 func (u *unit) cABIBoundary() bool {
 	return u.cABI != nil || u.prebuilt != nil && u.prebuilt.component.CABI
 }
 
+// file 将已校验的 SDK 相对路径转换为磁盘路径，空值保持为空以表示没有相应文件。
 func (b *prebuiltUnit) file(name string) string {
 	if name == "" {
 		return ""
@@ -45,11 +49,14 @@ func (b *prebuiltUnit) file(name string) string {
 	return filepath.Join(b.sdk.Root, filepath.FromSlash(name))
 }
 
+// logicalPath 用 SDK 摘要和包内路径代替本机安装位置，作为链接动作中的稳定文件身份。
 func (b *prebuiltUnit) logicalPath(filename string) string {
 	name, _ := filepath.Rel(b.sdk.Root, filename)
 	return path.Join(actioncache.DependencyPath, "sdk", b.sdk.SHA256, filepath.ToSlash(name))
 }
 
+// verifyIncludes 对可变 SDK 逐个核实包含目录中实际存在的文件，再反查清单，
+// 避免漏掉被删除的头文件。
 func (b *prebuiltUnit) verifyIncludes(ctx context.Context) error {
 	if b.sdk.Immutable || len(b.component.Includes) == 0 {
 		return nil
@@ -92,15 +99,19 @@ func (b *prebuiltUnit) verifyIncludes(ctx context.Context) error {
 	return nil
 }
 
+// prebuiltIncompatible 保留不兼容字段、预期值和实际值，便于上层对具体组件给出诊断。
 func prebuiltIncompatible(name, field string, expected, actual any) error {
 	return &model.PrebuiltMismatch{Component: name, Field: field, Expected: expected, Actual: actual}
 }
 
+// prebuiltProfileDigest 对生效后的整份配置取摘要，供没有细粒度 ABI 信息的组件比对。
 func prebuiltProfileDigest(profile model.Profile) string {
 	data, _ := json.Marshal(profile)
 	return digest(string(data))
 }
 
+// bindPrebuilt 核对组件身份、文件布局、特性与依赖，
+// 再用 SDK 提供的包含目录、模块和系统库填充构建单元。
 func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, features []string) error {
 	key := u.pkg + "/" + u.name
 	component, ok := sdk.Components[key]
@@ -140,6 +151,7 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 	if err := u.checkPrebuiltDependencies(component); err != nil {
 		return err
 	}
+	// 组件已完成源码配置，后续从 SDK 根目录取文件，取消源码树摘要和原有配置、资源生成步骤。
 	u.dir = sdk.Root
 	u.sourceTreeSHA256 = ""
 	u.prebuilt = &prebuiltUnit{sdk: sdk, component: component, contract: selected.CABI}
@@ -174,6 +186,8 @@ func (u *unit) bindPrebuilt(sdk *model.PrebuiltPackage, selected *model.Target, 
 	return nil
 }
 
+// checkPrebuiltDependencies 分别按顺序核对公开与私有依赖，包括目标名和整库链接属性，
+// 防止复用改变链接语义的组件。
 func (u *unit) checkPrebuiltDependencies(component model.PrebuiltComponent) error {
 	var public, private []model.PrebuiltDependency
 	for _, edge := range u.dependencies {
@@ -190,6 +204,8 @@ func (u *unit) checkPrebuiltDependencies(component model.PrebuiltComponent) erro
 	return nil
 }
 
+// localPrebuiltDependencies 从本地 SDK 的组件清单还原依赖边。为每个依赖构造包视图，
+// 再交给同一规划器处理嵌套依赖。
 func (b *planner) localPrebuiltDependencies(sdk *model.PrebuiltPackage, pkg, name string) ([]dependency, error) {
 	component := sdk.Components[pkg+"/"+name]
 	var result []dependency
@@ -228,6 +244,8 @@ func (b *planner) localPrebuiltDependencies(sdk *model.PrebuiltPackage, pkg, nam
 	return result, nil
 }
 
+// prebuiltPublicStandard 将 SDK 的整数标准等级还原为项目使用的 C++ 标准名，
+// 未知等级返回空串交由调用方拒绝。
 func prebuiltPublicStandard(level int) string {
 	for _, standard := range []string{"c++98", "c++03", "c++11", "c++14", "c++17", "c++20", "c++23", "c++26"} {
 		if model.CXXLevel(standard) == level {
@@ -237,6 +255,8 @@ func prebuiltPublicStandard(level int) string {
 	return ""
 }
 
+// placePrebuiltUnit 为预编译主库、导入库和运行时文件安排发布路径，
+// 将清单摘要带到最终产物检查。
 func placePrebuiltUnit(p *plan, u *unit, domain, main, importLib, target string, destinations map[string]string) ([]pendingProduct, string, string, error) {
 	b := u.prebuilt
 	u.output, u.importLibrary = b.file(b.component.Library), b.file(b.component.ImportLibrary)
@@ -254,6 +274,7 @@ func placePrebuiltUnit(p *plan, u *unit, domain, main, importLib, target string,
 	add := func(name, dest string) error {
 		expected := b.sdk.Files[name]
 		key := "prebuilt:" + expected.SHA256
+		// 同一目的路径只有内容一致时才能合并。若已由工具链运行库占用，还需读取该文件进行比较。
 		if existing := destinations[dest]; existing != "" {
 			if existing == key {
 				return nil
@@ -292,6 +313,8 @@ func placePrebuiltUnit(p *plan, u *unit, domain, main, importLib, target string,
 	return files, output, implib, nil
 }
 
+// checkPrebuiltPlatform 核对 SDK 根目录、内容身份、目标与工具链信息。
+// 缺少组件级 ABI 时还要求配置名称一致。
 func checkPrebuiltPlatform(sdk *model.PrebuiltPackage, tools *toolchain.Tools, profile model.Profile, hasABI bool) error {
 	if sdk == nil || tools == nil || !filepath.IsAbs(sdk.Root) || !exportDigestName(sdk.SHA256) {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: incomplete verified SDK input")

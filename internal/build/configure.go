@@ -17,6 +17,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// configureTasks 为具有相同配置键的单元共享生成目录和任务，
+// 同时建立从每个单元到前置任务的索引。
 func (b executor) configureTasks(plans []*plan) ([]*nativeTask, map[*unit]*nativeTask) {
 	byUnit := make(map[*unit]*nativeTask)
 	byKey := make(map[string]*nativeTask)
@@ -42,6 +44,8 @@ func (b executor) configureTasks(plans []*plan) ([]*nativeTask, map[*unit]*nativ
 	return tasks, byUnit
 }
 
+// afterConfigure 等待自身配置头及可见依赖的公开配置头。多个单元共享任务时，
+// 只登记一次等待关系。
 func afterConfigure(task *nativeTask, u *unit, configured map[*unit]*nativeTask) {
 	seen := make(map[*nativeTask]bool)
 	add := func(used *unit) {
@@ -58,9 +62,9 @@ func afterConfigure(task *nativeTask, u *unit, configured map[*unit]*nativeTask)
 	})
 }
 
+// configureKey 将配置声明、运行库、特性和两种语言的工具参数一并纳入本次构建的去重键。
 func (b executor) configureKey(p *plan, u *unit) string {
-	// This key groups identical configurations in one invocation and gives
-	// their generated files a stable logical directory for all downstream keys.
+	// 下游动作会引用生成目录。先将工具命令中的物理路径规范化，使等价配置得到稳定的目录名。
 	config, _ := json.Marshal(u.configure)
 	value := []string{u.key, b.opt.Target, b.opt.Profile, p.runtime, string(config)}
 	if u.platformLinkage != "" {
@@ -78,6 +82,7 @@ func (b executor) configureKey(p *plan, u *unit) string {
 	return digest(strings.Join(value, "\x00"))
 }
 
+// configure 按声明顺序生成本单元的各个配置头，仅在所有相关探测与模板动作都命中时报告命中。
 func (b executor) configure(ctx context.Context, p *plan, u *unit) (bool, error) {
 	if err := b.scratch.prepare(); err != nil {
 		return false, err
@@ -93,6 +98,8 @@ func (b executor) configure(ctx context.Context, p *plan, u *unit) (bool, error)
 	return allHits, nil
 }
 
+// configureHeader 按宏名排序并执行探测，直接写出带防重宏的头文件，或用同一组值渲染模板。
+// 导出时还要记录实际头文件内容和探测结果。
 func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config model.Configure) (bool, error) {
 	probes := slices.Clone(config.Probes)
 	slices.SortFunc(probes, func(a, b model.Probe) int { return cmp.Compare(a.Macro, b.Macro) })
@@ -117,6 +124,7 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 		if config.Template != "" {
 			continue
 		}
+		// 选择 undef 风格时，值为零的宏保持未定义，以免使用 #ifdef 的代码把零当作已启用。
 		if value == "0" && probe.Style == "undef" {
 			fmt.Fprintf(&contents, "/* #undef %s */\n", probe.Macro)
 		} else {
@@ -150,6 +158,8 @@ func (b executor) configureHeader(ctx context.Context, p *plan, u *unit, config 
 	return allHits, nil
 }
 
+// syncGeneratedHeaders 在同步 IDE 时单独执行配置任务，将配置头保存到暂存目录以外，
+// 并记录调试路径映射。
 func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans []*plan, debugMaps map[string]string) (resultErr error) {
 	if !slices.ContainsFunc(plans, func(p *plan) bool {
 		return slices.ContainsFunc(p.units, func(u *unit) bool { return len(u.configure) != 0 })
@@ -188,6 +198,8 @@ func syncGeneratedHeaders(ctx context.Context, opt Options, work string, plans [
 				headers[i] = data
 				sums.WriteString(digest(string(data)))
 			}
+			// 配置键相同的探测结果仍可能随输入变化。再按内容摘要分目录，
+			// 避免更新时覆盖旧命令引用的文件。
 			published := *u
 			key := filepath.Base(u.generatedDir)
 			published.generatedDir = filepath.Join(work, "ide-generated", opt.Target, opt.Profile, key, digest(sums.String()))
