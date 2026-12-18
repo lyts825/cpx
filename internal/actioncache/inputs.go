@@ -13,8 +13,11 @@ import (
 	"sync"
 )
 
+// errUntracked 表示现有证据不足以完整跟踪输入，是否允许无缓存执行由调用方的策略决定。
 var errUntracked = errors.New("input discovery cannot be verified")
 
+// treeEntry 记录影响头文件查找的目录项名称、类型和链接关系。
+// 具体文件内容由实际依赖列表另行校验。
 type treeEntry struct {
 	Name     string
 	Type     string
@@ -22,6 +25,8 @@ type treeEntry struct {
 	Resolved string
 }
 
+// treeState 保存一次搜索目录遍历的结果。普通目录项与工程管理文件分别计算摘要，
+// 让只有实际查询管理文件的动作才依赖后者。
 type treeState struct {
 	Management string
 	Digest     string
@@ -30,24 +35,28 @@ type treeState struct {
 	Err        error
 }
 
+// treeLink 同时保存链接所在位置及待验证的目标，便于按当前动作允许访问的目录重新判定。
 type treeLink struct {
 	Path   string
 	Target string
 }
 
+// treeRead 是一批并发请求共享的目录读取，写入 state 后关闭 done 通知所有等待方。
 type treeRead struct {
 	done  chan struct{}
 	state treeState
 }
 
+// rootSnapshot 让同一目录的读取串行执行。latest 可供普通查询复用，
+// pending 收集要求下一批重新读取的请求。
 type rootSnapshot struct {
 	latest  *treeRead
 	pending *treeRead
 	reading bool
 }
 
-// SearchSnapshot shares directory name lists within one build. Rechecks can
-// share a read that begins after each caller reaches its verification boundary.
+// SearchSnapshot 只在一次构建内共享目录名快照。复核请求可以合并，但必须保证共享读取
+// 开始于各调用方到达验证点之后，不能拿更早的扫描结果证明输入未变。
 type SearchSnapshot struct {
 	headers      *HeaderCache
 	mu           sync.Mutex
@@ -58,7 +67,8 @@ type SearchSnapshot struct {
 	traversals   sync.Map
 }
 
-// inputValidation is local to one prepared action, including its retries.
+// inputValidation 保存一个已准备动作及其重试共用的验证状态，
+// 包含路径绑定、已证明的读取列表和需复查的目录遍历。
 type inputValidation struct {
 	managementNames  string
 	managementLookup bool
@@ -69,21 +79,27 @@ type inputValidation struct {
 	dirs             map[string]headerDirectory
 }
 
+// dependencyPath 将依赖的逻辑名和本次访问的物理路径绑定。
+// 不可变文件额外以树摘要和树内路径标识。
 type dependencyPath struct {
 	physical     string
 	logical      string
 	immutableKey string
 }
 
+// dependencyRead 为预处理检查保留本次计算摘要时读取的同一份字节，
+// 避免两次读取跨越文件变化。
 type dependencyRead struct {
 	path dependencyPath
 	data []byte
 }
 
+// NewSearchSnapshot 建立一次构建独享的空快照，目录批次与并发扫描资源在首次使用时分配。
 func NewSearchSnapshot() *SearchSnapshot {
 	return &SearchSnapshot{}
 }
 
+// actionPath 相对于工作区解析非绝对路径，并统一清理路径分量，供后续身份比较。
 func actionPath(workspace, path string) string {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(workspace, path)
@@ -91,6 +107,7 @@ func actionPath(workspace, path string) string {
 	return filepath.Clean(path)
 }
 
+// pathID 生成宿主文件名比较键。Windows 忽略大小写，其他平台保留原始拼写。
 func pathID(path string) string {
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(path)
@@ -98,11 +115,10 @@ func pathID(path string) string {
 	return path
 }
 
+// under 判断清理后的绝对路径是否落在指定根下，前缀匹配必须止于目录分隔符或路径末尾。
 func under(root, path string) bool {
-	// The action prepares absolute, cleaned native paths. Avoid repeatedly
-	// folding whole Windows names or constructing a relative path just to
-	// classify files and directory entries. Non-ASCII folds can change byte
-	// length, so use filepath.Rel when that rare comparison is ambiguous.
+	// 常见路径直接比较前缀。非 ASCII 字符折叠大小写后字节数可能变化，
+	// Windows 上遇到这种情况再用相对路径判断。
 	if len(path) >= len(root) && root != "" {
 		prefix := path[:len(root)]
 		if prefix == root || runtime.GOOS == "windows" && strings.EqualFold(prefix, root) {
@@ -116,8 +132,10 @@ func under(root, path string) bool {
 	return false
 }
 
+// nonASCII 标识大小写折叠时不能假设字节数固定的字符。
 func nonASCII(r rune) bool { return r > 127 }
 
+// immutable 判断文件能否由调用方已验证的整棵只读树覆盖。
 func immutable(a Action, path string) bool {
 	for _, root := range a.ImmutableRoots {
 		if under(root.Path, path) {
@@ -127,6 +145,7 @@ func immutable(a Action, path string) bool {
 	return false
 }
 
+// reserved 判断路径是否落入默认排除的工程管理区或工作区内的缓存目录。
 func reserved(a Action, path string) bool {
 	for _, excluded := range excludedPaths(a) {
 		if under(excluded, path) {
@@ -136,6 +155,8 @@ func reserved(a Action, path string) bool {
 	return false
 }
 
+// excludedPaths 缓存本次动作的排除列表，
+// 防止搜索工作区时把版本管理、临时构建和缓存文件当作输入。
 func excludedPaths(a Action) []string {
 	if a.inputState != nil && a.inputState.excluded != nil {
 		return a.inputState.excluded
@@ -150,6 +171,8 @@ func excludedPaths(a Action) []string {
 	return paths
 }
 
+// mutable 只接受处于可跟踪搜索根中的可变路径。保留区必须被明确列为搜索根，
+// 单纯搜索外层工作区不能隐式纳入它。
 func mutable(a Action, path string) bool {
 	for _, root := range a.SearchRoots {
 		if under(root, path) && (!reserved(a, path) || reserved(a, root)) {
@@ -159,6 +182,8 @@ func mutable(a Action, path string) bool {
 	return false
 }
 
+// searchRoots 按原顺序去重搜索根，然后补入尚未覆盖的源文件目录。
+// 带引号的包含指令可能先在源文件旁查找，即使该目录没有写进编译参数。
 func searchRoots(a Action) []string {
 	var roots []string
 	seen := make(map[string]bool)
@@ -183,6 +208,8 @@ func searchRoots(a Action) []string {
 	return roots
 }
 
+// declaredBase 构造无需读文件即可确定的键字段。不可变目录使用已核验的树摘要，
+// 输出只记录基本名，避免暂存位置影响动作身份。
 func declaredBase(a Action) baseKey {
 	base := baseKey{
 		Workspace: a.logicalPath(a.Workspace), Directory: a.logicalPath(a.Directory), Kind: a.Kind, ToolID: a.ToolID,
@@ -197,6 +224,8 @@ func declaredBase(a Action) baseKey {
 	return base
 }
 
+// readBase 读取声明输入的实际摘要，核对调用方给出的预期值。
+// 有扫描步骤时还记录搜索目录的名称快照，以识别新增头文件遮蔽旧结果的情况。
 func readBase(a Action, fresh bool) (baseKey, error) {
 	base := declaredBase(a)
 	for _, input := range a.Inputs {
@@ -235,6 +264,7 @@ func readBase(a Action, fresh bool) (baseKey, error) {
 			if err != nil {
 				return base, err
 			}
+			// 工程管理文件另存一组名称摘要，等预处理检查发现相关查找时再纳入依赖证据。
 			if management != "" {
 				names = append(names, rootInput{Path: a.logicalPath(root), Digest: management})
 			}
@@ -245,6 +275,8 @@ func readBase(a Action, fresh bool) (baseKey, error) {
 	return base, nil
 }
 
+// rootDigest 在相同工作区、缓存目录和不可变根配置下共享目录枚举结果，
+// 每个动作仍需单独核对解析后的路径是否落在自己的跟踪范围内。
 func rootDigest(a Action, root string, fresh bool) (string, string, error) {
 	validate := func(state treeState) (string, string, error) {
 		digest, err := validateTree(a, root, state)
@@ -263,6 +295,8 @@ func rootDigest(a Action, root string, fresh bool) (string, string, error) {
 	return validate(state)
 }
 
+// read 普通查询可等待或复用最近一批。强制复核只加入尚未开始的批次，
+// 避免在检查点之后仍然拿到检查点之前枚举的目录。
 func (s *SearchSnapshot) read(key string, fresh bool, inspect func() treeState) treeState {
 	s.mu.Lock()
 	if s.trees == nil {
@@ -295,6 +329,7 @@ func (s *SearchSnapshot) read(key string, fresh bool, inspect func() treeState) 
 	return batch.state
 }
 
+// readBatches 对一个根逐批读取。锁内只切换请求批次和发布结果，耗时的目录遍历在锁外执行。
 func (s *SearchSnapshot) readBatches(root *rootSnapshot, inspect func() treeState) {
 	for {
 		s.mu.Lock()
@@ -307,8 +342,7 @@ func (s *SearchSnapshot) readBatches(root *rootSnapshot, inspect func() treeStat
 		}
 		s.mu.Unlock()
 
-		// Requests registered during this read may have reached their boundary
-		// after a directory was enumerated. They wait for the next batch.
+		// 遍历期间到达的复核请求可能晚于某个目录的枚举时刻，必须等下一批。
 		batch.state = inspect()
 		s.mu.Lock()
 		if batch.state.Err == nil {
@@ -321,6 +355,8 @@ func (s *SearchSnapshot) readBatches(root *rootSnapshot, inspect func() treeStat
 	}
 }
 
+// validateTree 对搜索根和链接的真实位置补做边界检查，
+// 任何跳出跟踪范围的目标都会使快照失效。
 func validateTree(a Action, root string, state treeState) (string, error) {
 	if state.Err != nil {
 		return "", state.Err
@@ -336,9 +372,8 @@ func validateTree(a Action, root string, state treeState) (string, error) {
 	return state.Digest, nil
 }
 
-// These ordinary workspace files are not usually compiler inputs. Keep a
-// separate name digest so a macro, include or existence query can opt its
-// translation unit back into tracking them, even when a file is absent.
+// managementFile 识别通常与编译无关的工程管理文件。若宏、包含指令或存在性检查引用了它们，
+// 即使文件不存在，也要跟踪这组名称的变化。
 func managementFile(name string) bool {
 	switch strings.ToLower(name) {
 	case "cpx.lock", "cpx.toml", "cpx-toolchain.toml", ".gitignore", ".gitattributes", ".editorconfig", "readme.md", "changelog.md", "project_status.md", "design.md", "agents.md":
@@ -347,6 +382,8 @@ func managementFile(name string) bool {
 	return false
 }
 
+// noteManagementLookup 标记动作是否依赖工程管理文件。Windows 短文件名可能隐藏实际名称，
+// 遇到波浪号时保守处理。
 func (a Action) noteManagementLookup(name string) {
 	if a.inputState != nil && !a.inputState.managementLookup &&
 		(managementFile(filepath.Base(name)) || runtime.GOOS == "windows" && strings.Contains(name, "~")) {
@@ -354,6 +391,8 @@ func (a Action) noteManagementLookup(name string) {
 	}
 }
 
+// readTree 枚举会改变头文件选择的目录项。缺失目录与空目录分别表示，
+// 不可变根已有整体摘要，普通文件只记名称和类型，链接另记原目标及解析结果。
 func readTree(a Action, root string) treeState {
 	var entries []treeEntry
 	var management []string
@@ -368,8 +407,7 @@ func readTree(a Action, root string) treeState {
 	} else if err != nil {
 		return treeState{Err: fmt.Errorf("inspect include root %s: %w", root, err)}
 	}
-	// WalkDir does not follow a link at the search root. Require the target
-	// namespace to be independently searched, or covered by an immutable tree.
+	// WalkDir 不会沿搜索根的链接遍历。解析后的目标必须另有搜索根覆盖，或属于不可变树。
 	resolved, err := resolvePath(root)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return treeState{Err: fmt.Errorf("resolve include root %s: %w", root, err)}
@@ -412,6 +450,7 @@ func readTree(a Action, root string) treeState {
 				return fmt.Errorf("%w: cannot resolve include link %s (%v)", errUntracked, path, err)
 			}
 			target := actionPath(filepath.Dir(path), entry.Link)
+			// 同时登记链接直接指向的位置和最终解析位置，防止多级跳转绕过搜索范围检查。
 			state.Links = append(state.Links, treeLink{Path: path, Target: target})
 			if filepath.IsAbs(entry.Link) && cleanArgumentPath(entry.Link) {
 				entry.Link = a.logicalPath(entry.Link)
@@ -447,8 +486,12 @@ func readTree(a Action, root string) treeState {
 	return state
 }
 
+// errDepfile 表示工具未给出可解释的单目标依赖文件，不能把缺失的依赖证据当作空列表。
 var errDepfile = errors.New("dependency file is unavailable or unsupported")
 
+// readDependencies 读取扫描或真实编译生成的依赖文件，
+// 验证路径往返映射、源码覆盖和预处理查找范围。
+// 结果中的文件顺序用于比较扫描与编译是否观察到同一组输入。
 func readDependencies(a Action, depfile string) ([]fileInput, error) {
 	data, err := os.ReadFile(depfile)
 	if err != nil {
@@ -476,9 +519,8 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 			if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
 				return nil, fmt.Errorf("%w: unsupported missing dependency %q", errUntracked, path)
 			}
-			// Probe sources and search directories use absolute paths. Clang
-			// emits a relative name for an unresolved lookup with -MG.
-			// Search directory snapshots authenticate its absence.
+			// 只有约定的 -MG 探测使用相对名称表示未找到的头文件。
+			// 不存在的事实由搜索目录快照证明，不能尝试把它当作实际文件打开。
 			a.noteManagementLookup(path)
 			continue
 		}
@@ -487,8 +529,7 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 			continue
 		}
 		seen[pathID(path)] = true
-		// Some Clang versions report the imported PCM in the depfile.
-		// Its digest is already keyed by the explicit action input.
+		// 部分 Clang 版本会把已导入的模块文件也写入依赖表。显式模块输入已经计入键，无需重复跟踪。
 		if declaredModules[pathID(path)] {
 			continue
 		}
@@ -505,6 +546,7 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 		files = append(files, state)
 		reads = append(reads, dependencyRead{path: binding, data: data})
 	}
+	// 依赖表若漏掉声明的源文件，即使其他条目都可读，也不能据此证明本次扫描完整。
 	for _, input := range a.Inputs {
 		if input.Kind == "source" && !seen[pathID(input.Path)] {
 			return nil, fmt.Errorf("%w: depfile omitted source %s", errUntracked, input.Path)
@@ -519,6 +561,8 @@ func readDependencies(a Action, depfile string) ([]fileInput, error) {
 	return files, nil
 }
 
+// bindDependency 缓存已还原的路径。不可变输入以树摘要和相对路径区分，
+// 同一份工具链搬迁后仍可共享词法结果。
 func bindDependency(a Action, path, logical string) dependencyPath {
 	binding := dependencyPath{physical: path, logical: logical}
 	for _, root := range a.ImmutableRoots {
@@ -537,6 +581,8 @@ func bindDependency(a Action, path, logical string) dependencyPath {
 	return binding
 }
 
+// dependency 不可变输入由整棵树的已验证身份覆盖。可变输入则需检查文件类型、解析后的位置，
+// 并从同一个已打开的文件中取得字节与摘要。
 func dependency(a Action, binding dependencyPath) (fileInput, []byte, error) {
 	path := binding.physical
 	a.noteManagementLookup(path)
@@ -571,8 +617,7 @@ func dependency(a Action, binding dependencyPath) (fileInput, []byte, error) {
 	if err != nil {
 		return result, nil, dependencyError(path, err)
 	}
-	// A file may be replaced while its handle is open. In addition to the
-	// bytes read from the handle, recheck that the name still denotes it.
+	// 读取期间路径可能已被替换。句柄内的字节可读，不代表原文件名仍指向这个文件。
 	if err := verifyDependencyPath(file, stat); err != nil {
 		return result, nil, dependencyError(path, err)
 	}
@@ -580,6 +625,8 @@ func dependency(a Action, binding dependencyPath) (fileInput, []byte, error) {
 	return result, data, nil
 }
 
+// verifyDependencyPath 比较打开时的文件身份和当前路径所指的对象，
+// 发现替换时通知调用方重新扫描。
 func verifyDependencyPath(file *os.File, opened os.FileInfo) error {
 	current, err := os.Stat(file.Name())
 	if err != nil {
@@ -591,6 +638,7 @@ func verifyDependencyPath(file *os.File, opened os.FileInfo) error {
 	return nil
 }
 
+// dependencyError 文件消失可能由并发编辑造成，按输入变化重试。权限等其他错误保留原始原因。
 func dependencyError(path string, err error) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: dependency path %s disappeared (%v)", errChanged, path, err)
@@ -598,15 +646,18 @@ func dependencyError(path string, err error) error {
 	return err
 }
 
+// verifyDepfilePath 检查依赖文件能否无歧义地表示给定路径，无法往返还原的名称不得参与缓存。
 func verifyDepfilePath(path string) error {
-	// Clang normalizes a literal POSIX backslash to a separator in depfiles.
-	// A depfile could then identify a different, existing input.
+	// POSIX 文件名可以包含反斜杠，Clang 写入依赖文件时可能将它解释成目录分隔符，
+	// 指向另一个文件。
 	if runtime.GOOS != "windows" && strings.ContainsRune(path, '\\') {
 		return fmt.Errorf("%w: compiler dependency paths cannot represent a literal backslash in %q", errUntracked, path)
 	}
 	return nil
 }
 
+// filesMatch 重新绑定并读取已有依赖，分别验证文件摘要和可选的工程管理文件查找记录。
+// 即使复用当前动作的预处理证明，仍须逐个检查实际文件。
 func filesMatch(a Action, prior []fileInput) bool {
 	if len(prior) == 0 {
 		return true
@@ -648,8 +699,8 @@ func filesMatch(a Action, prior []fileInput) bool {
 		(a.inputState == nil || !a.inputState.managementLookup || trackedNames)
 }
 
-// parseDepfile reads GCC/Clang make syntax with a single -MT target. It accepts
-// native Windows separators and drive colons while decoding make escaping.
+// parseDepfile 按 GCC 和 Clang 的单目标 Make 依赖语法解析路径。先合并续行，
+// 再区分目标分隔符、转义冒号和 Windows 盘符，遇到额外规则时拒绝猜测。
 func parseDepfile(data string) ([]string, error) {
 	data = strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(data)
 	start := -1
@@ -693,7 +744,7 @@ func parseDepfile(data string) ([]string, error) {
 			i = len(data)
 		case '\\':
 			if i+1 < len(data) && strings.ContainsRune(" \t#:\\", rune(data[i+1])) {
-				// A native UNC path starts with two backslashes.
+				// UNC 路径开头的双反斜杠属于路径本身，不能像普通转义那样合并成一个。
 				if word.Len() == 0 && data[i+1] == '\\' {
 					word.WriteByte(ch)
 				}
@@ -719,8 +770,8 @@ func parseDepfile(data string) ([]string, error) {
 	return paths, nil
 }
 
-// RebaseDepfile restores the paths in a native compiler's single-target make
-// dependency file to the spellings used by the action cache.
+// RebaseDepfile 将工具看到的路径逐项还原为动作缓存使用的拼写，
+// 然后按 Make 语法重新转义特殊字符并写成一条目标规则。
 func RebaseDepfile(data, target string, restore func(string) (string, error)) (string, error) {
 	paths, err := parseDepfile(data)
 	if err != nil {

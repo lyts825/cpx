@@ -12,6 +12,8 @@ import (
 	"sync"
 )
 
+// ppProof 保存一次预处理依赖检查的上下文。递归展开时复制当前宏栈，
+// 各分支共享工作量预算和需要再次验证的相对路径记录。
 type ppProof struct {
 	objectStack []string
 	action      Action
@@ -22,8 +24,11 @@ type ppProof struct {
 	record      func(localTraversal)
 }
 
+// maxPPProofSteps 限制整个检查过程的累计工作量，避免许多各自很小的宏展开组合耗尽资源。
 const maxPPProofSteps = 1 << 22
 
+// reserve 先为本次展开扣除预算，即使没有生成记号也至少计一步。
+// 负值区分单次展开超长与累计预算耗尽，便于说明停止验证的原因。
 func (p ppProof) reserve(tokens int) bool {
 	if tokens > maxPPMacroTokens {
 		if p.budget != nil {
@@ -45,6 +50,8 @@ func (p ppProof) reserve(tokens int) bool {
 	return true
 }
 
+// unprovedHeader 把超限或无法确定的头文件名转为不可跟踪的诊断，
+// 让调用方决定是否允许跳过缓存。
 func (p ppProof) unprovedHeader(path string) error {
 	if p.budget != nil {
 		switch *p.budget {
@@ -57,14 +64,13 @@ func (p ppProof) unprovedHeader(path string) error {
 	return fmt.Errorf("%w: indirect header spelling in %s", errUntracked, path)
 }
 
-// The complete compiler dependency list bounds the macro definitions that
-// could have supplied a header name. Check every possible spelling supplied
-// by those definitions against the trees already fingerprinted by the action.
+// verifyDependencySpellings 从编译器实际读取的文件和命令行中收集宏定义，
+// 逐一检查可能形成的头文件名。
+// 依赖文件只列出成功读取的文件，存在性探测和未命中的查找也必须落在有快照的目录内。
 func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRead) error {
 	if a.inputState != nil && slices.Equal(a.inputState.proven, files) {
-		// Every mutable input was re-read at this boundary. The unchanged
-		// bytes and command give the same lexical proof, but a relative
-		// lookup into a mutable namespace must still be rechecked.
+		// 调用方已重新读取所有可变输入。字节和命令未变时可以复用词法分析，
+		// 但经过可变目录的相对查找仍需逐条核验。
 		for _, lookup := range a.inputState.traversals {
 			if !trackedLocalTraversal(a, lookup) {
 				return fmt.Errorf("%w: relative header lookup from %s changed", errChanged, lookup.dir)
@@ -95,6 +101,7 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 			p.macros[m.name] = append(p.macros[m.name], m)
 		}
 	}
+	// 汇总全部文件后再检查指令，跨头文件转发的宏也可能间接触发文件查询。
 	p.addCommandMacros()
 	p.sensitive = probeMacros(p.macros)
 	for i, s := range sources {
@@ -113,6 +120,7 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 			}
 		}
 	}
+	// 只有所有包含指令和条件表达式都通过检查，才能为本次动作保存可复用的验证结果。
 	if a.inputState != nil {
 		a.inputState.proven = slices.Clone(files)
 		a.inputState.traversals = traversals
@@ -120,9 +128,8 @@ func verifyDependencySpellings(a Action, files []fileInput, reads []dependencyRe
 	return nil
 }
 
-// Only accept a paired defined(HEADER) / #include HEADER. The driver
-// must prove absence, and no source may supply a header name. An empty
-// marker definition cannot form the sole operand of a valid #include.
+// inactivePlugin 只跳过由同名宏是否定义直接控制的间接包含。要求驱动确认该宏未定义，
+// 且源码和命令行没有能产生文件名的定义。空标记本身不能形成有效的包含操作数。
 func (p ppProof) inactivePlugin(include ppInclude) bool {
 	if len(include.operand) != 1 || p.action.UndefinedByDriver == nil {
 		return false
@@ -145,6 +152,8 @@ func (p ppProof) inactivePlugin(include ppInclude) bool {
 	return false
 }
 
+// describePPTokens 为失败信息保留有限长度的记号片段，按原有空白边界拼接，
+// 避免输出整个宏体。
 func describePPTokens(tokens []ppToken) string {
 	var text strings.Builder
 	for i, token := range tokens {
@@ -160,6 +169,7 @@ func describePPTokens(tokens []ppToken) string {
 	return text.String()
 }
 
+// readPPSource 可变输入复用计算摘要时读取的字节，不可变输入在首次需要词法信息时才读取。
 func readPPSource(read dependencyRead, cache *HeaderCache) (ppSource, error) {
 	data := read.data
 	if read.path.immutableKey != "" {
@@ -172,12 +182,15 @@ func readPPSource(read dependencyRead, cache *HeaderCache) (ppSource, error) {
 	return cache.scan(data), nil
 }
 
+// ppRead 通过关闭 done 发布共享扫描的结果，其他协程等待完成后才能读取 source 和 err。
 type ppRead struct {
 	done   chan struct{}
 	source ppSource
 	err    error
 }
 
+// readPPSources 在一轮构建中合并内容相同的预处理扫描。不可变文件按目录摘要与相对路径复用，
+// 可变文件按内容摘要复用。返回值仍与原始依赖列表逐项对应。
 func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependencyRead) ([]ppSource, error) {
 	sources := make([]ppSource, len(reads))
 	if snapshot == nil {
@@ -211,6 +224,8 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 			pending = append(pending, pendingRead{key: key, index: i})
 		}
 	}
+	// 使用整个快照共享的并发上限，避免多个编译动作分别启动大量扫描任务。
+	// 每个协程只处理自己负责的条目，先完成本批工作再等其他批次的共享结果。
 	if len(pending) > 0 {
 		snapshot.ppOnce.Do(func() { snapshot.ppSlots = make(chan struct{}, min(8, runtime.GOMAXPROCS(0))) })
 		workers := min(len(pending), cap(snapshot.ppSlots))
@@ -223,6 +238,7 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 					snapshot.ppSlots <- struct{}{}
 					result.source, result.err = readPPSource(reads[item.index], snapshot.headers)
 					<-snapshot.ppSlots
+					// 失败只通知已经等待该条目的调用方，下次请求应有机会重新读取。
 					if result.err != nil {
 						snapshot.preprocessor.CompareAndDelete(item.key, result)
 					}
@@ -242,6 +258,8 @@ func readPPSources(snapshot *SearchSnapshot, files []fileInput, reads []dependen
 	return sources, nil
 }
 
+// addCommandMacros 同时识别紧接 -D 和单独传参的宏定义，省略值时按 1 处理。
+// 转换成定义指令后复用源码扫描逻辑，并单独标记命令行来源。
 func (p ppProof) addCommandMacros() {
 	args := p.action.Args
 	for i := 0; i < len(args); i++ {
@@ -265,14 +283,15 @@ func (p ppProof) addCommandMacros() {
 	}
 }
 
-// Only skip a positive include when a simple guard is false for all possible
-// command-line macro definitions. An undefined macro contributes zero. All
-// probe expressions are checked independently, even inside uncertain guards.
+// alwaysFalse 仅在能证明简单守卫对所有可能取值都为假时跳过其包含指令。
+// 分支内的文件存在性探测仍要单独检查。
 func (p ppProof) alwaysFalse(tokens []ppToken) bool {
 	valid, falseGuard := p.checkGuard(tokens, 0)
 	return valid && falseGuard
 }
 
+// checkGuard 只解释可确定的括号、合取、数字和简单比较。第一个返回值表示语法是否可分析，
+// 第二个表示是否必为假。未知值不能用来排除一条查找路径。
 func (p ppProof) checkGuard(tokens []ppToken, depth int) (valid, falseGuard bool) {
 	if depth == maxPPExpansionDepth || len(tokens) > maxPPMacroTokens {
 		return false, false
@@ -301,6 +320,7 @@ func (p ppProof) checkGuard(tokens []ppToken, depth int) (valid, falseGuard bool
 			}
 		}
 	}
+	// 合取两侧都必须是支持的表达式。只要一侧恒假，整个合取就不会启用包含指令。
 	if conjunction >= 0 {
 		validLeft, falseLeft := p.checkGuard(tokens[:conjunction], depth+1)
 		validRight, falseRight := p.checkGuard(tokens[conjunction+2:], depth+1)
@@ -328,6 +348,7 @@ func (p ppProof) checkGuard(tokens []ppToken, depth int) (valid, falseGuard bool
 	if len(left) == 0 || len(right) == 0 {
 		return false, false
 	}
+	// 所有候选值的组合都必须让比较失败，只要有一组可能为真就保留此分支。
 	for _, a := range left {
 		for _, b := range right {
 			if !falseComparison(op, a, b) {
@@ -338,6 +359,7 @@ func (p ppProof) checkGuard(tokens []ppToken, depth int) (valid, falseGuard bool
 	return true, true
 }
 
+// falseComparison 按运算符判断比较能否确定为假。遇到未知运算符时返回 false，保留原分支。
 func falseComparison(operator string, a, b int64) bool {
 	switch operator {
 	case ">=":
@@ -357,6 +379,8 @@ func falseComparison(operator string, a, b int64) bool {
 	}
 }
 
+// numericValues 只枚举非负整数字面量和已知命令行宏的简单整数定义。
+// 为宏未定义的情形保留 0，遇到复杂替换则放弃推断。
 func (p ppProof) numericValues(token string) []int64 {
 	if n, err := strconv.ParseInt(token, 0, 64); err == nil && n >= 0 {
 		return []int64{n}
@@ -380,10 +404,13 @@ func (p ppProof) numericValues(token string) []int64 {
 	return values
 }
 
+// probeName 识别会根据文件是否存在改变条件值的内置探测，即使目标文件最后未被读入也要验证。
 func probeName(name string) bool {
 	return name == "__has_include" || name == "__has_include_next" || name == "__has_embed"
 }
 
+// probeMacros 从文件探测和记号拼接运算符出发，沿宏引用关系反向标记可能间接触发探测的宏。
+// 其余普通宏无需为检查条件表达式而逐个展开。
 func probeMacros(macros map[string][]ppMacro) map[string]bool {
 	reverse := make(map[string][]string)
 	queued := make(map[string]bool)
@@ -411,8 +438,11 @@ func probeMacros(macros map[string][]ppMacro) map[string]bool {
 	return queued
 }
 
+// maxPPExpansionDepth 约束嵌套条件、宏调用和头文件别名的递归深度，超限时停止证明。
 const maxPPExpansionDepth = 24
 
+// verifyCondition 递归检查条件中的文件探测。defined 的参数只是要查询的宏名，
+// 直接探测的实参则按包含指令的文件名规则校验。
 func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expanded bool) error {
 	if !p.reserve(len(tokens)) {
 		return p.unprovedHeader(path)
@@ -449,10 +479,8 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 			return p.unprovedHeader(path)
 		}
 		for _, m := range p.macros[name] {
-			// The replacement of an object-like macro cannot expand that
-			// same macro again during rescanning. A union of definitions
-			// from several stdint.h files can otherwise form a cycle.
-			// Check each alternative and any caller-supplied argument list.
+			// 对象式宏重新扫描时不能再次展开自身。多个头文件中的备选定义可能互相引用，
+			// 只在当前展开路径中阻止自引用，其他备选和调用方提供的参数仍须检查。
 			nested := p
 			if !m.function && (len(tail) == 0 || tail[0].text != "(") {
 				if slices.Contains(p.objectStack, name) {
@@ -468,9 +496,8 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 				return p.unprovedHeader(path)
 			}
 			for _, body := range bodies {
-				// Ordinary replacements finish within their own token span.
-				// A chain that produces a probe name can consume argument
-				// lists from the caller, as in FORWARD(NAME)(<optional.h>).
+				// 包装宏可能只展开出探测名称，实参来自调用方后续的括号组。
+				// 把相邻参数一起交给下一轮扫描，避免漏掉转发后的文件查询。
 				if len(remaining) > 0 && remaining[0].text == "(" && slices.ContainsFunc(body, func(t ppToken) bool { return p.sensitive[t.text] }) {
 					end := 0
 					for end < len(remaining) && remaining[end].text == "(" {
@@ -494,6 +521,9 @@ func (p ppProof) verifyCondition(path string, tokens []ppToken, depth int, expan
 	return nil
 }
 
+// verifyHeader 区分引号、尖括号和宏给出的文件名。
+// 间接形式需要检查每一个适用定义的替换结果，
+// 遇到无法解析的分支就不能证明文件查找范围完整。
 func (p ppProof) verifyHeader(path string, tokens []ppToken, next, expanded bool, depth int) error {
 	if len(tokens) == 0 || depth == maxPPExpansionDepth || !p.reserve(len(tokens)) {
 		return p.unprovedHeader(path)
@@ -540,6 +570,7 @@ func (p ppProof) verifyHeader(path string, tokens []ppToken, next, expanded bool
 	return p.verifySpelling(path, spelling, quoted, next)
 }
 
+// verifySpelling 拒绝过长、包含非法字符或可能超出已跟踪目录的头文件拼写。
 func (p ppProof) verifySpelling(path, spelling string, quoted, next bool) error {
 	if len(spelling) > maxHeaderSpellingBytes {
 		return p.unprovedHeader(path)
@@ -550,11 +581,15 @@ func (p ppProof) verifySpelling(path, spelling string, quoted, next bool) error 
 	return nil
 }
 
+// 分别限制一个查找表达式可能产生的路径数量和每条路径的字节长度。
 const (
 	maxHeaderSpellings     = 64
 	maxHeaderSpellingBytes = 1 << 15
 )
 
+// verifyAngleHeader 直接写出的尖括号内容按字面拼接。
+// 由宏展开形成的尖括号名称还可能包含别名，
+// 此时逐段枚举可能的拼写组合，并对每一种结果验证搜索范围。
 func (p ppProof) verifyAngleHeader(path string, tokens []ppToken, next, expanded, endSpace bool) error {
 	if !expanded {
 		var spelling strings.Builder
@@ -598,11 +633,12 @@ func (p ppProof) verifyAngleHeader(path string, tokens []ppToken, next, expanded
 	return nil
 }
 
+// verifyAngleSpelling 将结束分隔符前的空白还原到文件名中，同时核对去掉首尾空白后的写法。
 func (p ppProof) verifyAngleSpelling(path, spelling string, next, endSpace bool) error {
 	if endSpace {
 		spelling += " "
 	}
-	// Check both forms if whitespace can occur at the edges of a header name.
+	// 两种写法都必须留在已跟踪目录中，不能依赖特定工具对空白的处理方式。
 	if err := p.verifySpelling(path, spelling, false, next); err != nil {
 		return err
 	}
@@ -612,9 +648,9 @@ func (p ppProof) verifyAngleSpelling(path, spelling string, next, endSpace bool)
 	return nil
 }
 
-// A macro used inside an expanded angle name can itself expand. For example,
-// libc may redirect fcntl to fcntl64 within an argument to __has_include.
-// Allow finite identifier aliases and check both defined and undefined forms.
+// headerFragments 在已展开的尖括号文件名中递归枚举简单标识符别名，
+// 同时保留宏未生效时的原名。
+// 只接受有界且能穷举的形式，不能把任意函数式宏当成普通路径片段。
 func (p ppProof) headerFragments(name string, followedByParen bool, depth int) ([]string, bool) {
 	if depth == maxPPExpansionDepth || isPPBuiltin(name) || !p.reserve(1) {
 		return nil, false
@@ -646,6 +682,7 @@ func (p ppProof) headerFragments(name string, followedByParen bool, depth int) (
 	return fragments, true
 }
 
+// isPPBuiltin 标记可能随文件、编译器版本或时间变化的内置值，防止将它们作为固定的路径片段。
 func isPPBuiltin(name string) bool {
 	switch name {
 	case "__FILE__", "__BASE_FILE__", "__FILE_NAME__", "__VERSION__", "__clang_version__":
@@ -655,6 +692,9 @@ func isPPBuiltin(name string) bool {
 	}
 }
 
+// trackedHeader 检查一次头文件查询可能到达的所有位置。
+// 带引号的名称通常先查包含文件所在目录，
+// include_next 会改变起始位置，绝对路径则无法按普通搜索根证明。
 func trackedHeader(a Action, including, spelling string, quoted, next bool, record func(localTraversal)) bool {
 	if verifyDepfilePath(spelling) != nil {
 		return false
@@ -670,8 +710,7 @@ func trackedHeader(a Action, including, spelling string, quoted, next bool, reco
 			if part == "" || part == "." || part == ".." {
 				continue
 			}
-			// Win32 streams, device names, and trailing dots/spaces do not
-			// name ordinary entries in the fingerprinted directory tree.
+			// Windows 设备名、数据流及带尾点或尾空格的名字不能可靠对应目录快照中的普通条目。
 			if !filepath.IsLocal(part) || strings.ContainsRune(part, ':') || strings.TrimRight(part, ". ") != part {
 				return false
 			}
@@ -679,8 +718,8 @@ func trackedHeader(a Action, including, spelling string, quoted, next bool, reco
 	}
 	for _, part := range parts {
 		if part == ".." {
-			// A present quote-relative candidate shadows every later search
-			// root, including compiler-provided subdirectories of its sysroot.
+			// 含父目录跳转时，只接受已确认存在的本地引号查找。此时本地文件优先于后续搜索根，
+			// 无需推测工具链在系统根目录下还会尝试哪些位置。
 			if !quoted || next {
 				return false
 			}
@@ -704,11 +743,14 @@ func trackedHeader(a Action, including, spelling string, quoted, next bool, reco
 	return true
 }
 
+// headerDirectory 记录一个目录是否受快照覆盖，以及哪些首级子目录可能进入排除范围。
 type headerDirectory struct {
 	tracked     bool
 	restriction []string
 }
 
+// trackedOrdinaryHeader 复用单个动作内已经计算的目录范围。普通子路径可直接通过，
+// 遇到可能进入排除区的首级目录时再检查完整候选路径。
 func trackedOrdinaryHeader(a Action, dir, header string) bool {
 	var coverage headerDirectory
 	var known bool
@@ -733,9 +775,8 @@ func trackedOrdinaryHeader(a Action, dir, header string) bool {
 	return trackedCandidate(a, dir, header)
 }
 
-// Ordinary relative header names have no parent traversal. A tracked
-// directory covers its descendants except where a reserved workspace path
-// would have been omitted from the search snapshot.
+// ordinaryHeaderDirectory 为不含父目录跳转的普通头文件计算目录覆盖范围。
+// 已跟踪的根通常覆盖全部子项，但遍历快照时跳过的工程保留目录需要单独处理。
 func ordinaryHeaderDirectory(a Action, dir string) headerDirectory {
 	if immutable(a, dir) {
 		return headerDirectory{tracked: true}
@@ -761,26 +802,35 @@ func ordinaryHeaderDirectory(a Action, dir string) headerDirectory {
 	return coverage
 }
 
+// trackedCandidate 将候选名称与搜索目录组合后判断是否位于可变快照或已验证的只读树中。
 func trackedCandidate(a Action, dir, header string) bool {
 	path := actionPath(dir, header)
 	return mutable(a, path) || immutable(a, path)
 }
 
+// localTraversal 保留包含文件所在目录和未经路径清理的查找拼写，
+// 复核时必须按原顺序处理父目录跳转。
 type localTraversal struct {
 	dir      string
 	spelling string
 }
 
+// immutableTraversal 将相对查找绑定到具体只读根及其内容摘要，
+// 避免在根位置或内容变化后沿用旧结论。
 type immutableTraversal struct {
 	root, digest string
 	lookup       localTraversal
 }
 
+// traversalRead 合并并发的路径检查，只允许完整留在同一不可变树内的成功结果继续共享。
 type traversalRead struct {
 	done   chan struct{}
 	frozen bool
 }
 
+// proveLocalTraversal 对从只读根开始的相对查找合并并发检查。
+// 经过可变目录的结果只对本次有效，
+// 不能留在快照中作为其他动作的长期依据。
 func proveLocalTraversal(a Action, lookup localTraversal) (ok, frozen bool) {
 	var key immutableTraversal
 	for _, root := range a.ImmutableRoots {
@@ -813,11 +863,15 @@ func proveLocalTraversal(a Action, lookup localTraversal) (ok, frozen bool) {
 	return ok, frozen
 }
 
+// trackedLocalTraversal 对先前记录的可变相对查找重新逐段检查，不沿用只读树的快速结论。
 func trackedLocalTraversal(a Action, lookup localTraversal) bool {
 	ok, _ := checkLocalTraversal(a, lookup, "")
 	return ok
 }
 
+// checkLocalTraversal 逐段比较按名称拼接的路径与实际解析链接后的路径。
+// 遇到链接再经过父目录时，
+// 直接清理字符串可能指向另一文件，必须确认两种走法最终落在同一普通文件上。
 func checkLocalTraversal(a Action, lookup localTraversal, frozenRoot string) (ok, frozen bool) {
 	dir := lookup.dir
 	resolved, err := resolvePath(dir)
@@ -839,6 +893,7 @@ func checkLocalTraversal(a Action, lookup localTraversal, frozenRoot string) (ok
 		if err != nil || !trackedCandidate(a, dir, ".") || !trackedCandidate(a, resolved, ".") {
 			return false, false
 		}
+		// 只有每一步的文本位置和真实位置都留在同一只读根内，才能免除下一次复查。
 		frozen = frozen && under(frozenRoot, dir) && under(frozenRoot, resolved)
 	}
 	clean, err := resolvePath(dir)

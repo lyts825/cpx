@@ -5,14 +5,15 @@ import (
 	"strings"
 )
 
+// 分别限制单次展开产生的候选数量和每份宏文本的长度，控制参数组合造成的增长。
 const (
 	maxPPMacroVariants = 32
 	maxPPMacroTokens   = 4096
 )
 
-// Values checked against the supported Clang target triples. A nil entry is
-// a spelling recognized by stdint.h but never predefined for these targets.
-// Source and command-line overrides are still enumerated independently.
+// ppIntegerBuiltins 列出已支持 Clang 目标上可能出现的整数宏取值。
+// nil 表示标准头会识别该名称，
+// 但这些目标不会预定义它。源码和命令行中的同名定义仍需另行枚举。
 var ppIntegerBuiltins = map[string][]ppMacro{
 	"__WCHAR_WIDTH__":      ppBuiltinValues("16", "32"),
 	"__WINT_WIDTH__":       ppBuiltinValues("16", "32"),
@@ -37,6 +38,8 @@ var ppIntegerBuiltins = map[string][]ppMacro{
 	"__UINTMAX_C_SUFFIX__": ppBuiltinValues("UL", "ULL"),
 }
 
+// ppBuiltinValues 将每种内置宏取值转换为独立定义。空字符串表示宏存在但展开为空，
+// 不能当作宏不存在。
 func ppBuiltinValues(values ...string) []ppMacro {
 	defs := make([]ppMacro, len(values))
 	for i, value := range values {
@@ -47,6 +50,8 @@ func ppBuiltinValues(values ...string) []ppMacro {
 	return defs
 }
 
+// expandPPMacro 枚举一个宏定义在当前位置可能产生的替换结果，返回尚未消费的后续记号。
+// applies 区分当前是否构成调用，valid 表示能否可靠地验证这次展开。
 func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][]ppToken, remaining []ppToken, applies, valid bool) {
 	var args [][]ppToken
 	remaining = tail
@@ -55,8 +60,8 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 			return nil, nil, false, false
 		}
 		parsed, end, ok := ppArguments(tail)
-		// A variadic fallback such as #define HAS(...) 0 ignores its
-		// arguments. Other definitions of HAS are still checked separately.
+		// 固定返回 0 或 1 的可变参数宏不读取参数内容，即使无法解析形参也能处理。
+		// 同名的其他定义仍需逐个验证。
 		if ok && m.opaque && len(m.body) == 1 && (m.body[0].text == "0" || m.body[0].text == "1") {
 			return [][]ppToken{m.body}, tail[end:], true, true
 		}
@@ -82,10 +87,8 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 		return [][]ppToken{m.body}, remaining, true, true
 	}
 
-	// The # operator quotes the original tokens. Only a single, resolved
-	// identifier has an unambiguous spelling without escaping or whitespace.
-	// An outer forwarding macro already enumerates its argument variants.
-	// verifyHeader still has to prove the resulting lookup is tracked.
+	// 字符串化使用实参原始记号。只处理已确定的单个标识符，避免歧义空白和转义。
+	// 外层转发宏会枚举实参形式，最终得到的文件名还要交给 verifyHeader 检查。
 	if m.function && len(m.params) == 1 && len(m.body) == 2 && m.body[0].text == "#" &&
 		m.body[1].text == m.params[0] && len(args[0]) == 1 {
 		t := args[0][0]
@@ -94,9 +97,8 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 		}
 	}
 
-	// Parameters beside ## use their original tokens. Elsewhere C expands the
-	// argument before substituting it, which matters when a wrapper forwards
-	// the result to a second macro that performs the paste.
+	// 紧邻拼接运算符的参数使用原始记号，其他位置先展开实参再代入。
+	// 包装宏转发给另一个执行拼接的宏时，这两种次序可能产生不同的文件名。
 	preexpanded := make([][][]ppToken, len(args))
 	bodies = [][]ppToken{nil}
 	for i, token := range m.body {
@@ -110,7 +112,7 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 			if pasted {
 				choices = [][]ppToken{args[index]}
 				if len(args[index]) == 0 {
-					// A placemarker contributes no spelling to its pasted token.
+					// 空实参保留一个临时占位记号，完成拼接后再移除，避免误拼接到更早的记号。
 					choices = [][]ppToken{{{}}}
 				}
 			} else {
@@ -124,6 +126,7 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 				choices = preexpanded[index]
 			}
 		}
+		// 每个参数可能有多个合法值。创建组合前先检查乘积上限，防止展开数量过大。
 		if len(bodies)*len(choices) > maxPPMacroVariants {
 			return nil, nil, true, false
 		}
@@ -166,9 +169,8 @@ func (p ppProof) expandPPMacro(m ppMacro, tail []ppToken, depth int) (bodies [][
 	return bodies, remaining, true, true
 }
 
-// Definitions are collected from compiler-read files without guessing which
-// definition was in scope. Prove each bounded expansion, including the raw
-// argument because a collected definition could have been inactive.
+// ppArgumentVariants 定义来自编译器读取的所有文件，不能假设其中某一条一定生效。
+// 保留原始实参并枚举有界的替换结果，任何分支无法验证都不能据此复用缓存。
 func (p ppProof) ppArgumentVariants(tokens []ppToken, depth int) ([][]ppToken, bool) {
 	if len(tokens) > maxPPMacroTokens || slices.ContainsFunc(tokens, func(t ppToken) bool { return t.text == "##" }) {
 		return nil, false
@@ -221,6 +223,8 @@ func (p ppProof) ppArgumentVariants(tokens []ppToken, depth int) ([][]ppToken, b
 	return variants, true
 }
 
+// markUnresolved 标记可能由编译器驱动预定义、但尚无可枚举取值的名称，
+// 供字符串化及拼接检查使用。
 func (p ppProof) markUnresolved(tokens []ppToken) {
 	for i := range tokens {
 		name := tokens[i].text
@@ -228,13 +232,13 @@ func (p ppProof) markUnresolved(tokens []ppToken) {
 		if !ppName(name) || probeName(name) || len(p.macros[name]) != 0 || knownIntegerBuiltin {
 			continue
 		}
-		// Driver-defined identifiers are absent from the compiler-read files.
-		// Preserve them as unknown instead of assuming a forwarded paste sees
-		// the unexpanded identifier. Ordinary arguments remain untouched.
+		// 源文件中看不到驱动提供的全部定义。不能假定未知预定义宏经过转发后仍保持原样。
 		tokens[i].unresolved = ppPredefinedName(name)
 	}
 }
 
+// ppPredefinedName 识别常见目标平台、编译器和调用约定的预定义名称，
+// 普通用户标识符仍保留原拼写。
 func ppPredefinedName(name string) bool {
 	if strings.HasPrefix(name, "__") || strings.HasPrefix(name, "TARGET_OS_") || strings.HasPrefix(name, "_M_") ||
 		strings.HasPrefix(name, "_MSC_") {
@@ -249,6 +253,8 @@ func ppPredefinedName(name string) bool {
 	return false
 }
 
+// ppPasteTokens 在当前宏体中就地拼接相邻记号。
+// 操作数不完整、仍有未知替换或结果不是单个可识别记号时失败。
 func ppPasteTokens(body []ppToken) ([]ppToken, bool) {
 	result := body[:0]
 	for i := 0; i < len(body); i++ {
@@ -272,8 +278,8 @@ func ppPasteTokens(body []ppToken) ([]ppToken, bool) {
 	return slices.DeleteFunc(result, func(token ppToken) bool { return token.text == "" }), true
 }
 
-// A paste must form one identifier or preprocessing number. Punctuation,
-// literals, and composite spellings are outside the dependency proof.
+// ppPasteWord 拼接结果只允许单个标识符或预处理数字。对数字再次分词，
+// 确认没有剩余标点或其他记号。
 func ppPasteWord(text string) bool {
 	if ppName(text) {
 		return true

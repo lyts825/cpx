@@ -5,12 +5,16 @@ import (
 	"strings"
 )
 
+// ppToken 保存预处理记号和前导空白。空白会影响函数式宏识别和头文件拼写，
+// unresolved 标记可能还会由编译器替换的名称。
 type ppToken struct {
 	text       string
 	space      bool
 	unresolved bool
 }
 
+// ppMacro 保留一个可能生效的宏定义。无法可靠拆分参数时标为 opaque，
+// 只有不依赖参数内容的特例可以继续分析。
 type ppMacro struct {
 	name     string
 	params   []string
@@ -19,12 +23,14 @@ type ppMacro struct {
 	opaque   bool
 }
 
+// ppInclude 记录一次文件查找的原始操作数、所在分支的条件栈和是否使用 include_next。
 type ppInclude struct {
 	operand []ppToken
 	guards  [][]ppToken
 	next    bool
 }
 
+// ppSource 汇总一个文件中可能影响依赖选择和可复现性的词法信息，供不同编译环境分别验证。
 type ppSource struct {
 	macros      []ppMacro
 	includes    []ppInclude
@@ -33,14 +39,14 @@ type ppSource struct {
 	unsupported bool
 }
 
-// Analyze only tokens relevant to the dependency proof. The compiler decides
-// which branches and includes actually run and writes their reads to a depfile.
+// scanPreprocessor 只分析依赖验证需要的预处理记号。
+// 实际启用了哪些分支和头文件仍由编译器决定，
+// 并通过依赖文件记录。扫描器额外检查可能改变查找结果的拼写。
 func scanPreprocessor(data string) ppSource {
 	data = strings.TrimPrefix(data, "\ufeff")
 	source := scanPreprocessorTokens(data, false)
 	if strings.Contains(data, "??") {
-		// Trigraph handling depends on the language mode. Both forms must have
-		// safe lookups if the action is to be restored without preprocessing.
+		// 三字符组是否生效取决于语言模式。若要跳过预处理并恢复缓存，两种解释下的查找都必须可跟踪。
 		old := scanPreprocessorTokens(data, true)
 		source.macros = append(source.macros, old.macros...)
 		source.includes = append(source.includes, old.includes...)
@@ -51,6 +57,8 @@ func scanPreprocessor(data string) ppSource {
 	return source
 }
 
+// scanPreprocessorTokens 按逻辑行识别以井号或其替代拼写开头的指令，
+// 普通代码也要检查时间相关宏。
 func scanPreprocessorTokens(data string, trigraphs bool) ppSource {
 	lexer := newPPLexer(data, trigraphs)
 	var source ppSource
@@ -89,6 +97,8 @@ func scanPreprocessorTokens(data string, trigraphs bool) ppSource {
 	return source
 }
 
+// directive 按条件编译的嵌套深度维护守卫条件，保存包含指令时复制当前栈。
+// 不能直接推断真假关系的分支保留空条件，交给后续保守检查。
 func (s *ppSource) directive(tokens []ppToken, guards [][]ppToken) [][]ppToken {
 	if len(tokens) == 0 {
 		return guards
@@ -124,10 +134,12 @@ func (s *ppSource) directive(tokens []ppToken, guards [][]ppToken) [][]ppToken {
 	return guards
 }
 
+// timeMacro 识别随构建时刻或文件时间变化的预定义宏，避免只凭源码摘要推断可复现性。
 func timeMacro(s string) bool {
 	return s == "__DATE__" || s == "__TIME__" || s == "__TIMESTAMP__"
 }
 
+// readPPMacro 区分对象式和函数式宏。只有紧随名称、前面没有空白的左括号才引入形参表。
 func readPPMacro(tokens []ppToken) (ppMacro, bool) {
 	if len(tokens) == 0 || !ppName(tokens[0].text) {
 		return ppMacro{}, false
@@ -152,8 +164,8 @@ func readPPMacro(tokens []ppToken) (ppMacro, bool) {
 	return m, true
 }
 
-// ppArguments splits a balanced parenthesized argument list and returns the
-// position immediately after the close parenthesis.
+// ppArguments 在配对的括号内按最外层逗号拆分参数，返回右括号后的索引。
+// 嵌套调用中的逗号属于内层表达式，括号不平衡时放弃解析。
 func ppArguments(tokens []ppToken) ([][]ppToken, int, bool) {
 	if len(tokens) == 0 || tokens[0].text != "(" {
 		return nil, 0, false
@@ -183,6 +195,8 @@ func ppArguments(tokens []ppToken) ([][]ppToken, int, bool) {
 	return nil, 0, false
 }
 
+// ppLexer 同时保留原始源码和处理过续行的文本。普通记号从后者读取，
+// 原始字符串需回到前者寻找边界。
 type ppLexer struct {
 	source, text string
 	positions    []ppPosition
@@ -190,10 +204,10 @@ type ppLexer struct {
 	invalid      bool
 }
 
-// Translation removes line splices and changes trigraph lengths. Record
-// offset changes rather than a source position for every ordinary byte.
+// ppPosition 仅在续行删除或三字符组转换改变偏移量时记录坐标，避免为每个普通字节保存位置。
 type ppPosition struct{ text, source int }
 
+// newPPLexer 先按需解释三字符组，再移除反斜杠续行。没有转换时直接复用原始文本。
 func newPPLexer(data string, trigraphs bool) ppLexer {
 	lexer := ppLexer{source: data, text: data}
 	if !trigraphs && !hasPPSplice(data) {
@@ -228,6 +242,7 @@ func newPPLexer(data string, trigraphs bool) ppLexer {
 	return lexer
 }
 
+// hasPPSplice 快速检查是否需要拼接逻辑行，普通路径或字符串中的单个反斜杠不会触发转换。
 func hasPPSplice(data string) bool {
 	for {
 		_, rest, found := strings.Cut(data, "\\")
@@ -241,6 +256,7 @@ func hasPPSplice(data string) bool {
 	}
 }
 
+// ppSpliceEnd 从反斜杠后跳过允许的空白，遇到换行时返回续行后的首字节位置，否则返回 0。
 func ppSpliceEnd(data string, start int) int {
 	for start < len(data) {
 		switch data[start] {
@@ -255,6 +271,8 @@ func ppSpliceEnd(data string, start int) int {
 	return 0
 }
 
+// next 读取下一个记号。注释按空白处理，换行仍用于划分指令。
+// 字面量整体跳过，防止把字符串或注释里的井号解释成预处理指令。
 func (l *ppLexer) next() ppToken {
 	space := false
 	for l.pos < len(l.text) {
@@ -303,6 +321,8 @@ func (l *ppLexer) next() ppToken {
 	return ppToken{}
 }
 
+// readQuote 跳过普通字符或字符串字面量中的转义字符。遇到未闭合的行时保留换行，
+// 避免吞掉后续指令。
 func (l *ppLexer) readQuote(quote byte) {
 	for l.pos < len(l.text) {
 		c := l.text[l.pos]
@@ -317,9 +337,10 @@ func (l *ppLexer) readQuote(quote byte) {
 			break
 		}
 	}
-	// The compiler remains responsible for diagnosing malformed literals.
+	// 字面量的语法错误留给编译器报告。
 }
 
+// readNumber 扫描预处理数字，接受数字分隔符和指数符号，避免将它们拆成引号或独立运算符。
 func (l *ppLexer) readNumber() {
 	for l.pos < len(l.text) {
 		c := l.text[l.pos]
@@ -333,10 +354,13 @@ func (l *ppLexer) readNumber() {
 	}
 }
 
+// rawPrefix 识别 C++ 原始字符串前缀，包括显式指定字符编码的形式。
 func rawPrefix(word string) bool {
 	return word == "R" || word == "u8R" || word == "uR" || word == "UR" || word == "LR"
 }
 
+// readRawQuote 在未经续行转换的源码中按自定义分隔符定位原始字符串末尾，
+// 再映射回词法扫描位置。分隔符非法或未闭合时标记输入无法验证。
 func (l *ppLexer) readRawQuote() {
 	start := l.sourcePosition(l.pos) + 1
 	rest := l.source[start:]
@@ -355,6 +379,7 @@ func (l *ppLexer) readRawQuote() {
 	l.pos = l.textPosition(end)
 }
 
+// sourcePosition 查找不晚于当前位置的最近一次偏移变化，将逻辑文本坐标换回原始源码坐标。
 func (l *ppLexer) sourcePosition(pos int) int {
 	i := sort.Search(len(l.positions), func(i int) bool { return l.positions[i].text > pos })
 	if i > 0 {
@@ -364,6 +389,8 @@ func (l *ppLexer) sourcePosition(pos int) int {
 	return pos
 }
 
+// textPosition 把源码偏移转换为逻辑文本偏移，若位置落在已移除的区域，
+// 限制到下一个有效边界。
 func (l *ppLexer) textPosition(pos int) int {
 	i := sort.Search(len(l.positions), func(i int) bool { return l.positions[i].source >= pos })
 	if i > 0 {
@@ -376,10 +403,12 @@ func (l *ppLexer) textPosition(pos int) int {
 	return min(pos, len(l.text))
 }
 
+// isPPWord 识别可构成预处理单词的字节，非 ASCII 字节连续保留，避免截断多字节名称。
 func isPPWord(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '$' || c >= 128
 }
 
+// ppName 检查记号能否作为宏名称处理，数字起始的预处理数不能参与标识符替换。
 func ppName(s string) bool {
 	if s == "" || '0' <= s[0] && s[0] <= '9' {
 		return false
