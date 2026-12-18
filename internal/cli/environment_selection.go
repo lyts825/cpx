@@ -15,6 +15,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// environmentSelection 保存生效的环境设置、环境名及各字段的来源。
+// 声明摘要用于判断后续修复是否需要重新加载清单。
 type environmentSelection struct {
 	Name     string            `json:"name"`
 	Source   string            `json:"source"`
@@ -23,6 +25,8 @@ type environmentSelection struct {
 	Digest   string            `json:"declaration_sha256"`
 }
 
+// projectEnv 定位工作区环境。空名称与 default 共用默认目录，
+// 其他环境分别放在 .cpx/envs 下。
 func projectEnv(root, name string) string {
 	if name != "" && name != "default" {
 		return filepath.Join(root, ".cpx", "envs", name)
@@ -30,6 +34,7 @@ func projectEnv(root, name string) string {
 	return defaultEnv(root)
 }
 
+// selectedEnv 根据已经完成的环境选择定位目录。没有选择记录时沿用默认环境位置。
 func (o options) selectedEnv(root string) string {
 	if o.selection != nil {
 		return projectEnv(root, o.selection.Name)
@@ -37,8 +42,11 @@ func (o options) selectedEnv(root string) string {
 	return defaultEnv(root)
 }
 
+// preferencePath 返回工作区内保存本机交互偏好的文件路径，项目清单本身无需改动。
 func preferencePath(root string) string { return filepath.Join(root, ".cpx", "selected-env") }
 
+// useEnvironment 先通过正式环境选择流程核实名称和配置，再写入交互偏好。
+// 此操作不创建或重建环境。
 func useEnvironment(o options, out io.Writer) error {
 	if len(o.positional) != 1 || !model.ValidEnvironmentName(o.positional[0]) {
 		return usageError("用法 cpx env use <名称>")
@@ -61,6 +69,8 @@ func useEnvironment(o options, out io.Writer) error {
 	return err
 }
 
+// selectEnvironment 将环境声明、工作区默认值与本次选项合并，
+// 记录字段来源并将有效选择传给后续命令。
 func (o *options) selectEnvironment(root string) error {
 	n := o.values["env-name"]
 	if root == "" {
@@ -77,6 +87,8 @@ func (o *options) selectEnvironment(root string) error {
 	source := "command"
 	if !explicit {
 		n, source = "default", "default"
+		// 只有交互式、非 CI 且非冻结的调用才读取本机偏好，
+		// 避免自动化构建依赖某个终端用户的上次选择。
 		if os.Getenv("CI") == "" && o.values["frozen"] == "" && isTerminalWriter(os.Stdin) {
 			data, err := os.ReadFile(preferencePath(root))
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -98,6 +110,7 @@ func (o *options) selectEnvironment(root string) error {
 		e.Target = m.Workspace.DefaultTarget
 		origins["target"] = "workspace.default-target"
 	}
+	// 布局默认值取决于清单格式。新版使用隔离目录，旧版仍沿用平铺布局。
 	layout := "flat"
 	if m.Format == 2 {
 		layout = "isolated"
@@ -113,6 +126,8 @@ func (o *options) selectEnvironment(root string) error {
 		value := o.values[field.k]
 		switch {
 		case value != "":
+			// 显式点名环境后，目标和配置必须与已有声明一致。
+			// 由交互偏好选中的环境则允许本次命令覆盖这些值。
 			if explicit && (field.k == "target" || field.k == "profile") && *field.at != "" && value != *field.at {
 				return usageError("--%s %s 与环境 %s 声明的 %s 冲突", field.k, value, n, *field.at)
 			}
@@ -128,6 +143,7 @@ func (o *options) selectEnvironment(root string) error {
 			}
 		}
 	}
+	// 特性列表由本次选择整体替换，条件则逐键覆盖。保留 nil 和显式空列表之间的差别。
 	if o.features != nil || o.values["all-features"] != "" {
 		e.Features = slices.Clone(o.features)
 		origins["features"] = "command"
@@ -149,6 +165,7 @@ func (o *options) selectEnvironment(root string) error {
 		origins["conditions."+k] = "command"
 	}
 	o.conditions = e.Conditions
+	// 记录清单对该环境及配置的声明摘要，供修复时区分声明变化和仅锁文件变化。
 	digest, err := m.EnvironmentDigest(n, e.Profile)
 	if err != nil {
 		return err
@@ -157,6 +174,7 @@ func (o *options) selectEnvironment(root string) error {
 	return nil
 }
 
+// record 仅在项目环境中保存选择记录。独立环境没有可回溯的工作区环境声明。
 func (s *environmentSelection) record(m *envshim.Metadata) {
 	if s == nil || m.Kind != "project" {
 		return
@@ -166,8 +184,8 @@ func (s *environmentSelection) record(m *envshim.Metadata) {
 	m.Origins = s.Origins
 }
 
-// Explicit creation overrides are retained when only the lock changed.
-// Reload declarations on repair if the effective environment was edited.
+// refreshDeclaration 修复时比较环境声明摘要。仅锁变化时保留创建环境时的显式覆盖，
+// 声明变化时重新选取配置并同步自动生成的提示符。
 func refreshDeclaration(root string, m *envshim.Metadata) error {
 	if m.Environment == "" {
 		return nil

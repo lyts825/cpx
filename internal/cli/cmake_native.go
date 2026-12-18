@@ -18,8 +18,11 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// errNoCMake 让自动探测流程区分缺少 CMake 工程和已有入口无法访问这两种情况。
 var errNoCMake = errors.New("未发现 CMakeLists.txt")
 
+// findCMakeSource 从目录或工程文件定位 CMakeLists.txt。显式起点只检查该目录，
+// 隐式查找可向上到达工作区边界或文件系统根。
 func findCMakeSource(start, boundary string) (string, error) {
 	dir, err := filepath.Abs(cmp.Or(start, "."))
 	if err != nil {
@@ -52,6 +55,8 @@ func findCMakeSource(start, boundary string) (string, error) {
 	}
 }
 
+// loadCMakeGraphs 拒绝只对 cpx 依赖解析有意义的选项，
+// 确认本机具备相应目标能力后将 CMake 声明读取为公共构建图。
 func loadCMakeGraphs(ctx context.Context, root string, o options, opt resolve.Options) ([]model.Graph, error) {
 	defer timings.Start(ctx, timings.Resolve)()
 	for _, flag := range []string{"locked", "frozen", "fetch", "registry-dir", "features", "all-features", "no-default-features", "condition",
@@ -69,6 +74,8 @@ func loadCMakeGraphs(ctx context.Context, root string, o options, opt resolve.Op
 	return cmakeproject.Load(ctx, root, opt.Target, opt.Profile, o.cmakeDefinitions)
 }
 
+// buildCMakeProject 在共享缓存租约内选定编译器并读取 CMake 工程，
+// 将图直接交给公共构建流程，跳过 cpx 清单解析。
 func buildCMakeProject(ctx context.Context, name, root, executable string, o options, out, errOut io.Writer) (resultErr error) {
 	opt, err := environmentOptions(ctx, o)
 	if err != nil {

@@ -22,6 +22,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// compilerBinding 保存一个工程在本机选择的编译器组合及当时验证的工具链摘要。
+// 后续按该摘要判断绑定是否仍然适用。
 type compilerBinding struct {
 	Format   int                 `json:"format"`
 	Project  string              `json:"project"`
@@ -30,8 +32,8 @@ type compilerBinding struct {
 	Version  string              `json:"version,omitempty"`
 }
 
-// An untrusted checkout must not be able to select a program by supplying
-// a .cpx file. Keep the choice in per-user state, keyed by canonical root.
+// compilerBindingPath 以规范化工程根和宿主平台为键，把编译器选择保存在用户配置目录中，
+// 避免检出的工程仅凭自带的 .cpx 文件指定要执行的本机程序。
 func compilerBindingPath(root string) (string, string, error) {
 	project, err := platform.CanonicalPath(root)
 	if err != nil {
@@ -48,6 +50,8 @@ func compilerBindingPath(root string) (string, string, error) {
 	return project, filepath.Join(config, "cpx", "compilers", fmt.Sprintf("%x.json", key)), nil
 }
 
+// readCompilerBinding 限量读取绑定记录并检查文件类型、格式与工程归属。缺失表示没有绑定，
+// 已有但无效的记录必须显式报告过期。
 func readCompilerBinding(project, file string) (*compilerBinding, error) {
 	if file == "" {
 		return nil, nil
@@ -78,6 +82,8 @@ func readCompilerBinding(project, file string) (*compilerBinding, error) {
 	return &b, nil
 }
 
+// localCompilerCommand 处理本机编译器的列举、查询、绑定与解绑。列举阶段只发现候选，
+// 绑定时才打开快照并执行自检。
 func localCompilerCommand(ctx context.Context, name string, o options, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) > 1 || name != "bind" && len(o.positional) > 0 {
 		return usageError("compiler %s 参数过多", name)
@@ -165,6 +171,7 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 		if err != nil {
 			return err
 		}
+		// 只有通过自检的候选才可持久化。先释放本轮打开的工具链，再将路径、版本和摘要写入用户配置。
 		binding = &compilerBinding{Format: 1, Project: project, Compiler: *t.Local, Digest: t.ID, Version: t.Version}
 		if err := t.Close(); err != nil {
 			return err
@@ -192,6 +199,8 @@ func localCompilerCommand(ctx context.Context, name string, o options, out, errO
 	return err
 }
 
+// probeLocalCompiler 按绝对路径、候选编号、编译器系列或自动规则筛选本机组合。
+// 依次限时试编译，返回首个成功实例，由调用方负责关闭。
 func probeLocalCompiler(ctx context.Context, root, cache, selector, target string, o options, errOut io.Writer) (*toolchain.Tools, error) {
 	if selector == "" {
 		return nil, usageError("编译器选择不能为空")
@@ -223,6 +232,7 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 		if o.showProgress() {
 			fmt.Fprintf(errOut, "检查本机 %s（%s）\n", c.Family, c.CC)
 		}
+		// 每个候选单独限时，单个驱动无响应时仍可尝试后续候选。调用方取消或工具链不可信则停止尝试。
 		trial, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		t, err := toolchain.OpenLocalSnapshot(trial, cache, root, c, o.repairSnapshot)
 		if err == nil {
@@ -246,8 +256,8 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 	return nil, withHint(fmt.Errorf("TOOLCHAIN_MISSING: 未找到本机编译器 %q（%s）", selector, cmp.Or(target, "当前主机")), "用 cpx compiler list 查看候选，或用 --compiler default 恢复默认选择")
 }
 
-// Called once before target resolution. Explicit targets and named environments
-// retain their ABI. A project binding does not redirect an unrelated target.
+// selectLocalCompiler 在目标解析前应用本次选择或本机工程绑定。
+// 显式目标和命名环境确定的 ABI 不会被不相关的本机绑定改写。
 func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *resolve.Options, errOut io.Writer) error {
 	defer timings.Start(ctx, timings.Toolchain)()
 	if o.checkedCompiler != nil {
@@ -255,6 +265,7 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 	}
 	root = cmp.Or(o.compilerRoot, root)
 	selector, target := o.values["compiler"], o.values["target"]
+	// 显式要求默认工具链时忽略持久化绑定。交叉目标与 WASI 也走各自的工具链选择流程。
 	if selector == "default" || selector == "bundled" {
 		return nil
 	}
@@ -289,6 +300,8 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 		if binding == nil || target != "" && binding.Compiler.Target != target {
 			return nil
 		}
+		// 从绑定的候选重新打开工具链快照，核对当前摘要。发生变动时要求重新绑定，
+		// 避免悄悄切换编译器。
 		t, err = toolchain.OpenLocalSnapshot(ctx, opt.CacheDir, root, binding.Compiler, o.repairSnapshot)
 		if err == nil && t.ID != binding.Digest {
 			err = errors.Join(errors.New("工具链摘要已变化"), t.Close())
@@ -312,6 +325,8 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 			}
 		}
 	}
+	// 将工具链实际支持的目标传给解析器，同时记录本次是否已经试编译，
+	// 供配置流程判断是否仍需自检。
 	opt.Target = t.Target
 	opt.LocalMSVC = t.Target == model.MSVCTarget
 	o.checkedCompiler = t

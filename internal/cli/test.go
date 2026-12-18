@@ -21,6 +21,8 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// productRunner 汇集运行程序和测试共用的工具链、参数、WASI 授权及已准备模块。
+// 每个并发测试另行传入自己的目录和输入输出。
 type productRunner struct {
 	executable      string
 	grants          wasirun.Grants
@@ -33,6 +35,8 @@ type productRunner struct {
 	args            []string
 }
 
+// execute 先为构建产物创建可运行的分发目录，持有租约直到执行结束。
+// 超时和返回的运行耗时从打包完成后开始计算。
 func (r productRunner) execute(ctx context.Context, name string, p build.Product, dir string, stdin io.Reader, timeout time.Duration, out, errOut io.Writer) (path string, elapsed time.Duration, resultErr error) {
 	path, release, err := bundle.CreateLeasedContext(ctx, r.root, r.target, p, r.tools)
 	if err != nil {
@@ -58,8 +62,8 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 	child.Dir, child.Stdin = dir, stdin
 	child.Stdout, child.Stderr = out, errOut
 	child.Env = bundle.RunEnvironment(child.Environ(), r.target)
-	// Host-side scripts can invoke the same cpx even when it is outside PATH.
-	// WASI applications receive only their explicitly granted environment.
+	// 在 PATH 之外启动的 cpx 也能由宿主脚本通过 CPX_EXECUTABLE 找回。WASI 分支已提前返回，
+	// 只接收显式授权的环境变量。
 	if r.executable != "" {
 		child.Env = append(child.Env, "CPX_EXECUTABLE="+r.executable)
 	}
@@ -79,6 +83,8 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 	return path, time.Since(started), nil
 }
 
+// testResult 保存单个测试的输出和执行状态。退出码使用指针区分正常退出零与没有退出码，
+// failure 只用于进程内错误传递。
 type testResult struct {
 	Package  string `json:"package"`
 	Name     string `json:"name"`
@@ -93,6 +99,8 @@ type testResult struct {
 	failure  error
 }
 
+// testReport 以固定顺序汇总各目标的测试结果，
+// 附带本次目标平台、配置和可选的本机编译器身份。
 type testReport struct {
 	Compiler        *toolchain.Candidate `json:"compiler,omitempty"`
 	ToolchainDigest string               `json:"toolchain_digest,omitempty"`
@@ -106,6 +114,8 @@ type testReport struct {
 	Tests           []testResult         `json:"tests"`
 }
 
+// runTests 按包名和测试名预排结果，再由有限数量的工作协程领取任务。
+// 最终汇报和首个失败的选择不依赖并发完成顺序。
 func runTests(ctx context.Context, runner productRunner, products []build.Product, profile string, started time.Time, o options, out, errOut io.Writer) (string, error) {
 	ordered := slices.Clone(products)
 	slices.SortFunc(ordered, func(a, b build.Product) int {
@@ -118,6 +128,7 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 	if runner.tools != nil && runner.tools.Local != nil {
 		report.Compiler, report.ToolchainDigest = runner.tools.Local, runner.tools.ID
 	}
+	// 先把全部目标标为跳过。仅构建、提前结束或取消时，未执行的目标仍会出现在报告中。
 	for i, product := range ordered {
 		report.Tests[i] = testResult{Package: product.Package, Name: product.Name, Path: product.Path, Status: "skipped"}
 	}
@@ -125,11 +136,12 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 	if !noRun {
 		workers := min(len(ordered), max(1, o.jobs))
 		if workers > 1 && platform.IsWASI(runner.target) {
+			// 并行执行多个 WASI 测试时平分模块编译预算，避免每个测试都按整机并行度再启动编译任务。
 			runner.compilerWorkers = max(1, runtime.GOMAXPROCS(0)/workers)
 		}
 		var stdin io.Reader
-		// Timed tests need their own process group on Unix. A controlling
-		// terminal's input would otherwise keep them in the caller's group.
+		// 只有串行且不限时的测试才接入终端输入。Unix 上限时测试需要独立进程组，
+		// 控制终端输入会让它留在调用方的进程组中。
 		if workers == 1 && o.timeout == 0 {
 			stdin = os.Stdin
 		}
@@ -139,6 +151,7 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 		for range workers {
 			group.Go(func() {
 				for {
+					// 互斥锁只保护任务分配和停止标记。领取后独占对应结果槽位，执行期间不占锁。
 					mu.Lock()
 					if stopped || next == len(ordered) || ctx.Err() != nil {
 						mu.Unlock()
@@ -149,6 +162,7 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 					mu.Unlock()
 					result := runTest(ctx, runner, ordered[i], stdin, o.timeout)
 					if result.failure != nil && o.values["fail-fast"] != "" {
+						// 快速失败只阻止继续分派任务，已经开始的测试仍会收集自己的结果。
 						mu.Lock()
 						stopped = true
 						mu.Unlock()
@@ -185,6 +199,8 @@ func runTests(ctx context.Context, runner productRunner, products []build.Produc
 	return subject, errors.Join(firstFailure, writeTestText(out, errOut, report, noRun, o.values["quiet"] != "", o.color, duration))
 }
 
+// runTest 隔离捕获单个测试的两个输出流，分别识别宿主进程和 WASI 模块的退出错误，
+// 并独立记录是否超时。
 func runTest(ctx context.Context, runner productRunner, product build.Product, stdin io.Reader, timeout time.Duration) testResult {
 	var stdout, stderr bytes.Buffer
 	path, elapsed, err := runner.execute(ctx, "test", product, product.Directory, stdin, timeout, &stdout, &stderr)
@@ -210,6 +226,8 @@ func runTest(ctx context.Context, runner productRunner, product build.Product, s
 	return result
 }
 
+// writeTestText 按报告顺序回放每项测试的标准输出和错误输出。静默模式仅隐藏状态与汇总，
+// 未运行时只列出产物路径。
 func writeTestText(out, errOut io.Writer, report testReport, noRun, quiet bool, colorMode string, duration time.Duration) error {
 	ui := newTerminalUI(out, colorMode)
 	for _, result := range report.Tests {

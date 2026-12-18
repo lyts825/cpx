@@ -10,6 +10,8 @@ import (
 	"cpx/internal/registry"
 )
 
+// packPortCommand 将配方、源码、预编译产物和签名选项交给稀疏仓库打包流程。
+// 按实际生成的对象报告摘要和各变体的收据证据。
 func packPortCommand(ctx context.Context, recipeDir string, o options, out io.Writer) error {
 	destination := o.values["registry-dir"]
 	if destination == "" {

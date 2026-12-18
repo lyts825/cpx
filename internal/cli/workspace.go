@@ -13,16 +13,18 @@ import (
 	"cpx/internal/platform"
 )
 
+// errNoProject 区分未发现工程和发现工程后读取失败的情况，
+// 只有前者可以继续尝试独立环境等入口。
 var errNoProject = errors.New("未发现 cpx.toml")
 
+// projectRoot 复用工作区发现规则，只返回共享清单和锁文件所在的根目录。
 func projectRoot(start string) (string, error) {
 	root, _, err := projectContext(start)
 	return root, err
 }
 
-// projectContext locates the workspace root and, when invoked from inside a
-// workspace member directory without an explicit --project override, identifies
-// that member's package name so commands like `cpx add` work without -p.
+// projectContext 从目录或指定的 cpx.toml 向上查找工程根。最近的清单若属于上层工作区，
+// 返回工作区根。只有未传 --project 时才推断成员包名，便于在子目录执行 add 等命令。
 func projectContext(start string) (string, string, error) {
 	explicit := start != ""
 	if start == "" {
@@ -41,6 +43,7 @@ func projectContext(start string) (string, string, error) {
 			return "", "", usageError("项目路径 %q 应指向目录或 cpx.toml", start)
 		}
 		dir = filepath.Dir(dir)
+		// 文件名的大小写比较只是初筛，还要核实用户指定的文件与实际会打开的清单是同一个文件。
 		canonical, err := os.Stat(filepath.Join(dir, "cpx.toml"))
 		if err != nil {
 			return "", "", err
@@ -52,6 +55,8 @@ func projectContext(start string) (string, string, error) {
 
 	var nearest string
 	var nearestInfo os.FileInfo
+	// 保留首次找到的工程作为候选，继续向上检查是否有清单将它明确列为成员，
+	// 避免无关的上级工程截获请求。
 	for current := dir; ; current = filepath.Dir(current) {
 		manifest := filepath.Join(current, "cpx.toml")
 		info, err := os.Stat(manifest)
@@ -86,6 +91,7 @@ func projectContext(start string) (string, string, error) {
 	return nearest, "", nil
 }
 
+// readPackageName 为默认成员选择读取包名，无法提取时返回空串，把完整清单诊断留给解析器。
 func readPackageName(file string) string {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -102,13 +108,14 @@ func readPackageName(file string) string {
 	return doc.Package.Name
 }
 
+// listsMember 判断上层工作区是否列出了当前工程。过滤不安全的相对路径后按目录身份比较，
+// 避免仅凭路径字符串判定归属。
 func listsMember(dir, file string, member os.FileInfo) bool {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return false
 	}
-	// Discover membership independently of other fields. The resolver validates
-	// the selected manifest and reports errors with the workspace context.
+	// 这里只解析成员列表，选定工作区后由解析器结合工程上下文报告其他字段的问题。
 	var doc struct {
 		Workspace struct {
 			Members []string `toml:"members"`
@@ -130,6 +137,8 @@ func listsMember(dir, file string, member os.FileInfo) bool {
 	return false
 }
 
+// cacheDirectory 依次采用命令行参数、CPX_CACHE_DIR 或平台默认缓存目录，
+// 并在交给后续阶段前转成绝对路径。
 func cacheDirectory(value string) (string, error) {
 	if value == "" {
 		value = os.Getenv("CPX_CACHE_DIR")

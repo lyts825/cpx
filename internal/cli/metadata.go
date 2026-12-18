@@ -18,6 +18,8 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// metadataResult 为外部工具提供带版本号的工作区和依赖图数据。
+// 环境与运行时字段仅在对应的格式版本中填充。
 type metadataResult struct {
 	Environment   *metadataEnvironment `json:"environment,omitempty"`
 	SchemaVersion int                  `json:"schema_version"`
@@ -25,6 +27,8 @@ type metadataResult struct {
 	Graphs        []metadataGraph      `json:"graphs"`
 }
 
+// metadataEnvironment 将当前环境选择与磁盘状态放在一起。
+// 只有匹配且可用的已创建环境才附带安装索引和组件数据。
 type metadataEnvironment struct {
 	Selection    *environmentSelection `json:"selection"`
 	Path         string                `json:"path"`
@@ -39,12 +43,15 @@ type metadataEnvironment struct {
 	Installation *envshim.Installation `json:"installation,omitempty"`
 }
 
+// metadataToolchain 以工具链类型、编译目标和内容摘要描述环境实际绑定的编译器。
 type metadataToolchain struct {
 	Flavor string `json:"flavor"`
 	Target string `json:"compiler_target"`
 	Digest string `json:"digest"`
 }
 
+// environmentMetadata 检查所选项目环境的归属、时效和配置。
+// 不存在、已过期及与本次选择不同分别返回可区分的状态。
 func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 	if o.selection == nil {
 		if err := o.selectEnvironment(root); err != nil {
@@ -77,6 +84,8 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 	item.Generation = info.Generation
 	item.Toolchain = &metadataToolchain{Flavor: info.Toolchain.Flavor, Target: info.Toolchain.CompilerTarget, Digest: info.Toolchain.Digest}
 	s := o.selection.Settings
+	// 先判断已登记环境本身是否过期，再比较本次命令的选择，
+	// 避免把临时切换配置误报为已安装环境损坏。
 	switch {
 	case info.Stale:
 		item.State = "stale"
@@ -98,18 +107,23 @@ func environmentMetadata(root string, o options) (*metadataEnvironment, error) {
 	return item, nil
 }
 
+// metadataWorkspace 记录工程根、声明的成员路径和可选的命名环境列表。
 type metadataWorkspace struct {
 	Root         string   `json:"root"`
 	Members      []string `json:"members"`
 	Environments []string `json:"environments,omitempty"`
 }
 
+// metadataGraph 为依赖树的公共图字段补充生效配置和包级构建信息，
+// 可通过节点 ID 关联两类数据。
 type metadataGraph struct {
 	treeGraphResult
 	Profile  string            `json:"profile"`
 	Packages []metadataPackage `json:"packages"`
 }
 
+// metadataPackage 区分包声明的可选特性与节点实际启用的特性，
+// 并给出工作区归属、目标及预编译状态。
 type metadataPackage struct {
 	ID                 string            `json:"id"`
 	PairedDependencies map[string]string `json:"paired_dependencies,omitempty"`
@@ -120,6 +134,8 @@ type metadataPackage struct {
 	Prebuilt           metadataPrebuilt  `json:"prebuilt"`
 }
 
+// metadataTarget 描述应用平台条件与配置后的目标接口，
+// 区分公开和私有编译选项、链接输入、运行文件及导出声明。
 type metadataTarget struct {
 	Name            string              `json:"name"`
 	Kind            string              `json:"kind"`
@@ -136,8 +152,8 @@ type metadataTarget struct {
 	Runtime         *metadataRuntime    `json:"runtime,omitempty"`
 }
 
-// The declarations describe what the application can request. They do
-// not grant access, nor expose a user's host paths or environment values.
+// metadataRuntime 说明应用可以请求的运行能力。这里只展示声明，不授予实际访问权限，
+// 也不包含用户授权的宿主路径或环境变量值。
 type metadataRuntime struct {
 	Runner      string                 `json:"runner"`
 	ABI         string                 `json:"abi,omitempty"`
@@ -146,6 +162,8 @@ type metadataRuntime struct {
 	Descriptor  string                 `json:"descriptor,omitempty"`
 }
 
+// runtimeMetadata 仅为程序和测试目标提供运行方式。
+// WASI 目标还列出 ABI、线程模式、权限声明和已经存在的描述文件。
 func runtimeMetadata(triple string, t metadataTarget, permissions *model.WASIPermissions) *metadataRuntime {
 	if t.Kind != "bin" && t.Kind != "test" {
 		return nil
@@ -165,12 +183,16 @@ func runtimeMetadata(triple string, t metadataTarget, permissions *model.WASIPer
 	return r
 }
 
+// metadataPrebuilt 区分源码构建、存在可选预编译产物和已选中具体变体。
+// 仅选中时提供其根路径和摘要。
 type metadataPrebuilt struct {
 	Status string `json:"status"`
 	Root   string `json:"root,omitempty"`
 	SHA256 string `json:"sha256,omitempty"`
 }
 
+// printMetadata 按目标图收集依赖与构建元数据。格式 2 在原有图结构上增加环境和运行时信息，
+// 格式 1 保持原输出边界。
 func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph, o options) error {
 	report := metadataResult{SchemaVersion: 1,
 		Workspace: metadataWorkspace{Root: root, Members: []string{}},
@@ -207,8 +229,8 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 				if _, seen := profiles[edge.ID]; seen {
 					continue
 				}
-				// Native generators are separate host builds. Their libraries
-				// inherit the generator profile, just as in the build planner.
+				// 普通依赖沿用引入方的配置。原生生成器另起宿主构建，其依赖库也继承生成器的配置，
+				// 与构建计划保持一致。
 				profiles[edge.ID] = nodeProfile
 				if edge.BuildOnly {
 					profiles[edge.ID], profileErr = model.EffectiveWorkspaceProfile(profileName, manifest.Profiles, graph.Nodes[edge.ID].Manifest.Profiles)
@@ -227,6 +249,7 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 				pkg.Prebuilt.Status = "available"
 			}
 			nodeGraph := graph
+			// 宿主工具按宿主平台筛选条件和目标。使用图的副本，避免影响后续目标平台节点的计算。
 			if strings.HasPrefix(id, "host:") {
 				nodeGraph.Target = graph.Host
 			}
@@ -252,6 +275,8 @@ func printMetadata(out io.Writer, root, profileName string, graphs []model.Graph
 	return writeJSON(out, report)
 }
 
+// metadataTargetFor 将目标声明、构建配置和匹配的平台行合并为实际编译接口，
+// 再按预编译组件或当前构建视图补全产物位置。
 func metadataTargetFor(root string, graph model.Graph, node *model.Node, name string, target model.Target, profile model.Profile) metadataTarget {
 	t := metadataTarget{Name: target.Name, Kind: target.Kind, CXXStandard: target.CXXStandard, Export: target.Export,
 		PublicIncludes: append([]string{}, target.PublicHeaders...), PrivateIncludes: append([]string{}, target.IncludeDirs...),
@@ -269,6 +294,7 @@ func metadataTargetFor(root string, graph model.Graph, node *model.Node, name st
 	}
 	t.PrivateDefines = profile.PrivateDefines(t.PrivateDefines, t.PublicDefines)
 	if node.Prebuilt != nil {
+		// 选中的预编译组件提供实际安装的公开头文件、宏与库路径。声明里已有的导出设置仍优先保留。
 		if component, ok := node.Prebuilt.Components[name+"/"+target.Name]; ok {
 			file := func(name string) string {
 				if name == "" {
@@ -290,6 +316,7 @@ func metadataTargetFor(root string, graph model.Graph, node *model.Node, name st
 			}
 		}
 	}
+	// 宿主工具和预编译组件不使用目标平台的普通构建视图，不能按该视图推断它们的输出路径。
 	if node.Prebuilt == nil && !strings.HasPrefix(node.ID, "host:") {
 		t.Output, t.ImportLibrary = build.ActiveArtifactPaths(root, graph, node.ID, t.Name, t.Kind, profile.Name)
 		if model.LibraryTarget(t.Kind) {

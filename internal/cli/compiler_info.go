@@ -11,6 +11,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// compilerInfo 不运行编译器或安装工具链，
+// 仅根据本机绑定、文件状态和缓存描述报告所选目标的配置与版本约束。
 func compilerInfo(root string, b *compilerBinding, o options, out io.Writer) error {
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {
@@ -21,6 +23,7 @@ func compilerInfo(root string, b *compilerBinding, o options, out io.Writer) err
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", target)
 	}
 	var d toolchain.Description
+	// 工程存在绑定并不代表本次目标会使用它。显式选择其他目标时展示相应的默认工具链。
 	active := b != nil && (target == "" || target == b.Compiler.Target)
 	if active {
 		c := b.Compiler
@@ -48,6 +51,7 @@ func compilerInfo(root string, b *compilerBinding, o options, out io.Writer) err
 		return err
 	}
 	pin := pins.ForTarget(d.Target)
+	// 只有版本和摘要都可用时才比较约束，缺少证据时保持“待校验”，避免将未知状态显示为不匹配。
 	var matches *bool
 	if pin != nil && d.Digest != "" && d.Version != "" {
 		ok := pin.SHA256 == d.Digest && pin.Version == d.Version && pin.Flavor == d.Flavor

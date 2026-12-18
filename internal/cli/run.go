@@ -1,3 +1,5 @@
+// Package cli 解析 cpx 命令并协调工作区、依赖解析、构建与执行。
+// 命令结果和进度诊断分别写入调用方提供的输出流，退出状态由入口程序根据错误分类决定。
 package cli
 
 import (
@@ -31,24 +33,33 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// phaseError 为底层未带诊断码的错误记录失败阶段。保留原始错误链，
+// 便于上层提取更具体的原因。
 type phaseError struct {
 	code string
 	err  error
 }
 
-// TargetError preserves the selected native target and requested build target
-// for diagnostics after resolution.
+// TargetError 在解析完成后的错误中保留已选目标三元组及请求的构建目标，
+// 供诊断输出补充上下文。
 type TargetError struct {
 	Triple, Subject string
 	cause           error
 }
 
+// Error 沿用底层错误文本，目标信息由展示层统一补充。
 func (e *TargetError) Error() string { return e.cause.Error() }
+
+// Unwrap 允许调用方继续匹配目标选择之后发生的具体错误。
 func (e *TargetError) Unwrap() error { return e.cause }
 
+// Error 将阶段代码与可读错误分开，避免阶段名称掩盖底层诊断。
 func (e *phaseError) Error() string { return e.err.Error() }
+
+// Unwrap 暴露原始错误，使分类逻辑可以穿过阶段包装检查原因。
 func (e *phaseError) Unwrap() error { return e.err }
 
+// phase 仅给非空错误补充阶段信息，成功路径仍返回 nil。
 func phase(code string, err error) error {
 	if err == nil {
 		return nil
@@ -58,8 +69,8 @@ func phase(code string, err error) error {
 
 var diagnostic = regexp.MustCompile(`(?:^|[[:space:]])([A-Z][A-Z0-9_]+):`)
 
-// Classify maps a diagnostic to the published process exit status. The inner
-// package can provide a more specific cause, e.g. a bad archive during build.
+// Classify 将诊断映射为对外约定的退出状态。优先采用错误链中明确的诊断码，
+// 例如构建阶段也可能报告归档校验失败。
 func Classify(err error) (string, int) {
 	if code := diagnosticCode(err); code != "" {
 		return code, statusFor(code)
@@ -72,10 +83,11 @@ func Classify(err error) (string, int) {
 	return code, statusFor(code)
 }
 
+// diagnosticCode 从外向内查找可识别的诊断码。
+// 遇到 errors.Join 合并的错误时按各分支原有顺序查找。
 func diagnosticCode(err error) string {
 	for err != nil {
-		// Tool stderr and quoted source lines follow the error heading. Only
-		// the heading of each cause can supply a cpx diagnostic code.
+		// 只解析每层错误的首行，避免把后续编译器输出或引用的源码误当作 cpx 诊断码。
 		heading, _, _ := strings.Cut(err.Error(), "\n")
 		for _, fields := range diagnostic.FindAllStringSubmatch(heading, -1) {
 			if statusFor(fields[1]) != 0 {
@@ -95,6 +107,8 @@ func diagnosticCode(err error) string {
 	return ""
 }
 
+// statusFor 按参数与配置、资源缺失、完整性失败、执行失败划分退出状态。
+// 零值表示代码未被识别，供上层继续查找。
 func statusFor(code string) int {
 	switch code {
 	case "OFFLINE_OBJECT_MISSING", "OFFLINE_TOOL_UNSUPPORTED", "TOOLCHAIN_MISSING", "TARGET_RESOURCE_MISSING", "COMPILER_BINDING_STALE",
@@ -119,8 +133,8 @@ func statusFor(code string) int {
 	}
 }
 
-// DiagnosticSummary supplies a consistent heading while preserving the original
-// diagnostic code and compiler, operating system or resolver detail.
+// DiagnosticSummary 为诊断选择简短的中文标题。
+// 具体错误码和编译器、系统或解析器给出的细节由调用方另行输出。
 func DiagnosticSummary(code string) string {
 	switch code {
 	case "USAGE":
@@ -152,11 +166,12 @@ func DiagnosticSummary(code string) string {
 	}
 }
 
+// Run 在没有外部取消信号时运行一条命令，保留标准输出和诊断输出的独立通道。
 func Run(args []string, out, errOut io.Writer) error {
 	return RunContext(context.Background(), args, out, errOut)
 }
 
-// RunContext executes a CLI command with cancellation for native work.
+// RunContext 提取全局参数并将可取消的上下文传给命令执行层，解析失败时不会启动后续工作。
 func RunContext(ctx context.Context, args []string, out, errOut io.Writer) error {
 	inv, err := ParseInvocation(args)
 	if err != nil {
@@ -165,6 +180,8 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) error
 	return inv.RunContext(ctx, out, errOut)
 }
 
+// RunContext 分发已解析的调用。先处理无需工程的命令，再定位工程与环境，
+// 最后在共享缓存租约内执行依赖或构建操作。
 func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (resultErr error) {
 	if inv.Color == "" {
 		inv.Color = "auto"
@@ -191,6 +208,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if !found {
 		return withHint(usageError("未知命令 %q", name), suggestCommand(name))
 	}
+	// 带子命令的入口各自解析下一层选项，不能先用顶层选项表消费它们的参数。
 	switch name {
 	case "help":
 		return helpArgs(out, inv.Color, true, args[1:])
@@ -221,6 +239,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		commandHelp(out, cmd, inv.Color, o.helpLong)
 		return nil
 	}
+	// 守护进程收到的请求要恢复客户端提供的上下文。只有普通客户端才按 --daemon 转发，
+	// 避免请求被再次转发。
 	if request, ok := ctx.Value(daemonBuildKey{}).(daemonBuild); ok {
 		if err := request.apply(&o); err != nil {
 			return err
@@ -260,6 +280,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	case "exec", "shell":
 		return envExecute(ctx, name, o, inv.Executable, out, errOut)
 	}
+	// 直接执行已有模块时没有工程解析阶段，逐项限制可用参数，防止构建或依赖选项被悄悄忽略。
 	if name == "run" && len(o.positional) > 0 && strings.EqualFold(filepath.Ext(o.positional[0]), ".wasm") && o.values["script"] == "" {
 		if len(o.positional) != 1 {
 			return usageError("WASI 应用参数放在 -- 后面")
@@ -276,7 +297,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if name == "run" && o.vmOptions() && (o.values["script"] != "" || o.values["cmake"] != "" || len(o.positional) > 0 && isScriptPath(o.positional[0])) {
 		return usageError("执行引擎、运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
-	// Handle script mode for add/remove/run before project validation.
+	// 脚本自带依赖声明。先分流脚本的编辑与运行命令，避免要求脚本所在目录必须有工程清单。
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
 		if name == "add" && len(o.positional) == 0 && o.values["path"] == "" {
 			return usageError("用法  cpx %s", cmd.usage)
@@ -338,7 +359,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return cleanProjectCommand(ctx, o, out)
 	}
 
-	// Command-specific option validation before opening workspace/cache.
+	// 在打开工作区和缓存前检查命令特有的参数组合，减少无效请求产生的磁盘操作。
 	if name == "metadata" && o.values["format-version"] != "1" && o.values["format-version"] != "2" {
 		return usageError("metadata 需要 --format-version 1 或 2")
 	}
@@ -380,6 +401,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if dependencyEdit && o.values["env"] != "" {
 		return standaloneEnvDependencyCommand(ctx, o.values["env"], name, o, inv.Executable, out, errOut)
 	}
+	// build 和 run 可以从工程清单或 CMake 入口启动。其余命令仍按 cpx 工作区规则寻找根目录。
 	cmakeEntry := name == "build" || name == "run"
 	var root, activeMember string
 	if cmakeEntry {
@@ -407,6 +429,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 
 	if err != nil {
+		// 仅在没有显式工程且确实未发现工程时回退到激活的独立环境。损坏的工程不能被环境回退掩盖。
 		if dependencyEdit && o.values["project"] == "" && errors.Is(err, errNoProject) && os.Getenv("CPX_ENV") != "" {
 			return standaloneEnvDependencyCommand(ctx, os.Getenv("CPX_ENV"), name, o, inv.Executable, out, errOut)
 		}
@@ -421,7 +444,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			fmt.Fprintf(errOut, "warning[ENV_STALE]: 本次操作使用工程清单 %s\n", filepath.Join(root, "cpx.toml"))
 		}
 	}
-	// Without a named filter, explain must work even for a broken manifest.
+	// 未指定命名环境的 explain 直接读取历史记录，即使当前清单损坏也应能解释上次构建。
 	if !dependencyEdit && (name != "explain" || o.values["env-name"] != "") && o.values["all-targets"] == "" && exportOfflinePath == "" {
 		if err := o.selectEnvironment(root); err != nil {
 			return err
@@ -430,7 +453,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if (name == "run" && o.vmOptions() || name == "test" && o.wasiOnlyOptions()) && !model.IsWASI(o.values["target"]) {
 		return usageError("执行引擎、运行权限、线程上限和运行超时仅适用于 WASI 应用")
 	}
-	// Auto-infer workspace member from cwd when not explicitly specified.
+	// 仅在没有显式指定工程时从当前目录推断成员。编辑依赖与选择构建目标使用不同的成员参数。
 	if activeMember != "" && o.values["project"] == "" {
 		if (name == "add" || name == "remove") && o.values["package"] == "" {
 			o.values["package"] = activeMember
@@ -445,6 +468,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if err != nil {
 		return err
 	}
+	// 保持共享租约直到命令及其延迟清理结束，防止并发清理删除仍在使用的源码或工具链。
 	ctx, release, err := platform.LeaseCacheContext(ctx, cache, platform.SharedLease)
 	if err != nil {
 		return phase("CACHE_FAILED", err)
@@ -481,7 +505,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	var report resolve.ResolutionReport
 	opt.Report, opt.Progress, opt.WorkspacePackage = &report, o.downloadProgress(errOut), workspacePackage
 	if name == "add" {
-		opt.Features = nil // add --features applies to the dependency, not the workspace root.
+		opt.Features = nil // add 的特性参数属于新增依赖，不应传给工作区根包。
 	}
 	if opt.Target != "" && !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
@@ -505,6 +529,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		err = maybeAutoRefreshProjectEnv(ctx, root, opt, o, inv.Executable, errOut, err)
 		return writeDependencyResult(out, errOut, o, name, lock, report, err)
 	case "lock":
+		// 预览只计算锁文件变化。检查模式也不自动刷新项目环境，以免只读校验触发额外写入。
 		if o.values["dry-run"] != "" {
 			err := resolve.PreviewLock(root, opt)
 			return writeLockResult(out, errOut, o, lock, report, false, err)
@@ -578,6 +603,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 }
 
+// resolveOptions 将 CLI 选项转换为解析器输入。显式仓库目录优先于环境变量，
+// 进入解析器之前固定成绝对路径。
 func (o options) resolveOptions(ctx context.Context, cache string) (resolve.Options, error) {
 	dir := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
 	if dir != "" {
@@ -609,6 +636,7 @@ func (o options) resolveOptions(ctx context.Context, cache string) (resolve.Opti
 	}, nil
 }
 
+// helpArgs 按命令路径深度选择总览、命令或子命令帮助。未知名称沿用实际执行时的拼写提示。
 func helpArgs(out io.Writer, colorMode string, long bool, args []string) error {
 	switch len(args) {
 	case 0:
@@ -640,6 +668,8 @@ func helpArgs(out io.Writer, colorMode string, long bool, args []string) error {
 	}
 }
 
+// initCommand 根据模板创建脚本、初始化当前目录或创建新工程，
+// 按产物种类给出首次运行或测试命令。
 func initCommand(o options, out, errOut io.Writer) error {
 	template, err := newProjectTemplate(o)
 	if err != nil {
@@ -695,6 +725,8 @@ func initCommand(o options, out, errOut io.Writer) error {
 	return nil
 }
 
+// validateLockOptions 在读锁前排除互斥的预览、校验和升级模式，
+// 避免同一次操作既要求保持锁定又要求重新选版。
 func validateLockOptions(o options) error {
 	check := o.values["check"] != ""
 	locked := o.values["locked"] != ""
@@ -716,6 +748,8 @@ func validateLockOptions(o options) error {
 	return nil
 }
 
+// validateExportOptions 区分 SDK 安装前缀与离线镜像两种导出模式。只有后者返回非空路径，
+// 并受单独的选项白名单约束。
 func validateExportOptions(o options) (string, error) {
 	output := o.values["output"]
 	offlineMirror := o.values["offline-mirror"]
@@ -742,6 +776,8 @@ func validateExportOptions(o options) (string, error) {
 	return offlineMirror, nil
 }
 
+// workspaceTargetScope 从“包名/*”中提取工作区作用范围并检查与显式成员是否冲突。
+// tree 的路径身份保留给依赖查询处理。
 func workspaceTargetScope(command, mode, selector, workspacePackage string) (string, bool, error) {
 	if command == "tree" && strings.HasPrefix(strings.TrimPrefix(selector, "host:"), "path:") {
 		return workspacePackage, false, nil
@@ -762,6 +798,7 @@ func workspaceTargetScope(command, mode, selector, workspacePackage string) (str
 	return member, true, nil
 }
 
+// writeResult 仅在上游操作成功时输出结果，避免在已有换行的文本后额外空一行。
 func writeResult(out io.Writer, s string, err error) error {
 	if err != nil {
 		return err
@@ -770,12 +807,16 @@ func writeResult(out io.Writer, s string, err error) error {
 	return err
 }
 
+// releaseAfter 供 defer 合并租约释放失败和原有错误，
+// 保留主操作的诊断以及清理阶段的失败原因。
 func releaseAfter(result *error, release func() error) {
 	if err := release(); err != nil {
 		*result = errors.Join(*result, phase("CACHE_FAILED", err))
 	}
 }
 
+// cleanProjectCommand 按选项分别清理项目环境、分发目录或构建输出。
+// 分发目录仍在使用时报告工作区忙，避免影响运行中的产物。
 func cleanProjectCommand(ctx context.Context, o options, out io.Writer) error {
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
@@ -815,6 +856,8 @@ func cleanProjectCommand(ctx context.Context, o options, out io.Writer) error {
 	return nil
 }
 
+// maxAge 解析缓存保留时长，未指定时使用 30 天。将天折算为小时后再乘 24，
+// 乘法前先排除负值和溢出。
 func maxAge(value string) (time.Duration, error) {
 	if value == "" {
 		return 30 * 24 * time.Hour, nil
@@ -830,6 +873,8 @@ func maxAge(value string) (time.Duration, error) {
 	return duration * multiplier, nil
 }
 
+// sourceFallbackNode 在所有目标图中查找可由锁定源码重建的预编译组件。
+// 去掉宿主前缀后仍对应多个包时放弃自动回退。
 func sourceFallbackNode(graphs []model.Graph, component string) string {
 	id := ""
 	for _, graph := range graphs {
@@ -851,8 +896,8 @@ func sourceFallbackNode(graphs []model.Graph, component string) string {
 	return id
 }
 
-// A failed attempt releases its build view. Retry only a uniquely identified
-// native package whose source is pinned in the lock used for this build.
+// buildWithSourceFallback 仅在自动选择预编译产物、组件归属唯一且源码已锁定时重试。
+// 失败的构建尝试会释放自身视图，成功后的释放函数交给调用方。
 func buildWithSourceFallback[T any](ctx context.Context, graphs []model.Graph, opt resolve.Options, cfg build.Options,
 	o options, errOut io.Writer, attempt func(context.Context, []model.Graph, build.Options) (T, func() error, error)) (T, func() error, error) {
 	for {
@@ -872,6 +917,7 @@ func buildWithSourceFallback[T any](ctx context.Context, graphs []model.Graph, o
 		if opt.SourceFallbacks == nil {
 			opt.SourceFallbacks = make(map[string]bool)
 		}
+		// 为每个包最多回退一次。重解析沿用冻结或锁定模式，防止一次兼容性重试顺带更新依赖版本。
 		opt.SourceFallbacks[id] = true
 		opt.Locked = !opt.Frozen
 		graphs, err = resolve.Project(cfg.Root, opt)
@@ -885,6 +931,8 @@ func buildWithSourceFallback[T any](ctx context.Context, graphs []model.Graph, o
 	}
 }
 
+// buildCommand 汇合构建、同步、导出、运行和测试的公共流程。构建前选定目标和工具链，
+// 构建后由各命令消费产物，再按结果提交锁与视图。
 func buildCommand(ctx context.Context, name, mode, root, executable string, o options, opt resolve.Options, resReport *resolve.ResolutionReport, out, errOut io.Writer) (resultErr error) {
 	if o.checkedCompiler == nil {
 		if err := o.selectLocalCompiler(ctx, root, &opt, errOut); err != nil {
@@ -900,8 +948,8 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		destination := out
 		var report bytes.Buffer
 		out = &report
-		// Publish successful JSON only after committing the lock and build view.
-		// A completed test report also describes unsuccessful child executions.
+		// 先缓冲 JSON，等锁文件和构建视图提交成功后再输出。
+		// 已完成的测试即使有失败用例也要给调用方完整报告。
 		defer func() {
 			if (resultErr == nil || completedTestFailure) && report.Len() != 0 {
 				_, err := report.WriteTo(destination)
@@ -910,7 +958,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}()
 	}
 	if name == "sync" && mode == "deps-only" && o.cmakeGraphs == nil {
-		// Refresh after publishing and releasing the build view, before JSON success.
+		// defer 按逆序执行，先提交并释放构建视图，再刷新项目环境，最后才输出成功报告。
 		defer func(original resolve.Options) {
 			resultErr = maybeAutoRefreshProjectEnv(ctx, root, original, o, executable, errOut, resultErr)
 		}(opt)
@@ -927,6 +975,8 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		selected = o.positional[0]
 	}
 	_, workspaceWildcard := strings.CutSuffix(selected, "/*")
+	// 解析器可能为多个源码对象持有租约。让它们覆盖整个构建和产物使用过程，
+	// 并按取得顺序的逆序释放。
 	var sourceLeases []func() error
 	opt.HoldSource = func(close func() error) { sourceLeases = append(sourceLeases, close) }
 	defer func() {
@@ -934,6 +984,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			releaseAfter(&resultErr, sourceLeases[i])
 		}
 	}()
+	// 暂存解析器给出的提交函数，将锁文件写入推迟到构建视图可发布时，避免失败构建提前改变锁。
 	var commitLock resolve.BuildCommit
 	opt.DeferLockWrite = func(commit resolve.BuildCommit) { commitLock = commit }
 	graphs := o.cmakeGraphs
@@ -954,6 +1005,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		writeResolutionSummary(errOut, o.color, *resReport, false)
 	}
 	if len(graphs) == 0 {
+		// 未点名具体测试时，空测试集也能形成一次完整报告。这里没有构建视图，直接提交可能更新的锁。
 		if name == "test" && (selected == "" || workspaceWildcard) {
 			target := opt.Target
 			if target == "" {
@@ -970,6 +1022,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 		return usageError("%s 没有匹配的目标 %q", name, selected)
 	}
+	// run 只允许执行一个目标。显式的非通配选择若命中多个成员，也要让用户用完整目标名消除歧义。
 	if len(graphs) > 1 && (name == "run" || selected != "" && !workspaceWildcard) {
 		var targets []string
 		for _, graph := range graphs {
@@ -994,6 +1047,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
 	}
+	// 编译器绑定可能来自脚本或外部工程。工具链打开前先检查绑定要求，取得实例后再核对实际身份。
 	pinRoot := cmp.Or(o.compilerRoot, root)
 	tools := o.checkedCompiler
 	if tools == nil || tools.Target != target {
@@ -1037,6 +1091,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		SBOM:             o.values["sbom"] != "",
 		CMakeBridge:      mode == "export" && o.values["cmake"] != "",
 	}
+	// 为即将执行的 WASI 产物保留已准备的模块，构建与运行完成后统一释放。
 	if model.IsWASI(target) && (name == "run" || name == "test" && o.values["no-run"] == "") {
 		buildOpt.PreparedWASI = &wasirun.PreparedModules{}
 		defer releaseAfter(&resultErr, buildOpt.PreparedWASI.Close)
@@ -1052,6 +1107,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	if releaseView != nil {
 		defer releaseAfter(&resultErr, releaseView)
 	}
+	// 锁提交函数可以同时激活视图。没有待提交的锁时只执行视图切换，正常返回才触发默认提交。
 	commitBuild := func() error {
 		if commitLock != nil {
 			return commitLock(activateView)
@@ -1123,8 +1179,8 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		_, err := fmt.Fprintln(out, report.Path)
 		return err
 	}
-	// Bundle directories are keyed by application name. Reject ambiguous
-	// workspace names before any directory can replace another's output.
+	// 分发目录以应用名为键，创建任何目录前先排除不区分大小写的同名目标，
+	// 避免多个工作区成员共享输出位置。
 	publishAll := name == "run" || name == "test" && o.values["no-run"] == "" || mode == "bundle"
 	if publishAll {
 		seen := make(map[string]bool)
@@ -1161,6 +1217,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 		if name == "run" {
 			if o.releaseScript != nil {
+				// 脚本执行前先提交可复用的构建结果并释放脚本租约，避免用户程序运行期间一直占用脚本工程。
 				if err := commitBuild(); err != nil {
 					return err
 				}
@@ -1197,8 +1254,8 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 	return nil
 }
 
-// Multiple independent task graphs can run in a single build. Only the
-// caller knows when all phases have completed successfully.
+// buildProgress 返回动作事件处理器和最终汇总函数。一次构建可能包含多个独立任务图，
+// 只有调用方知道何时能输出整次构建的统计。
 func (o options) buildProgress(w io.Writer, silentOnWarm bool) (func(build.Event), func()) {
 	if !o.showProgress() {
 		return nil, func() {}
@@ -1234,10 +1291,13 @@ func (o options) buildProgress(w io.Writer, silentOnWarm bool) (func(build.Event
 		}
 }
 
+// showProgress 统一判断是否输出面向终端的进度，避免静默模式和结构化结果中混入过程信息。
 func (o options) showProgress() bool {
 	return !o.structured && o.values["quiet"] == "" && o.values["json"] == ""
 }
 
+// downloadProgress 构造下载回调。总长度未知时只展示已接收字节数，
+// 完成后清除动态状态行并保留最终记录。
 func (o options) downloadProgress(w io.Writer) func(registry.FetchProgress) {
 	if !o.showProgress() {
 		return nil
@@ -1261,6 +1321,8 @@ func (o options) downloadProgress(w io.Writer) func(registry.FetchProgress) {
 	}
 }
 
+// toolchainProgress 分别展示内置与独立工具链的解包进度，逐文件进度只刷新交互终端，
+// 完成时报告目标和耗时。
 func (o options) toolchainProgress(w io.Writer) func(toolchain.InstallEvent) {
 	if !o.showProgress() {
 		return nil
@@ -1288,6 +1350,8 @@ func (o options) toolchainProgress(w io.Writer) func(toolchain.InstallEvent) {
 	}
 }
 
+// nativeFailureCode 根据当前命令标记执行前取消等失败，
+// 使运行、测试和一般构建得到各自的诊断码。
 func nativeFailureCode(name string) string {
 	switch name {
 	case "run":
@@ -1299,6 +1363,8 @@ func nativeFailureCode(name string) string {
 	}
 }
 
+// ideReplayCommand 生成 IDE 刷新编译数据库所需的 sync 参数，
+// 沿用当前目标、工具链和解析约束，按名称排序条件以保持结果稳定。
 func ideReplayCommand(executable, root, target, selected string, o options, opt resolve.Options) []string {
 	if executable == "" {
 		executable = "cpx"
@@ -1348,6 +1414,8 @@ func ideReplayCommand(executable, root, target, selected string, o options, opt 
 	return args
 }
 
+// buildTargetFilter 将包名、目标名及命令类型合并成筛选条件。默认构建和导出跳过测试，
+// 显式点名时仍可选择测试目标。
 func buildTargetFilter(command, selected string) func(pkg, name, kind string) bool {
 	member, workspaceWildcard := strings.CutSuffix(selected, "/*")
 	skipTests := (command == "build" || command == "export") && (selected == "" || workspaceWildcard)
@@ -1363,6 +1431,8 @@ func buildTargetFilter(command, selected string) func(pkg, name, kind string) bo
 	}
 }
 
+// selectGraphs 对已有的工程图应用与解析阶段相同的目标筛选规则，
+// 跳过缺少根清单或找不到目标声明的图。
 func selectGraphs(graphs []model.Graph, command, mode, selected string) []model.Graph {
 	result := make([]model.Graph, 0, len(graphs))
 	matches := buildTargetFilter(command, selected)

@@ -15,6 +15,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// cacheCommand 解析全局缓存子命令，区分路径查询、变体核验、按时间回收与整库清空，
+// 按各自的输出约定返回结果。
 func cacheCommand(ctx context.Context, parent command, args []string, inv Invocation, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		commandHelp(out, parent, inv.Color, false)
@@ -79,6 +81,8 @@ func cacheCommand(ctx context.Context, parent command, args []string, inv Invoca
 	}
 }
 
+// purgeCache 请求平台层清空缓存根目录内的条目。预览只报告数量，
+// 缓存正被使用时以工作区忙退出。
 func purgeCache(ctx context.Context, cache string, o options, out io.Writer) error {
 	dry := o.values["dry-run"] != ""
 	count, busy, err := platform.PurgeCache(ctx, cache, dry, registry.RemoveCacheTree)
@@ -99,10 +103,13 @@ func purgeCache(ctx context.Context, cache string, o options, out io.Writer) err
 	return err
 }
 
+// pruneCache 尝试取得独占回收租约，按引用和保留时长清理各类缓存对象。
+// 存在活动使用方时跳过本轮，不打断正在运行的构建。
 func pruneCache(ctx context.Context, cache string, o options, age time.Duration, out io.Writer) (resultErr error) {
 	dry := o.values["dry-run"] != ""
 	start := o.values["project"]
 	root, err := projectRoot(start)
+	// 未明确指定工程时允许在工程外清理全局缓存，显式给出的无效路径则须先报告错误。
 	if err != nil && (start != "" || !errors.Is(err, errNoProject)) {
 		return err
 	}
@@ -126,6 +133,7 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 	if err != nil {
 		return phase("CACHE_FAILED", err)
 	}
+	// 先汇总已登记环境正在引用的组件变体，再回收动作缓存，防止仍在使用的旧变体因超龄而被删除。
 	pinned := map[string]bool{}
 	for _, entry := range environments {
 		for _, id := range entry.Variants {
@@ -141,6 +149,8 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 			return err
 		}
 	}
+	// 同一批环境还会固定工具链。仓库对象与工具链各自解释引用关系，
+	// 共用本轮的时间界限和预览标志。
 	protected := make(map[string]bool, len(environments))
 	for _, entry := range environments {
 		protected[entry.Toolchain] = true
@@ -171,6 +181,7 @@ func pruneCache(ctx context.Context, cache string, o options, age time.Duration,
 			return err
 		}
 	}
+	// 历史构建视图属于具体工程，只有定位到工作区后才能执行这部分清理。
 	if root != "" {
 		count, err := build.PruneViews(ctx, root, dry)
 		if err != nil {

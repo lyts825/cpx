@@ -13,6 +13,8 @@ import (
 	"cpx/internal/version"
 )
 
+// daemonCommand 按缓存目录选取本机服务端点。serve 在当前进程监听，
+// 其余操作作为客户端启动、查询或停止服务，并统一输出状态。
 func daemonCommand(ctx context.Context, parent command, args []string, inv Invocation, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		commandHelp(out, parent, inv.Color, len(args) == 1 && args[0] == "--help")
@@ -73,6 +75,8 @@ func daemonCommand(ctx context.Context, parent command, args []string, inv Invoc
 	return err
 }
 
+// status 查询或请求停止服务。服务不存在视为已停止，
+// 收到停止响应后还要等到生命周期租约释放，确保可安全重启。
 func (e daemonEndpoint) status(ctx context.Context, operation string) (daemonStatus, error) {
 	r, err := e.call(ctx, daemonRequest{Operation: operation}, io.Discard, io.Discard)
 	if errors.Is(err, errDaemonStopped) {
@@ -96,6 +100,8 @@ func (e daemonEndpoint) status(ctx context.Context, operation string) (daemonSta
 	return *r.Status, nil
 }
 
+// start 先尝试复用已有实例，再启动独立子进程。通过状态请求确认就绪，
+// 直到服务可用、进程退出、超时或调用方取消。
 func (e daemonEndpoint) start(ctx context.Context, exe string) (daemonStatus, error) {
 	status, err := e.status(ctx, "status")
 	if err != nil || status.Running {
@@ -104,8 +110,8 @@ func (e daemonEndpoint) start(ctx context.Context, exe string) (daemonStatus, er
 	cmd := exec.Command(exe, "daemon", "serve", "--cache-dir", e.cache)
 	cmd.Dir = e.dir
 	platform.Detach(cmd)
-	// No inherited terminal, stdin or pipes. The child reports readiness
-	// through the authenticated endpoint, after acquiring its lifetime lease.
+	// 子进程不继承控制终端、输入流或调用方管道。取得生命周期租约并能通过端点认证后，
+	// 才算启动成功。
 	if err := cmd.Start(); err != nil {
 		return status, err
 	}
@@ -123,6 +129,8 @@ func (e daemonEndpoint) start(ctx context.Context, exe string) (daemonStatus, er
 				return status, nil
 			}
 		case reason := <-finished:
+			// 同时启动的另一个客户端可能已抢先建立服务。即使本次子进程退出，
+			// 也先检查能否使用已运行的实例。
 			if active, err := e.status(ctx, "status"); err == nil && active.Running {
 				return active, nil
 			}
@@ -137,6 +145,8 @@ func (e daemonEndpoint) start(ctx context.Context, exe string) (daemonStatus, er
 	}
 }
 
+// daemonBuildCommand 将构建参数、工作目录和环境身份发送给本机服务。
+// 服务端返回的构建错误保留自身诊断码，连接故障另归为服务不可用。
 func daemonBuildCommand(ctx context.Context, inv Invocation, o options, out, errOut io.Writer) error {
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {

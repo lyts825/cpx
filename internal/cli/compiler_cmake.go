@@ -19,10 +19,13 @@ import (
 	"cpx/internal/resolve"
 )
 
+// cmakeConfig 绑定 CMake 程序、生成器及其构建工具，用独立子目录隔离不同生成器的缓存。
 type cmakeConfig struct {
 	executable, buildTool, generator, dirName string
 }
 
+// findCMake 按平台选择外部 CMake 生成器。默认先查找 Ninja，再尝试本机 Make 工具，
+// 显式指定时只接受对应组合。
 func findCMake(preferred string) (cmakeConfig, error) {
 	type generator struct{ name, tool, dir string }
 	fallback := generator{"Unix Makefiles", "make", "unix-makefiles"}
@@ -49,6 +52,8 @@ func findCMake(preferred string) (cmakeConfig, error) {
 		"安装与生成器匹配的构建程序，或用 --mode env 只配置编译器环境")
 }
 
+// configureExternalCompiler 在专用工作目录和配置租约内创建编译环境，
+// 返回环境中的驱动入口和工具链文件。未选择外部程序时到此为止。
 func configureExternalCompiler(ctx context.Context, o options, opt resolve.Options, source, root, executable string,
 	cmake cmakeConfig, result *compilerResult, errOut io.Writer) (resultErr error) {
 	work := compilerWorkDir(source, opt.Target, opt.Profile, opt.WorkspacePackage)
@@ -58,6 +63,7 @@ func configureExternalCompiler(ctx context.Context, o options, opt resolve.Optio
 		work = filepath.Join(work, "standalone")
 	}
 	dest := filepath.Join(work, "env")
+	// 配置目录包含工程侧可重建状态，不能与共享缓存互相包含，避免清理任一方时影响另一方。
 	if inside(opt.CacheDir, work) || inside(work, opt.CacheDir) {
 		return usageError("编译器配置目录 %q 与共享缓存重叠", work)
 	}
@@ -94,6 +100,8 @@ func configureExternalCompiler(ctx context.Context, o options, opt resolve.Optio
 	return runCMakeConfigure(ctx, cmake, result, opt.CacheDir, o.showProgress(), errOut)
 }
 
+// runCMakeConfigure 显式指定生成器、构建工具、编译器与配置类型并请求编译数据库。
+// 命令成功后还要核对 CMake 实际记录的编译器路径。
 func runCMakeConfigure(ctx context.Context, cmake cmakeConfig, result *compilerResult, cache string, progress bool, errOut io.Writer) error {
 	m, err := envshim.LoadMetadata(result.Environment)
 	if err != nil {
@@ -113,6 +121,7 @@ func runCMakeConfigure(ctx context.Context, cmake cmakeConfig, result *compilerR
 		"-DCMAKE_CXX_COMPILER:FILEPATH="+filepath.ToSlash(result.CXX),
 		"-DCMAKE_BUILD_TYPE:STRING="+buildType, "-DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON")
 	cmd.Dir = result.Project
+	// 保留环境提供的程序搜索路径，移除宿主注入的编译、链接和生成器选项，避免覆盖本次选择。
 	cmd.Env = envshim.UpdateEnvironment(env.BuildChildEnv(result.Environment, m, os.Environ(), true),
 		map[string]string{"CPX_CACHE_DIR": cache}, []string{"CPX_SHIM_ENV", "CPX_SHIM_TOOL", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
 			"CMAKE_GENERATOR_PLATFORM", "CMAKE_GENERATOR_TOOLSET", "CMAKE_GENERATOR_INSTANCE", "CMAKE_PROJECT_TOP_LEVEL_INCLUDES"})
@@ -136,6 +145,8 @@ func runCMakeConfigure(ctx context.Context, cmake cmakeConfig, result *compilerR
 	return nil
 }
 
+// verifyCMakeCompilers 从 CMakeCache.txt 同时核对 C 和 C++ 驱动。忽略缓存键的类型后缀，
+// Windows 上还允许路径大小写不同。
 func verifyCMakeCompilers(result *compilerResult) error {
 	file, err := os.Open(filepath.Join(result.BuildDir, "CMakeCache.txt"))
 	if err != nil {

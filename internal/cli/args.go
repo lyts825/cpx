@@ -12,12 +12,16 @@ import (
 	"cpx/internal/wasirun"
 )
 
+// command 为命令解析、帮助页和 Shell 补全提供同一份声明。flags 只列允许的选项键，
+// 取值形式由选项规格表定义。
 type command struct {
 	name, group, usage, description string
 	flags, notes, examples          string
 	subcommands                     []command
 }
 
+// projectFlags 多个命令共享选项片段。拼接时保留片段之间的空格，
+// 保证按空白拆分后仍得到独立选项。
 const projectFlags = "project cache-dir registry-dir target"
 const matrixFlags = " features all-features no-default-features condition"
 const lockNetFlags = " locked frozen offline fetch"
@@ -25,7 +29,8 @@ const graphFlags = projectFlags + matrixFlags + lockNetFlags + " quiet workspace
 const buildFlags = graphFlags + " profile release verify-toolchain verbose jobs allow-native-tools prebuilt"
 const compilerFlags = "project target cache-dir profile release workspace-package env-name offline frozen quiet verbose verify-toolchain compiler json"
 
-// Each command declares its options in help order.
+// commands 按帮助页显示顺序登记命令和选项。子命令各自声明 flags，
+// 避免把同组其他操作的权限或输入选项一并开放。
 var commands = []command{
 	{
 		name: "init", group: "项目与依赖",
@@ -334,12 +339,15 @@ var commands = []command{
 	},
 }
 
+// options 保存一条命令的解析结果及执行期间选定的资源。values 保留原始选项值，
+// 重复项与需要校验的数值另存为专用字段。
+// positional 属于 cpx，forward 原样传给子进程。
 type options struct {
 	repairSnapshot   bool
 	probeProfile     *model.Profile
-	compilerRoot     string           // parent of a standalone source file
-	checkedCompiler  *toolchain.Tools // borrowed from the command that opened this compiler
-	compilerProbed   bool             // the selected driver pair passed CheckCompiler in this invocation
+	compilerRoot     string           // 单文件脚本所在目录，用于查找编译器绑定。
+	checkedCompiler  *toolchain.Tools // 借用已打开的工具链，生命周期由打开它的命令管理。
+	compilerProbed   bool             // 本次调用已通过所选 C 与 C++ 驱动的自检。
 	grants           wasirun.Grants
 	selection        *environmentSelection
 	values           map[string]string
@@ -364,8 +372,8 @@ type options struct {
 	cmakeGraphs      []model.Graph
 }
 
-// Invocation keeps global diagnostics and color settings separate from arguments
-// forwarded to a child process.
+// Invocation 将全局诊断格式、结果格式和色彩设置与子命令参数分开。JSON 控制错误输出，
+// ResultJSON 表示请求结构化结果。
 type Invocation struct {
 	Args       []string
 	JSON       bool
@@ -374,6 +382,8 @@ type Invocation struct {
 	Executable string
 }
 
+// ParseInvocation 提取全局参数，保留命令及其余参数的相对顺序。即便遇到用法错误，
+// 也返回已识别的输出设置供入口报告错误。
 func ParseInvocation(args []string) (Invocation, error) {
 	inv := Invocation{Args: make([]string, 0, len(args)), Color: "auto"}
 	var problem error
@@ -383,6 +393,7 @@ func ParseInvocation(args []string) (Invocation, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			// 终止符后的 --color 或 --json 等选项属于子程序，连同分隔符一起留给命令解析器。
 			inv.Args = append(inv.Args, args[i:]...)
 			break
 		}
@@ -427,6 +438,7 @@ func ParseInvocation(args []string) (Invocation, error) {
 			inv.Args = append(inv.Args, a)
 		}
 	}
+	// 结果格式仍由具体命令验证。任一输出通道要求 JSON 时，强制关闭终端颜色控制序列。
 	inv.ResultJSON = jsonResult
 	if inv.JSON || jsonResult {
 		inv.Color = "never"
@@ -434,6 +446,7 @@ func ParseInvocation(args []string) (Invocation, error) {
 	return inv, problem
 }
 
+// shortOptionKey 只在当前命令可用的选项中查找短名称，其他命令占用同一字母时不会互相干扰。
 func shortOptionKey(cmd command, short byte) string {
 	for key := range strings.FieldsSeq(cmd.flags) {
 		if optionSpecs[key].short == short {
@@ -443,6 +456,8 @@ func shortOptionKey(cmd command, short byte) string {
 	return ""
 }
 
+// shortOption 将短选项及其紧邻的值规范化为长选项。无值开关后若仍有字符则保留原文，
+// 交给解析器报告错误。
 func shortOption(cmd command, arg string) string {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
 		return arg
@@ -460,14 +475,18 @@ func shortOption(cmd command, arg string) string {
 	return "--" + key
 }
 
+// usageError 给参数错误添加统一的 USAGE 诊断码，供进程入口映射退出状态。
 func usageError(format string, args ...any) error {
 	return fmt.Errorf("USAGE: "+format, args...)
 }
 
+// repeatableOption 列出允许出现多次的选项。后续解析按各自规则累积列表、授权或键值对。
 func repeatableOption(key string) bool {
 	return key == "allow-env" || key == "allow-dir" || key == "allow-write-dir" || key == "allow-manage-dir" || key == "condition" || key == "when" || key == "with" || key == "upgrade-package" || key == "cmake-define"
 }
 
+// parse 对照当前命令的选项表解析参数。先逐个检查类型和重复项，
+// 再处理别名、跨选项冲突和矩阵条件。
 func parse(cmd command, args []string) (options, error) {
 	o := options{values: make(map[string]string), color: "auto"}
 	allowed := strings.Fields(cmd.flags)
@@ -477,6 +496,7 @@ func parse(cmd command, args []string) (options, error) {
 			if cmd.name != "run" && cmd.name != "test" && cmd.name != "exec" {
 				return o, usageError("%s 不接受程序参数", cmd.name)
 			}
+			// 子程序参数不再展开短选项或检查取值，原样保留其顺序和内容。
 			o.forward = args[i+1:]
 			break
 		}
@@ -517,6 +537,7 @@ func parse(cmd command, args []string) (options, error) {
 			}
 			v = "true"
 		} else {
+			// 分离式取值不能吞掉后续选项。需要传入以连字符开头的值时可以使用等号赋值形式。
 			if !assigned {
 				i++
 				if i == len(args) || strings.HasPrefix(args[i], "-") {
@@ -574,6 +595,7 @@ func parse(cmd command, args []string) (options, error) {
 			if err != nil || n < 0 {
 				return o, usageError("--depth 需要非负整数，收到 %q", v)
 			}
+			// 显式深度零表示只展示根层，必须和未设置深度时的默认遍历区分开。
 			o.depth = n
 			o.hasDepth = true
 		case "jobs":
@@ -603,6 +625,7 @@ func parse(cmd command, args []string) (options, error) {
 			if !ok || key == "" || value == "" {
 				return o, usageError("--%s 需要一个清单可声明的 键=值，收到 %q", k, v)
 			}
+			// --condition 选择本次解析的矩阵组合，--when 写入依赖声明。两者分别检查键的唯一性。
 			conditions := &o.conditions
 			if k == "when" {
 				conditions = &o.when
@@ -629,6 +652,7 @@ func parse(cmd command, args []string) (options, error) {
 		}
 		o.values[k] = v
 	}
+	// 请求帮助时仍检查单个选项的语法，跳过只有实际执行才需要的组合约束。
 	if o.help {
 		return o, nil
 	}
@@ -642,6 +666,8 @@ func parse(cmd command, args []string) (options, error) {
 		if !model.ValidEnvironmentName(name) {
 			return o, usageError("无效的环境名称 %q", name)
 		}
+		// clean 的 --env 是清理范围开关，其他命令的 --env 则显式指定路径，
+		// 两者与命名环境的兼容规则不同。
 		if o.values["env"] != "" && cmd.name != "clean" || cmd.name == "clean" && o.values["env"] == "" ||
 			len(o.with) != 0 || o.values["script"] != "" || o.values["all-targets"] != "" || o.values["from-cmake"] != "" ||
 			cmd.name == "venv" && len(o.positional) != 0 || cmd.name == "run" && len(o.positional) > 0 && isScriptPath(o.positional[0]) {
@@ -684,6 +710,7 @@ func parse(cmd command, args []string) (options, error) {
 	return o, nil
 }
 
+// lookup 从顶层命令表精确匹配名称，拼写建议由调用方在失败时生成。
 func lookup(name string) (command, bool) {
 	for _, cmd := range commands {
 		if cmd.name == name {
@@ -693,6 +720,7 @@ func lookup(name string) (command, bool) {
 	return command{}, false
 }
 
+// lookupSubcommand 将名称解析限制在指定父命令下，返回该子命令自己的参数表和帮助内容。
 func lookupSubcommand(parent command, name string) (command, bool) {
 	for _, sub := range parent.subcommands {
 		if sub.name == name {

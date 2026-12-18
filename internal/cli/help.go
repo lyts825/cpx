@@ -6,11 +6,15 @@ import (
 	"strings"
 )
 
+// optionSpec 同时描述短选项、取值占位符和默认说明。短名称为零表示没有别名，
+// 空占位符表示通常无需取值。
 type optionSpec struct {
 	short              byte
 	value, description string
 }
 
+// optionSpecs 以不含连字符的长名称为键，为解析、帮助和补全提供统一规格。
+// 每个命令支持的子集与显示顺序由 commands 规定。
 var optionSpecs = map[string]optionSpec{
 	"compiler":            {value: "SELECTOR", description: "本次选择 auto、gcc、clang、clang-msvc、msvc、候选编号或绝对路径，default 忽略绑定"},
 	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
@@ -108,11 +112,14 @@ var optionSpecs = map[string]optionSpec{
 	"max-age":             {value: "DURATION", description: "指定缓存回收时限，默认 30d"},
 }
 
-// initScriptFlag handles --script without a value on `cpx init --script [file]`.
+// initAllowsBareScript 判断 --script 是否只切换创建模式。
+// init 的脚本路径是可选的位置参数，其他命令从选项本身取路径。
 func initAllowsBareScript(cmd command) bool {
 	return cmd.name == "init"
 }
 
+// optionTakesValue 在通用规格上处理 init --script 和 clean --env 两个无值开关，
+// 保证解析器、帮助页和补全脚本采用同一规则。
 func optionTakesValue(cmd command, key string) bool {
 	return optionSpecs[key].value != "" && !(key == "script" && initAllowsBareScript(cmd)) &&
 		!(key == "env" && cmd.name == "clean")
@@ -123,6 +130,7 @@ const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
 const colorOption = "--color <auto|always|never>"
 const colorDescription = "控制终端颜色输出（默认 auto，遵循 NO_COLOR）"
 
+// indexHelp 按固定分组输出命令总览和全局选项，详细模式额外提供从初始化到运行的示例。
 func indexHelp(w io.Writer, colorMode string, long bool) {
 	ui := newTerminalUI(w, colorMode)
 	fmt.Fprintf(w, "%s  %s\n\n", ui.bold("cpx"), ui.dim("极速、确定性的 C/C++ 包管理与构建工具"))
@@ -152,6 +160,8 @@ func indexHelp(w io.Writer, colorMode string, long bool) {
 	fmt.Fprintf(w, "\n%s\n", ui.dim("使用 cpx <命令> -h 查看精简用法，cpx <命令> --help 或 cpx help <命令> 查看完整说明。"))
 }
 
+// commandHelp 根据命令声明依次列出用法、子命令和可用选项。长帮助展示说明，
+// 带子命令的简短帮助也保留调用示例。
 func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 	ui := newTerminalUI(w, colorMode)
 	fmt.Fprintf(w, "%s  cpx %s\n\n%s\n", ui.bold("用法"), cmd.usage, cmd.description)
@@ -197,6 +207,7 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 	}
 }
 
+// optionDescription 根据当前操作解释同名选项的不同用途，其余场景直接使用共享规格表的说明。
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
 	case (cmdName == "prepare" || cmdName == "repair") && key == "source":

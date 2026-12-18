@@ -18,6 +18,7 @@ import (
 	"cpx/internal/version"
 )
 
+// localProfile 优先使用命令入口已计算的自检配置，普通构建则从当前工程和成员重新选择。
 func (o options) localProfile(root string) (model.Profile, error) {
 	if o.probeProfile != nil {
 		return *o.probeProfile, nil
@@ -25,6 +26,8 @@ func (o options) localProfile(root string) (model.Profile, error) {
 	return compilerProfile(root, o.values["profile"], o.values["workspace-package"])
 }
 
+// compilerProfile 读取编译器自检所用的有效配置。工作区成员合并根与自身的配置，
+// 没有工程清单时按内置配置处理。
 func compilerProfile(root, name, member string) (model.Profile, error) {
 	name = cmp.Or(name, "debug")
 	if root == "" {
@@ -52,11 +55,11 @@ func compilerProfile(root, name, member string) (model.Profile, error) {
 	return model.EffectiveProfile(name, m.Profiles)
 }
 
-// Bind the successful probe to the installed generation, driver arguments,
-// target ABI, effective project profile and probe implementation. A cache
-// record is only considered after the toolchain passed its own verification.
+// probeKey 将成功的自检关联到安装代次、驱动参数、目标 ABI、有效工程配置和探测实现版本。
+// 只有工具链自身已通过校验，才可考虑复用这份记录。
 func probeKey(t *toolchain.Tools, p model.Profile) (string, error) {
 	var generation int64
+	// 重新安装相同内容也可能改变安装代次。对持有发行版租约的工具链，将租约标记时间纳入自检键。
 	if t.LeasedRelease() {
 		stamp, err := os.Stat(filepath.Join(t.Root, ".cpx-lease-v1"))
 		if err != nil {
@@ -71,6 +74,8 @@ func probeKey(t *toolchain.Tools, p model.Profile) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
+// checkCompiler 串行核对同一身份下的编译与链接自检记录。返回值表示是否命中已有成功记录，
+// 本轮实际执行成功也返回 false。
 func (o options) checkCompiler(ctx context.Context, cache string, t *toolchain.Tools, p model.Profile, force bool, errOut io.Writer) (bool, error) {
 	run := func() error {
 		if o.showProgress() {
@@ -78,7 +83,7 @@ func (o options) checkCompiler(ctx context.Context, cache string, t *toolchain.T
 		}
 		return build.CheckCompiler(ctx, cache, t, p)
 	}
-	// Host header and library searches extend beyond the hashed driver pair.
+	// 本机 GNU 驱动还会从自身摘要未覆盖的宿主目录搜索头文件和库，每次都必须重新试编译。
 	if t.HostGNU() {
 		return false, run()
 	}
@@ -106,7 +111,7 @@ func (o options) checkCompiler(ctx context.Context, cache string, t *toolchain.T
 				return true, nil
 			}
 		}
-		// A failed forced check must never leave the old success reusable.
+		// 强制检查前先清除原成功记录，防止本次检查失败后下一次仍复用旧结论。
 		if err := platform.Remove(file); err != nil {
 			return false, err
 		}

@@ -6,16 +6,20 @@ import (
 	"strings"
 )
 
-// HintedError attaches an actionable user hint to an error without altering
-// its underlying diagnostic classification.
+// HintedError 将修复建议与原始错误并列保存。调用方可以分别渲染正文和提示，
+// 错误分类仍依据原始原因。
 type HintedError struct {
 	Err  error
 	Hint string
 }
 
+// Error 只返回原诊断文本，避免提示内容被重复输出或参与诊断码识别。
 func (e *HintedError) Error() string { return e.Err.Error() }
+
+// Unwrap 保留底层错误链，使附加建议后仍可通过 errors.Is 和 errors.As 判断原因。
 func (e *HintedError) Unwrap() error { return e.Err }
 
+// withHint 在错误和提示都存在时才添加包装，允许调用方直接传入可能为空的建议。
 func withHint(err error, hint string) error {
 	if err == nil || hint == "" {
 		return err
@@ -23,8 +27,8 @@ func withHint(err error, hint string) error {
 	return &HintedError{Err: err, Hint: hint}
 }
 
-// ExtractHint returns an explicit hint attached to err or a contextual hint
-// inferred from its diagnostic code.
+// ExtractHint 优先提取错误链上针对具体操作给出的建议，
+// 缺少显式建议时再按诊断码和错误上下文提供处理办法。
 func ExtractHint(err error, code string) string {
 	var hinted *HintedError
 	if errors.As(err, &hinted) && hinted.Hint != "" {
@@ -67,6 +71,8 @@ func ExtractHint(err error, code string) string {
 	return ""
 }
 
+// retiredCommandHint 为已移除的命令与旧缩写指明当前用法，
+// 避免把版本迁移问题误判为拼写错误。
 func retiredCommandHint(name string) string {
 	switch name {
 	case "new":
@@ -96,6 +102,7 @@ func retiredCommandHint(name string) string {
 	}
 }
 
+// retiredFlagHint 结合所属命令解释已迁移的选项，使旧用法能指向对应的新命令或参数。
 func retiredFlagHint(cmdName, flag string) string {
 	switch {
 	case cmdName == "build" && flag == "lock-only":
@@ -135,6 +142,7 @@ func retiredFlagHint(cmdName, flag string) string {
 	}
 }
 
+// suggestCommand 优先给出明确的命令迁移提示，再从顶层命令中查找拼写相近的候选。
 func suggestCommand(input string) string {
 	if hint := retiredCommandHint(input); hint != "" {
 		return hint
@@ -149,6 +157,7 @@ func suggestCommand(input string) string {
 	return "运行 `cpx --help` 查看全部可用命令"
 }
 
+// suggestSubcommand 只在当前父命令范围内推荐子命令。没有足够接近的候选时列出全部有效名称。
 func suggestSubcommand(parent, input string, subcommands []string) string {
 	if match := closestMatch(input, subcommands, 3); match != "" {
 		return fmt.Sprintf("你是不是想运行 `cpx %s %s`？", parent, match)
@@ -156,6 +165,7 @@ func suggestSubcommand(parent, input string, subcommands []string) string {
 	return fmt.Sprintf("可用子命令：%s；运行 `cpx %s --help` 查看用法", strings.Join(subcommands, "、"), parent)
 }
 
+// suggestFlag 对旧参数给出迁移方式，否则在本命令允许的选项里查找近似拼写。
 func suggestFlag(cmdName, flag string, allowed []string) string {
 	if hint := retiredFlagHint(cmdName, flag); hint != "" {
 		return hint
@@ -166,6 +176,8 @@ func suggestFlag(cmdName, flag string, allowed []string) string {
 	return fmt.Sprintf("运行 `cpx %s --help` 查看可用选项", cmdName)
 }
 
+// closestMatch 忽略大小写比较编辑距离。短候选使用更严格的阈值，
+// 距离相同时保留声明顺序靠前的项。
 func closestMatch(input string, candidates []string, maxDist int) string {
 	lower := strings.ToLower(strings.TrimSpace(input))
 	if lower == "" {
@@ -189,6 +201,8 @@ func closestMatch(input string, candidates []string, maxDist int) string {
 	return best
 }
 
+// levenshtein 按 Unicode 码点计算插入、删除和替换所需的最少次数。
+// 每轮只使用上一行和当前行，空间随第二个参数长度增长。
 func levenshtein(a, b string) int {
 	ra, rb := []rune(a), []rune(b)
 	if len(ra) == 0 {

@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+// completionCommand 按指定 Shell 生成补全脚本并写入输出流，由用户选择安装位置或加载方式。
 func completionCommand(args []string, out io.Writer) error {
 	if len(args) != 1 {
 		return usageError("用法  cpx generate-shell-completion <powershell|bash|zsh|fish>")
@@ -27,6 +28,7 @@ func completionCommand(args []string, out io.Writer) error {
 	}
 }
 
+// commandOptionList 展开命令声明中的长短选项，并附上通用帮助、颜色与诊断格式选项。
 func commandOptionList(cmd command) []string {
 	var opts []string
 	for key := range strings.FieldsSeq(cmd.flags) {
@@ -39,6 +41,8 @@ func commandOptionList(cmd command) []string {
 	return opts
 }
 
+// writePowerShellCompletion 生成 PowerShell 原生参数补全器，
+// 按命令名或“命令 子命令”组合查找当前可用的选项。
 func writePowerShellCompletion(w io.Writer) error {
 	var b strings.Builder
 	b.WriteString("# cpx PowerShell completion\n")
@@ -83,6 +87,8 @@ func writePowerShellCompletion(w io.Writer) error {
 		fmt.Fprintf(&b, "        %q = @(%s)\n", cmd.name, strings.Join(quoted, ", "))
 	}
 	b.WriteString("    }\n")
+	// 命令表和选项表已嵌入脚本。补全时直接读取 PowerShell 解析出的命令元素，
+	// 无需另起 cpx 进程。
 	b.WriteString(`    if ($tokens.Count -le 1 -or ($tokens.Count -eq 2 -and $wordToComplete -ne '')) {
         $topCommands | Where-Object { $_.Name -like "$wordToComplete*" } | ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_.Name, $_.Name, 'ParameterValue', $_.Desc)
@@ -111,6 +117,8 @@ func writePowerShellCompletion(w io.Writer) error {
 	return err
 }
 
+// writeBashCompletion 为 Bash 生成按当前单词位置分派的补全函数，
+// 用 compgen 过滤命令、子命令和选项候选。
 func writeBashCompletion(w io.Writer) error {
 	var b strings.Builder
 	var topNames []string
@@ -151,6 +159,7 @@ func writeBashCompletion(w io.Writer) error {
 	return err
 }
 
+// writeZshCompletion 生成 Zsh 的分层补全状态机，命令和子命令都带有来自帮助表的描述。
 func writeZshCompletion(w io.Writer) error {
 	var b strings.Builder
 	b.WriteString("#compdef cpx\n\n_cpx() {\n")
@@ -189,6 +198,8 @@ func writeZshCompletion(w io.Writer) error {
 	return err
 }
 
+// zshArguments 将命令选项转换成 Zsh 的 _arguments 规格，标出必须取值的选项，
+// 并允许其他位置使用文件补全。
 func zshArguments(cmd command) string {
 	var options strings.Builder
 	options.WriteString("_arguments '-h' '--help'")
@@ -207,6 +218,8 @@ func zshArguments(cmd command) string {
 	return options.String()
 }
 
+// writeFishCompletion 为 Fish 逐项生成带条件的补全声明，
+// 仅在相应命令和子命令已经出现时提供其专属选项。
 func writeFishCompletion(w io.Writer) error {
 	var b strings.Builder
 	b.WriteString("# cpx Fish completion\n")
@@ -253,6 +266,7 @@ func writeFishCompletion(w io.Writer) error {
 	return err
 }
 
+// subcommandNames 按声明顺序提取直接子命令名，供补全和用法提示共用。
 func subcommandNames(cmd command) []string {
 	names := make([]string, len(cmd.subcommands))
 	for i, sub := range cmd.subcommands {

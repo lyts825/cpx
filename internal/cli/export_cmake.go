@@ -22,6 +22,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// exportFromCMake 在独立环境中配置、构建并安装外部 CMake 工程，
+// 从安装结果提取实际公开接口，再将其交给 SDK 导出流程。
 func exportFromCMake(ctx context.Context, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("OFFLINE_TOOL_UNSUPPORTED: 外部 CMake SDK 采集需要支持进程树断网的平台")
@@ -52,6 +54,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	if err != nil {
 		return err
 	}
+	// 这里只支持能准确映射到采集流程的基础配置。无法复现的编译特性应在调用外部工具之前拒绝，
+	// 避免收据描述与实际产物不一致。
 	if len(profile.Sanitize) != 0 || profile.LTO != "" && profile.LTO != "off" ||
 		profile.CPU != "baseline" || profile.Exceptions != nil || profile.RTTI != nil || len(profile.Defines) != 0 {
 		return usageError("--from-cmake 需要基线 CPU 和默认异常/RTTI，当前支持无 LTO、无 sanitizer 的配置")
@@ -77,6 +81,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	if o.values == nil {
 		o.values = make(map[string]string)
 	}
+	// 临时环境仅提供工程依赖和工具链，待导出的库由外部 CMake 自行构建，
+	// 不能从环境预装副本中取得。
 	o.values["isolation"], o.values["layout"] = "strict", "isolated"
 	delete(o.values, "include-self")
 	m, err := newEnvMetadata("project", root, destination, "", opt, o)
@@ -101,6 +107,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	result := &compilerResult{Project: root, Environment: destination, BuildDir: filepath.Join(work, "build"),
 		CC: envshim.Program(destination, "cc"), CXX: envshim.Program(destination, "c++"),
 		ToolchainFile: filepath.Join(destination, "lib", "cmake", "cpx-toolchain.cmake")}
+	// 移除会改变编译器选择、编译参数或安装目的地的宿主变量。
+	// 外部工具在临时目录中通过受限的进程入口执行。
 	childEnv := envshim.UpdateEnvironment(env.BuildChildEnv(destination, m, os.Environ(), true),
 		map[string]string{"CPX_CACHE_DIR": opt.CacheDir},
 		[]string{"CPX_SHIM_ENV", "CPX_SHIM_TOOL", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
@@ -138,6 +146,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	if cxx != 0 {
 		definitions = append(definitions, "-DCMAKE_CXX_STANDARD="+strconv.Itoa(cxx%100), "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
 	}
+	// 按名称排序用户定义，保留工具链、依赖获取和链接类型相关的控制变量，
+	// 避免覆盖采集过程的约束。
 	for _, name := range slices.Sorted(maps.Keys(o.cmakeDefinitions)) {
 		if strings.HasPrefix(strings.ToUpper(name), "CMAKE_") || strings.HasPrefix(strings.ToUpper(name), "FETCHCONTENT_") || name == "BUILD_SHARED_LIBS" {
 			return usageError("--from-cmake 保留配置项 %q", name)
@@ -161,6 +171,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	if _, err := run("--install", result.BuildDir); err != nil {
 		return phase("BUILD_FAILED", err)
 	}
+	// 使用独立探测工程读取安装前缀中的导出目标，观察下游 find_package 实际能取得的接口，
+	// 避免引用构建树中的临时路径。
 	probe, probeBuild := filepath.Join(work, "probe"), filepath.Join(work, "probe-build")
 	if err := os.Mkdir(probe, 0o755); err != nil {
 		return err
@@ -193,6 +205,7 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	return err
 }
 
+// cmakeBool 将清单中的开关转换成 CMake 配置参数使用的 ON 或 OFF。
 func cmakeBool(value bool) string {
 	if value {
 		return "ON"
@@ -200,6 +213,8 @@ func cmakeBool(value bool) string {
 	return "OFF"
 }
 
+// cmakeCaptureTarget 要求选中唯一的普通库目标，
+// 并明确指定探测用的包名和首个 CMake 目标名。含链接类型占位符的名称无法直接用于查询。
 func cmakeCaptureTarget(manifest *model.Manifest, selector []string) (model.Target, error) {
 	var candidates []model.Target
 	for _, target := range manifest.Targets {
@@ -222,6 +237,8 @@ func cmakeCaptureTarget(manifest *model.Manifest, selector []string) (model.Targ
 	return target, nil
 }
 
+// captureCMakeInterface 将探测工程写出的目标属性还原为可迁移的库接口，核对实际链接类型，
+// 并将安装前缀下的文件转成相对路径。
 func captureCMakeInterface(probe string, capture *build.CMakeCapture) error {
 	value := func(name string) (string, error) {
 		data, err := os.ReadFile(filepath.Join(probe, name))
@@ -240,6 +257,7 @@ func captureCMakeInterface(probe string, capture *build.CMakeCapture) error {
 		}
 		return strings.Split(text, ";"), nil
 	}
+	// 安装前缀以外的绝对路径无法直接随 SDK 迁移。只接受能够表示为前缀内非根路径的文件或目录。
 	rel := func(name string) (string, error) {
 		if !filepath.IsAbs(name) {
 			return "", fmt.Errorf("CMAKE_UNSUPPORTED: 安装属性包含非绝对路径 %q", name)
@@ -294,6 +312,7 @@ func captureCMakeInterface(probe string, capture *build.CMakeCapture) error {
 			capture.Includes = append(capture.Includes, name)
 		}
 	}
+	// 这些公开编译或链接参数尚无通用映射规则，不能忽略后继续发布不完整的接口。
 	for _, property := range []string{"INTERFACE_COMPILE_OPTIONS", "INTERFACE_LINK_OPTIONS", "INTERFACE_LINK_DIRECTORIES"} {
 		v, err := value(property)
 		if err != nil {
@@ -314,6 +333,8 @@ func captureCMakeInterface(probe string, capture *build.CMakeCapture) error {
 	return capturePkgConfig(capture)
 }
 
+// capturePkgConfig 查找常用安装目录中的 pkg-config 文件，核对 Name 和 Version 字段后，
+// 将已发现的别名补入导出设置。
 func capturePkgConfig(capture *build.CMakeCapture) error {
 	exports := *capture.Target.Export
 	names := append(slices.Clone(exports.PkgConfig), capture.Target.Name, exports.CMakePackage)
@@ -345,6 +366,8 @@ func capturePkgConfig(capture *build.CMakeCapture) error {
 	return nil
 }
 
+// cmakeInstalledTargetProbe 定义用于读取已安装目标的 CMake 工程。限定包搜索位置，
+// 将目标类型、实际库文件与各接口属性分别写出，供采集端逐项核验。
 const cmakeInstalledTargetProbe = `cmake_minimum_required(VERSION 3.20)
 project(cpx_sdk_probe LANGUAGES C CXX)
 

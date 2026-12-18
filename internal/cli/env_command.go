@@ -17,6 +17,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// envCommand 分派环境查询、选择、校验、修复和激活脚本生成。
+// 列举与选择默认环境无需事先找到一个已安装的环境。
 func envCommand(ctx context.Context, cmd command, args []string, inv Invocation, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		commandHelp(out, cmd, inv.Color, len(args) == 1 && args[0] == "--help")
@@ -68,6 +70,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		return checkEnvironment(ctx, dest, o, out)
 	}
 	if sub.name == "info" {
+		// 在环境读取租约内获取同一代的配置和索引信息。过期环境仍可查看，并额外提示如何修复。
 		release, err := envshim.ReadLease(dest)
 		if err != nil {
 			return err
@@ -93,9 +96,8 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	m, err := envshim.LoadMetadata(dest)
 	if err != nil {
 		if sub.name == "repair" && o.selection != nil && o.values["env"] == "" && strings.HasPrefix(err.Error(), "ENV_NOT_FOUND:") {
-			// A named view can be reconstructed from its declaration if the
-			// whole derived directory was removed. Never infer a standalone
-			// environment from an arbitrary --env path.
+			// 整个派生目录丢失时，可从工作区声明重新创建已选择的环境。任意 --env 路径没有这样的依据，
+			// 不能据此猜测独立环境配置。
 			if o.values["verify"] != "" {
 				o.values["verify-toolchain"] = "true"
 			}
@@ -110,6 +112,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		body, err := env.Activation(o.positional[0], dest, m)
 		return writeResult(out, body, err)
 	}
+	// 默认沿用登记的工具链身份。当前发行文件带有不同的工具链时，要求显式选择升级后再重建环境。
 	if old, bundled := m.Toolchain.Digest, toolchain.DigestForTarget(m.Target); bundled != "" && old != bundled && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 当前发行文件无法复核环境的工具链 %s", old),
 			"使用原发行文件修复，或加 --upgrade-toolchain 切换到当前工具链")
@@ -131,6 +134,8 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 	return writeEnvResult(ctx, dest, o, out, errOut)
 }
 
+// envExecute 为 shell 和 exec 选择执行环境。带 --with 时先准备临时环境，
+// 并在子进程退出前持续保护其共享缓存。
 func envExecute(ctx context.Context, name string, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) != 0 || name == "exec" && len(o.forward) == 0 {
 		cmd, _ := lookup(name)
@@ -161,6 +166,8 @@ func envExecute(ctx context.Context, name string, o options, executable string, 
 	return launchEnv(ctx, name, dest, o.forward, out, errOut)
 }
 
+// launchEnv 持有环境与缓存的读取租约，核对当前代次和安装清单，
+// 再以该环境的变量和调用方的标准流启动子进程。
 func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, errOut io.Writer) (resultErr error) {
 	read, err := envshim.ReadLease(dest)
 	if err != nil {
@@ -207,6 +214,8 @@ func launchEnv(ctx context.Context, name, dest string, forwarded []string, out, 
 	return nil
 }
 
+// environmentProgram 对未指定目录的程序名优先搜索环境 bin，
+// Windows 还会尝试可执行文件和批处理后缀。显式路径或未命中时交给系统查找。
 func environmentProgram(root, name string) (string, error) {
 	if !strings.ContainsAny(name, "/\\:") {
 		candidates := []string{name}
@@ -223,6 +232,8 @@ func environmentProgram(root, name string) (string, error) {
 	return exec.LookPath(name)
 }
 
+// environmentShell 优先采用 CPX_SHELL，未指定时逐个尝试平台默认程序。
+// 为 PowerShell 构造提示符时转义环境名称中的单引号。
 func environmentShell(m envshim.Metadata) (string, []string, error) {
 	var candidates []string
 	if shell := os.Getenv("CPX_SHELL"); shell != "" {

@@ -10,21 +10,26 @@ import (
 	"cpx/internal/model"
 )
 
+// whyStep 描述引入路径上的一步，保留来源节点和完整依赖边，以便追溯每一层声明的要求。
 type whyStep struct {
 	from string
 	edge model.Edge
 }
 
+// whyMatch 保存一个匹配节点及其从根出发的引入路径。
+// 同一节点经不同依赖边引入时可以有多次命中。
 type whyMatch struct {
 	node *model.Node
 	path []whyStep
 }
 
+// whyResult 将命中结果保留在原目标图的范围内，防止把不同宿主、目标或条件下的依赖混在一起。
 type whyResult struct {
 	graph   model.Graph
 	matches []whyMatch
 }
 
+// printWhy 按图逐条展示包的引入路径及最终启用的特性和补丁。命中根节点时直接标出根包。
 func printWhy(out io.Writer, graphs []model.Graph, name string, opt treeOptions) error {
 	results, err := explainWhy(graphs, name, opt)
 	if err != nil {
@@ -50,6 +55,8 @@ func printWhy(out io.Writer, graphs []model.Graph, name string, opt treeOptions)
 	return err
 }
 
+// explainWhy 广度优先搜索每张图，为每个引入方保留一条最短路径，再拼上匹配的入边。
+// 深度限制作用于拼接后的完整路径。
 func explainWhy(graphs []model.Graph, name string, opt treeOptions) ([]whyResult, error) {
 	if name == "" {
 		return nil, usageError("tree 需要包名")
@@ -65,8 +72,8 @@ func explainWhy(graphs []model.Graph, name string, opt treeOptions) ([]whyResult
 		}
 		rootMatch := matchesWhyName(name, root)
 		var matching []whyStep
-		// Record one shortest path to each introducer. Report each matching
-		// incoming edge once, including edges to previously visited packages.
+		// 入队去重与命中记录分开处理。包只需展开一次，但每一条指向该包的匹配边都要保留，
+		// 才能解释不同依赖方的要求。
 		queue := []string{graph.Root}
 		parents := map[string]whyStep{graph.Root: {}}
 		for i := 0; i < len(queue); i++ {
@@ -95,6 +102,7 @@ func explainWhy(graphs []model.Graph, name string, opt treeOptions) ([]whyResult
 		}
 		for _, arrival := range matching {
 			chain := []whyStep{arrival}
+			// 从引入方沿首次访问时记录的父边回溯到根，再反转为用户阅读时的依赖方向。
 			for parent := arrival.from; parent != graph.Root; parent = parents[parent].from {
 				chain = append(chain, parents[parent])
 			}
@@ -120,6 +128,7 @@ func explainWhy(graphs []model.Graph, name string, opt treeOptions) ([]whyResult
 	return results, nil
 }
 
+// whyScope 用根目标、宿主、编译目标和排序后的条件描述解析范围，供展示和图排序使用。
 func whyScope(graph model.Graph) string {
 	scope := fmt.Sprintf("%s/%s  host=%s target=%s", graph.Root, graph.TargetName, graph.Host, graph.Target)
 	for _, key := range slices.Sorted(maps.Keys(graph.Conditions)) {
@@ -128,6 +137,7 @@ func whyScope(graph model.Graph) string {
 	return scope
 }
 
+// matchesWhyName 允许按完整节点 ID、包名、配方名或去掉宿主前缀及版本的限定名查找节点。
 func matchesWhyName(name string, node *model.Node) bool {
 	if name == node.ID {
 		return true
@@ -139,6 +149,7 @@ func matchesWhyName(name string, node *model.Node) bool {
 	return versioned && name == qualified
 }
 
+// writeWhyStep 展示一条边上的请求和覆盖信息，用于解释某个依赖方为何引入该包。
 func writeWhyStep(out *strings.Builder, step whyStep) {
 	edge := step.edge
 	fmt.Fprintf(out, "  %s -> %s", step.from, edge.ID)
@@ -163,6 +174,8 @@ func writeWhyStep(out *strings.Builder, step whyStep) {
 	fmt.Fprintln(out)
 }
 
+// writeWhyDetails 展示解析合并后的特性及源码变更，
+// 按实际应用顺序输出补丁摘要和源码树身份变化。
 func writeWhyDetails(out *strings.Builder, node *model.Node) {
 	if len(node.Features) != 0 {
 		fmt.Fprintf(out, "    已启用特性 %s\n", strings.Join(node.Features, ", "))

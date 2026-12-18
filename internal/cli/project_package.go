@@ -25,12 +25,16 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+// projectPublication 在仓库发布结果上增加已通过独立消费验证的目标名称，
+// 并标记本次是否仅预演。
 type projectPublication struct {
 	registry.PackPublication
 	Verified []string `json:"verified-targets"`
 	DryRun   bool     `json:"dry-run"`
 }
 
+// packageConsumer 为隔离的消费工程描述最小清单。
+// 该工程只通过待验证包的公开依赖接口取得库和头文件。
 type packageConsumer struct {
 	Format       int                         `toml:"format"`
 	Package      model.Package               `toml:"package"`
@@ -38,6 +42,8 @@ type packageConsumer struct {
 	Targets      []packageProbeTarget        `toml:"targets"`
 }
 
+// packageProbeTarget 描述消费端探测程序使用的源文件、排除规则和语言标准，
+// 以便同时支持自动探测和作者提供的测试。
 type packageProbeTarget struct {
 	Name         string   `toml:"name"`
 	Kind         string   `toml:"kind"`
@@ -48,6 +54,8 @@ type packageProbeTarget struct {
 	Dependencies []string `toml:"dependencies"`
 }
 
+// newPackageConsumer 创建只依赖待验证包的可执行工程。明确指定仓库和精确版本，
+// 并避免消费工程与待验证包同名。
 func newPackageConsumer(pub registry.PackPublication, target packageProbeTarget, dep model.Dependency) packageConsumer {
 	name := "cpx-contract"
 	if pub.Name == name {
@@ -60,6 +68,7 @@ func newPackageConsumer(pub registry.PackPublication, target packageProbeTarget,
 		Dependencies: map[string]model.Dependency{pub.Name: dep}, Targets: []packageProbeTarget{target}}
 }
 
+// write 将验证工程清单写入它自己的工作目录，后续命令可以从该目录独立解析依赖。
 func (p packageConsumer) write(dir string) error {
 	data, err := toml.Marshal(p)
 	if err != nil {
@@ -68,6 +77,8 @@ func (p packageConsumer) write(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "cpx.toml"), data, 0o600)
 }
 
+// projectPackageCommand 先将工程整理为发布草稿，在临时仓库中打包并完成离线消费验证。
+// 只有验证通过且未选择预演时才向正式输出目录写入。
 func projectPackageCommand(ctx context.Context, cmd command, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) != 0 {
 		return usageError("用法  cpx %s", cmd.usage)
@@ -105,9 +116,11 @@ func projectPackageCommand(ctx context.Context, cmd command, o options, executab
 	if err != nil {
 		return err
 	}
+	// 输出不能覆盖工程或落入待打包的源码树。工程内只允许使用单独的 .cpx 工作目录存放输出。
 	if inside(dir, output) && !inside(filepath.Join(dir, ".cpx"), output) || inside(output, dir) {
 		return usageError("输出目录须位于工程外或工程的 .cpx 目录下")
 	}
+	// 规范化私钥路径后确认它位于整个工作区之外，避免把签名材料一并收入源码包。
 	key := o.values["sign-key"]
 	if key != "" {
 		key, err = platform.CanonicalPath(key)
@@ -127,6 +140,7 @@ func projectPackageCommand(ctx context.Context, cmd command, o options, executab
 	if err != nil {
 		return err
 	}
+	// 从输入仓库准备独立的验证站点，后续锁定、导出和链接均针对临时发布的候选修订进行。
 	verifyDir := filepath.Join(stage, "verification-site")
 	if err := registry.StageVerificationRegistry(ctx, input, verifyDir); err != nil {
 		return err
@@ -162,6 +176,8 @@ func projectPackageCommand(ctx context.Context, cmd command, o options, executab
 	return err
 }
 
+// publicationProject 结合显式包名、当前成员和工程路径选择制包目录，
+// 另行返回工作区共享依赖，以便将成员转为可单独分发的包。
 func publicationProject(o options) (root, dir string, shared map[string]model.Dependency, err error) {
 	root, active, err := projectContext(o.values["project"])
 	if err != nil {
@@ -195,11 +211,13 @@ func publicationProject(o options) (root, dir string, shared map[string]model.De
 	return "", "", nil, usageError("请使用 --package 选择一个库包")
 }
 
+// publicationVerificationEnv 为验证子进程指定独立缓存和临时镜像，
+// 清除当前激活环境的入口变量，避免沿用开发环境中的依赖。
 func publicationVerificationEnv(stage, mirror string, p registry.PackPublication) ([]string, error) {
 	override := map[string]string{"CPX_CACHE_DIR": filepath.Join(stage, "cache"), "CPX_REGISTRY_DIR": mirror}
 	if p.SigningKey != "" {
-		// The fingerprint is returned by the local signer from the requested
-		// private key. Only its matching public key enters this test config.
+		// 以本地签名器按指定私钥给出的指纹为准，只把对应的公钥写入临时信任配置，
+		// 不直接采纳镜像声明的全部密钥。
 		data, err := os.ReadFile(filepath.Join(mirror, "config.json"))
 		if err != nil {
 			return nil, err
@@ -231,6 +249,8 @@ func publicationVerificationEnv(stage, mirror string, p registry.PackPublication
 	return envshim.UpdateEnvironment(os.Environ(), override, []string{"CPX_ENV", "CPX_SHIM_ENV", "CPX_SHIM_TOOL"}), nil
 }
 
+// verifyProjectPackage 逐个验证当前宿主可用的库组件，再运行作者声明的消费端测试。
+// 没有任何可验证库时不能报告发布验证成功。
 func verifyProjectPackage(ctx context.Context, executable, stage, mirror string, draft registry.ProjectDraft,
 	pub registry.PackPublication, o options, errOut io.Writer) ([]string, error) {
 	env, err := publicationVerificationEnv(stage, mirror, pub)
@@ -266,6 +286,8 @@ func verifyProjectPackage(ctx context.Context, executable, stage, mirror string,
 	return checked, nil
 }
 
+// verifyConsumerTest 在独立工程中暂存指定的消费端测试，离线锁定并核对实际修订后运行，
+// 避免直接链接开发目录中的产物。
 func verifyConsumerTest(ctx context.Context, executable string, env []string, stage, source string,
 	pub registry.PackPublication, target model.Target) error {
 	dir := filepath.Join(stage, "consumer-test-"+target.Name)
@@ -290,6 +312,8 @@ func verifyConsumerTest(ctx context.Context, executable string, env []string, st
 	return err
 }
 
+// publicationTargetOnHost 只按当前宿主能判断的平台字段筛选待验证目标，
+// 比较宿主、编译目标、操作系统和架构。
 func publicationTargetOnHost(target model.Target) bool {
 	host := toolchain.HostTarget()
 	goOS, arch := model.OSForTarget(host), model.ArchForTarget(host)
@@ -312,6 +336,8 @@ func publicationTargetOnHost(target model.Target) bool {
 	return true
 }
 
+// verifyPublishedComponent 创建只选择一个组件的最小消费工程。先核对锁和导出的 SDK 收据，
+// 再用导出头文件生成独立翻译单元并实际编译链接。
 func verifyPublishedComponent(ctx context.Context, executable string, env []string, stage string, pub registry.PackPublication,
 	target model.Target, abi string) error {
 	dir := filepath.Join(stage, "consumer-"+target.Name)
@@ -326,6 +352,7 @@ func verifyPublishedComponent(ctx context.Context, executable string, env []stri
 	if err := os.WriteFile(filepath.Join(dir, mainName), []byte(mainSource), 0o600); err != nil {
 		return err
 	}
+	// 静态库即使没有被空入口引用也要参加链接，便于在验证阶段发现库对象中遗漏的链接依赖。
 	consumer := newPackageConsumer(pub, packageProbeTarget{Sources: []string{mainName},
 		CStandard: target.CStandard, CXXStandard: target.CXXStandard}, model.Dependency{
 		Components: []string{target.Name}, WholeArchive: target.Kind == "staticlib" || target.Kind == "lib",
@@ -344,6 +371,7 @@ func verifyPublishedComponent(ctx context.Context, executable string, env []stri
 	if err != nil {
 		return err
 	}
+	// 以安装收据列出的文件和组件为准，检查 CMake 入口是否实际交付，并据此确定公开头文件集合。
 	installed, err := sdk.LoadWithReceipt(ctx, prefix, "", nil)
 	if err != nil {
 		return err
@@ -367,6 +395,8 @@ func verifyPublishedComponent(ctx context.Context, executable string, env []stri
 	return err
 }
 
+// checkPublicationPin 同时比较仓库、版本、修订及归档、源码树和配方树摘要，
+// 防止验证时误选同版本的其他修订。
 func checkPublicationPin(dir string, p registry.PackPublication) error {
 	data, err := os.ReadFile(filepath.Join(dir, "cpx.lock"))
 	if err != nil {
@@ -392,6 +422,8 @@ func checkPublicationPin(dir string, p registry.PackPublication) error {
 	return fmt.Errorf("LOCK_INVALID: package checks did not pin the exact prepared revision %s", id)
 }
 
+// writeHeaderProbes 按公开包含目录生成每个头文件各自的编译单元，
+// 使缺失的前置声明无法被另一个头文件的包含顺序掩盖。
 func writeHeaderProbes(dir, extension string, installed *model.PrebuiltPackage, component model.PrebuiltComponent) ([]string, error) {
 	var sources []string
 	seen := make(map[string]bool)
@@ -418,6 +450,8 @@ func writeHeaderProbes(dir, extension string, installed *model.PrebuiltPackage, 
 	return sources, nil
 }
 
+// runPackageCheck 在指定的消费工程中调用当前发行文件。保留成功输出供下一步定位 SDK，
+// 失败时将命令和标准错误一起交给上层。
 func runPackageCheck(ctx context.Context, executable string, env []string, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir, cmd.Env = dir, env

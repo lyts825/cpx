@@ -16,6 +16,8 @@ import (
 	"cpx/internal/registry"
 )
 
+// registryCommand 分派仓库查询、校验、迁移、撤回和发布操作。
+// 不同子命令对输入与目标目录的要求各不相同，在调用仓库层之前分别检查。
 func registryCommand(ctx context.Context, parent command, args []string, inv Invocation, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		commandHelp(out, parent, inv.Color, false)
@@ -48,6 +50,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 	}
 	switch sub.name {
 	case "yank":
+		// 撤回和恢复会改变索引，要求显式指定操作目录。没有 --apply 时仅输出计划及确认所需的摘要。
 		if len(o.positional) != 1 || o.values["registry-dir"] == "" {
 			return usageError("用法  cpx %s", sub.usage)
 		}
@@ -83,6 +86,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		if len(o.positional) == 1 && strings.TrimSpace(o.positional[0]) == "" {
 			return usageError("registry list 需要非空包名")
 		}
+		// 目录查询没有可用于取回某一版本的锁定条目，因而不支持一边要求锁定一边请求联网补件。
 		if (o.values["frozen"] != "" || o.values["locked"] != "") && o.values["fetch"] != "" {
 			return usageError("注册表目录查询没有固定的锁记录，不能同时使用 --frozen/--locked 和 --fetch")
 		}
@@ -124,6 +128,8 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		if mirror == "" {
 			return usageError("registry publish 需要 --registry-dir 或 CPX_REGISTRY_DIR")
 		}
+		// 旧版离线镜像使用配方与源码两个独立输入，返回历史快照和各源码对象的身份，
+		// 便于核对发布结果。
 		result, err := registry.Publish(ctx, mirror, o.positional[0], o.values["recipe"], o.values["source"])
 		if err != nil {
 			return err
@@ -157,6 +163,8 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 	}
 }
 
+// indexRegistryCommand 处理 search 和 info 的不同查询要求。
+// info 在能定位当前工程时补充本地构建留下的预编译兼容性记录。
 func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errOut io.Writer) error {
 	count := len(o.positional)
 	if count > 1 || cmd.name == "info" && count != 1 || count == 1 && strings.TrimSpace(o.positional[0]) == "" {
@@ -184,6 +192,8 @@ func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errO
 	return printCompatibility(out, compatibility)
 }
 
+// queryRegistry 合并工程清单与用户仓库配置，检查分页范围，
+// 并在共享缓存租约内执行搜索、详情或目录查询。
 func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer) (_ registry.Catalog, resultErr error) {
 	page, limit := 1, 20
 	for _, v := range []struct {
@@ -216,6 +226,7 @@ func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer
 		return registry.Catalog{}, phase("CACHE_FAILED", err)
 	}
 	defer releaseAfter(&resultErr, release)
+	// 查询默认允许刷新和补齐索引，冻结、锁定或离线选项中的任意一项都会将访问限制在本地。
 	online := o.values["frozen"] == "" && o.values["locked"] == "" && o.values["offline"] == ""
 	store, err := registry.OpenWithConfig(ctx, cache, config.RegistryDir(o.values["registry-dir"]), config,
 		registry.FetchPolicy{Refresh: online, Fetch: online}, o.downloadProgress(errOut))
@@ -235,6 +246,8 @@ func queryRegistry(ctx context.Context, name string, o options, errOut io.Writer
 	return store.Catalog(ctx, selector)
 }
 
+// registryQueryManifest 尝试读取工程级仓库声明。没有显式指定工程时允许在工程外查询，
+// 工程已存在但读取失败时仍报告原错误。
 func registryQueryManifest(requested string) (*model.Manifest, error) {
 	root, err := projectRoot(requested)
 	if requested == "" && errors.Is(err, errNoProject) {
@@ -246,6 +259,8 @@ func registryQueryManifest(requested string) (*model.Manifest, error) {
 	return model.LoadManifest(root)
 }
 
+// printRegistryCatalog 输出包版本、修订、目标覆盖和预编译接口信息。
+// 没有结果时根据索引状态区分空目录、空页、目标不受支持或缺少覆盖信息。
 func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool) error {
 	if len(report.Registries) == 0 {
 		message := "没有匹配的注册表包。"
@@ -289,6 +304,7 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 			if len(port.Features) > 0 {
 				fmt.Fprintf(&result, "    特性 %s\n", strings.Join(port.Features, ", "))
 			}
+			// 未提供支持条件与明确没有限制含义不同。前者不输出这一行，后者显示“未限定”。
 			if port.Supports != nil {
 				supports := []string{"未限定"}
 				if len(port.Supports) != 0 {
@@ -323,6 +339,7 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 	return err
 }
 
+// catalogConditions 将目标条件按键名排序后输出，保证相同的条件集合具有稳定的可读表示。
 func catalogConditions(rule map[string]string) string {
 	parts := make([]string, 0, len(rule))
 	for _, key := range slices.Sorted(maps.Keys(rule)) {

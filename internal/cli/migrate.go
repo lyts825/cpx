@@ -11,6 +11,8 @@ import (
 	"cpx/internal/resolve"
 )
 
+// migrateRegistry 在共享缓存租约内生成或应用仓库迁移计划。默认从 curated 迁往 cpx，
+// 只有提供匹配的计划摘要时才提交清单与锁的变更。
 func migrateRegistry(ctx context.Context, o options, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) > 0 {
 		return usageError("用法  cpx registry migrate [选项]")
@@ -50,6 +52,8 @@ func migrateRegistry(ctx context.Context, o options, out, errOut io.Writer) (res
 	for _, file := range report.Files {
 		fmt.Fprintf(&b, "  %s  %s → %s\n", file.Path, file.Before, file.After)
 	}
+	// 分别展示变更的包身份和依赖边。存在补丁或覆盖层时显示实际生效的源码树，
+	// 便于核对迁移后的构建输入。
 	packages := func(mark string, items []resolve.MigrationPackage) {
 		for _, p := range items {
 			fmt.Fprintf(&b, "%s %s\n  配方 %s\n  归档 %s\n  源码 %s\n", mark, p.ID, p.Recipe, p.Archive, cmp.Or(p.EffectiveTree, p.Tree))

@@ -14,16 +14,22 @@ import (
 	"cpx/internal/platform"
 )
 
+// projectName 限制新建工程的目录名，使其可直接用作初始包名。平台保留名另由模型层检查。
 var projectName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
+// templateFile 将相对路径和待写入文本配对，先在内存中准备模板，再由初始化流程统一创建。
 type templateFile struct{ name, body string }
 
+// projectTemplate 汇总产物类型、语言标准、工作区和可移植目标选择，
+// 供清单与源文件模板共同使用。
 type projectTemplate struct {
 	kind, edition             string
 	useC, workspace           bool
 	script, portable, threads bool
 }
 
+// newProjectTemplate 在创建任何文件前检查模板组合。脚本可根据指定文件扩展名推断语言，
+// 线程模板同时启用可移植工程配置。
 func newProjectTemplate(o options) (projectTemplate, error) {
 	t := projectTemplate{
 		kind:      "bin",
@@ -70,12 +76,15 @@ func newProjectTemplate(o options) (projectTemplate, error) {
 	return t, nil
 }
 
+// templateResolveTargets 为普通模板预置 Windows 和 Linux 两个原生解析目标。
 const templateResolveTargets = `resolve-targets = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
 ]
 `
 
+// portableWorkspace 为可移植模板增加两个宿主下的 WASI 目标，
+// 并通过环境继承复用默认、持续集成和可移植配置。
 const portableWorkspace = `resolve-targets = [
   { target = "x86_64-w64-windows-gnu" },
   { target = "x86_64-unknown-linux-gnu" },
@@ -97,6 +106,8 @@ target = "wasm32-wasip1"
 prebuilt = "never"
 `
 
+// workspaceHeader 根据模板选择清单格式和解析矩阵。独立工作区额外登记成员，
+// 线程模板会同时替换矩阵和环境里的 WASI 目标。
 func (t projectTemplate) workspaceHeader(member string) string {
 	version, targets := 1, templateResolveTargets
 	if t.portable {
@@ -112,6 +123,8 @@ func (t projectTemplate) workspaceHeader(member string) string {
 	return fmt.Sprintf("format = %d\n\n[workspace]\n%s%s", version, members, targets)
 }
 
+// threadedCMain 为 C 语言线程示例生成包含创建、等待和结果检查的完整入口，
+// 使线程支持可通过运行示例验证。
 const threadedCMain = `#include "greeting.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -138,6 +151,8 @@ int main(void) {
 }
 `
 
+// files 在内存中生成包清单、示例代码和冒烟测试。
+// 源文件扩展名、接口声明与测试依赖必须对应用户所选的语言标准和目标类型。
 func (t projectTemplate) files(name string) (string, []templateFile) {
 	var manifest strings.Builder
 	if t.workspace {
@@ -168,6 +183,7 @@ int main() {
 	if t.useC {
 		signature, extension = "const char *greeting(void)", "c"
 		implementationPrefix = "static inline "
+		// 早期 C 标准没有 inline 关键字，头文件中的实现改用内部链接，避免不同翻译单元间重复定义。
 		if t.edition == "c89" || t.edition == "c90" {
 			implementationPrefix = "static "
 		}
@@ -219,6 +235,7 @@ int main() {
 			files = append(files, templateFile{"src/main." + extension, main})
 		}
 	case "staticlib", "sharedlib":
+		// 共享库模板在构建库本身时定义导出宏，使用方包含同一头文件时走导入声明分支。
 		if t.kind == "sharedlib" {
 			header += `#if defined(_WIN32) && defined(CPX_BUILD_GREETING)
 #  define CPX_GREETING_API __declspec(dllexport)
@@ -262,6 +279,7 @@ public-headers = ["include"]
 	if t.useC {
 		fmt.Fprintf(&manifest, "c-standard = %q\n", t.edition)
 	}
+	// 库模板的测试直接依赖库目标。可执行模板的示例接口放在头文件中，测试无需再链接程序入口。
 	if t.kind != "bin" {
 		fmt.Fprintf(&manifest, "dependencies = [%q]\n", name)
 	}
@@ -285,6 +303,8 @@ int main() {
 	return manifest.String(), append(files, templateFile{"include/" + headerName, header}, templateFile{testSource, smoke})
 }
 
+// createScriptFile 在目录租约内初始化脚本。新文件写入完整示例，
+// 已有源文件仅在缺少元数据时添加声明，并保留原有权限。
 func createScriptFile(path string, template projectTemplate) (_ string, resultErr error) {
 	if path == "" {
 		if template.useC {
@@ -372,14 +392,18 @@ int main() {
 	return dest, nil
 }
 
+// createProject 按用户提供的目录名称校验包名，并允许创建缺失的工程目录。
 func createProject(path string, template projectTemplate) (string, string, error) {
 	return writeProjectTemplate(path, template, true)
 }
 
+// initProject 在已有目录中初始化工程，目录名不能直接作为包名时生成有效的替代名称。
 func initProject(path string, template projectTemplate) (string, string, error) {
 	return writeProjectTemplate(path, template, false)
 }
 
+// writeProjectTemplate 持有根目录和成员目录的租约后创建模板文件，最后发布根清单。
+// 失败时按相反顺序移除本次创建且尚未提交的内容。
 func writeProjectTemplate(path string, template projectTemplate, createDirectory bool) (_ string, _ string, resultErr error) {
 	dest, err := filepath.Abs(path)
 	if err != nil {
@@ -395,6 +419,7 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 	manifest, files := template.files(name)
 	directories := []string{dest}
 	packageDir := dest
+	// 工作区模板将包清单放在成员目录，根清单只声明工作区和成员，避免把同一包登记两次。
 	if template.workspace {
 		member := "app"
 		if template.kind != "bin" {
@@ -438,7 +463,8 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 			return "", "", err
 		}
 		if !acquired {
-			// The owner may already be using directories created by this attempt.
+			// 未取得租约时，其他初始化进程可能已经开始使用本次创建的目录。放弃这些目录的回滚，
+			// 避免删除对方的工作路径。
 			created = nil
 			return "", "", usageError("工程目录 %s 正在初始化", dir)
 		}
@@ -481,6 +507,8 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 			return "", "", fmt.Errorf("无法创建 %s: %w", full, err)
 		}
 	}
+	// 发布根清单前再次检查工程元数据。清单是其他命令发现工程的入口，
+	// 只有其他模板文件就绪后才能创建。
 	if err := checkProjectMetadata(dest); err != nil {
 		return "", "", err
 	}
@@ -492,6 +520,8 @@ func writeProjectTemplate(path string, template projectTemplate, createDirectory
 	return dest, name, nil
 }
 
+// ensureProjectDirectory 递归补齐缺失的父目录并记录本次真正创建的路径。
+// 并发创建成功的目录经复核后可用，但不属于本次回滚范围。
 func ensureProjectDirectory(dir string, created *[]string) error {
 	exists, err := platform.DirectoryExists(dir)
 	if err != nil || exists {
@@ -518,6 +548,8 @@ func ensureProjectDirectory(dir string, created *[]string) error {
 	return nil
 }
 
+// checkProjectMetadata 在初始化前检查清单和锁文件，任一路径已存在就拒绝创建，
+// 避免接管已有工程。
 func checkProjectMetadata(dest string) error {
 	for _, name := range []string{"cpx.toml", "cpx.lock"} {
 		path := filepath.Join(dest, name)
@@ -530,6 +562,8 @@ func checkProjectMetadata(dest string) error {
 	return nil
 }
 
+// initPackageName 尽量保留现有目录名，替换不合法的字符片段并再次校验，
+// 仍不可用时才采用固定的默认包名。
 func initPackageName(name string) string {
 	if model.ValidName(name) {
 		return name
@@ -545,6 +579,7 @@ func initPackageName(name string) string {
 	return name
 }
 
+// templateBytes 将模板文本统一为 LF 换行，避免生成内容受宿主检出代码时的换行设置影响。
 func templateBytes(body string) []byte {
 	return []byte(strings.ReplaceAll(body, "\r\n", "\n"))
 }

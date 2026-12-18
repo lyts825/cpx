@@ -20,18 +20,24 @@ const (
 	ansiCyan   = "\x1b[36m"
 )
 
+// terminalUI 记录目标输出流是否连接终端以及是否启用颜色。两者分开判断，
+// 强制着色不会把管道变成能刷新的终端。
 type terminalUI struct {
 	w     io.Writer
 	color bool
 	tty   bool
 }
 
+// newTerminalUI 针对实际写入的流探测终端能力，
+// 允许普通结果与错误输出分别采用合适的显示方式。
 func newTerminalUI(w io.Writer, colorMode string) terminalUI {
 	tty := isTerminalWriter(w)
 	color := shouldUseColor(colorMode, tty, w)
 	return terminalUI{w: w, color: color, tty: tty}
 }
 
+// isTerminalWriter 仅对实际文件句柄调用平台探测，
+// 内存缓冲区等普通 Writer 不使用原地刷新的终端控制序列。
 func isTerminalWriter(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
@@ -40,6 +46,8 @@ func isTerminalWriter(w io.Writer) bool {
 	return isConsole(f)
 }
 
+// shouldUseColor 显式颜色选项优先。
+// 自动模式依次考虑禁用颜色的环境设置、强制着色请求和当前终端的控制序列支持。
 func shouldUseColor(mode string, tty bool, w io.Writer) bool {
 	switch mode {
 	case "always":
@@ -69,6 +77,7 @@ func shouldUseColor(mode string, tty bool, w io.Writer) bool {
 	}
 }
 
+// style 只为非空文本包裹样式并在末尾恢复默认属性，防止相邻字段继承前一段颜色。
 func (u terminalUI) style(code, s string) string {
 	if !u.color || s == "" {
 		return s
@@ -76,22 +85,40 @@ func (u terminalUI) style(code, s string) string {
 	return code + s + ansiReset
 }
 
-func (u terminalUI) bold(s string) string   { return u.style(ansiBold, s) }
-func (u terminalUI) dim(s string) string    { return u.style(ansiDim, s) }
-func (u terminalUI) green(s string) string  { return u.style(ansiGreen, s) }
-func (u terminalUI) red(s string) string    { return u.style(ansiRed, s) }
+// bold 突出帮助标题和包名，纯文本模式下保留原文。
+func (u terminalUI) bold(s string) string { return u.style(ansiBold, s) }
+
+// dim 弱化耗时、版本和进度编号等辅助信息。
+func (u terminalUI) dim(s string) string { return u.style(ansiDim, s) }
+
+// green 为依赖变更中的新增标记着色。
+func (u terminalUI) green(s string) string { return u.style(ansiGreen, s) }
+
+// red 标记移除项等需要提醒读者的内容。
+func (u terminalUI) red(s string) string { return u.style(ansiRed, s) }
+
+// yellow 为版本变更标记提供与新增和移除不同的颜色。
 func (u terminalUI) yellow(s string) string { return u.style(ansiYellow, s) }
-func (u terminalUI) cyan(s string) string   { return u.style(ansiCyan, s) }
+
+// cyan 在帮助列表中突出可输入的命令名称。
+func (u terminalUI) cyan(s string) string { return u.style(ansiCyan, s) }
+
+// boldRed 强调错误标签，将正文保留为常规样式。
 func (u terminalUI) boldRed(s string) string {
 	return u.style(ansiBold+ansiRed, s)
 }
+
+// boldCyan 强调可执行的操作提示，便于与前面的诊断正文区分。
 func (u terminalUI) boldCyan(s string) string {
 	return u.style(ansiBold+ansiCyan, s)
 }
+
+// boldGreen 为成功状态提供加粗的绿色标签。
 func (u terminalUI) boldGreen(s string) string {
 	return u.style(ansiBold+ansiGreen, s)
 }
 
+// statusLine 在交互终端覆盖当前行。输出被重定向时按行追加，以便保留完整的日志记录。
 func (u terminalUI) statusLine(text string) {
 	if u.w == nil {
 		return
@@ -103,6 +130,7 @@ func (u terminalUI) statusLine(text string) {
 	fmt.Fprintln(u.w, text)
 }
 
+// clearStatusLine 仅在交互终端清除动态状态行，避免在日志文件中留下光标控制字符。
 func (u terminalUI) clearStatusLine() {
 	if u.w == nil || !u.tty {
 		return
@@ -110,6 +138,7 @@ func (u terminalUI) clearStatusLine() {
 	fmt.Fprint(u.w, "\r\x1b[2K")
 }
 
+// formatDuration 将耗时按毫秒或秒显示，不足一毫秒时保留量级提示，避免显示成零。
 func formatDuration(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -123,6 +152,7 @@ func formatDuration(d time.Duration) string {
 	return fmt.Sprintf("%.2fs", d.Seconds())
 }
 
+// formatBytes 将字节数按二进制单位缩放，负值按零显示，未知总量由调用方决定是否省略。
 func formatBytes(n int64) string {
 	if n < 0 {
 		n = 0
@@ -144,6 +174,7 @@ func formatBytes(n int64) string {
 	}
 }
 
+// formatPackageVersion 仅在修订号大于一时加上 #修订号，保持首次发布的版本显示简洁。
 func formatPackageVersion(version string, revision int) string {
 	if revision > 1 {
 		return fmt.Sprintf("%s#%d", version, revision)
@@ -151,6 +182,8 @@ func formatPackageVersion(version string, revision int) string {
 	return version
 }
 
+// writeResolutionSummary 根据检查模式和锁复用情况输出解析摘要，
+// 随后按新增、更新和移除分组展示包版本差异。
 func writeResolutionSummary(w io.Writer, colorMode string, report resolve.ResolutionReport, checkOnly bool) {
 	if w == nil {
 		return
@@ -178,7 +211,8 @@ func writeResolutionSummary(w io.Writer, colorMode string, report resolve.Resolu
 	}
 }
 
-// FormatDiagnostic renders a uv-style human-readable error and optional hint.
+// FormatDiagnostic 将错误渲染为带诊断码的终端消息。去掉正文已有的同名代码前缀，
+// 没有细节时使用分类摘要，最后单独展示修复建议。
 func FormatDiagnostic(w io.Writer, err error, colorMode string) {
 	if err == nil || w == nil {
 		return

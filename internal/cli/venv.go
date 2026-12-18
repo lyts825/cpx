@@ -24,10 +24,15 @@ import (
 	"cpx/internal/version"
 )
 
+// openToolchainForEnv 统一环境创建时使用的工具链打开入口，
+// 将校验策略和首次安装进度传给工具链层。
 var openToolchainForEnv = toolchain.OpenContextWithProgress
 
+// defaultEnv 返回项目默认环境目录，和命名环境的独立子目录分开管理。
 func defaultEnv(root string) string { return filepath.Join(root, ".cpx", "env") }
 
+// locateEnv 按显式路径、当前工程选择、已激活环境的顺序定位环境。
+// 只有未指定工程和环境名且未发现工程时才使用 CPX_ENV。
 func locateEnv(o *options) (string, error) {
 	if name := o.values["env"]; name != "" {
 		return filepath.Abs(name)
@@ -48,6 +53,8 @@ func locateEnv(o *options) (string, error) {
 	return "", fmt.Errorf("ENV_NOT_FOUND: 当前目录未选择环境")
 }
 
+// environmentOptions 在公共解析参数基础上补齐环境操作需要的默认值，
+// 缺省使用当前宿主目标和 debug 配置。
 func environmentOptions(ctx context.Context, o options) (resolve.Options, error) {
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {
@@ -62,6 +69,8 @@ func environmentOptions(ctx context.Context, o options) (resolve.Options, error)
 	return opt, nil
 }
 
+// venvCommand 根据工程发现结果创建项目或独立环境。位置参数只指定存放目录，
+// 在工程内指定其他目录仍保留项目关联。
 func venvCommand(ctx context.Context, o options, executable string, out, errOut io.Writer) error {
 	if len(o.positional) > 1 {
 		return usageError("venv 只接受一个环境目录")
@@ -107,6 +116,8 @@ func venvCommand(ctx context.Context, o options, executable string, out, errOut 
 	return writeEnvResult(ctx, destination, o, out, errOut)
 }
 
+// envMember 优先使用选定成员，否则选择带包声明的工作区根或唯一成员。
+// 多成员虚拟工作区无法推断时要求明确选择。
 func envMember(root, selected string) (string, error) {
 	manifest, err := model.LoadManifest(root)
 	if err != nil {
@@ -128,11 +139,15 @@ func envMember(root, selected string) (string, error) {
 	return "", usageError("请进入工作区成员目录，或使用 --workspace-package 选择一个成员")
 }
 
+// canBuildHere 判断当前发行和宿主可支持的构建目标类别，
+// 具体工具链是否已安装由后续打开流程核验。
 func canBuildHere(target string) bool {
 	host := toolchain.HostTarget()
 	return target == host || model.IsWASI(target) || toolchain.SupportsCross(target) || (target == model.MSVCTarget && host == model.WindowsTarget)
 }
 
+// newEnvMetadata 检查目标和配置，记录环境与工程的相对关系、依赖选项和隔离布局。
+// 提示符会进入激活脚本，需先排除不支持的字符。
 func newEnvMetadata(kind, root, destination, member string, opt resolve.Options, o options) (envshim.Metadata, error) {
 	if !model.SupportedTarget(opt.Target) {
 		return envshim.Metadata{}, fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
@@ -167,8 +182,11 @@ func newEnvMetadata(kind, root, destination, member string, opt resolve.Options,
 	return m, nil
 }
 
+// cloneFeatures 用独立切片保存列表并将空值编码成空数组。
+// 是否显式指定特性由 FeaturesSelected 另行记录。
 func cloneFeatures(features []string) []string { return append([]string{}, features...) }
 
+// validateEnvDestination 排除文件系统根、可能覆盖工程或 Git 的目录及与共享缓存冲突的路径。工程的 .cpx 内只允许使用约定的环境位置。
 func validateEnvDestination(path, project, cache string, m envshim.Metadata) error {
 	if filepath.Dir(path) == path || m.Kind != "ephemeral" && inside(cache, path) ||
 		inside(path, cache) || project != "" && (inside(path, project) || inside(filepath.Join(project, ".git"), path)) {
@@ -181,13 +199,18 @@ func validateEnvDestination(path, project, cache string, m envshim.Metadata) err
 	return nil
 }
 
+// inside 用本机路径规则判断 path 是否等于 base 或位于其下。该判断只比较路径字符串，
+// 不解析符号链接。
 func inside(base, path string) bool {
 	rel, err := filepath.Rel(base, path)
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// envEdit 表示在环境事务准备好内部工作区后、投影安装内容前执行的一次依赖编辑。
 type envEdit func(root string, opt resolve.Options) error
 
+// createEnvironment 在缓存共享租约和环境事务内核对目标归属，准备内部状态并按需修改依赖，
+// 再发布新的可用环境。
 func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadata, opt resolve.Options, o options,
 	executable string, errOut io.Writer, edit envEdit) (resultErr error) {
 	if err := validateEnvDestination(dest, root, opt.CacheDir, m); err != nil {
@@ -207,6 +230,7 @@ func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadat
 	if err := tx.Check(m, o.values["clear"] != ""); err != nil {
 		return err
 	}
+	// 独立和临时环境没有外部工程根，使用事务准备的私有工作区承载依赖清单及锁文件。
 	if m.Kind != "project" {
 		pkg := "cpx-env"
 		if m.Kind == "ephemeral" {
@@ -221,6 +245,7 @@ func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadat
 		if err := edit(root, opt); err != nil {
 			return err
 		}
+		// 只读锁操作不写回状态。禁用自动同步时仅同步修改后的清单和锁，跳过后续构建与环境安装。
 		if o.values["no-sync-env"] != "" || opt.Locked || opt.Frozen {
 			if opt.Locked || opt.Frozen {
 				return nil
@@ -232,14 +257,16 @@ func createEnvironment(ctx context.Context, dest, root string, m envshim.Metadat
 	return materializeEnvFromWorkspace(ctx, tx, root, m, opt, o, executable, errOut)
 }
 
+// materializeEnvFromWorkspace 按登记的环境配置解析并构建导出接口，暂存安装内容，
+// 协调锁文件、构建视图和环境目录的切换。
 func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root string, m envshim.Metadata,
 	opt resolve.Options, o options, executable string, errOut io.Writer) (resultErr error) {
 	opt.Target, opt.Profile, opt.WorkspacePackage = m.Target, m.Profile, m.Member
 	m.Prebuilt = cmp.Or(opt.Prebuilt, m.Prebuilt)
 	opt.Prebuilt = m.Prebuilt
 	opt.Features, opt.AllFeatures, opt.NoDefaultFeatures, opt.Conditions = m.Features, m.AllFeatures, m.NoDefaultFeatures, m.Conditions
-	// Metadata stores omitted features as []. The resolver uses nil to allow
-	// the workspace's sole declared row even when it enables extra features.
+	// 元数据将未指定的特性保存为空数组。恢复成 nil 后，解析器才可沿用工作区唯一声明的组合，
+	// 即使它额外启用了特性。
 	if len(opt.Features) == 0 && !m.FeaturesSelected {
 		opt.Features = nil
 	}
@@ -256,6 +283,8 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	var commit resolve.BuildCommit
 	var report resolve.ResolutionReport
 	opt.Report = &report
+	// 项目环境在解析前记录工作区声明摘要，切换前重新计算，
+	// 避免把旧配置的构建结果装入已经改变的工程。
 	opt.GuardActivation = m.Kind == "project"
 	opt.DeferLockWrite = func(fn resolve.BuildCommit) { commit = fn }
 	if m.Kind == "project" {
@@ -287,6 +316,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	if err := toolchain.RequirePin(root, opt.CacheDir, opt.Target, tools); err != nil {
 		return err
 	}
+	// 相同类型的工具链也可能已更换内容。除非明确升级，否则不能悄悄替换环境中登记的摘要。
 	if m.Toolchain.Flavor == tools.Flavor && m.Toolchain.Digest != "" && m.Toolchain.Digest != tools.ID && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 已登记工具链 %s 与当前工具链 %s 不符", m.Toolchain.Digest, tools.ID),
 			"恢复原工具链，或运行 cpx env repair --upgrade-toolchain")
@@ -305,6 +335,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	}
 	finishProgress()
 	defer releaseAfter(&resultErr, closeBuild)
+	// 将构建视图激活和环境切换组合为锁提交回调，使工作区复核发生在正式切换之前。
 	publish := func(swap func() error) error {
 		apply := func() error {
 			if m.Kind == "project" {
@@ -325,8 +356,8 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 		}
 		return apply()
 	}
-	// Standalone state is private to this transaction. Read its new lock
-	// before copying it alongside the public manifest as one set of slots.
+	// 独立环境的工作区仅属于当前事务。先在内部完成锁提交，
+	// 再读取新锁并与公开清单一起交给环境发布流程。
 	if m.Kind != "project" {
 		if err := publish(func() error { return nil }); err != nil {
 			return err
@@ -363,6 +394,8 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	return tx.Project(ctx, stage, m, tools, executable, state, handle.Evidence(), publish)
 }
 
+// writeEnvResult 在读租约下重新检查已发布环境，可选执行完整核验，
+// 成功后才输出环境详情或路径。
 func writeEnvResult(ctx context.Context, path string, o options, out, errOut io.Writer) error {
 	release, err := envshim.ReadLease(path)
 	if err != nil {
@@ -392,6 +425,8 @@ func writeEnvResult(ctx context.Context, path string, o options, out, errOut io.
 	return err
 }
 
+// refreshEnvironment 从已有环境恢复原工作区和选项，检查声明变化。清除依赖升级请求，
+// 防止环境刷新再次触发选版。
 func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, opt resolve.Options,
 	o options, executable string, errOut io.Writer) error {
 	m.Version = version.String()
@@ -411,6 +446,8 @@ func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, op
 	return createEnvironment(ctx, dest, root, m, opt, o, executable, errOut, nil)
 }
 
+// maybeAutoRefreshProjectEnv 在依赖或同步操作成功后更新已有项目环境。
+// 未创建环境时直接返回，若登记的工程不同则拒绝覆盖。
 func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Options, o options, executable string, errOut io.Writer, err error) error {
 	if err != nil || o.values["no-sync-env"] != "" {
 		return err
@@ -429,6 +466,8 @@ func maybeAutoRefreshProjectEnv(ctx context.Context, root string, opt resolve.Op
 	return refreshEnvironment(ctx, dest, m, opt, o, executable, errOut)
 }
 
+// standaloneEnvDependencyCommand 在独立环境的私有工作区中编辑依赖或刷新锁，
+// 再通过环境事务同步对外文件和安装内容。
 func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o options, executable string, out, errOut io.Writer) error {
 	if o.values["dry-run"] != "" {
 		return usageError("lock --dry-run 仅支持工作区")
@@ -455,6 +494,8 @@ func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o op
 		edit := resolve.DependencyOptions{Package: o.values["package"], Public: o.values["public"] != "",
 			Optional: o.values["optional"] != "", Features: o.features, Dev: o.values["dev"] != "", When: o.when}
 		if supplied := o.values["path"]; supplied != "" {
+			// 先从调用目录解析本地依赖路径，再转为相对内部工作区的路径，
+			// 保证后续从环境目录读取时仍能定位同一来源。
 			path, err := filepath.Abs(supplied)
 			if err != nil {
 				return err
@@ -482,6 +523,8 @@ func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o op
 	return writeDependencyResult(out, errOut, o, name, lock, report, err)
 }
 
+// ephemeralEnvironment 为 exec --with 构造可复用的临时环境。
+// 将依赖声明排序后与目标、配置、工具链和仓库信息共同确定缓存位置。
 func ephemeralEnvironment(ctx context.Context, o options, executable string, errOut io.Writer) (string, error) {
 	opt, err := environmentOptions(ctx, o)
 	if err != nil {
@@ -499,6 +542,8 @@ func ephemeralEnvironment(ctx context.Context, o options, executable string, err
 	if err != nil {
 		return "", err
 	}
+	// 目录键只用于定位候选。复用前还要检查工具链、布局、依赖策略和特性选择，
+	// 命中后刷新最近使用时间供缓存回收参考。
 	old, inspectErr := env.Inspect(dest, toolchain.BundleDigest())
 	if inspectErr == nil && !old.Stale && old.ToolchainStatus == "存在" && o.values["verify-toolchain"] == "" &&
 		old.Kind == m.Kind && old.Target == m.Target && old.Profile == m.Profile &&
@@ -516,8 +561,7 @@ func ephemeralEnvironment(ctx context.Context, o options, executable string, err
 			}
 			return "", inspectErr
 		}
-		// The dependency list is already part of the cache key. Reproject the
-		// existing state without asking add to edit a read-only lock.
+		// 依赖列表已纳入缓存键。锁定或冻结模式只用现有状态重新生成环境，不调用会编辑锁文件的 add。
 		return dest, createEnvironment(ctx, dest, "", m, opt, o, executable, errOut, nil)
 	}
 	edit := func(root string, opt resolve.Options) error {

@@ -15,6 +15,8 @@ import (
 	"cpx/internal/toolchain"
 )
 
+// compilerResult 汇总编译器操作的实际工具链身份、自检复用情况和驱动参数。
+// 配置模式还会返回生成的环境、构建目录或编译数据库位置。
 type compilerResult struct {
 	Version         string               `json:"version,omitempty"`
 	CRT             string               `json:"crt,omitempty"`
@@ -38,6 +40,8 @@ type compilerResult struct {
 	CompileCommands string               `json:"compile_commands,omitempty"`
 }
 
+// compilerCommand 解析 compiler 子命令。发现与绑定操作使用本机配置流程，
+// 安装、校验、固定和工程配置共用工具链选择流程。
 func compilerCommand(ctx context.Context, cmd command, args []string, inv Invocation, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		commandHelp(out, cmd, inv.Color, len(args) == 1 && args[0] == "--help")
@@ -67,6 +71,8 @@ func compilerCommand(ctx context.Context, cmd command, args []string, inv Invoca
 	return configureCompiler(ctx, sub.name, o, inv.Executable, out, errOut)
 }
 
+// configureCompiler 根据工程入口和环境确定目标与配置，打开并校验对应工具链，
+// 再按操作决定是否更新版本约束、IDE 数据或外部环境。
 func configureCompiler(ctx context.Context, operation string, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	entry, err := compilerProject(o)
 	if err != nil {
@@ -76,6 +82,7 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 	if err := o.selectEnvironment(root); err != nil {
 		return err
 	}
+	// 解除版本约束只需定位工程和目标，已卸载的工具链不会阻止用户移除旧约束。
 	if operation == "unpin" {
 		return unpinCompiler(ctx, source, o, out)
 	}
@@ -115,8 +122,8 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		return usageError("无效的工作区成员 %q", opt.WorkspacePackage)
 	}
 	var cmake cmakeConfig
-	// Starting the host's CMake executes project scripts. Require a direct author
-	// invocation, and only prepare the toolchain for an offline request.
+	// 宿主上的 CMake 会执行工程脚本。
+	// 只有本次命令显式指定外部模式且没有离线或冻结限制时才启动它，其余情况只准备工具链环境。
 	runCMake := o.values["mode"] == model.BuildSystemCMakeExternal && !opt.Offline && !opt.Frozen
 	if o.values["generator"] != "" && !runCMake {
 		return usageError("--generator 需要显式 --mode cmake-external，且不能与 --offline 或 --frozen 同用")
@@ -156,6 +163,8 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		return usageError("--source 仅适用于发行版的原生或交叉编译工具链")
 	}
 	if tools == nil {
+		// pin 可能需要替换已有约束，不能先用旧约束拒绝新工具链。
+		// 其余操作在打开前后都要核对工程要求。
 		if operation != "pin" {
 			if err := toolchain.RequirePin(source, opt.CacheDir, opt.Target, nil); err != nil {
 				return err
@@ -187,6 +196,7 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		}
 	}
 	cached := false
+	// 已经试编译过的本机候选无需重复检查。主动自检、修复、固定和完整核验要求重新运行探测。
 	if !o.compilerProbed {
 		force := operation == "check" || operation == "repair" || operation == "pin" || o.values["verify-toolchain"] != ""
 		cached, err = o.checkCompiler(ctx, opt.CacheDir, tools, profile, force, errOut)
@@ -200,7 +210,7 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 			return err
 		}
 	}
-	delete(o.values, "verify-toolchain") // The probe already checked the requested tree.
+	delete(o.values, "verify-toolchain") // 此轮自检已经核验工具链，后续配置无需再做一次。
 	o.checkedCompiler = tools
 	result := compilerResult{Compiler: tools.Local, Mode: mode, Project: source, Target: opt.Target, Profile: opt.Profile,
 		Operation: operation, Version: tools.Version, CheckCached: cached, CRT: profile.CRT,
@@ -218,9 +228,11 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		return printCompilerResult(out, result)
 	}
 	if mode == model.BuildSystemCMakeNative {
-		result.Mode = "cmake" // Keep the established result spelling.
+		result.Mode = "cmake" // 沿用已有输出格式中的模式名称。
 	}
 	if mode == model.BuildSystemCPX || mode == model.BuildSystemCMakeNative {
+		// cpx 和原生 CMake 入口共用仅更新 IDE 数据的构建路径。复用本次打开的工具链，
+		// 让自检和编译数据库使用同一组驱动。
 		if err := buildCommand(ctx, "sync", "ide-only", root, executable, o, opt, nil, io.Discard, errOut); err != nil {
 			return err
 		}
@@ -236,6 +248,8 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 	return printCompilerResult(out, result)
 }
 
+// printCompilerResult 根据操作和实际配置结果输出自检状态及相关路径，
+// 区分本轮执行检查与复用成功记录。
 func printCompilerResult(out io.Writer, r compilerResult) error {
 	status := "C/C++ 编译和链接检查通过"
 	if r.CheckCached {
@@ -265,6 +279,8 @@ func printCompilerResult(out io.Writer, r compilerResult) error {
 	return err
 }
 
+// compilerProject 规范化构建系统别名并复用工程入口探测。自动模式找不到工程时，
+// 以指定目录作为独立编译环境的根。
 func compilerProject(o options) (projectEntry, error) {
 	mode := cmp.Or(o.values["mode"], "auto")
 	switch mode {
@@ -292,6 +308,8 @@ func compilerProject(o options) (projectEntry, error) {
 	return projectEntry{mode: "env", source: dir}, nil
 }
 
+// compilerWorkDir 按目标、配置和可选工作区成员隔离编译器配置目录，
+// 避免不同组合共用 CMake 缓存。
 func compilerWorkDir(root, target, profile, member string) string {
 	dir := filepath.Join(root, ".cpx", "compiler", target, profile)
 	if member != "" {
@@ -300,6 +318,8 @@ func compilerWorkDir(root, target, profile, member string) string {
 	return dir
 }
 
+// makeCompilerDirectory 先确认配置目录位于工程根内，再逐层创建并检查目录，
+// 发现已移除或不符合要求的路径时终止配置。
 func makeCompilerDirectory(root, directory string) error {
 	rel, err := filepath.Rel(root, directory)
 	if err != nil || !filepath.IsLocal(rel) {

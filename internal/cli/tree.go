@@ -10,16 +10,21 @@ import (
 	"cpx/internal/model"
 )
 
+// treeOptions 控制依赖树的展开方向和深度。hasDepth 单独记录用户是否指定深度，
+// 允许零表示只显示起点。
 type treeOptions struct {
 	maxDepth int
 	hasDepth bool
 	invert   bool
 }
 
+// printTree 使用默认的正向、无限深度选项输出全部目标图。
 func printTree(out io.Writer, graphs []model.Graph) error {
 	return printTreeWithOptions(out, graphs, "", treeOptions{})
 }
 
+// printTreeWithOptions 根据查询和方向选择正向依赖树、引入路径或反向依赖树。
+// 普通树先在内存中生成完整报告，图校验成功后才写入输出流。
 func printTreeWithOptions(out io.Writer, graphs []model.Graph, query string, opt treeOptions) error {
 	if len(graphs) == 0 {
 		return usageError("没有可展示的依赖图")
@@ -46,6 +51,8 @@ func printTreeWithOptions(out io.Writer, graphs []model.Graph, query string, opt
 	return err
 }
 
+// orderedTrees 复制图列表后按根节点和解析范围稳定排序，
+// 避免展示层改变调用方后续使用的顺序。
 func orderedTrees(graphs []model.Graph) []model.Graph {
 	ordered := slices.Clone(graphs)
 	slices.SortStableFunc(ordered, func(a, b model.Graph) int {
@@ -57,6 +64,7 @@ func orderedTrees(graphs []model.Graph) []model.Graph {
 	return ordered
 }
 
+// writeTreeGraph 为单个目标图输出解析范围和树形分支，用星号标明已展开过的共享依赖。
 func writeTreeGraph(out *strings.Builder, graph model.Graph, opt treeOptions) error {
 	fmt.Fprintln(out, whyScope(graph))
 	return walkTreeWithDepth(graph, opt, func(id, branch string, node *model.Node, repeated bool, _ []model.Edge) {
@@ -68,17 +76,20 @@ func writeTreeGraph(out *strings.Builder, graph model.Graph, opt treeOptions) er
 	})
 }
 
+// walkTree 以默认深度遍历根节点可达的依赖，向回调传递树形缩进以及可继续展开的边。
 func walkTree(graph model.Graph, visit func(id, branch string, node *model.Node, repeated bool, edges []model.Edge)) error {
 	return walkTreeWithDepth(graph, treeOptions{}, visit)
 }
 
+// walkTreeWithDepth 按节点身份排序后深度优先遍历。根深度为零，
+// 达到上限时仍核对直接依赖是否存在，但不再向下展示。
 func walkTreeWithDepth(graph model.Graph, opt treeOptions, visit func(id, branch string, node *model.Node, repeated bool, edges []model.Edge)) error {
 	scope := whyScope(graph)
 	if graph.Root == "" || graph.Nodes[graph.Root] == nil {
 		return fmt.Errorf("GRAPH_INVALID: %s 缺少根包", scope)
 	}
-	// Entries are true while on the current path and false once their children
-	// have been printed. A cycle is an invalid graph, unlike a shared dependency.
+	// visiting 中不存在表示首次访问，true 表示还在当前路径上，false 表示此前已访问完毕。
+	// 前者的回边形成依赖环，后者只需显示重复引用。
 	visiting := make(map[string]bool)
 	var writeNode func(id, branch, indent string, depth int) error
 	writeNode = func(id, branch, indent string, depth int) error {
@@ -120,6 +131,8 @@ func walkTreeWithDepth(graph model.Graph, opt treeOptions, visit func(id, branch
 	return writeNode(graph.Root, "", "", 0)
 }
 
+// printInvertedTree 分别展示各目标图中依赖指定包的上游节点。
+// 未提供查询时以所有叶节点为起点，未命中时报告检查过的范围。
 func printInvertedTree(out io.Writer, graphs []model.Graph, query string, opt treeOptions) error {
 	var report strings.Builder
 	matchedAny := false
@@ -153,6 +166,8 @@ func printInvertedTree(out io.Writer, graphs []model.Graph, query string, opt tr
 	return err
 }
 
+// invertedGraphRoots 将原图的每条依赖边反向登记为去重的直接依赖方列表，
+// 按查询名称或叶节点规则选取反查起点。
 func invertedGraphRoots(graph model.Graph, query string) ([]string, map[string][]string, error) {
 	scope := whyScope(graph)
 	if graph.Root == "" || graph.Nodes[graph.Root] == nil {
@@ -189,6 +204,8 @@ func invertedGraphRoots(graph model.Graph, query string) ([]string, map[string][
 	return roots, parents, nil
 }
 
+// writeInvertedSubtree 沿反向边递归显示依赖方。每个起点独立跟踪已访问节点，
+// 分别标记当前路径上的环和其他分支中的重复节点。
 func writeInvertedSubtree(out *strings.Builder, graph model.Graph, parents map[string][]string, start string, opt treeOptions) {
 	visiting := make(map[string]bool)
 	var walk func(id, branch, indent string, depth int)
@@ -219,6 +236,7 @@ func writeInvertedSubtree(out *strings.Builder, graph model.Graph, parents map[s
 	walk(start, "", "", 0)
 }
 
+// treeNodeLabel 同时展示清单中的包名、版本和节点身份，信息不全时直接使用解析图中的身份。
 func treeNodeLabel(id string, node *model.Node) string {
 	if node.Manifest != nil {
 		pkg := node.Manifest.Package
