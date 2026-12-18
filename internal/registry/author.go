@@ -18,6 +18,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// Publication 汇总一次配方发布的仓库、快照、包身份与可选的修改后源码树摘要，
+// 供调用方记录或展示。
 type Publication struct {
 	Registry       string `json:"registry"`
 	SnapshotSHA256 string `json:"snapshot-sha256"`
@@ -25,6 +27,8 @@ type Publication struct {
 	PatchedTreeSHA256 string `json:"patched-tree-sha256,omitempty"`
 }
 
+// preparedPort 保存已处理的配方副本、源码对象、预编译变体和索引所需的摘要，
+// 发布阶段只消费这份准备结果。
 type preparedPort struct {
 	Version
 	summary     CatalogSummary
@@ -34,14 +38,15 @@ type preparedPort struct {
 	artifacts   []PackArtifact
 }
 
+// preparedSourceObject 以路径和期望摘要描述待发布的本地字节。
+// raw 区分逐文件输入与必须非空的归档。
 type preparedSourceObject struct {
 	path, digest string
 	raw          bool
 }
 
-// Publish adds an immutable port revision to an offline directory mirror. It
-// processes the author's recipe and sources separately from the mirror, then
-// publishes the current index only after all referenced objects and history.
+// Publish 向离线目录镜像追加不可变的配方修订。先在镜像之外处理作者输入，
+// 等引用对象和历史快照都已发布后再替换当前索引。
 func Publish(ctx context.Context, mirror, registryName, recipeDir, source string) (_ Publication, err error) {
 	if !isRegistryName(registryName) {
 		return Publication{}, fmt.Errorf("USAGE: invalid registry name %q", registryName)
@@ -68,10 +73,13 @@ func Publish(ctx context.Context, mirror, registryName, recipeDir, source string
 	return Publication{Registry: registryName, SnapshotSHA256: digest, Version: prepared.Version, PatchedTreeSHA256: prepared.patchedTree}, nil
 }
 
+// preparePort 按传统离线镜像规则准备源码配方，不启用稀疏仓库的预编译产物与签名处理。
 func preparePort(ctx context.Context, work, recipeDir, source string) (preparedPort, error) {
 	return prepareAuthorPort(ctx, work, recipeDir, source, nil)
 }
 
+// authorPortDraft 只提取计算发布摘要所需的清单片段，
+// 准备工作结束后仍由完整的模型解析器校验最终文档。
 type authorPortDraft struct {
 	Source    *model.Source            `toml:"source"`
 	Build     model.Build              `toml:"build"`
@@ -79,6 +87,8 @@ type authorPortDraft struct {
 	Artifacts []model.PrebuiltArtifact `toml:"artifacts"`
 }
 
+// prepareAuthorPort 复制配方目录并在副本上补充实际源码、补丁与产物摘要。
+// 完成全量清单校验后再计算最终配方树身份，保留作者原文件。
 func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack *sparsePack) (preparedPort, error) {
 	portRoot, err := os.OpenRoot(recipeDir)
 	if err != nil {
@@ -115,6 +125,8 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 	} else if pack != nil && pack.options.ArtifactsDir != "" {
 		return preparedPort{}, fmt.Errorf("USAGE: --artifacts-dir requires [[artifacts]] in the recipe")
 	}
+	// 只有不含源码声明且未传入源码的纯预编译配方可以跳过基础源码准备，
+	// 混合变体仍要核实源码及许可。
 	if pack == nil || draft.Build.Driver != "prebuilt" || draft.Source != nil || source != "" {
 		var verifyLicense func(*sourceEdits) error
 		if pack != nil {
@@ -150,6 +162,8 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 	return prepared, nil
 }
 
+// prepareAuthorSource 建立基础树后在逻辑视图中应用覆盖层和配方补丁，
+// 并按需检查最终许可文件。归档、基础树和修改后树分别记录摘要。
 func prepareAuthorSource(ctx context.Context, work, recipe, source string, manifest []byte, draft *model.Source, verifyLicense func(*sourceEdits) error, prepared *preparedPort) ([]byte, error) {
 	if source == "" {
 		return nil, fmt.Errorf("USAGE: packing this recipe requires --source")
@@ -191,6 +205,8 @@ func prepareAuthorSource(ctx context.Context, work, recipe, source string, manif
 	return authorManifest(manifest, sourceDraft, actual)
 }
 
+// preparePortSource 逐文件来源按内容去重待发布对象，目录或归档来源先生成并核验传输文件。
+// 两条路径最终复用消费端的展开规则计算树摘要。
 func preparePortSource(ctx context.Context, work, source string, actual model.Source) (model.Source, []preparedSourceObject, tree, error) {
 	var inputs sourceInputs
 	var objects []preparedSourceObject
@@ -242,6 +258,8 @@ func preparePortSource(ctx context.Context, work, source string, actual model.So
 	return actual, objects, logical, nil
 }
 
+// authorManifest 将实际计算的源码信息补入发布副本。已有摘要不符时拒绝发布，
+// 所有字段一致时保留原始 TOML 字节以稳定配方摘要。
 func authorManifest(data []byte, draft, source model.Source) ([]byte, error) {
 	pins := []struct{ field, prior, actual string }{
 		{"sha256", draft.SHA256, source.SHA256},
@@ -279,6 +297,8 @@ func authorManifest(data []byte, draft, source model.Source) ([]byte, error) {
 	return toml.Marshal(document)
 }
 
+// authorPatches 按声明顺序校验非空且不重复的补丁，支持文件名或已有摘要。
+// 只在暂存副本中改成以内容摘要命名的规范文件。
 func authorPatches(recipe string, names []string) ([]string, []verifiedPatch, error) {
 	if len(names) > maxPatchSeries {
 		return nil, nil, fmt.Errorf("source requires more than %d patches", maxPatchSeries)
@@ -327,6 +347,8 @@ func authorPatches(recipe string, names []string) ([]string, []verifiedPatch, er
 	return digests, patches, nil
 }
 
+// stageArchive 接受已打好的常规归档，或将源码目录封装成 ZIP。目录模式不引入外层包装目录，
+// 因此不能再剥离路径分量。
 func stageArchive(ctx context.Context, source, archive string, strip int) error {
 	info, err := os.Lstat(source)
 	if err != nil {
@@ -352,6 +374,8 @@ func stageArchive(ctx context.Context, source, archive string, strip int) error 
 	return copyRegular(io.LimitReader(file, maxSourceArchiveInput+1), archive, 0o644)
 }
 
+// writeDirectoryZIP 按遍历顺序写入无压缩 ZIP，规范化权限并跳过根部版本库与构建状态。
+// 文件先核对身份和大小，符号链接只保存相对目标。
 func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 	root, err := os.OpenRoot(source)
 	if err != nil {

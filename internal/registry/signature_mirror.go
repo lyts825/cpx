@@ -7,14 +7,16 @@ import (
 	"path/filepath"
 )
 
-// signedMirrorIndex points from a minimum-size mirror projection to the exact
-// original registry configuration and package indexes.
+// signedMirrorIndex 将精简镜像中的包名映射到原始签名索引的证明摘要，
+// 并保留对应的仓库配置摘要。
 type signedMirrorIndex struct {
 	Format   int               `json:"format"`
 	Config   string            `json:"config-sha256"`
 	Packages map[string]string `json:"index-proofs"`
 }
 
+// signedMirrorSnapshot 读取镜像保留的版本子集并补回各包的索引证明。要求包名集合恰好匹配，
+// 再按锁定快照的流程核实所有原始证明。
 func (s *Store) signedMirrorSnapshot(name string) (*Snapshot, error) {
 	root := filepath.Join("registries", name)
 	data, err := readMetadataFile(s.local, filepath.Join(root, "signed.json"), maxSparseIndex)

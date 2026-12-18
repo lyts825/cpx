@@ -10,7 +10,7 @@ import (
 	"cpx/internal/platform"
 )
 
-// SignatureProofPath is the immutable static registry path for an envelope.
+// SignatureProofPath 将有效摘要转换成不可变签名信封的分片路径，格式无效时返回空串。
 func SignatureProofPath(digest string) string {
 	if !validDigest(digest) {
 		return ""
@@ -18,6 +18,8 @@ func SignatureProofPath(digest string) string {
 	return "proofs/sha256/" + digest[:2] + "/" + digest
 }
 
+// signatureProof 按确切摘要读取或获取签名证明，先核对长度和内容摘要，
+// 再调用 check 验证业务主体、签名及负载。缓存命中也不能跳过检查。
 func (s *Store) signatureProof(name, digest string, limit int64, check func([]byte) error) ([]byte, error) {
 	path := SignatureProofPath(digest)
 	if path == "" {
@@ -46,6 +48,8 @@ func (s *Store) signatureProof(name, digest string, limit int64, check func([]by
 	return data, err
 }
 
+// rememberSignatureProof 将已取得的签名文档按原始字节摘要保存在独立对象目录，
+// 方便锁定重放和离线导出。
 func (s *Store) rememberSignatureProof(body []byte) error {
 	digest := digestBytes(body)
 	dest := filepath.Join(s.cache, "proofs", digest)
@@ -61,6 +65,8 @@ func (s *Store) rememberSignatureProof(body []byte) error {
 	}, platform.RemoveAll)
 }
 
+// verifyPortSignature 如有配方证明则必须完成验签，
+// 并将签名负载与去除可变字段的版本记录逐项比对。没有证明时遵循快照的强制验签策略。
 func (s *Snapshot) verifyPortSignature(version Version) error {
 	if version.PortProofSHA256 == "" {
 		if s.signatures.Required {
@@ -89,8 +95,8 @@ func (s *Snapshot) verifyPortSignature(version Version) error {
 	return err
 }
 
-// VerifyArtifactReceipt binds a detached proof to the original SDK receipt.
-// An artifact without a detached proof can carry the envelope in the SDK.
+// VerifyArtifactReceipt 独立证明必须签署 SDK 中原始回执的确切字节。未指定独立证明时，
+// 允许直接从 SDK 回执中读取签名信封。
 func (r *Recipe) VerifyArtifactReceipt(variant, proofDigest string, data []byte) ([]byte, error) {
 	if proofDigest == "" {
 		return r.VerifyReceipt(variant, data)
@@ -118,6 +124,8 @@ func (r *Recipe) VerifyArtifactReceipt(variant, proofDigest string, data []byte)
 	return data, nil
 }
 
+// stageSignatureProof 按摘要将缓存中的证明复制到离线暂存区，写入前复核摘要，
+// 同一路径在本次导出中只写一次。
 func (s *Store) stageSignatureProof(ctx context.Context, stage, digest string, staged map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err

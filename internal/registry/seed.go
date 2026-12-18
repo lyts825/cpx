@@ -6,9 +6,8 @@ import (
 	"sync"
 )
 
-// A release snapshot has the same sparse layout as the network site. It is
-// selected only when the user hasn't configured any other registry. Do not
-// extract it for projects that never access a registry.
+// enableBundledRegistry 用户未指定其他仓库时，允许使用与在线站点布局一致的内嵌稀疏快照。
+// 通过首次访问时的一次性初始化，避免为不使用仓库的工程解包资源。
 func (s *Store) enableBundledRegistry() {
 	if embeddedRegistry == "" || s.local != "" || len(s.config.Registries) > 0 || s.config.defaultRegistry != "" && s.config.defaultRegistry != officialRegistryName {
 		return

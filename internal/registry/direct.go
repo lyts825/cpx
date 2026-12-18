@@ -11,17 +11,22 @@ import (
 	"cpx/internal/platform"
 )
 
+// DirectRequest 描述按 URL 与原始摘要指定的直接依赖。
+// Port 非空时相对 Directory 选择工作区中的配方文件或目录。
 type DirectRequest struct {
 	Name, URL, SHA256, Port, Directory string
 }
 
+// DirectPin 记录直接依赖重放所需的归档与源码身份。内嵌清单和外置配方使用不同的摘要字段，
+// 剥离目录的层数也必须固定。
 type DirectPin struct {
 	ArchiveSHA256, SourceTreeSHA256, PortTreeSHA256  string
 	ManifestSHA256, PatchedTreeSHA256, OverlaySHA256 string
 	StripComponents                                  int
 }
 
-// DirectPackage is derived from one verified archive and its selected manifest.
+// DirectPackage 表示从已核实的归档与所选清单推导出的依赖。
+// 保留私有的固定记录和原始归档位置，以便后续构建或导出重新验证。
 type DirectPackage struct {
 	Manifest *model.Manifest
 	Pin      DirectPin
@@ -41,9 +46,8 @@ type DirectPackage struct {
 	portMissing   bool
 }
 
-// ResolveDirect authenticates a direct archive without consulting a registry
-// index. When replaying a lock, it also proves the pinned logical tree and
-// manifest came from that archive and the workspace's selected recipe.
+// ResolveDirect 无需仓库索引即可解析直接依赖。
+// 重放锁文件时还要证明原始字节、所选清单、剥离规则与逻辑树都符合先前记录。
 func (s *Store) ResolveDirect(request DirectRequest, expected *DirectPin) (_ *DirectPackage, resultErr error) {
 	if !model.ValidName(request.Name) || !validDigest(request.SHA256) || model.ValidateSourceURL(request.URL) != nil {
 		return nil, fmt.Errorf("MANIFEST_INVALID: a direct dependency requires a name, source URL and raw archive SHA-256")
@@ -81,6 +85,7 @@ func (s *Store) ResolveDirect(request DirectRequest, expected *DirectPin) (_ *Di
 	if err != nil {
 		return nil, err
 	}
+	// 未指定工作区配方时从归档中选择独立清单。外置配方则定义展开层数、文件选择和预期树摘要。
 	if pkg.recipe == nil {
 		if err := pkg.readEmbedded(stage, expected); err != nil {
 			return nil, err
@@ -97,6 +102,8 @@ func (s *Store) ResolveDirect(request DirectRequest, expected *DirectPin) (_ *Di
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
 	}
+	// 仅在核实所有固定记录之后才发布基础树。若配方还包含覆盖层或补丁，
+	// 随后另行取得最终构建目录。
 	pkg.Dir, err = s.cacheSource(pkg.owner(), pkg.pin.SourceTreeSHA256, nil, func(destination string) error {
 		if err := platform.Rename(filepath.Join(stage, "tree"), filepath.Join(destination, "tree")); err != nil {
 			return err
@@ -116,6 +123,8 @@ func (s *Store) ResolveDirect(request DirectRequest, expected *DirectPin) (_ *Di
 	return pkg, nil
 }
 
+// validDirectPin 检查两种清单来源各自允许的固定字段与目录剥离范围，
+// 拒绝互相矛盾或缺少必要摘要的锁定记录。
 func validDirectPin(request DirectRequest, pin DirectPin) bool {
 	if pin.ArchiveSHA256 != request.SHA256 || !validDigest(pin.SourceTreeSHA256) {
 		return false
@@ -129,11 +138,13 @@ func validDirectPin(request DirectRequest, pin DirectPin) bool {
 		(pin.OverlaySHA256 == "" || validDigest(pin.OverlaySHA256) && pin.PatchedTreeSHA256 != "")
 }
 
+// owner 为直接依赖的对象获取和验证错误提供一致的包名上下文。
 func (pkg *DirectPackage) owner() string {
 	return "direct dependency " + pkg.name
 }
 
-// Materialize retains the same verified root for the lifetime of a build.
+// Materialize 为构建取得同一份已核实的源码树。有外置配方时重用补丁流程，
+// hold 用于登记构建结束时的资源释放操作。
 func (pkg *DirectPackage) Materialize(hold func(func() error)) (string, error) {
 	if pkg.recipe != nil {
 		dir, _, err := pkg.recipe.snapshot.MaterializePatched(pkg.recipe, "", nil, pkg.pin.PatchedTreeSHA256, hold)
@@ -144,6 +155,8 @@ func (pkg *DirectPackage) Materialize(hold func(func() error)) (string, error) {
 	})
 }
 
+// readEmbedded 按归档逻辑布局选择根目录并读取 cpx.toml，验证包名和清单作用域。
+// 源码树与清单原文分别计算摘要。
 func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error {
 	var treePin string
 	if expected != nil {
@@ -172,7 +185,7 @@ func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error 
 	if manifest.Package.Name != pkg.name {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: direct dependency %s does not match the embedded package name", pkg.name)
 	}
-	// A downloaded dependency cannot install policy for the consumer.
+	// 下载得到的依赖不能替消费方声明仓库路由、工作区成员、覆盖规则或补丁策略。
 	if len(manifest.Registries)+len(manifest.Mirrors)+len(manifest.Workspace.Members)+len(manifest.Overrides)+len(manifest.Patches) != 0 {
 		return fmt.Errorf("MANIFEST_INVALID: embedded cpx.toml for %s must describe a standalone dependency", pkg.name)
 	}
@@ -181,8 +194,8 @@ func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error 
 	return nil
 }
 
-// Pick the manifest using logical entry kinds, so Windows' link emulation
-// cannot make an archive link look like an embedded manifest or directory.
+// directArchiveRoot 只接受根部或唯一顶层目录中的常规清单。按原始条目类型判定，
+// 避免 Windows 的链接副本看起来像合法清单或目录。
 func directArchiveRoot(x *extractor, stage string) (int, error) {
 	if manifest, exists := x.entries["cpx.toml"]; exists {
 		if manifest.Kind != fileEntry {
@@ -208,6 +221,8 @@ func directArchiveRoot(x *extractor, stage string) (int, error) {
 			continue
 		}
 		name = strings.TrimPrefix(name, prefix)
+		// TAR 硬链接相对归档根记录，剥离顶层目录时须同步调整目标。符号链接按所在目录解释，
+		// 原文保持不变。
 		if entry.Kind == hardlinkEntry {
 			target, ok := strings.CutPrefix(entry.Target, prefix)
 			if !ok {

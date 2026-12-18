@@ -7,12 +7,14 @@ import (
 	"strings"
 )
 
+// 限制单文件结果大小与整份补丁的数据行数。末行没有换行符时由专门的标记行说明。
 const (
 	maxPatchedFileBytes = 64 << 20
 	maxHunkRows         = 1_000_000
 	noNewlineMarker     = "\\ No newline at end of file"
 )
 
+// fileDiff 归纳一个文件的增删状态、可执行位、Git 模式和有序差异块，仅支持常规文本文件。
 type fileDiff struct {
 	name       string
 	add        bool
@@ -22,22 +24,26 @@ type fileDiff struct {
 	hunks      []diffHunk
 }
 
+// diffHunk 保存差异块在修改前后的起始位置，以及实际参与匹配和写入的行。
 type diffHunk struct {
 	oldLine, newLine int
 	rows             []diffRow
 }
 
+// diffRow 以首字节区分上下文、删除和新增，text 保留原始换行语义，应用时按字节精确匹配。
 type diffRow struct {
 	kind byte
 	text []byte
 }
 
+// patchParser 在补丁字节切片上逐行推进，分别跟踪诊断行号和受配额约束的差异数据行数。
 type patchParser struct {
 	rest []byte
 	line int
 	rows int
 }
 
+// peek 查看下一行并保留换行符，不推进解析位置。结尾不完整时返回剩下的字节供 take 判断。
 func (p *patchParser) peek() []byte {
 	if end := bytes.IndexByte(p.rest, '\n'); end >= 0 {
 		return p.rest[:end+1]
@@ -45,6 +51,7 @@ func (p *patchParser) peek() []byte {
 	return p.rest
 }
 
+// take 只消费以换行符结束的完整补丁行，便于区分补丁自身截断与目标文件末行没有换行符。
 func (p *patchParser) take() ([]byte, error) {
 	line := p.peek()
 	if len(line) == 0 || line[len(line)-1] != '\n' {
@@ -55,10 +62,13 @@ func (p *patchParser) take() ([]byte, error) {
 	return line, nil
 }
 
+// patchMetadata 移除元数据行的 LF 或 CRLF，补丁正文保持原字节供后续匹配。
 func patchMetadata(line []byte) string {
 	return string(bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'}))
 }
 
+// header 按指定前缀解析文件头，拒绝 NUL 字节，
+// 只取制表符之前的路径部分以兼容附带时间戳的格式。
 func (p *patchParser) header(prefix string) (string, error) {
 	line, err := p.take()
 	if err != nil {
@@ -72,6 +82,8 @@ func (p *patchParser) header(prefix string) (string, error) {
 	return name, nil
 }
 
+// nextFile 读取一个统一差异文件段，接受受限的 Git 扩展头。
+// 路径、增删状态和模式必须互相吻合，且至少包含一个差异块。
 func (p *patchParser) nextFile() (fileDiff, error) {
 	var result fileDiff
 	var gitHeader, gitChange string
@@ -128,6 +140,8 @@ func (p *patchParser) nextFile() (fileDiff, error) {
 	if err != nil {
 		return result, err
 	}
+	// 只有一侧为 /dev/null 时才表示新增或删除。
+	// 只有前后缀成对出现或另一侧为空设备时才剥离 a/ 和 b/。
 	result.add, result.remove = oldPath == "/dev/null", newPath == "/dev/null"
 	if result.add && result.remove {
 		return result, fmt.Errorf("both patch paths are /dev/null")
@@ -158,6 +172,7 @@ func (p *patchParser) nextFile() (fileDiff, error) {
 	if gitChange == "new" && !result.add || gitChange == "deleted" && !result.remove {
 		return result, fmt.Errorf("Git patch mode contradicts file headers for %q", result.name)
 	}
+	// index 仅作为已见过该行但未声明文件模式的内部标记，不应参与后续权限检查。
 	if result.gitMode == "index" {
 		result.gitMode = ""
 	}
@@ -190,20 +205,27 @@ func (p *patchParser) nextFile() (fileDiff, error) {
 	return result, nil
 }
 
+// portablePatchPath 对补丁文件名与被修改的目标路径使用相同的长度、深度和跨平台安全检查。
 func portablePatchPath(name string) bool {
 	return len(name) <= 1024 && strings.Count(name, "/") < 64 && portablePath(name)
 }
 
+// regularGitMode 只识别普通文件和可执行常规文件两种模式，
+// 拒绝把链接或其他对象当作文本更新。
 func regularGitMode(mode string) bool {
 	return mode == "100644" || mode == "100755"
 }
 
+// validGitIndex 核对 Git index 行中用双点分隔的两段十六进制标识。这里检查格式，
+// 实际内容依靠源码摘要与差异上下文验证。
 func validGitIndex(value string) bool {
 	old, next, ok := strings.Cut(value, "..")
 	return ok && len(old) >= 4 && len(old) <= 64 && len(next) >= 4 && len(next) <= 64 &&
 		strings.Trim(old+next, "0123456789abcdef") == ""
 }
 
+// hunk 解析一个差异块，分别统计旧文件和新文件消耗的行数。
+// 拒绝二进制内容、超出声明范围的行和无实际改动的普通差异块。
 func (p *patchParser) hunk(creatingOrDeleting bool) (diffHunk, error) {
 	var hunk diffHunk
 	line, err := p.take()
@@ -249,6 +271,8 @@ func (p *patchParser) hunk(creatingOrDeleting bool) (diffHunk, error) {
 			return hunk, fmt.Errorf("invalid unified diff counts or binary text at line %d", p.line)
 		}
 		body := line[1:]
+		// 标记行只修饰紧邻的上一行，不占用差异块的行数。移除补丁格式附加的 LF，
+		// 恢复原本没有换行符的内容。
 		if len(p.rest) > 0 && p.rest[0] == '\\' && patchMetadata(p.peek()) == noNewlineMarker {
 			if _, err := p.take(); err != nil {
 				return hunk, err
@@ -266,6 +290,8 @@ func (p *patchParser) hunk(creatingOrDeleting bool) (diffHunk, error) {
 	return hunk, nil
 }
 
+// diffRange 将起始行和可选行数转换成内部偏移。非空范围从第 1 行开始计数，空范围表示插入位置，
+// 保留给出的数字。
 func diffRange(text string) (line, count int, ok bool) {
 	start, quantity, hasCount := strings.Cut(text, ",")
 	count = 1
@@ -294,6 +320,8 @@ func diffRange(text string) (line, count int, ok bool) {
 	return line, count, true
 }
 
+// applyDiff 按声明的行号顺序重建文件，既检查原文位置也检查输出位置。
+// 上下文与删除行必须逐字节相等，不做模糊匹配或偏移搜索。
 func applyDiff(current []byte, diff fileDiff) ([]byte, error) {
 	if bytes.IndexByte(current, 0) >= 0 {
 		return nil, fmt.Errorf("patch input %q is binary", diff.name)
@@ -304,6 +332,7 @@ func applyDiff(current []byte, diff fileDiff) ([]byte, error) {
 		if len(text) == 0 {
 			return nil
 		}
+		// 没有换行符的行只能出现在文件尾，后面不能再拼接新的正文。
 		if len(after) > 0 && after[len(after)-1] != '\n' {
 			return fmt.Errorf("unified diff writes after a line without a newline in %q", diff.name)
 		}
@@ -334,6 +363,7 @@ func applyDiff(current []byte, diff fileDiff) ([]byte, error) {
 		for oldLine < hunk.oldLine && next() {
 			newLine++
 		}
+		// 同时核对两侧坐标，防止前一个差异块的增删数量与下一块声明的位置不一致。
 		if oldLine != hunk.oldLine || newLine != hunk.newLine {
 			return nil, fmt.Errorf("unified diff line number mismatch for %q", diff.name)
 		}

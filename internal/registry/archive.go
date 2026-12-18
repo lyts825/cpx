@@ -16,8 +16,10 @@ import (
 	"strings"
 )
 
+// sourceArchiveSuffixes 列出旧式本地镜像可能使用的归档后缀，解包器仍按实际文件头选择格式。
 var sourceArchiveSuffixes = []string{".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar"}
 
+// extractor 记录一次解包的目标目录、已剥离的公共前缀、逻辑条目表、名称冲突表和已分配的输出字节数。
 type extractor struct {
 	directory string
 	strip     int
@@ -27,12 +29,13 @@ type extractor struct {
 	output    int64
 }
 
+// extractArchive 按常规压缩格式展开归档，检查原始文件和结果目录树的摘要，不附加布局变换。
 func extractArchive(archive, stage string, strip int, archiveSHA, treeSHA string) error {
 	return extractArchiveWithLayout(archive, stage, strip, archiveSHA, treeSHA, false, nil)
 }
 
-// The layout hook selects an authenticated archive's root before any links
-// are resolved or materialized.
+// extractArchiveWithLayout 先校验原始归档并读取成员，再允许 layout 选择源码根。
+// 布局确定后才解析链接、比对逻辑摘要并写入源码树记录。
 func extractArchiveWithLayout(archive, stage string, strip int, archiveSHA, treeSHA string, plainTar bool, layout func(*extractor) error) error {
 	if strip < 0 || strip > 2 {
 		return fmt.Errorf("invalid strip-components %d", strip)
@@ -77,6 +80,8 @@ func extractArchiveWithLayout(archive, stage string, strip int, archiveSHA, tree
 	return writeSourceTreeRecord(stage, x.entries)
 }
 
+// archivePath 规整归档根部的点分量并验证可移植路径。剥离目录时所有成员必须共享相同前缀，
+// 仅表示被剥离目录本身的条目返回空路径。
 func (x *extractor) archivePath(raw string, directory bool) (string, error) {
 	name := raw
 	for strings.HasPrefix(name, "./") {
@@ -109,6 +114,8 @@ func (x *extractor) archivePath(raw string, directory bool) (string, error) {
 	return name, nil
 }
 
+// writeSourceTreeRecord 将跨平台的逻辑目录树单独保存为 tree.json，
+// 便于以后复核宿主展开结果。
 func writeSourceTreeRecord(stage string, logical tree) error {
 	data, err := json.Marshal(logical)
 	if err != nil {
@@ -117,6 +124,8 @@ func writeSourceTreeRecord(stage string, logical tree) error {
 	return os.WriteFile(filepath.Join(stage, "tree.json"), data, 0o644)
 }
 
+// reserve 登记条目并递归补齐缺少的父目录。重复的目录声明可以合并，
+// 文件覆盖、名称冲突和条目超限一律拒绝。
 func (x *extractor) reserve(name string, entry treeEntry) error {
 	if name == "" && entry.Kind == directoryEntry {
 		return nil
@@ -147,10 +156,13 @@ func (x *extractor) reserve(name string, entry treeEntry) error {
 	return nil
 }
 
+// path 将已验证的逻辑路径转换为本次解包目录中的宿主路径。
 func (x *extractor) path(name string) string {
 	return filepath.Join(x.directory, filepath.FromSlash(name))
 }
 
+// creationError 当宿主拒绝创建条目时，用文件身份查找是否与已创建的其他名称冲突，
+// 无法确认冲突时保留底层错误。
 func (x *extractor) creationError(name string, err error) error {
 	info, statErr := os.Lstat(x.path(name))
 	if statErr == nil {
@@ -167,6 +179,8 @@ func (x *extractor) creationError(name string, err error) error {
 	return fmt.Errorf("create archive path %q: %w", name, err)
 }
 
+// writeFile 先保留逻辑名称，再独占创建文件。复制过程同时计算写入内容的 SHA-256，
+// 成功后补入目录树。
 func (x *extractor) writeFile(name string, contents io.Reader, executable bool) error {
 	entry := treeEntry{Kind: fileEntry, Executable: executable}
 	if err := x.reserve(name, entry); err != nil {
@@ -181,6 +195,8 @@ func (x *extractor) writeFile(name string, contents io.Reader, executable bool) 
 	return nil
 }
 
+// readZIP 在限定中央目录读取量的前提下打开 ZIP，再逐个处理目录、文件与链接。
+// 成员数据另按文件及总输出预算限制。
 func (x *extractor) readZIP(file *os.File, size int64) error {
 	input := &mirrorZIPReader{source: file, budget: mirrorZIPMaxIndex, bounded: true}
 	reader, err := openMirrorIndex(input, size)
@@ -209,6 +225,8 @@ func (x *extractor) readZIP(file *os.File, size int64) error {
 	return nil
 }
 
+// readZIPFile 普通文件先占用展开预算再写入。符号链接只限量读取目标文本，
+// 等全部成员登记后才解析。
 func (x *extractor) readZIPFile(entry *zip.File, name string) error {
 	if entry.UncompressedSize64 > uint64(maxSourceArchiveFile) {
 		return fmt.Errorf("source archive entry %q exceeds %d bytes", name, maxSourceArchiveFile)
@@ -237,6 +255,8 @@ func (x *extractor) readZIPFile(entry *zip.File, name string) error {
 	return x.reserve(name, treeEntry{Kind: symlinkEntry, Target: string(data)})
 }
 
+// readTar 在解码总量上限内读取 TAR。文件直接写入，链接暂存为逻辑条目，
+// 直到归档结束才统一解析。
 func (x *extractor) readTar(source io.Reader) error {
 	decoded := &tarStream{source: source, limit: maxSourceArchiveDecoded}
 	reader := tar.NewReader(decoded)
@@ -245,7 +265,8 @@ func (x *extractor) readTar(source io.Reader) error {
 		start := decoded.read
 		header, err := reader.Next()
 		if err == io.EOF {
-			// archive/tar also returns EOF for zero or one end records.
+			// archive/tar 即使缺少一个或两个结束块也可能返回 EOF，
+			// 因此还要检查本次读取量及连续零字节数。
 			if decoded.read-start < 1024 || decoded.tailZeros < 1024 {
 				return fmt.Errorf("tar archive is missing its end marker: %w", io.ErrUnexpectedEOF)
 			}
@@ -255,8 +276,7 @@ func (x *extractor) readTar(source io.Reader) error {
 			return err
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
-			// archive/tar consumes these records through the decoded byte budget.
-			// Their pseudo-paths do not participate in the materialized source tree.
+			// 全局 PAX 记录计入解码预算，但其伪路径不进入源码树，另设记录数量上限。
 			globalHeaders++
 			if globalHeaders > maxSourceArchiveEntries {
 				return fmt.Errorf("tar exceeds %d PAX global headers", maxSourceArchiveEntries)
@@ -295,8 +315,9 @@ func (x *extractor) readTar(source io.Reader) error {
 	}
 }
 
+// validateGlobalPAX 检查全局 PAX 元数据，禁止它为后续成员隐式指定路径、大小或稀疏布局。
 func validateGlobalPAX(records map[string]string) error {
-	// archive/tar omits PAXRecords if merging a malformed standard field fails.
+	// 标准字段合并失败时 archive/tar 可能不返回 PAXRecords，不能把这种情况当作空的合法元数据。
 	if records == nil {
 		return fmt.Errorf("invalid PAX global metadata: %w", tar.ErrHeader)
 	}
@@ -311,6 +332,8 @@ func validateGlobalPAX(records map[string]string) error {
 	return nil
 }
 
+// materializeLinks 核实链接关系并把硬链接规范化为文件内容，再比对逻辑树摘要。
+// Windows 展开符号链接副本，其他平台保留原始相对链接。
 func (x *extractor) materializeLinks(expected string) error {
 	resolved, err := x.entries.resolveLinks()
 	if err != nil {
@@ -324,6 +347,7 @@ func (x *extractor) materializeLinks(expected string) error {
 		if err := x.chargeLinkedFile(name, target); err != nil {
 			return err
 		}
+		// 无论宿主能否创建硬链接，逻辑条目都采用目标文件的摘要和执行位，使复制回退不改变内容身份。
 		x.entries[name] = x.entries[target]
 		if err := os.Link(x.path(target), x.path(name)); err != nil {
 			if err := x.copyFile(name, target, x.entries[target]); err != nil {
@@ -367,6 +391,7 @@ func (x *extractor) materializeLinks(expected string) error {
 	return nil
 }
 
+// chargeLinkedFile 按目标文件的实际长度计入额外输出，防止别名展开绕过文件总量限制。
 func (x *extractor) chargeLinkedFile(name, target string) error {
 	info, err := os.Stat(x.path(target))
 	if err != nil {
@@ -375,6 +400,7 @@ func (x *extractor) chargeLinkedFile(name, target string) error {
 	return x.chargeOutput(name, info.Size())
 }
 
+// chargeOutput 在写入前核对单个文件和剩余总预算，比较剩余空间以避免先累加再检查造成溢出。
 func (x *extractor) chargeOutput(name string, size int64) error {
 	if size < 0 || size > maxSourceArchiveFile {
 		return fmt.Errorf("source archive entry %q exceeds %d bytes", name, maxSourceArchiveFile)
@@ -386,6 +412,7 @@ func (x *extractor) chargeOutput(name string, size int64) error {
 	return nil
 }
 
+// copyFile 以常规文件方式复制已解析的目标，适用于硬链接创建失败及需要展开链接的宿主。
 func (x *extractor) copyFile(destination, source string, entry treeEntry) error {
 	file, err := openRegular(x.directory, filepath.FromSlash(source))
 	if err != nil {

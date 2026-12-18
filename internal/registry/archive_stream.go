@@ -12,6 +12,8 @@ import (
 	"github.com/ulikunitz/xz"
 )
 
+// 分开限制归档输入、单个成员、展开文件总量、解码流、条目数与解码窗口。
+// 解码预算还包括 TAR 元数据和填充。
 const (
 	maxSourceArchiveInput   = 2 << 30
 	maxSourceArchiveFile    = 1 << 30
@@ -19,16 +21,17 @@ const (
 	maxSourceArchiveDecoded = 9 << 30
 	maxSourceArchiveEntries = 250000
 	maxDecoderWindow        = 64 << 20
-	// The XZ decoder also retains index records for blocks within a stream.
-	// A tighter compressed-input limit bounds that storage independently of
-	// the LZMA2 dictionary and the number of decoded bytes.
+	// XZ 解码器还会保留流内各块的索引记录。额外收紧压缩输入大小，独立限制这部分存储，
+	// 不能只依赖 LZMA2 字典和解码字节上限。
 	maxSourceXZInput = 128 << 20
 )
 
+// sourceArchiveSize 检查源码归档的常规文件类型和允许的非空长度。
 func sourceArchiveSize(file *os.File) (int64, error) {
 	return sourceObjectSize(file, false)
 }
 
+// sourceObjectSize 归档必须非空，逐文件来源允许空文件并使用单个源码文件的大小上限。
 func sourceObjectSize(file *os.File, raw bool) (int64, error) {
 	info, err := file.Stat()
 	if err != nil {
@@ -44,10 +47,14 @@ func sourceObjectSize(file *os.File, raw bool) (int64, error) {
 	return info.Size(), nil
 }
 
+// hashSourceArchive 在归档大小限制内计算原始传输字节的摘要，
+// 同时返回后续解码应使用的文件长度。
 func hashSourceArchive(file *os.File) (string, int64, error) {
 	return hashSourceObject(file, false)
 }
 
+// hashSourceObject 使用独立区段从文件开头计算摘要，保留原文件游标。额外探测一个字节，
+// 以发现统计大小后内容增长或截短。
 func hashSourceObject(file *os.File, raw bool) (string, int64, error) {
 	size, err := sourceObjectSize(file, raw)
 	if err != nil {
@@ -64,10 +71,13 @@ func hashSourceObject(file *os.File, raw bool) (string, int64, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), size, nil
 }
 
+// readCompressedTar 根据文件头选择支持的压缩格式，未显式允许时不尝试直接解析裸 TAR。
 func (x *extractor) readCompressedTar(source *io.SectionReader, magic [6]byte) error {
 	return x.readArchiveTar(source, magic, false)
 }
 
+// readArchiveTar 识别 gzip、XZ 和 Zstandard，并限制解码器的内存使用。
+// 只有调用方显式允许时才把未识别的输入作为未压缩 TAR 读取。
 func (x *extractor) readArchiveTar(source *io.SectionReader, magic [6]byte, plainTar bool) error {
 	input := bufio.NewReaderSize(source, 64<<10)
 	switch {
@@ -104,6 +114,7 @@ func (x *extractor) readArchiveTar(source *io.SectionReader, magic [6]byte, plai
 	}
 }
 
+// tarStream 统计已解码的 TAR 字节总数及结尾连续零字节数，并保留底层的终止错误供后续检查。
 type tarStream struct {
 	source    io.Reader
 	limit     int64
@@ -112,6 +123,8 @@ type tarStream struct {
 	terminal  error
 }
 
+// Read 将单次读取限制在剩余额度内，额度耗尽后探测真实结尾。跨读取累计尾部零字节，
+// 使跨块的结束标记仍能被识别。
 func (r *tarStream) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -144,8 +157,8 @@ func (r *tarStream) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Tar writers may pad a complete archive with zeros. Consume that padding and
-// the compressor trailer, rejecting concatenated tar payloads and bad checksums.
+// checkPadding 继续消费 TAR 终止符后的补零与压缩流尾部，拒绝额外非零载荷，
+// 并把解压器的校验和错误传回调用方。
 func (r *tarStream) checkPadding() error {
 	var block [32 << 10]byte
 	for {

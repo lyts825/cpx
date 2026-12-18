@@ -18,18 +18,21 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// ProjectDraft is a snapshot of the package manifest, projected recipe and
-// filtered source tree. The caller owns the stage directory.
+// ProjectDraft 保存项目清单、转换后的配方及过滤后的源码目录快照，
+// 暂存目录的生命周期由调用方管理。
 type ProjectDraft struct {
 	Manifest       *model.Manifest
 	Recipe, Source string
 }
 
-// ProjectOutputPath resolves the existing portion of a publication destination.
+// ProjectOutputPath 解析发布目标已存在的路径部分，并保留待创建的后缀，
+// 便于在创建前检查与输入目录的重叠。
 func ProjectOutputPath(output string) (string, error) {
 	return canonicalMissingPath(output)
 }
 
+// StageProjectDraft 读取工程清单并生成可发布配方，
+// 按包的包含和排除规则把源码单独复制到暂存目录，不改动原工程。
 func StageProjectDraft(ctx context.Context, dir, stage string, shared map[string]model.Dependency) (ProjectDraft, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -64,8 +67,8 @@ func StageProjectDraft(ctx context.Context, dir, stage string, shared map[string
 	return draft, nil
 }
 
-// StageConsumerTest copies only the marked target's translation units. The
-// consumer gets include roots and macros from the package, as normal.
+// StageConsumerTest 只复制指定消费者测试的 C 或 C++ 翻译单元。
+// 头文件搜索路径和宏仍由待测包的公开接口提供。
 func StageConsumerTest(ctx context.Context, source, dest string, target model.Target) error {
 	if len(target.Sources) == 0 {
 		return fmt.Errorf("MANIFEST_INVALID: consumer test %q requires source files", target.Name)
@@ -80,8 +83,8 @@ func StageConsumerTest(ctx context.Context, source, dest string, target model.Ta
 	})
 }
 
-// StageVerificationRegistry copies a locally supplied registry into a private
-// staging directory before adding the package under verification.
+// StageVerificationRegistry 在目录租约保护下将已有本地仓库复制到私有暂存区，
+// 验证用的新包只写入副本。输入未提供或尚不存在时无需复制。
 func StageVerificationRegistry(ctx context.Context, input, dest string) (err error) {
 	if input == "" {
 		return nil
@@ -122,6 +125,8 @@ func StageVerificationRegistry(ctx context.Context, input, dest string) (err err
 	return copyPort(root.FS(), dest)
 }
 
+// projectPort 将工程清单转换为首个可发布的原生配方修订。剔除测试目标，
+// 要求至少一个库目标，保留其余目标的原始配置并展开工作区依赖。
 func projectPort(data []byte, m *model.Manifest, inherited map[string]model.Dependency) ([]byte, error) {
 	if m.Package.Name == "" {
 		return nil, fmt.Errorf("select a named library package")
@@ -163,6 +168,7 @@ func projectPort(data []byte, m *model.Manifest, inherited map[string]model.Depe
 	if err != nil {
 		return nil, err
 	}
+	// 复制特性列表后再清理指向未发布依赖的引用，不能连带改写解析得到的原工程清单。
 	features := maps.Clone(m.Features)
 	for feature, values := range features {
 		features[feature] = slices.DeleteFunc(slices.Clone(values), func(value string) bool {
@@ -197,6 +203,8 @@ func projectPort(data []byte, m *model.Manifest, inherited map[string]model.Depe
 	return toml.Marshal(document)
 }
 
+// projectDependencies 将继承的依赖转换成独立声明。
+// 本地路径只有同时声明版本时才能移除路径并发布，私有 SDK 前缀不能进入公开配方。
 func projectDependencies(deps, inherited map[string]model.Dependency) (map[string]model.Dependency, error) {
 	result := make(map[string]model.Dependency, len(deps))
 	for _, name := range slices.Sorted(maps.Keys(deps)) {
@@ -221,6 +229,8 @@ func projectDependencies(deps, inherited map[string]model.Dependency) (map[strin
 	return result, nil
 }
 
+// validatePortableDefines 检查公开宏值是否含 Unix、Windows 盘符或 UNC 形式的绝对路径，
+// 避免消费方继承发布机本地位置。
 func validatePortableDefines(target string, defines []string) error {
 	for _, define := range defines {
 		_, value, _ := strings.Cut(define, "=")
@@ -233,6 +243,8 @@ func validatePortableDefines(target string, defines []string) error {
 	return nil
 }
 
+// copyProjectFiles 在工程根内先排除版本库和构建状态，再应用排除、包含与额外类型过滤。
+// 仅复制名称可移植的常规文件。
 func copyProjectFiles(ctx context.Context, root *os.Root, dest string, include, exclude []string, accept func(string) bool) error {
 	matches := func(patterns []string, name string) bool {
 		parts := strings.Split(name, "/")
@@ -295,6 +307,8 @@ func copyProjectFiles(ctx context.Context, root *os.Root, dest string, include, 
 		if err := errors.Join(copyErr, out.Close()); err != nil {
 			return err
 		}
+		// 复制完成后重新核对路径身份、字节数、大小与修改时间，
+		// 拒绝把检测到的并发改动混入本次发布快照。
 		after, err := root.Lstat(realName)
 		if err != nil || !os.SameFile(info, after) || copied != info.Size() ||
 			after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {

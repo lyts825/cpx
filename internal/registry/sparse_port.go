@@ -18,6 +18,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// 分开限制压缩输入、解码后的 TAR 流、实际文件总量、单个成员与配方清单。
+// 头部及填充也计入解码预算。
 const (
 	maxSparsePortInput    = 256 << 20
 	maxSparsePortDecoded  = 192 << 20
@@ -28,8 +30,8 @@ const (
 	sparsePortWindow      = 8 << 20
 )
 
-// packSparsePort writes the deterministic transfer representation of a recipe
-// whose logical tree is already pinned by the registry index.
+// packSparsePort 将已固定逻辑目录树的配方按稳定顺序写成 TAR 和单帧 Zstandard 数据。
+// 重新核对目录树后返回压缩字节的独立摘要。
 func packSparsePort(ctx context.Context, w io.Writer, dir, expectedTree string) (string, error) {
 	if !validDigest(expectedTree) {
 		return "", fmt.Errorf("invalid recipe tree SHA-256 %q", expectedTree)
@@ -80,6 +82,8 @@ func packSparsePort(ctx context.Context, w io.Writer, dir, expectedTree string) 
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+// packSparsePortFile 打开后复核文件身份，按执行位规范化归档权限。
+// 实际写入 TAR 的字节同时用于计算逻辑文件摘要。
 func packSparsePortFile(ctx context.Context, root *os.Root, entry fs.DirEntry, archive *tar.Writer, header *tar.Header, contents *sparsePortTree) error {
 	name := header.Name
 	before, err := entry.Info()
@@ -119,8 +123,8 @@ func packSparsePortFile(ctx context.Context, root *os.Root, entry fs.DirEntry, a
 	return nil
 }
 
-// unpackSparsePort verifies both the bytes and the extracted tree in a private,
-// empty stage. The caller publishes the stage only after this returns success.
+// unpackSparsePort 在调用方准备的私有空目录中解包，
+// 分别核对原始压缩数据和解出目录树的摘要。只有全部检查通过后才允许发布暂存目录。
 func unpackSparsePort(ctx context.Context, r io.Reader, stage, expectedArchive, expectedTree string) error {
 	if !validDigest(expectedArchive) || !validDigest(expectedTree) {
 		return fmt.Errorf("invalid sparse recipe archive or tree SHA-256")
@@ -161,6 +165,8 @@ func unpackSparsePort(ctx context.Context, r io.Reader, stage, expectedArchive, 
 	return ctx.Err()
 }
 
+// readSparsePortTar 只接收常规文件和目录，逐项检查元数据与路径预算。
+// 读到 EOF 时还需确认结束块完整，不能把截断的流当作成功。
 func readSparsePortTar(ctx context.Context, root *os.Root, stream io.Reader, contents *sparsePortTree) error {
 	decoded := &tarStream{source: contextReader{ctx, stream}, limit: maxSparsePortDecoded}
 	archive := tar.NewReader(decoded)
@@ -195,10 +201,13 @@ func readSparsePortTar(ctx context.Context, root *os.Root, stream io.Reader, con
 		} else if err := unpackSparsePortFile(root, archive, header, contents); err != nil {
 			return err
 		}
+		// TAR 按 512 字节对齐。记住当前成员的尾部补齐量，下次读取时将它与结束标记分开计算。
 		padding = -header.Size & 511
 	}
 }
 
+// checkSparsePortHeader 限定 TAR 格式、权限和目录数据长度，
+// PAX 只允许与最终成员名一致的路径扩展。
 func checkSparsePortHeader(header *tar.Header) error {
 	if header.Format != tar.FormatUSTAR && header.Format != tar.FormatPAX ||
 		header.Linkname != "" || header.Mode < 0 || header.Mode > 0o777 ||
@@ -213,6 +222,8 @@ func checkSparsePortHeader(header *tar.Header) error {
 	return nil
 }
 
+// unpackSparsePortFile 在根目录内独占创建文件，写入时核对长度并记录摘要。
+// Windows 无法还原要求的执行位时拒绝安装。
 func unpackSparsePortFile(root *os.Root, archive io.Reader, header *tar.Header, contents *sparsePortTree) error {
 	name := header.Name
 	entry := treeEntry{Kind: fileEntry, Executable: header.Mode&0o111 != 0}
@@ -244,6 +255,8 @@ func unpackSparsePortFile(root *os.Root, archive io.Reader, header *tar.Header, 
 	return nil
 }
 
+// sparsePortTree 在打包和解包时共用一套路径、条目数、总字节数与覆盖层配额检查，
+// 确保双方对逻辑目录树的定义一致。
 type sparsePortTree struct {
 	entries tree
 	names   map[string]string
@@ -251,10 +264,13 @@ type sparsePortTree struct {
 	overlay overlayBudget
 }
 
+// newSparsePortTree 分别初始化原始路径对应的成员表和用于检测名称冲突的映射。
 func newSparsePortTree() *sparsePortTree {
 	return &sparsePortTree{entries: make(tree), names: make(map[string]string)}
 }
 
+// add 校验路径深度、重名、父目录顺序、文件大小和覆盖层限制。
+// 全部通过后才将条目计入逻辑树与累计大小。
 func (t *sparsePortTree) add(name string, entry treeEntry, size int64) error {
 	if len(name) > 1024 || strings.Count(name, "/") >= 64 {
 		return fmt.Errorf("unsafe sparse recipe path %q", name)
@@ -291,6 +307,7 @@ func (t *sparsePortTree) add(name string, entry treeEntry, size int64) error {
 	return nil
 }
 
+// verify 要求根目录有常规 port.toml，并核对由全部成员重建的目录树摘要。
 func (t *sparsePortTree) verify(expected string) error {
 	if t.entries["port.toml"].Kind != fileEntry {
 		return fmt.Errorf("sparse recipe has no regular port.toml")
@@ -301,8 +318,8 @@ func (t *sparsePortTree) verify(expected string) error {
 	return nil
 }
 
-// sparsePortFrame tracks Zstandard block boundaries while passing the original
-// bytes to the decoder. This excludes additional or skippable trailing frames.
+// sparsePortFrame 向解码器原样传递压缩字节，同时跟踪 Zstandard 块边界，
+// 防止末尾混入附加帧或可跳过帧。
 type sparsePortFrame struct {
 	source    *bufio.Reader
 	remaining int
@@ -310,6 +327,8 @@ type sparsePortFrame struct {
 	last      bool
 }
 
+// openSparsePortFrame 预读帧头而不消费底层数据，检查窗口、字典和内容大小，
+// 首批交付给解码器的字节仍包括帧头。
 func openSparsePortFrame(r *bufio.Reader) (*sparsePortFrame, error) {
 	data, err := r.Peek(zstd.HeaderMaxSize)
 	if err != nil && err != io.EOF {
@@ -327,6 +346,7 @@ func openSparsePortFrame(r *bufio.Reader) (*sparsePortFrame, error) {
 	return &sparsePortFrame{source: r, remaining: header.HeaderSize, checksum: header.HasCheckSum}, nil
 }
 
+// Read 每次最多读至当前块的边界。末块若带校验和则一并计入长度，之后必须立即到达输入末尾。
 func (f *sparsePortFrame) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -352,7 +372,7 @@ func (f *sparsePortFrame) Read(p []byte) (int, error) {
 			return 0, fmt.Errorf("oversized sparse recipe Zstandard block")
 		}
 		switch (field >> 1) & 3 {
-		case 1: // An RLE block stores one byte irrespective of its decoded size.
+		case 1: // RLE 块无论展开多长都只存一个字节。
 			size = 1
 		case 3:
 			return 0, fmt.Errorf("invalid sparse recipe Zstandard block type")

@@ -13,15 +13,20 @@ import (
 	"cpx/internal/platform"
 )
 
+// directPortManifest 是直接依赖的工作区配方进入缓存后统一使用的清单名称。
 const directPortManifest = "port.toml"
 
+// errDirectPortMissing 仅表示所选路径缺失。
+// 只有这种情况允许冻结解析按已有摘要寻找替代副本。
 var errDirectPortMissing = errors.New("the selected workspace port is missing")
 
-// Directory returns the authenticated recipe directory.
+// Directory 从快照缓存根和已核实的配方树摘要推导目录，不依赖可修改的公开版本字段。
 func (recipe *Recipe) Directory() string {
 	return filepath.Join(recipe.snapshot.store.cache, "ports", recipe.version.PortTreeSHA256)
 }
 
+// preparePort 暂存并验证工作区配方。锁定的配方已经缺失时可从已验证缓存或本地镜像恢复，
+// 其他读取错误仍须报告。
 func (pkg *DirectPackage) preparePort(request DirectRequest, expected *DirectPin, stage string) error {
 	dir := filepath.Join(stage, "port")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -56,6 +61,7 @@ func (pkg *DirectPackage) preparePort(request DirectRequest, expected *DirectPin
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: %s: %w", pkg.owner(), err)
 	}
 	pin = pkg.pin.PortTreeSHA256
+	// 用配方树摘要发布缓存对象，并在最终使用前核实声明的每个配方补丁。
 	err = publishWithCleanupContext(pkg.store.ctx, pkg.PortRoot, func(dir string) error {
 		return pkg.loadDirectPort(dir, pin)
 	}, func(to string) error {
@@ -72,9 +78,8 @@ func (pkg *DirectPackage) preparePort(request DirectRequest, expected *DirectPin
 	return pkg.recipe.snapshot.VerifyRecipePatches(pkg.recipe)
 }
 
-// ConfirmWorkspacePort rechecks a selected workspace recipe before publishing
-// a lock or mirror. An already absent frozen recipe may be supplied by its
-// authenticated local mirror.
+// ConfirmWorkspacePort 发布锁文件或镜像之前重新检查工作区配方。
+// 仅当初次解析时它就已缺失且使用了已认证副本时，才允许复查时仍然缺失。
 func (pkg *DirectPackage) ConfirmWorkspacePort() (resultErr error) {
 	if pkg.portLocation == "" {
 		return nil
@@ -101,6 +106,8 @@ func (pkg *DirectPackage) ConfirmWorkspacePort() (resultErr error) {
 	return nil
 }
 
+// loadDirectPort 将实际读取的清单与扫描得到的配方树和可选锁定摘要比对，
+// 再校验包名、原始归档摘要及覆盖层，生成内部配方。
 func (pkg *DirectPackage) loadDirectPort(dir, expected string) error {
 	data, err := readMetadataFile(dir, directPortManifest, maxSparsePortManifest)
 	if err != nil {
@@ -133,8 +140,8 @@ func (pkg *DirectPackage) loadDirectPort(dir, expected string) error {
 		Name: pkg.name, Version: port.Port.Version, Revision: port.Port.Revision,
 		ArchiveSHA256: pkg.pin.ArchiveSHA256, SourceTreeSHA256: port.Source.TreeSHA256, PortTreeSHA256: digest,
 	}
-	// The direct source has already been acquired by its exact URL and hash.
-	// This internal snapshot only reuses the recipe patching/cache pipeline.
+	// 直接依赖的归档由指定 URL 和摘要确定。这里构造内部快照是为了复用配方补丁和缓存流程，
+	// 无需读取仓库索引。
 	snapshot := &Snapshot{Name: "@direct", store: pkg.store}
 	pkg.recipe = &Recipe{Port: port, Version: version, snapshot: snapshot, version: version,
 		strip: port.Source.StripComponents, plainTar: true, includeFiles: slices.Clone(port.Source.IncludeFiles),
@@ -147,6 +154,8 @@ func (pkg *DirectPackage) loadDirectPort(dir, expected string) error {
 	return nil
 }
 
+// stageWorkspacePort 从工程根逐层打开所选路径并拒绝链接。
+// 若末级是文件则仅暂存该配方及配套输入，否则复制完整配方目录。
 func stageWorkspacePort(base, relative, destination string) error {
 	root, err := os.OpenRoot(base)
 	if err != nil {
@@ -185,8 +194,8 @@ func stageWorkspacePort(base, relative, destination string) error {
 	return copyPort(root.FS(), destination)
 }
 
-// A file selector includes only the recipe and its companion inputs. A
-// directory selector explicitly includes its complete recipe directory.
+// stageWorkspacePortFile 文件选择器只纳入指定清单和同级的 patches、overlay 目录。
+// 目录选择器则明确包含整个目录的内容。
 func stageWorkspacePortFile(root *os.Root, location string, expected fs.FileInfo, destination string) error {
 	file, err := root.Open(location)
 	if err != nil {
@@ -222,6 +231,8 @@ func stageWorkspacePortFile(root *os.Root, location string, expected fs.FileInfo
 	return nil
 }
 
+// copyWorkspacePortCompanion 核对配套目录的文件身份，
+// 再按常规配方复制规则将其内容写入新目录。
 func copyWorkspacePortCompanion(root *os.Root, name string, expected fs.FileInfo, destination string) error {
 	dir, err := openWorkspacePortDirectory(root, name, expected)
 	if err != nil {
@@ -234,6 +245,8 @@ func copyWorkspacePortCompanion(root *os.Root, name string, expected fs.FileInfo
 	return copyPort(dir.FS(), destination)
 }
 
+// openWorkspacePortDirectory 在受限根内打开子目录，
+// 核对实际句柄与遍历时获取的信息是否指向同一个目录。
 func openWorkspacePortDirectory(root *os.Root, name string, expected fs.FileInfo) (*os.Root, error) {
 	dir, err := root.OpenRoot(name)
 	if err != nil {

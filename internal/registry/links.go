@@ -7,8 +7,11 @@ import (
 	"strings"
 )
 
+// maxLinkHops 为单个路径设定链接展开次数上限，限制循环引用和异常深的链接链占用的解析时间。
 const maxLinkHops = 128
 
+// linkParts 按原顺序拆分受长度限制的相对目标。保留点和双点分量，
+// 留给实际路径解析过程判断是否越界。
 func linkParts(target string) ([]string, error) {
 	if len(target) > 1<<16 {
 		return nil, fmt.Errorf("link target is too long")
@@ -22,8 +25,8 @@ func linkParts(target string) ([]string, error) {
 	return parts, nil
 }
 
-// resolveLink follows components in filesystem order. Cleaning the target first
-// would elide a link before .. has been interpreted in its resolved directory.
+// resolveLink 按文件系统访问顺序逐段展开链接。若预先清理路径，
+// 链接后的双点分量可能在错误的父目录中生效。
 func (t tree) resolveLink(name string) (string, error) {
 	link := t[name]
 	parts, err := linkParts(link.Target)
@@ -31,6 +34,7 @@ func (t tree) resolveLink(name string) (string, error) {
 		return "", err
 	}
 	var directory []string
+	// 符号链接相对所在目录解析，TAR 硬链接目标以归档根为起点。
 	if parent := path.Dir(name); parent != "." && link.Kind == symlinkEntry {
 		directory = strings.Split(parent, "/")
 	}
@@ -70,6 +74,7 @@ func (t tree) resolveLink(name string) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			// 嵌套解析遇到硬链接时也要回到根目录。先处理新目标，再继续原路径尚未处理的分量。
 			if entry.Kind == hardlinkEntry {
 				directory = nil
 			}
@@ -79,6 +84,7 @@ func (t tree) resolveLink(name string) (string, error) {
 	return strings.Join(directory, "/"), nil
 }
 
+// children 建立从目录到直接子项的有序映射，以空字符串代表根，供环检测和复制布局遍历复用。
 func (t tree) children() map[string][]string {
 	children := make(map[string][]string)
 	for name := range t {
@@ -94,6 +100,8 @@ func (t tree) children() map[string][]string {
 	return children
 }
 
+// resolveLinks 解析所有链接并确保硬链接最终指向文件。
+// 单个目标能解析成功仍可能存在跨目录的递归引用，需再遍历整个目录关系。
 func (t tree) resolveLinks() (map[string]string, error) {
 	resolved := make(map[string]string)
 	for _, name := range t.names() {
@@ -114,6 +122,8 @@ func (t tree) resolveLinks() (map[string]string, error) {
 		return resolved, nil
 	}
 	children := t.children()
+	// active 表示当前递归路径，重复进入说明存在环。done 表示已经完整检查过的目录，
+	// 多个别名可复用结果。
 	active := make(map[string]bool)
 	done := make(map[string]bool)
 	var visit func(directory string) error
@@ -149,8 +159,8 @@ func (t tree) resolveLinks() (map[string]string, error) {
 	return resolved, nil
 }
 
-// copyLayout models the ordinary-user Windows view. The logical digest still
-// includes the original relative link targets.
+// copyLayout 模拟 Windows 普通用户可见的副本布局，返回目标条目以及需要复制的文件来源。
+// 原始相对链接文本仍留在逻辑树中参与摘要计算。
 func (t tree) copyLayout(resolved map[string]string) (tree, map[string]string, error) {
 	if len(resolved) == 0 {
 		return t, nil, nil
@@ -164,6 +174,7 @@ func (t tree) copyLayout(resolved map[string]string) (tree, map[string]string, e
 		if target, link := resolved[source]; link {
 			source = target
 		}
+		// 多个目录别名可能让有限的原始条目重复展开，单独限制由别名新增的条目数。
 		if len(visible) >= len(t)+maxAliasEntries {
 			return fmt.Errorf("directory aliases expand beyond %d additional entries", maxAliasEntries)
 		}

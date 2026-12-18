@@ -20,13 +20,14 @@ import (
 	"cpx/internal/platform"
 )
 
-// PackOptions names the local inputs and destination of a sparse publication.
+// PackOptions 指定发布到静态稀疏仓库的本地配方、源码、预编译产物、目录和可选签名密钥位置。
 type PackOptions struct {
 	Directory, Source, ArtifactsDir string
 	RegistryDir, RegistryName       string
 	SignKey                         string
 }
 
+// PackPublication 在公共发布结果上补充镜像路径、单包索引摘要、签名公钥指纹及本次收录的变体信息。
 type PackPublication struct {
 	Publication
 	Path        string         `json:"path"`
@@ -35,6 +36,7 @@ type PackPublication struct {
 	Artifacts   []PackArtifact `json:"artifacts,omitempty"`
 }
 
+// PackArtifact 分别记录构建变体、SDK 归档、展开后的目录树、构建回执和可选分离证明的摘要。
 type PackArtifact struct {
 	Variant            string `json:"variant"`
 	SHA256             string `json:"sha256"`
@@ -43,6 +45,7 @@ type PackArtifact struct {
 	ReceiptProofSHA256 string `json:"receipt-proof-sha256,omitempty"`
 }
 
+// sparsePack 在一次稀疏发布中维护仓库名、发布者身份、验签策略和待写入的回执证明。
 type sparsePack struct {
 	options       PackOptions
 	key           ed25519.PrivateKey
@@ -53,8 +56,8 @@ type sparsePack struct {
 	receiptProofs [][]byte
 }
 
-// PackPort publishes one validated, immutable revision to a static registry.
-// Author inputs remain untouched and all source and artifact reads are local.
+// PackPort 从本地输入生成并发布一份已验证的不可变修订。处理在临时副本中完成，
+// 调用结束后清理工作目录与本次读取的私钥。
 func PackPort(ctx context.Context, options PackOptions) (_ PackPublication, resultErr error) {
 	if options.RegistryDir == "" || options.Directory == "" {
 		return PackPublication{}, fmt.Errorf("USAGE: packing a port requires a recipe and --registry-dir or CPX_REGISTRY_DIR")
@@ -86,6 +89,8 @@ func PackPort(ctx context.Context, options PackOptions) (_ PackPublication, resu
 	return pack.publish(ctx, mirror, work)
 }
 
+// loadSigningKey 解析独立于镜像和打包输入的 PKCS#8 PEM 私钥。仅接受一把 Ed25519 密钥，
+// 并由配套公钥建立校验已有仓库所用的策略。
 func (p *sparsePack) loadSigningKey(mirror string, inputs []string) error {
 	if p.options.SignKey == "" {
 		return nil
@@ -132,6 +137,8 @@ func (p *sparsePack) loadSigningKey(mirror string, inputs []string) error {
 	return err
 }
 
+// verifyAuthorLicense 在应用覆盖和补丁后的源码视图中核实许可内容。
+// 未指定路径时只查找根目录下的常见许可文件名，空白文件不能通过检查。
 func verifyAuthorLicense(edit *sourceEdits, declared string) error {
 	names := []string{declared}
 	if declared == "" {
@@ -166,6 +173,8 @@ func verifyAuthorLicense(edit *sourceEdits, declared string) error {
 	return fmt.Errorf("MANIFEST_INVALID: the resulting source tree requires a nonempty LICENSE, LICENCE or COPYING file at its root")
 }
 
+// prepareArtifacts 逐个检查预编译归档并补齐清单中的内容摘要。保留原始回执字节，
+// 需要时另建签名证明，避免修改 SDK 本身。
 func (p *sparsePack) prepareArtifacts(ctx context.Context, work string, manifest []byte, draft authorPortDraft) ([]byte, []PackArtifact, []preparedSourceObject, error) {
 	if p.options.ArtifactsDir == "" || len(draft.Artifacts) == 0 {
 		return nil, nil, nil, fmt.Errorf("USAGE: packing a prebuilt recipe requires --artifacts-dir and at least one artifact")
@@ -190,6 +199,7 @@ func (p *sparsePack) prepareArtifacts(ctx context.Context, work string, manifest
 			return nil, nil, nil, fmt.Errorf("MANIFEST_INVALID: artifacts[%d]: %w", i, err)
 		}
 		variant := artifact.VariantID()
+		// 已固定归档摘要时以该摘要作为文件名，首次准备没有摘要的草稿时按变体 ID 查找。
 		filename := artifact.SHA256
 		if filename == "" {
 			filename = variant
@@ -203,6 +213,7 @@ func (p *sparsePack) prepareArtifacts(ctx context.Context, work string, manifest
 		verify := func(data []byte) ([]byte, error) {
 			subject := SignatureSubject{Kind: "receipt", Registry: p.name, Identity: version.id(p.name) + "/" + variant}
 			policy := p.policy
+			// 允许输入 SDK 携带尚未签名的原始回执。已有签名必须有效，未签名且本次持有私钥时另行签署。
 			policy.Required = false
 			payload, signed, err := VerifyEnvelope(subject, data, policy, maxReceiptSize)
 			if err == nil && p.key != nil && !signed {

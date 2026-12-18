@@ -11,6 +11,8 @@ import (
 	"cpx/internal/model"
 )
 
+// verifyMirrorPrebuilt 查找镜像实际携带的预编译变体并逐项核验。允许镜像只带部分目标，
+// 但声明了产物的配方至少要有一个可验证的归档。
 func (s *Snapshot) verifyMirrorPrebuilt(ctx context.Context, recipe *Recipe) error {
 	if len(recipe.artifacts) == 0 {
 		return nil
@@ -48,13 +50,16 @@ func (s *Snapshot) verifyMirrorPrebuilt(ctx context.Context, recipe *Recipe) err
 	return nil
 }
 
-// OfflineArtifact associates a selected SDK variant with its authenticated recipe.
+// OfflineArtifact 将选中的 SDK 变体、构建目标和已认证配方关联起来，
+// 作为离线导出的核验依据。
 type OfflineArtifact struct {
 	Recipe  *Recipe
 	Variant *model.PrebuiltArtifact
 	Target  string
 }
 
+// stageOfflineArtifacts 先验证选定变体属于当前仓库并满足目标，再按摘要去重复制原始归档。
+// 存在分离回执证明时一并导出。
 func (s *Store) stageOfflineArtifacts(ctx context.Context, stage string, artifacts []OfflineArtifact) error {
 	objects := make(map[string]bool)
 	if entries, err := os.ReadDir(filepath.Join(stage, "archives")); err == nil {

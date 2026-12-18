@@ -18,12 +18,15 @@ import (
 	"cpx/internal/platform"
 )
 
+// indexDocument 是传统离线仓库使用的完整索引，同一个文档包含该仓库所有包的版本和修订记录。
 type indexDocument struct {
 	Format   int       `json:"format"`
 	Name     string    `json:"name"`
 	Versions []Version `json:"versions"`
 }
 
+// publishPreparedPort 在镜像目录租约内核实发布位置、版本冲突和对象完整性。
+// 先保存旧索引供历史重放，再通过重命名切换当前索引。
 func publishPreparedPort(ctx context.Context, mirror, name string, port preparedPort) (_ string, err error) {
 	if err := os.MkdirAll(mirror, 0o755); err != nil {
 		return "", err
@@ -88,6 +91,7 @@ func publishPreparedPort(ctx context.Context, mirror, name string, port prepared
 	if bytes.Equal(previous, next) {
 		return digestBytes(next), nil
 	}
+	// 用原始索引字节的摘要命名历史快照。已有同名快照时必须逐字节一致，不能覆盖损坏的历史依据。
 	if len(previous) != 0 {
 		digest := digestBytes(previous)
 		file := filepath.Join(historyDir, digest+".json")
@@ -117,6 +121,8 @@ func publishPreparedPort(ctx context.Context, mirror, name string, port prepared
 	return digestBytes(next), nil
 }
 
+// ensureMirrorDirectory 验证已有条目为真实目录，缺失时新建并同步父目录。
+// 调用方应按从父到子的顺序处理多级路径。
 func ensureMirrorDirectory(root *os.Root, name string) error {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -134,6 +140,8 @@ func ensureMirrorDirectory(root *os.Root, name string) error {
 	return nil
 }
 
+// nextMirrorIndex 对当前和历史快照检查同一修订的内容是否一致。
+// 已收录的相同修订返回原始字节，只有新增修订才重编码完整索引。
 func nextMirrorIndex(mirror, name, index, historyDir string, version Version) (previous, next []byte, err error) {
 	parser := &Store{}
 	previous, err = readRegular(mirror, index)
@@ -194,6 +202,8 @@ func nextMirrorIndex(mirror, name, index, historyDir string, version Version) (p
 	return previous, append(next, '\n'), nil
 }
 
+// publishMirrorObjects 先发布全部源码对象，再检查或创建配方目录。
+// 已有配方必须重新通过整树和包身份验证。
 func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort) error {
 	for _, object := range port.objects {
 		if err := publishMirrorSourceObject(root, mirror, stage, object); err != nil {
@@ -237,6 +247,7 @@ func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort
 	}); err != nil {
 		return err
 	}
+	// 从最深的子目录向上同步，确保暂存树的目录项在最终切换前都已写入。
 	for _, dir := range slices.Backward(directories) {
 		if err := syncMirrorDirectory(root, dir); err != nil {
 			return err
@@ -245,10 +256,13 @@ func publishMirrorObjects(root *os.Root, mirror, stage string, port preparedPort
 	return renameMirrorPath(root, dir, recipe)
 }
 
+// publishMirrorSourceObject 按传统镜像的 archives 布局发布单个原始归档或逐文件来源。
 func publishMirrorSourceObject(root *os.Root, mirror, stage string, object preparedSourceObject) error {
 	return publishMirrorObjectAt(root, mirror, stage, object, filepath.Join("archives", object.digest))
 }
 
+// publishMirrorObjectAt 复核目标路径下的已有对象，缺失时限量复制源文件，
+// 并重新读取暂存副本核对摘要后才发布。
 func publishMirrorObjectAt(root *os.Root, mirror, stage string, object preparedSourceObject, target string) error {
 	verify := func(name string) error {
 		file, err := openRegular(mirror, name)
@@ -285,6 +299,8 @@ func publishMirrorObjectAt(root *os.Root, mirror, stage string, object preparedS
 	return renameMirrorPath(root, file, target)
 }
 
+// renameMirrorPath 在镜像根内移动已完成的暂存内容并同步目标父目录。
+// 同步报错时新名称可能已经可见。
 func renameMirrorPath(root *os.Root, old, target string) error {
 	if err := root.Rename(old, target); err != nil {
 		return err
@@ -292,6 +308,7 @@ func renameMirrorPath(root *os.Root, old, target string) error {
 	return syncMirrorDirectory(root, filepath.Dir(target))
 }
 
+// syncMirrorDirectory 在提供目录同步的宿主上同时检查同步和关闭错误，Windows 跳过该操作。
 func syncMirrorDirectory(root *os.Root, name string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -303,6 +320,8 @@ func syncMirrorDirectory(root *os.Root, name string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
+// stageMirrorFile 独占创建暂存文件并写入完整内容，设置最终权限后同步并关闭，
+// 合并收尾阶段的错误。
 func stageMirrorFile(root *os.Root, name string, data io.Reader, mode fs.FileMode) error {
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
@@ -314,8 +333,8 @@ func stageMirrorFile(root *os.Root, name string, data io.Reader, mode fs.FileMod
 	return errors.Join(file.Chmod(mode), file.Sync(), file.Close())
 }
 
-// A mirror inside either input directory would be included in subsequent
-// revisions. A preparation directory inside an input would copy itself.
+// checkAuthorPaths 确认工作目录和镜像不位于输入目录内部。否则准备过程可能复制自身，
+// 后续修订也可能意外打包已经发布的镜像。
 func checkAuthorPaths(work, mirror string, inputs ...string) error {
 	canonicalWork, err := platform.CanonicalPath(work)
 	if err != nil {
@@ -353,6 +372,8 @@ func checkAuthorPaths(work, mirror string, inputs ...string) error {
 	return nil
 }
 
+// canonicalMissingPath 从目标向上找到最近的已存在祖先，解析实际路径后再拼回缺失部分，
+// 用于尚未创建的镜像和输出路径。
 func canonicalMissingPath(name string) (string, error) {
 	name, err := filepath.Abs(name)
 	if err != nil {

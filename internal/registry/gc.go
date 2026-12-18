@@ -20,15 +20,17 @@ const (
 	collectedPrefix = ".cpx-collected-"
 )
 
+// cachedObject 记录缓存对象的逻辑键、实际路径和修改时间。
+// detached 表示已移出正常的查找路径，删除中断后仍可识别。
 type cachedObject struct {
 	key, path string
 	age       time.Time
 	detached  bool
 }
 
-// Prune collects aged registry objects while the caller holds the exclusive
-// platform cache lease. Readers must retain their shared lease as long as any
-// returned source directory is in use.
+// Prune 回收早于 cutoff 且没有引用的仓库对象。调用方须持有缓存的独占租约，
+// 读取方在使用源码目录的整个期间都须保留共享租约。
+// dryRun 仍读取并核对引用，但不会写回清单或删除对象。
 func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 	if cacheDir == "" {
 		return "", fmt.Errorf("registry cache directory is required")
@@ -52,6 +54,8 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// 旧缓存可能早于工作区登记机制。首次扫描先保护这批对象，清单损坏时则暂缓回收，
+	// 避免把未知归属当成无引用。
 	legacy, err := readLegacyInventory(s.cache)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -85,6 +89,7 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 		if err != nil {
 			return fmt.Sprintf("警告 注册表缓存回收已暂缓，无法读取工作区引用 %s（%v）。\n", name, err), nil
 		}
+		// 旧锁曾明确认领过这些对象。即使工作区已经移除，这些键也可以从未登记的旧对象清单中退出。
 		for _, key := range record.Lock {
 			known[key] = true
 		}
@@ -96,6 +101,8 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 			retired = append(retired, name)
 			continue
 		}
+		// 解析事务未完成或锁文件暂不可读时，两份引用都要保留。
+		// 只有成功读取磁盘上的锁才能替换登记记录。
 		if err != nil || pending {
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("保留工作区 %s 已知的注册表对象（%v）", record.Workspace, err))
@@ -120,8 +127,8 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 			live[key] = true
 		}
 	}
-	// Previously unidentified objects become eligible once a validated
-	// workspace lock claims them. Never infer liveness from a proposed lock.
+	// 只有经过核验的锁引用才能解除旧对象保护。候选锁可以临时保住对象，
+	// 但不能单独证明它的历史归属。
 	legacy = slices.DeleteFunc(legacy, func(key string) bool { return known[key] })
 	legacySet := make(map[string]bool, len(legacy))
 	for _, key := range legacy {
@@ -136,6 +143,7 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 		}
 	}
 	if !dryRun {
+		// 先持久化已经核实的引用变化，再处理上次删除留下的目录，最后才回收本次选中的对象。
 		for _, update := range updates {
 			if err := writeJSONRecord(refDir, update.name, update.record); err != nil {
 				return "", fmt.Errorf("update registry reference %s: %w", update.name, err)
@@ -151,8 +159,8 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 		}
 		for _, obj := range expired {
 			path := filepath.Join(filepath.Dir(obj.path), collectedPrefix+filepath.Base(obj.path))
-			// Detach the addressable object before deleting its files. Another
-			// run can finish a partial removal without blocking re-import.
+			// 先改名释放原来的内容地址。即使删除只完成一部分，下次仍可接着清理，
+			// 也不妨碍重新导入同一对象。
 			if err := platform.Rename(obj.path, path); err != nil {
 				return "", fmt.Errorf("detach registry object %s: %w", obj.key, err)
 			}
@@ -176,6 +184,8 @@ func Prune(cacheDir string, cutoff time.Time, dryRun bool) (string, error) {
 	return registryPruneSummary(dryRun, expired, len(legacy), warnings), nil
 }
 
+// registryPruneSummary 分别报告本轮过期对象数和仍受保护的旧对象数，
+// 续删的残留对象不重复计数。
 func registryPruneSummary(dryRun bool, expired []cachedObject, legacy int, warnings []string) string {
 	verb := "已回收"
 	if dryRun {
@@ -189,6 +199,8 @@ func registryPruneSummary(dryRun bool, expired []cachedObject, legacy int, warni
 	return report.String()
 }
 
+// initializeLegacy 在首次写入新缓存对象前为旧对象建立清单。取得独占租约后再次检查，
+// 防止并发初始化覆盖已有清单。
 func (s *Store) initializeLegacy() error {
 	if err := ensureRegistryDirectory(s.cache); err != nil {
 		return err
@@ -218,6 +230,7 @@ func (s *Store) initializeLegacy() error {
 	return writeJSONRecord(s.cache, legacyInventory, inventory(objects))
 }
 
+// inventory 按键排序仍位于正常路径的旧式对象，使清单内容与目录枚举顺序无关。
 func inventory(objects []cachedObject) []string {
 	keys := make([]string, 0, len(objects))
 	for _, obj := range objects {
@@ -229,8 +242,8 @@ func inventory(objects []cachedObject) []string {
 	return keys
 }
 
-// Only pre-sparse families may contain unregistered objects from before cpx
-// tracked workspace references. New families can always use ordinary GC.
+// legacyRegistryObject 限定引入稀疏仓库前就存在的对象类别。
+// 后来新增的类别从创建之初便能追踪引用，按常规规则回收。
 func legacyRegistryObject(key string) bool {
 	kind, _, _ := strings.Cut(key, "/")
 	switch kind {
@@ -240,6 +253,8 @@ func legacyRegistryObject(key string) bool {
 	return false
 }
 
+// readLegacyInventory 读取旧对象清单并逐项验证键的结构。空数组表示没有遗留对象，
+// JSON null 则视为清单损坏。
 func readLegacyInventory(root string) ([]string, error) {
 	data, err := readRegular(root, legacyInventory)
 	if err != nil {
@@ -260,6 +275,8 @@ func readLegacyInventory(root string) ([]string, error) {
 	return keys, nil
 }
 
+// workspaceLock 从工作区磁盘状态提取有效引用。存在解析事务标记时返回 pending，
+// 留给调用方同时保护新旧两组引用。
 func workspaceLock(workspace string) (objects []string, pending bool, err error) {
 	_, err = os.Lstat(filepath.Join(workspace, ".cpx", "resolve-transaction.json"))
 	if err == nil {
@@ -276,6 +293,8 @@ func workspaceLock(workspace string) (objects []string, pending bool, err error)
 	return objects, false, err
 }
 
+// mirrorsFor 按快照关联找出仍需保留的导入镜像。镜像中只要有一个快照还在使用，
+// 整个镜像就要保留。
 func mirrorsFor(record workspaceRecord, objects []string) []string {
 	var mirrors []string
 	for digest, snapshots := range record.Mirrors {
@@ -286,6 +305,8 @@ func mirrorsFor(record workspaceRecord, objects []string) []string {
 	return mirrors
 }
 
+// currentReferences 收集各仓库当前指向的快照，即使暂时没有工作区锁引用它们也须保留。
+// 引用内容异常时中止本轮判断。
 func (s *Store) currentReferences() (map[string]bool, error) {
 	live := make(map[string]bool)
 	dir := filepath.Join(s.cache, "current")
@@ -311,6 +332,8 @@ func (s *Store) currentReferences() (map[string]bool, error) {
 	return live, nil
 }
 
+// cachedObjects 按已知缓存布局枚举对象。逻辑键与锁文件中的引用一致，
+// 实际路径还可能带有分片目录或待清理前缀。
 func (s *Store) cachedObjects() ([]cachedObject, error) {
 	var found []cachedObject
 	add := func(key, dir string) error {
@@ -344,6 +367,7 @@ func (s *Store) cachedObjects() ([]cachedObject, error) {
 			return nil, err
 		}
 	}
+	// 快照以仓库名和摘要共同定位，不能把不同仓库中摘要相同的目录当作同一个缓存条目。
 	snapshotRoot := filepath.Join(s.cache, "snapshots")
 	registries, err := registryDirEntries(snapshotRoot)
 	if err != nil {
@@ -360,6 +384,8 @@ func (s *Store) cachedObjects() ([]cachedObject, error) {
 	return append(found, transient...), err
 }
 
+// registryDirEntries 将尚未创建的缓存目录视为空集合。用 Lstat 检查末级路径，
+// 拒绝沿符号链接枚举其他目录。
 func registryDirEntries(dir string) ([]fs.DirEntry, error) {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -374,6 +400,8 @@ func registryDirEntries(dir string) ([]fs.DirEntry, error) {
 	return os.ReadDir(dir)
 }
 
+// ensureRegistryDirectory 创建登记目录并核实末级路径的类型，
+// 防止把指向目录的符号链接作为登记位置。
 func ensureRegistryDirectory(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -388,6 +416,7 @@ func ensureRegistryDirectory(dir string) error {
 	return nil
 }
 
+// removeRegistryRecord 删除引用或租约文件，允许重试时发现文件已经不存在。
 func removeRegistryRecord(path string) error {
 	if err := platform.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove registry metadata %s: %w", path, err)
@@ -395,6 +424,8 @@ func removeRegistryRecord(path string) error {
 	return nil
 }
 
+// removeCollectedObject 对可能带只读保护的源码、预编译产物和 SDK 使用专门的目录清理流程，
+// 其他对象按普通路径删除。
 func removeCollectedObject(key, path string) error {
 	if strings.HasPrefix(key, "sources/") || strings.HasPrefix(key, "prebuilt/") || strings.HasPrefix(key, "sdk/") {
 		return removeSourceObject(path)

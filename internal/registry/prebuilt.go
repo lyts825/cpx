@@ -12,13 +12,14 @@ import (
 	"cpx/internal/sdk"
 )
 
+// ArtifactPin 提取锁文件所需的变体与各层摘要，不把可替换的下载地址当作产物身份。
 func ArtifactPin(a *model.PrebuiltArtifact) ArtifactReference {
 	return ArtifactReference{Variant: a.VariantID(), SHA256: a.SHA256, TreeSHA256: a.TreeSHA256,
 		ReceiptSHA256: a.ReceiptSHA256, ReceiptProofSHA256: a.ReceiptProofSHA256}
 }
 
-// InspectPrebuiltArchive validates a local SDK intended for publication and
-// fills missing pins. Scratch must be a fresh private directory.
+// InspectPrebuiltArchive 在全新的私有暂存目录中检查待发布 SDK。
+// 只有归档、目录树、回执、包身份、ABI 和许可文件均验证通过，才把补齐的摘要写回调用方。
 func InspectPrebuiltArchive(ctx context.Context, archivePath, scratchDir, name, version string, revision int, artifact *model.PrebuiltArtifact, verifyReceipt func([]byte) ([]byte, error)) error {
 	verified := *artifact
 	if err := model.ValidatePrebuiltArtifactDraft(&verified); err != nil {
@@ -62,6 +63,8 @@ func InspectPrebuiltArchive(ctx context.Context, archivePath, scratchDir, name, 
 	return fmt.Errorf("ARTIFACT_UNTRUSTED: prebuilt SDK package %q has no verified license files", name)
 }
 
+// unpackPrebuiltArchive 仅接受目录和常规文件构成的 SDK，解包时拒绝链接。
+// 未提供树摘要的发布草稿从实际逻辑条目计算该值。
 func unpackPrebuiltArchive(archivePath, stage string, artifact *model.PrebuiltArtifact) error {
 	err := extractArchiveWithLayout(archivePath, stage, 0, artifact.SHA256, artifact.TreeSHA256, true, func(archive *extractor) error {
 		for name, entry := range archive.entries {
@@ -84,6 +87,8 @@ func unpackPrebuiltArchive(archivePath, stage string, artifact *model.PrebuiltAr
 	return nil
 }
 
+// loadPrebuiltSDK 加载 SDK 时先比对原始回执摘要，再调用可选的签名验证器。
+// 随后检查目标条件和组件 ABI，并记录本次选择的变体。
 func loadPrebuiltSDK(ctx context.Context, prefix, name, version string, revision int, artifact *model.PrebuiltArtifact, verifyReceipt func([]byte) ([]byte, error)) (*model.PrebuiltPackage, error) {
 	pkg, err := sdk.LoadWithReceipt(ctx, prefix, "", func(data []byte) ([]byte, error) {
 		actual := digestBytes(data)
@@ -114,6 +119,8 @@ func loadPrebuiltSDK(ctx context.Context, prefix, name, version string, revision
 	return pkg, nil
 }
 
+// verifyPrebuiltIdentity 要求 SDK 至少提供一个对应包的组件，核对版本与已声明的修订号。
+// C 接口需有明确边界，非纯头文件的 C++ 组件还要匹配运行库。
 func verifyPrebuiltIdentity(pkg *model.PrebuiltPackage, name, version string, revision int, abi model.PrebuiltABI) error {
 	found := false
 	for _, component := range pkg.Components {
@@ -137,8 +144,8 @@ func verifyPrebuiltIdentity(pkg *model.PrebuiltPackage, name, version string, re
 	return nil
 }
 
-// MaterializePrebuilt verifies and opens the package variant selected from this
-// authenticated recipe. The caller holds the lease for the graph lifetime.
+// MaterializePrebuilt 只打开属于该已认证配方的预编译变体。
+// 校验归档、目录树、回执和目标接口，调用方通过 hold 将保护资源保留到依赖图使用结束。
 func (s *Snapshot) MaterializePrebuilt(recipe *Recipe, variant *model.PrebuiltArtifact, target string, hold func(func() error)) (*model.PrebuiltPackage, error) {
 	if err := s.checkRecipe(recipe); err != nil {
 		return nil, err
@@ -152,6 +159,7 @@ func (s *Snapshot) MaterializePrebuilt(recipe *Recipe, variant *model.PrebuiltAr
 	if index < 0 {
 		return nil, fmt.Errorf("LOCK_INVALID: prebuilt artifact does not belong to recipe %s", recipe.version.id(s.Name))
 	}
+	// 后续使用配方中保留的原始变体，复制可变条件和下载地址，避免调用方替换获取来源。
 	artifact := recipe.artifacts[index]
 	artifact.When, artifact.URLs = maps.Clone(artifact.When), slices.Clone(artifact.URLs)
 	if err := ArtifactPin(&artifact).Validate(); err != nil {
@@ -185,9 +193,12 @@ func (s *Snapshot) MaterializePrebuilt(recipe *Recipe, variant *model.PrebuiltAr
 	if err != nil {
 		return nil, err
 	}
+	// 不论新安装还是缓存命中，都需按本次目标和配方接口重新加载 SDK。
 	return load(prefix)
 }
 
+// verifyPrebuiltPaths 对配方与 SDK 同时提供的目标，
+// 核对头文件和库等路径是否与已验证的组件接口一致。
 func verifyPrebuiltPaths(pkg *model.PrebuiltPackage, targets []model.Target) error {
 	for _, target := range targets {
 		component, exists := pkg.Components[pkg.Package+"/"+target.Name]
@@ -201,6 +212,7 @@ func verifyPrebuiltPaths(pkg *model.PrebuiltPackage, targets []model.Target) err
 	return nil
 }
 
+// prebuiltArchive 按预编译包的传输摘要和配方允许的候选地址获取原始 SDK 归档。
 func (s *Snapshot) prebuiltArchive(recipe *Recipe, variant *model.PrebuiltArtifact) (string, error) {
 	return s.store.sourceObjectFrom(s.Name, recipe.version.id(s.Name)+" prebuilt SDK", variant.SHA256, false, variant.URLs)
 }

@@ -17,11 +17,14 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
+// Catalog 按仓库汇总查询结果，只有分页搜索时才附带页码、覆盖情况和空结果原因。
 type Catalog struct {
 	Registries []CatalogRegistry `json:"registries"`
 	Search     *SearchPage       `json:"search,omitempty"`
 }
 
+// CatalogRegistry 保留仓库名、当前快照摘要和版本记录。
+// 离线核验还会列出已经检查的历史索引摘要。
 type CatalogRegistry struct {
 	Name      string           `json:"name"`
 	SHA256    string           `json:"sha256"`
@@ -30,11 +33,14 @@ type CatalogRegistry struct {
 	Snapshots []string         `json:"snapshots,omitempty"`
 }
 
+// CatalogVersion 把索引中的版本身份和供人浏览的配方摘要关联在一起。
 type CatalogVersion struct {
 	Version
 	CatalogSummary
 }
 
+// CatalogSummary 提供搜索和展示需要的描述、许可、特性、目标条件与预编译信息，
+// 不能替代完整配方。
 type CatalogSummary struct {
 	Description string              `json:"description,omitempty"`
 	License     string              `json:"license,omitempty"`
@@ -43,6 +49,8 @@ type CatalogSummary struct {
 	Artifacts   []CatalogArtifact   `json:"artifacts,omitempty"`
 }
 
+// CatalogArtifact 记录预编译变体的适用条件、ABI 和回执标识，
+// 用于在读取完整产物前展示兼容性信息。
 type CatalogArtifact struct {
 	When          map[string]string `json:"when"`
 	ABI           string            `json:"abi"`
@@ -50,6 +58,8 @@ type CatalogArtifact struct {
 	ReceiptSHA256 string            `json:"receipt-sha256"`
 }
 
+// summarizePort 从已加载配方整理目录摘要。特性按名称排序，
+// 缺少许可证名称时保留许可证文件位置。
 func summarizePort(port *model.Manifest) CatalogSummary {
 	summary := CatalogSummary{
 		Description: port.Port.Description,
@@ -69,10 +79,13 @@ func summarizePort(port *model.Manifest) CatalogSummary {
 	return summary
 }
 
+// summaryVersionKey 在单包索引内用版本号与修订号共同定位摘要，避免覆盖同一版本的不同配方。
 func summaryVersionKey(version Version) string {
 	return fmt.Sprintf("%s#%d", version.Version, version.Revision)
 }
 
+// validateCatalogSummaries 核实每份摘要指向已收录的版本，检查文本、特性和支持条件，
+// 并复用预编译产物的 ABI 校验规则。
 func validateCatalogSummaries(versions []Version, summaries map[string]CatalogSummary) error {
 	if len(summaries) == 0 {
 		return nil
@@ -110,6 +123,8 @@ func validateCatalogSummaries(versions []Version, summaries map[string]CatalogSu
 	return nil
 }
 
+// catalogSummary 在锁内取出指定修订的摘要，复制切片及其中的条件映射，
+// 使结果可独立交给查询调用方。
 func (s *Snapshot) catalogSummary(version Version) CatalogSummary {
 	s.versionsMu.Lock()
 	defer s.versionsMu.Unlock()
@@ -126,14 +141,14 @@ func (s *Snapshot) catalogSummary(version Version) CatalogSummary {
 	return summary
 }
 
-// VerifyMirror verifies the objects from the supplied mirror and uses an empty
-// inventory so a valid cache cannot mask missing or damaged mirror objects.
+// VerifyMirror 在空白临时缓存中核实显式提供的镜像，
+// 避免现有缓存补齐镜像缺失的对象或掩盖损坏。
 func VerifyMirror(ctx context.Context, mirror string) (_ Catalog, err error) {
 	return VerifyMirrorWithConfig(ctx, mirror, Config{})
 }
 
-// VerifyMirrorWithConfig verifies a local mirror with the configured trust
-// roots and keeps every registry request offline.
+// VerifyMirrorWithConfig 使用配置的信任根验证本地镜像，清除网络路由并保持离线。
+// 核验结束后统一清理临时缓存。
 func VerifyMirrorWithConfig(ctx context.Context, mirror string, config Config) (_ Catalog, err error) {
 	stage, err := os.MkdirTemp("", "cpx-registry-verify-")
 	if err != nil {
@@ -152,16 +167,18 @@ func VerifyMirrorWithConfig(ctx context.Context, mirror string, config Config) (
 	return result, err
 }
 
-// Catalog reads the current indexes and their authenticated recipe metadata.
+// Catalog 加载当前索引及对应的已验证配方，按选择器筛选仓库或包名。
 func (s *Store) Catalog(ctx context.Context, selector string) (Catalog, error) {
 	return s.catalog(ctx, selector, "", false, false)
 }
 
-// IndexCatalog queries version and summary metadata without retrieving recipes.
+// IndexCatalog 只从索引读取版本与可用摘要，以不区分大小写的包名片段筛选，无需获取配方。
 func (s *Store) IndexCatalog(ctx context.Context, selector, query string) (Catalog, error) {
 	return s.catalog(ctx, selector, strings.ToLower(query), false, true)
 }
 
+// catalogSources 根据查询范围选择来源。索引查询优先使用首选仓库，
+// 全量查看显式镜像时只枚举本地实际提供的仓库。
 func (s *Store) catalogSources(registryName string, indexOnly bool) ([]string, error) {
 	var err error
 	if indexOnly && registryName == "" {
@@ -188,6 +205,8 @@ func (s *Store) catalogSources(registryName string, indexOnly bool) ([]string, e
 	return names, nil
 }
 
+// catalog 解析可带仓库限定的包名，逐仓库收集版本和摘要。
+// 核验模式额外遍历历史记录并验证镜像内的源码及预编译对象。
 func (s *Store) catalog(ctx context.Context, selector, query string, verify, indexOnly bool) (Catalog, error) {
 	registryName, packageName := "", selector
 	if named, pkg, qualified := strings.Cut(selector, "/"); qualified {
@@ -247,6 +266,8 @@ func (s *Store) catalog(ctx context.Context, selector, query string, verify, ind
 	return report, nil
 }
 
+// catalogVersions 指定包名时只查该包。枚举稀疏仓库时先按名称过滤再读取对应索引，
+// 完整快照则直接过滤已有版本。
 func (s *Snapshot) catalogVersions(ctx context.Context, name, query string) ([]Version, error) {
 	if name != "" {
 		versions, err := s.PackageVersions(name)
@@ -277,6 +298,7 @@ func (s *Snapshot) catalogVersions(ctx context.Context, name, query string) ([]V
 	}), nil
 }
 
+// allVersions 在版本锁内汇总已加载记录并稳定排序，不隐式请求尚未加载的稀疏包。
 func (s *Snapshot) allVersions() []Version {
 	s.versionsMu.Lock()
 	defer s.versionsMu.Unlock()
@@ -288,11 +310,13 @@ func (s *Snapshot) allVersions() []Version {
 	return result
 }
 
+// compareVersions 先按包名升序，再按语义版本降序。版本优先级相同时比较原始字符串，
+// 完全相同则优先列出更新的修订。
 func compareVersions(a, b Version) int {
 	if order := cmp.Compare(a.Name, b.Name); order != 0 {
 		return order
 	}
-	// Index and recipe validation have already checked both versions.
+	// 两个版本号在索引或配方校验阶段都已通过严格语义版本检查。
 	left, _ := semver.StrictNewVersion(a.Version)
 	right, _ := semver.StrictNewVersion(b.Version)
 	if order := right.Compare(left); order != 0 {
@@ -304,6 +328,8 @@ func compareVersions(a, b Version) int {
 	return cmp.Compare(b.Revision, a.Revision)
 }
 
+// verifyCatalogSnapshots 依次验证当前与历史快照。相同修订的撤回状态可以变化，
+// 其他身份字段必须一致，同一内容只需核验一次。
 func (s *Store) verifyCatalogSnapshots(ctx context.Context, current *Snapshot) ([]string, error) {
 	known := make(map[string]Version)
 	check := func(snapshot *Snapshot) error {
@@ -358,6 +384,8 @@ func (s *Store) verifyCatalogSnapshots(ctx context.Context, current *Snapshot) (
 	return histories, nil
 }
 
+// historyNames 逐级核实历史目录，缺失时视为空历史。
+// 目录内只允许以有效摘要命名的常规 JSON 文件。
 func historyNames(local, name string) ([]string, error) {
 	root, err := os.OpenRoot(local)
 	if err != nil {
@@ -392,6 +420,8 @@ func historyNames(local, name string) ([]string, error) {
 	return digests, nil
 }
 
+// verifyMirrorSource 在临时目录重新展开镜像源码并核对基础树，
+// 再用配方补丁和覆盖层重算结果摘要。纯预编译包没有此步骤。
 func (s *Snapshot) verifyMirrorSource(ctx context.Context, recipe *Recipe) (err error) {
 	if recipe.Version.SourceKind == PrebuiltSourceKind {
 		return nil

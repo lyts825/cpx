@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// ExportOffline stages the exact original bytes plus any selected workspace
-// recipe in the same verified layout used for normal registry dependencies.
+// ExportOffline 按普通仓库依赖的布局导出原始归档和可选工作区配方。相同摘要只复制一次，
+// 复制时再次核实源文件摘要。
 func (pkg *DirectPackage) ExportOffline(ctx context.Context, stage string, objects map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -13,19 +13,23 @@ import (
 	"cpx/internal/model"
 )
 
+// 补丁数量、输入文本和保留在内存中的修改结果分别计量，配方补丁与工作区补丁共用一组上限。
 const (
 	maxPatchSeries = 128
 	maxPatchInput  = 64 << 20
 	maxPatchOutput = 256 << 20
 )
 
+// Patch 复用工程模型中声明的补丁路径和摘要，读取时以所属工作区为根。
 type Patch = model.Patch
 
+// verifiedPatch 保存已通过来源与摘要检查的补丁字节，name 用来定位应用失败的具体补丁。
 type verifiedPatch struct {
 	name string
 	data []byte
 }
 
+// checkRecipe 检查配方确实由当前快照加载，且对外暴露的版本记录没有被替换。
 func (s *Snapshot) checkRecipe(recipe *Recipe) error {
 	if recipe == nil || recipe.snapshot != s || recipe.version != recipe.Version {
 		return fmt.Errorf("recipe does not belong to registry snapshot %s", s.SHA256)
@@ -33,8 +37,7 @@ func (s *Snapshot) checkRecipe(recipe *Recipe) error {
 	return nil
 }
 
-// VerifyRecipePatches authenticates the ordered recipe patch payloads without
-// opening any source archive.
+// VerifyRecipePatches 按配方声明顺序读取并验证补丁内容，不打开源码归档，也不尝试应用补丁。
 func (s *Snapshot) VerifyRecipePatches(recipe *Recipe) error {
 	if err := s.checkRecipe(recipe); err != nil {
 		return err
@@ -43,6 +46,8 @@ func (s *Snapshot) VerifyRecipePatches(recipe *Recipe) error {
 	return err
 }
 
+// readPatches 先读取按摘要命名的配方补丁，再追加工作区补丁。保留两组内部的声明顺序，
+// 区分本地文件缺失与内容不可信。
 func (s *Snapshot) readPatches(recipe *Recipe, workspaceRoot string, workspace []Patch) ([]verifiedPatch, error) {
 	if len(recipe.patches)+len(workspace) > maxPatchSeries {
 		return nil, fmt.Errorf("source requires more than %d patches", maxPatchSeries)
@@ -86,6 +91,8 @@ func (s *Snapshot) readPatches(recipe *Recipe, workspaceRoot string, workspace [
 	return patches, nil
 }
 
+// boundedPatchFile 从受限根内读取常规文件。先按文件元数据预检大小，再限制实际读取量，
+// 防止检查后增长的文件突破预算。
 func boundedPatchFile(root, name string, maximum int64) ([]byte, error) {
 	file, err := openRegular(root, name)
 	if err != nil {
@@ -109,9 +116,8 @@ func boundedPatchFile(root, name string, maximum int64) ([]byte, error) {
 	return data, nil
 }
 
-// MaterializePatched derives a source tree from an authenticated recipe and
-// workspace patch series. expectedEffective is the lock's tree digest when
-// replaying an existing resolution.
+// MaterializePatched 在已认证的基础源码上依次应用配方覆盖、配方补丁和工作区补丁。
+// 重放时以 expectedEffective 核对最终目录树，返回构建可用路径与实际有效摘要。
 func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, workspace []Patch, expectedEffective string, hold func(func() error)) (sourceDir, effectiveSHA256 string, err error) {
 	if err := s.checkRecipe(recipe); err != nil {
 		return "", "", err
@@ -121,6 +127,7 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 	if expectedEffective != "" && !validDigest(expectedEffective) {
 		return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: invalid locked source tree digest for %s", id)
 	}
+	// 没有任何改动时，锁定的有效摘要必须等于基础树摘要，直接复用原有封存对象。
 	if len(recipe.overlay)+len(recipe.patches)+len(workspace) == 0 {
 		if expectedEffective != "" && expectedEffective != version.SourceTreeSHA256 {
 			return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: unexpected effective source tree SHA-256 for %s", id)
@@ -148,6 +155,8 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 		return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: %w", id, err)
 	}
 	editor := newSourceEdits(base, logical)
+	// 配方发布者固定的是应用工作区补丁之前的中间结果。先单独核对这一层，
+	// 避免后续修改掩盖配方不一致。
 	if len(recipe.overlay)+len(recipe.patches) != 0 {
 		recipeDir := filepath.Join(s.store.cache, "ports", version.PortTreeSHA256)
 		actual, _, err := editor.applyRecipeEdits(recipeDir, recipe.overlay, patches[:len(recipe.patches)])
@@ -161,6 +170,7 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 	if err := editor.applyPatches(patches[len(recipe.patches):]); err != nil {
 		return "", "", fmt.Errorf("%s: %w", id, err)
 	}
+	// 工作区修改完成后的摘要才是构建与锁文件使用的身份，派生对象单独缓存，不改动基础源码。
 	effective := treeDigest(logical)
 	if expectedEffective != "" && effective != expectedEffective {
 		return "", "", fmt.Errorf("ARTIFACT_UNTRUSTED: %s: locked effective source tree SHA-256 mismatch: expected %s, got %s", id, expectedEffective, effective)
@@ -174,6 +184,8 @@ func (s *Snapshot) MaterializePatched(recipe *Recipe, workspaceRoot string, work
 	return dir, effective, nil
 }
 
+// sourceEdits 在内存中维护源码修改视图。logical 保存当前目录与摘要，
+// changed 只保留新增或改写的文件内容，其余按需从 base 读取。
 type sourceEdits struct {
 	base    string
 	logical tree
@@ -182,6 +194,7 @@ type sourceEdits struct {
 	size    int
 }
 
+// newSourceEdits 接管传入的逻辑树并预建大小写折叠索引，后续编辑会原地更新这份树。
 func newSourceEdits(base string, logical tree) *sourceEdits {
 	names := make(map[string]string, len(logical))
 	for name := range logical {
@@ -190,6 +203,7 @@ func newSourceEdits(base string, logical tree) *sourceEdits {
 	return &sourceEdits{base: base, logical: logical, changed: make(map[string][]byte), names: names}
 }
 
+// applyPatches 逐份应用已验证的补丁，后一份以此前的修改结果为基准。失败时附带补丁来源。
 func (edit *sourceEdits) applyPatches(patches []verifiedPatch) error {
 	for _, patch := range patches {
 		if err := edit.apply(patch.data); err != nil {
@@ -199,6 +213,7 @@ func (edit *sourceEdits) applyPatches(patches []verifiedPatch) error {
 	return nil
 }
 
+// apply 解析单份补丁中的文件差异，同一路径及其大小写变体在这一份补丁中只能出现一次。
 func (edit *sourceEdits) apply(data []byte) error {
 	parser := patchParser{rest: data}
 	seen := make(map[string]bool)
@@ -219,6 +234,8 @@ func (edit *sourceEdits) apply(data []byte) error {
 	return nil
 }
 
+// applyFile 根据新增、修改或删除检查路径和原始模式。优先使用已有修改内容，
+// 首次读取原文件时重新校验摘要，再应用差异并更新逻辑树。
 func (edit *sourceEdits) applyFile(diff fileDiff) error {
 	if err := edit.validateParents(diff.name, diff.add); err != nil {
 		return err
@@ -255,6 +272,7 @@ func (edit *sourceEdits) applyFile(diff fileDiff) error {
 	if err != nil {
 		return err
 	}
+	// 同一文件可能被不同补丁反复修改。先扣除上一版占用的内存，只对当前仍保留的内容计费。
 	edit.size -= len(edit.changed[diff.name])
 	if diff.remove {
 		delete(edit.changed, diff.name)
@@ -275,6 +293,8 @@ func (edit *sourceEdits) applyFile(diff fileDiff) error {
 	return nil
 }
 
+// validateParents 递归核对父目录，只有新增文件时才允许补建缺失的层级。
+// 新目录也受路径冲突和总条目数约束。
 func (edit *sourceEdits) validateParents(name string, newFile bool) error {
 	parent := path.Dir(name)
 	if parent == "." {
@@ -302,6 +322,8 @@ func (edit *sourceEdits) validateParents(name string, newFile bool) error {
 	return nil
 }
 
+// writeTree 将内存改动和未修改文件组合成全新的暂存树，按解包规则检查名称、大小与链接，
+// 最后保存对应的逻辑清单。
 func (edit *sourceEdits) writeTree(stage, expected string) error {
 	x := extractor{directory: filepath.Join(stage, "tree"), entries: make(tree, len(edit.logical)), names: make(map[string]string)}
 	if err := os.Mkdir(x.directory, 0o755); err != nil {
@@ -335,6 +357,7 @@ func (edit *sourceEdits) writeTree(stage, expected string) error {
 	return os.WriteFile(filepath.Join(stage, "tree.json"), data, 0o644)
 }
 
+// copyOriginal 从只读基础树复制未修改的文件，按其大小占用本轮输出额度。
 func (edit *sourceEdits) copyOriginal(x *extractor, name string, entry treeEntry) error {
 	input, err := openRegular(edit.base, filepath.FromSlash(name))
 	if err != nil {
@@ -348,7 +371,6 @@ func (edit *sourceEdits) copyOriginal(x *extractor, name string, entry treeEntry
 	if err := x.chargeOutput(name, info.Size()); err != nil {
 		return err
 	}
-	// Create a different inode even when two original paths were hard links.
-	// The staged tree's verification also hashes the copied file.
+	// 即使原来两个路径互为硬链接，也要分别创建独立文件。暂存树核验时还会重新计算副本摘要。
 	return copyRegular(io.LimitReader(input, info.Size()), x.path(name), fileMode(entry))
 }

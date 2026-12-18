@@ -13,8 +13,8 @@ import (
 	"cpx/internal/platform"
 )
 
-// MaterializeGeneratedTree seals a deterministic, file-only tree under base.
-// Keep the returned lease until tools finish reading its path.
+// MaterializeGeneratedTree 从内存文件集合构造确定的逻辑树并按摘要封存到 base 下。
+// 返回目录、摘要和释放函数，须等所有工具完成读取后再释放。
 func MaterializeGeneratedTree(ctx context.Context, base string, files map[string][]byte) (directory, digest string, release func() error, resultErr error) {
 	logical := make(tree, len(files))
 	names := make(map[string]string)
@@ -26,6 +26,8 @@ func MaterializeGeneratedTree(ctx context.Context, base string, files map[string
 			return "", "", nil, fmt.Errorf("generated file %q conflicts with a directory", name)
 		}
 		logical[name] = treeEntry{Kind: fileEntry, SHA256: digestBytes(contents)}
+		// 补齐隐含的父目录并核对大小写冲突。无论映射先遍历到文件还是子目录，
+		// 都要拒绝同一路径兼作两种类型。
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if err := checkPath(names, parent); err != nil {
 				return "", "", nil, err
@@ -54,6 +56,7 @@ func MaterializeGeneratedTree(ctx context.Context, base string, files map[string
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// 只有最终路径才保留 Windows 句柄。暂存区必须允许后续重命名，因此这里只核实封存内容。
 		if dir == destination {
 			return verifyPinnedSource(dir, digest, pins)
 		}
@@ -93,7 +96,8 @@ func MaterializeGeneratedTree(ctx context.Context, base string, files map[string
 	return filepath.Join(destination, "tree"), digest, pins.close, nil
 }
 
-// VerifyGeneratedTree rechecks the sealed tree before publishing its products.
+// VerifyGeneratedTree 在发布构建产物前重新核实生成树，
+// 确保工具看到的生成输入仍符合预期摘要和保护状态。
 func VerifyGeneratedTree(ctx context.Context, directory, digest string) error {
 	if err := ctx.Err(); err != nil {
 		return err

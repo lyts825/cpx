@@ -9,11 +9,14 @@ import (
 	"strings"
 )
 
+// overlayBudget 累计配方覆盖层的条目数和文件字节数，避免单个覆盖层耗用整个解包预算。
 type overlayBudget struct {
 	entries int
 	bytes   int64
 }
 
+// record 识别顶层 overlay 目录，校验名称大小写和相对路径，登记其下的条目。
+// 返回值指示是否还要对文件内容计量。
 func (b *overlayBudget) record(name string, directory bool) (bool, error) {
 	prefix, relative, _ := strings.Cut(name, "/")
 	if foldPath(prefix) != foldPath(overlayDirectory) {
@@ -34,6 +37,7 @@ func (b *overlayBudget) record(name string, directory bool) (bool, error) {
 	return !directory, nil
 }
 
+// limit 在剩余额度内登记文件大小，并额外留一个探测字节，便于调用方发现读取期间文件变长。
 func (b *overlayBudget) limit(name string, file io.Reader, size int64) (*io.LimitedReader, error) {
 	if size < 0 || size > int64(maxOverlayBytes)-b.bytes {
 		return nil, fmt.Errorf("recipe overlay exceeds %d bytes at %q", maxOverlayBytes, name)
@@ -42,18 +46,23 @@ func (b *overlayBudget) limit(name string, file io.Reader, size int64) (*io.Limi
 	return &io.LimitedReader{R: file, N: size + 1}, nil
 }
 
+// 配方只能从固定目录向源码树覆盖内容，所有覆盖文件共用总字节上限。
 const (
 	overlayDirectory = "overlay"
 	maxOverlayBytes  = 64 << 20
 )
 
+// validOverlayPath 在通用可移植路径约束上进一步限制覆盖项的长度和层级。
 func validOverlayPath(name string) bool {
 	return len(name) <= 1024 && strings.Count(name, "/") < 64 && portablePath(name)
 }
 
-// OverlaySHA256 identifies the verified recipe overlay, if present.
+// OverlaySHA256 返回已核实覆盖层自身的树摘要，缺少覆盖内容时为空。
+// 该值与修改后的整棵源码树摘要分开记录。
 func (r *Recipe) OverlaySHA256() string { return r.overlaySHA256 }
 
+// recipeOverlay 提取覆盖层并核对最终树摘要声明。存在覆盖内容时必须固定修改后摘要，
+// 没有覆盖或补丁时不能单独声明该摘要。
 func recipeOverlay(entries tree, patchedTree string, patchCount int) (tree, string, error) {
 	overlay, err := collectRecipeOverlay(entries)
 	if err != nil {
@@ -71,6 +80,8 @@ func recipeOverlay(entries tree, patchedTree string, patchCount int) (tree, stri
 	return overlay, treeDigest(overlay), nil
 }
 
+// collectRecipeOverlay 剥离 overlay 前缀形成以源码根为基准的相对路径表。
+// 只接受可移植目录和常规文件，拒绝大小写变体或链接。
 func collectRecipeOverlay(entries tree) (tree, error) {
 	var overlay tree
 	for _, name := range entries.names() {
@@ -102,10 +113,13 @@ func collectRecipeOverlay(entries tree) (tree, error) {
 	return overlay, nil
 }
 
+// computePatchedTree 在逻辑目录树上模拟配方改动并计算结果摘要，供发布或离线核验时比对。
 func computePatchedTree(base string, logical tree, recipeDir string, overlay tree, patches []verifiedPatch) (string, error) {
 	return inspectPatchedTree(base, logical, recipeDir, overlay, patches, nil)
 }
 
+// inspectPatchedTree 处理覆盖与补丁，并让可选回调检查最终的逻辑视图。
+// 没有改动时仍可检查原始源码，返回空摘要表示没有单独的修改后版本。
 func inspectPatchedTree(base string, logical tree, recipeDir string, overlay tree, patches []verifiedPatch, inspect func(*sourceEdits) error) (string, error) {
 	if len(overlay)+len(patches) == 0 {
 		if inspect != nil {
@@ -129,6 +143,8 @@ func inspectPatchedTree(base string, logical tree, recipeDir string, overlay tre
 	return digest, nil
 }
 
+// applyRecipeEdits 按先覆盖文件、再按序应用配方补丁的规则修改逻辑树，
+// 重新解析链接后返回树摘要及每个链接的最终目标。
 func (edit *sourceEdits) applyRecipeEdits(recipeDir string, overlay tree, patches []verifiedPatch) (string, map[string]string, error) {
 	if err := edit.applyOverlay(recipeDir, overlay); err != nil {
 		return "", nil, fmt.Errorf("ARTIFACT_UNTRUSTED: apply recipe overlay: %w", err)
@@ -143,6 +159,8 @@ func (edit *sourceEdits) applyRecipeEdits(recipeDir string, overlay tree, patche
 	return treeDigest(edit.logical), resolved, nil
 }
 
+// checkOverlayOutput 汇总已修改文件的内存大小与未改文件的实际长度，
+// 按解包输出预算检查完整结果。
 func (edit *sourceEdits) checkOverlayOutput(resolved map[string]string) error {
 	var output extractor
 	fileSizes := make(map[string]int64)
@@ -167,7 +185,7 @@ func (edit *sourceEdits) checkOverlayOutput(resolved map[string]string) error {
 		}
 		fileSizes[name] = size
 	}
-	// Windows materializes source links as ordinary files and directories.
+	// Windows 会把源码链接物化为普通目录和文件，副本增加的文件字节也需计入总量。
 	if runtime.GOOS == "windows" && len(resolved) != 0 {
 		_, copies, err := edit.logical.copyLayout(resolved)
 		if err != nil {
@@ -182,6 +200,8 @@ func (edit *sourceEdits) checkOverlayOutput(resolved map[string]string) error {
 	return nil
 }
 
+// applyOverlay 按稳定路径顺序合并覆盖层。允许新增和同类型替换，禁止文件与目录互换。
+// 实际读取时重新核对每个文件的摘要。
 func (edit *sourceEdits) applyOverlay(recipeDir string, overlay tree) error {
 	remaining := int64(maxOverlayBytes)
 	for _, name := range overlay.names() {

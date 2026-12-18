@@ -20,6 +20,7 @@ import (
 	"cpx/internal/platform"
 )
 
+// 分开限制仓库配置、单包索引和历史记录的字节数，避免一个大型索引耗尽全部元数据预算。
 const (
 	SparseKind              = "sparse"
 	maxSparseConfig         = 2 << 20
@@ -27,14 +28,14 @@ const (
 	maxSparseVersionHistory = 32 << 20
 )
 
-// FetchPolicy controls metadata refresh and exact-digest retrieval separately.
+// FetchPolicy 将刷新可变元数据与获取已知摘要对象的权限分开，零值表示离线使用。
 type FetchPolicy struct {
 	Refresh bool
 	Fetch   bool
 }
 
-// OpenWithConfig opens a store with optional HTTPS registries. A zero policy
-// keeps the store offline, including when online registries are configured.
+// OpenWithConfig 结合用户配置和本次命令的策略打开仓库。离线设置优先，
+// 只有配置了网络入口且策略允许请求时才初始化传输层。
 func OpenWithConfig(ctx context.Context, cacheDir, registryDir string, config Config, policy FetchPolicy, progress func(FetchProgress)) (*Store, error) {
 	store, err := Open(cacheDir, config.RegistryDir(registryDir))
 	if err != nil {
@@ -57,15 +58,16 @@ func OpenWithConfig(ctx context.Context, cacheDir, registryDir string, config Co
 	return store, nil
 }
 
-// OnlineEnabled reports whether the store is permitted to make requests.
+// OnlineEnabled 报告仓库是否已启用网络传输，不代表当前策略允许任意种类的请求。
 func (s *Store) OnlineEnabled() bool {
 	return s.transport != nil
 }
 
-// FetchAllowed reports the effective policy for downloading inputs outside
-// the registry, including when dependencies come from an embedded mirror.
+// FetchAllowed 返回下载外部输入所需的有效授权，即使依赖来自内嵌镜像也要单独判断。
 func (s *Store) FetchAllowed() bool { return s.policy.Fetch }
 
+// sparseConfigDocument 描述稀疏仓库的根元数据。signed 与 signatures 由本地验证过程填入，
+// 无法直接从远端文档反序列化。
 type sparseConfigDocument struct {
 	Format             int               `json:"format"`
 	Name               string            `json:"name"`
@@ -78,6 +80,7 @@ type sparseConfigDocument struct {
 	signatures SignaturePolicy
 }
 
+// sparseIndexDocument 以单个包为单位提供版本、修订记录和可选的目录摘要，便于按需加载。
 type sparseIndexDocument struct {
 	Format    int                       `json:"format"`
 	Name      string                    `json:"name"`
@@ -85,6 +88,8 @@ type sparseIndexDocument struct {
 	Summaries map[string]CatalogSummary `json:"summaries,omitempty"`
 }
 
+// sparseMetadataCache 缓存正文、摘要、实际请求地址的标识和条件请求所用的 ETag。
+// Versions 额外保存已见过的不可变版本内容。
 type sparseMetadataCache struct {
 	Resource string    `json:"resource"`
 	ETag     string    `json:"etag,omitempty"`
@@ -93,14 +98,14 @@ type sparseMetadataCache struct {
 	Versions []Version `json:"versions,omitempty"`
 }
 
-// LockedSparseSnapshot reconstructs candidates from the exact records in an
-// authenticated lock. It never requests current registry metadata.
+// LockedSparseSnapshot 从已验证的锁定记录还原指定版本候选，不请求仓库的当前元数据。
+// 签名仓库需通过带证明的入口重放。
 func (s *Store) LockedSparseSnapshot(name, expected string, locked []Version) (*Snapshot, error) {
 	return s.LockedSparseSnapshotWithProofs(LockRegistryReference{Name: name, SHA256: expected, Kind: SparseKind}, locked)
 }
 
-// LockedSparseSnapshotWithProofs authenticates only the exact metadata pinned
-// in the lock. A missing proof never causes a request for a mutable endpoint.
+// LockedSparseSnapshotWithProofs 仅用锁文件指定的精确元数据与证明重建快照。
+// 缺失证明时不会向可变的当前索引请求替代内容。
 func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked []Version) (*Snapshot, error) {
 	if pin.Name == officialRegistryName && s.seed != nil {
 		seed, err := s.seed()
@@ -117,6 +122,7 @@ func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked
 		return nil, fmt.Errorf("LOCK_INVALID: %w", err)
 	}
 	snapshot := &Snapshot{Name: pin.Name, SHA256: pin.SHA256, Kind: SparseKind, Signed: pin.Signed, store: s, versions: versions}
+	// 未签名的记录既不能绕过本地强制验签策略，也不能混入只对签名仓库有效的证明字段。
 	if !pin.Signed {
 		if s.config.TrustFor(pin.Name).Required {
 			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: registry %s requires signatures; the lock has no signature proofs", pin.Name)
@@ -128,6 +134,7 @@ func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked
 		}
 		return snapshot, nil
 	}
+	// 先验证锁定的根配置，取得受信任的委派密钥，再逐包核对签名索引中的锁定版本。
 	config := new(sparseConfigDocument)
 	_, err = s.signatureProof(pin.Name, pin.SHA256, signedSize(maxSparseConfig), func(body []byte) error {
 		if err := s.parseAuthenticatedSparseConfig(body, pin.Name, config); err != nil {
@@ -150,6 +157,8 @@ func (s *Store) LockedSparseSnapshotWithProofs(pin LockRegistryReference, locked
 	return snapshot, nil
 }
 
+// sparseSnapshot 为同一仓库只建立一次当前稀疏视图。优先匹配本地配置，
+// 必要时依据策略读取缓存或刷新配置，单包索引留到首次查询时加载。
 func (s *Store) sparseSnapshot(name string) (*Snapshot, error) {
 	s.metadataMu.Lock()
 	defer s.metadataMu.Unlock()
@@ -190,6 +199,8 @@ func (s *Store) sparseSnapshot(name string) (*Snapshot, error) {
 	return snapshot, nil
 }
 
+// readLocalSparseConfig 读取离线镜像根部的 config.json，缺失表示没有稀疏配置。
+// 文件存在但格式或认证无效时不能回退到其他来源。
 func (s *Store) readLocalSparseConfig() (*sparseConfigDocument, []byte, error) {
 	if s.local == "" {
 		return nil, nil, nil
@@ -206,7 +217,7 @@ func (s *Store) readLocalSparseConfig() (*sparseConfigDocument, []byte, error) {
 		}
 		err = json.Unmarshal(body, &identity)
 		if err == nil && identity.Payload != nil {
-			// Use this untrusted identity only to select a local public key.
+			// 此时签名信封中的名称还未认证，只能用来选择本地信任的公钥，随后必须验证整个签名文档。
 			identity.Name = ""
 			err = json.Unmarshal(identity.Payload, &identity)
 		}
@@ -222,6 +233,8 @@ func (s *Store) readLocalSparseConfig() (*sparseConfigDocument, []byte, error) {
 	return &config, body, nil
 }
 
+// parseAuthenticatedSparseConfig 以本地根策略验证配置，再决定包索引与配方采用的密钥。
+// 只有经过签名的配置可以委派密钥或声明签名阈值。
 func (s *Store) parseAuthenticatedSparseConfig(body []byte, name string, config *sparseConfigDocument) error {
 	root := s.config.TrustFor(name)
 	subject := SignatureSubject{Kind: "config", Registry: name, Identity: "config.json"}
@@ -248,6 +261,8 @@ func (s *Store) parseAuthenticatedSparseConfig(body []byte, name string, config 
 	return err
 }
 
+// parseSparseConfig 严格验证稀疏配置格式和仓库名称，对包名做大小写折叠后去重，
+// 避免同名索引产生歧义。
 func parseSparseConfig(body []byte, expected string, config *sparseConfigDocument) error {
 	*config = sparseConfigDocument{}
 	if err := decodeRegistryJSON(body, config); err != nil {
@@ -267,8 +282,8 @@ func parseSparseConfig(body []byte, expected string, config *sparseConfigDocumen
 	return nil
 }
 
-// PackageVersions loads the package's sparse index on first use. Offline
-// snapshots and sparse snapshots reconstructed from locks are already loaded.
+// PackageVersions 首次查询某包时加载对应的稀疏索引。
+// 完整索引和从锁文件重放的快照已包含候选记录，直接返回副本。
 func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 	if !isRegistryName(name) {
 		return nil, fmt.Errorf("invalid registry package name %q", name)
@@ -310,6 +325,7 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 			return nil, err
 		}
 	}
+	// 缺失的包也登记为空结果，使同一快照内的后续查询有一致的结果且无需重复访问。
 	s.versions[name] = versions
 	if err == nil && len(summaries) != 0 {
 		if s.summaries == nil {
@@ -320,6 +336,8 @@ func (s *Snapshot) PackageVersions(name string) ([]Version, error) {
 	return slices.Clone(versions), nil
 }
 
+// authenticatedIndex 按仓库与包名验证索引签名，检查索引和根配置的签名状态一致，
+// 再校验版本、目录摘要与每份配方的证明引用。
 func (s *Snapshot) authenticatedIndex(name string, body []byte, summaries *map[string]CatalogSummary) ([]Version, error) {
 	subject := SignatureSubject{Kind: "index", Registry: s.Name, Identity: name}
 	payload, signed, err := VerifyEnvelope(subject, body, s.signatures, maxSparseIndex)
@@ -360,6 +378,8 @@ func (s *Snapshot) authenticatedIndex(name string, body []byte, summaries *map[s
 	return versions, nil
 }
 
+// verifyLockedIndex 按锁中固定的索引证明恢复经过认证的记录并逐项比对。
+// 撤回状态不参与内容身份比较，最终以签名索引中的值为准。
 func (s *Snapshot) verifyLockedIndex(name string, versions []Version) error {
 	digest := versions[0].IndexProofSHA256
 	if !validDigest(digest) {
@@ -389,6 +409,8 @@ func (s *Snapshot) verifyLockedIndex(name string, versions []Version) error {
 	return err
 }
 
+// parseIndexVersions 按包名归组并拒绝重复修订。
+// 归档、逐文件和纯预编译来源各有不同的摘要组合，稀疏仓库还必须固定配方归档摘要。
 func parseIndexVersions(registry, pkg string, records []Version, sparse bool) (map[string][]Version, error) {
 	versions := make(map[string][]Version)
 	seen := make(map[string]bool)
@@ -415,18 +437,24 @@ func parseIndexVersions(registry, pkg string, records []Version, sparse bool) (m
 	return versions, nil
 }
 
+// sparseIndexPath 用包名前两个字符的小写形式分片，单字符包名直接使用该字符，
+// 文件名保留原名。
 func sparseIndexPath(name string) string {
 	return "index/" + strings.ToLower(name[:min(2, len(name))]) + "/" + name + ".json"
 }
 
+// sparseArchivePath 由已验证的源码摘要生成对象路径，用前两个十六进制字符分散目录条目。
 func sparseArchivePath(digest string) string {
 	return "archives/sha256/" + digest[:2] + "/" + digest
 }
 
+// sparsePortPath 按配方树摘要定位压缩包，传输字节还需与版本记录中的归档摘要单独比对。
 func sparsePortPath(treeDigest string) string {
 	return "ports/sha256/" + treeDigest[:2] + "/" + treeDigest + ".tar.zst"
 }
 
+// decodeRegistryJSON 只接受一个完整 JSON 文档，拒绝未知字段及尾随值，
+// 避免静默忽略不支持的元数据。
 func decodeRegistryJSON(body []byte, document any) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -439,6 +467,7 @@ func decodeRegistryJSON(body []byte, document any) error {
 	return nil
 }
 
+// readMetadataFile 从仓库根内读取常规元数据文件，以多读一个字节的方式识别超出上限的输入。
 func readMetadataFile(root, path string, limit int64) ([]byte, error) {
 	file, err := openRegular(root, path)
 	if err != nil {
@@ -452,6 +481,7 @@ func readMetadataFile(root, path string, limit int64) ([]byte, error) {
 	return body, err
 }
 
+// endpoint 构造仓库对象地址，再按用户镜像规则改写。没有配置网络入口时保留空地址。
 func (s *Store) endpoint(registry, path string) (string, error) {
 	endpoint, err := s.canonicalEndpoint(registry, path)
 	if err != nil || endpoint == "" {
@@ -460,6 +490,7 @@ func (s *Store) endpoint(registry, path string) (string, error) {
 	return s.config.RewriteURL(endpoint), nil
 }
 
+// canonicalEndpoint 在仓库配置的原始基址上拼接对象路径，供镜像改写前确定稳定的缓存身份。
 func (s *Store) canonicalEndpoint(registry, path string) (string, error) {
 	root := s.config.Registries[registry].URL
 	if root == "" {
@@ -472,6 +503,8 @@ func (s *Store) canonicalEndpoint(registry, path string) (string, error) {
 	return endpoint, nil
 }
 
+// fetchMetadata 读取并按当前策略验证稀疏元数据。允许刷新时在对象锁内进行条件请求，
+// 只有新正文和历史版本约束都通过校验后才原子更新缓存。
 func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify func([]byte) ([]Version, error)) ([]byte, error) {
 	canonical, err := s.canonicalEndpoint(registry, path)
 	if err != nil {
@@ -481,6 +514,8 @@ func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify fu
 		return nil, fs.ErrNotExist
 	}
 	endpoint := s.config.RewriteURL(canonical)
+	// 缓存文件名绑定规范地址，ETag 则绑定实际镜像地址。切换镜像时可以复核旧正文，
+	// 但不能把旧站点的验证器发往新站点。
 	resource := digestBytes([]byte(endpoint))
 	label := "registry " + registry + " " + path
 	root, name := filepath.Join(s.cache, "metadata"), digestBytes([]byte(canonical))+".json"
@@ -518,8 +553,8 @@ func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify fu
 			}
 		}
 	}
-	// A changed local policy or delegated key set may invalidate an old
-	// validator. Obtain a complete document and verify it under current trust.
+	// 本地策略或委派密钥变化可能使旧签名失效。允许刷新时丢弃旧验证器并取得完整文档，
+	// 按当前信任策略重新验证。
 	if refresh && errors.Is(err, errMetadataSignature) {
 		cache.Resource, cache.ETag, cache.Body = "", "", nil
 		err = fs.ErrNotExist
@@ -547,6 +582,7 @@ func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify fu
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}
+	// 只有确实发送过匹配的 ETag 才能接受 304，此时返回的是前面已重新验证的缓存正文。
 	if result.NotModified {
 		if etag == "" {
 			return nil, fmt.Errorf("ARTIFACT_UNTRUSTED: %s returned an unrequested 304 response", label)
@@ -578,6 +614,8 @@ func (s *Store) fetchMetadata(registry, path, pkg string, limit int64, verify fu
 	return body, nil
 }
 
+// rememberSparseVersions 合并历次见过的版本身份，忽略可变的撤回状态和可轮换的签名证明。
+// 相同包、版本与修订号若指向不同内容，必须另发新修订。
 func rememberSparseVersions(registry string, history, current []Version) ([]Version, error) {
 	known := make(map[string]Version, len(history)+len(current))
 	for _, versions := range [][]Version{history, current} {

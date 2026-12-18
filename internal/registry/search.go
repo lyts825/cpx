@@ -10,7 +10,8 @@ import (
 	"cpx/internal/model"
 )
 
-// SearchPage counts package names. Never split a package's revisions across pages.
+// SearchPage 以包名为分页单位。同一仓库同一包下的所有匹配修订保留在同一页，
+// Count 不按版本条数累加。
 type SearchPage struct {
 	Page            int    `json:"page"`
 	Limit           int    `json:"limit"`
@@ -21,9 +22,8 @@ type SearchPage struct {
 	UnknownCoverage int    `json:"unknown_coverage,omitempty"`
 }
 
-// Search reads only matching index entries. With no target filter we can skip
-// earlier pages using the authenticated list of names alone. A target filter
-// requires the summaries of earlier matches but never their recipes or sources.
+// Search 只读取名称匹配的索引。未指定目标时可直接按已认证的名称列表跳过前页，
+// 指定目标时须检查前页各包的摘要，但无需读取配方或源码。
 func (s *Store) Search(ctx context.Context, source, query, target string, page, limit int) (Catalog, error) {
 	if page < 1 || page > 1000000 || limit < 1 || limit > 1000 {
 		return Catalog{}, fmt.Errorf("USAGE: --page must be 1..1000000 and --limit 1..1000")
@@ -91,6 +91,7 @@ func (s *Store) Search(ctx context.Context, source, query, target string, page, 
 			for _, v := range versions {
 				summary := snap.catalogSummary(v)
 				if target != "" {
+					// 缺少覆盖信息与显式声明空条件的含义不同。前者记为未知，后者表示未限制目标。
 					if summary.Supports == nil {
 						unknown = true
 						continue
@@ -126,6 +127,7 @@ func (s *Store) Search(ctx context.Context, source, query, target string, page, 
 			break
 		}
 	}
+	// 查询无返回项时区分空仓库、名称未匹配、页码越界和目标覆盖情况，便于命令行给出针对性提示。
 	if state.Count == 0 {
 		switch {
 		case !nonempty:
@@ -145,8 +147,8 @@ func (s *Store) Search(ctx context.Context, source, query, target string, page, 
 	return result, nil
 }
 
-// This is a target coverage query. Host and feature conditions remain visible
-// in the result and are evaluated by resolution once the caller selects a row.
+// matchesCoverage 只按目标三元组、系统和架构判断覆盖范围。宿主与特性条件仍保留在结果中，
+// 选择版本后由解析器完整求值。
 func matchesCoverage(rules []map[string]string, target string) bool {
 	for _, rule := range rules {
 		if (rule["target"] == "" || rule["target"] == target) &&

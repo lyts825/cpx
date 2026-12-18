@@ -11,7 +11,8 @@ import (
 	"cpx/internal/sdk"
 )
 
-// OpenSDKPrefix verifies and isolates a local SDK using this store's cache.
+// OpenSDKPrefix 在当前缓存中隔离并验证本地 SDK。
+// Windows 上还需成功保留文件句柄并登记释放操作，才能将包标记为不可变。
 func (s *Store) OpenSDKPrefix(prefix, expectedOwnerSHA string, hold func(func() error)) (*model.PrebuiltPackage, error) {
 	pkg, err := sdk.OpenProtected(s.ctx, s.cache, prefix, expectedOwnerSHA, sdk.CacheProtection{
 		Seal: sealSource, Verify: verifySDKSealed, Remove: RemoveCacheTree,
@@ -32,6 +33,7 @@ func (s *Store) OpenSDKPrefix(prefix, expectedOwnerSHA string, hold func(func() 
 	return pkg, nil
 }
 
+// verifySDKSealed 遍历缓存中的 SDK，逐项核对受保护模式，拒绝链接和非常规文件。
 func verifySDKSealed(directory string) error {
 	return filepath.WalkDir(directory, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -48,6 +50,8 @@ func verifySDKSealed(directory string) error {
 	})
 }
 
+// verifyPinnedSDK 取得保护句柄后重新检查文件摘要和总数，
+// 检测初次验证与实际固定目录之间的内容变化。
 func verifyPinnedSDK(pkg *model.PrebuiltPackage, root *os.File, pins *sourcePins) error {
 	actual, err := pins.scanTree(root)
 	if err != nil {

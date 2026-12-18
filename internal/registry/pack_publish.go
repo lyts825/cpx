@@ -16,6 +16,8 @@ import (
 	"cpx/internal/platform"
 )
 
+// sparseConfigName 从普通配置或签名信封负载提取仓库名，
+// 供格式冲突检查和后续选择验签主体使用。此步骤本身不验证签名。
 func sparseConfigName(body []byte) (string, error) {
 	var identity struct {
 		Name    string `json:"name"`
@@ -37,6 +39,8 @@ func sparseConfigName(body []byte) (string, error) {
 	return identity.Name, nil
 }
 
+// rejectConflictingSparsePublication 防止给已采用稀疏索引的同名仓库再写传统完整索引，
+// 避免两种格式对当前版本给出不同结果。
 func rejectConflictingSparsePublication(mirror, name string) error {
 	body, err := readMetadataFile(mirror, "config.json", signedSize(maxSparseConfig))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -55,6 +59,8 @@ func rejectConflictingSparsePublication(mirror, name string) error {
 	return nil
 }
 
+// publish 为已有镜像锁定目录本身，为新镜像锁定其父目录。
+// 核对实际路径后再决定原地追加还是整体发布。
 func (p *sparsePack) publish(ctx context.Context, mirror, work string) (_ PackPublication, resultErr error) {
 	parent := filepath.Dir(mirror)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -93,6 +99,8 @@ func (p *sparsePack) publish(ctx context.Context, mirror, work string) (_ PackPu
 	return p.publishInto(ctx, root, mirror, mirror, work)
 }
 
+// openPublicationRoot 取得受限目录根并与先前检查的目录身份比对，
+// 避免等待租约时输出目录已经被替换。
 func openPublicationRoot(mirror string, info fs.FileInfo) (*os.Root, error) {
 	root, err := os.OpenRoot(mirror)
 	if err != nil {
@@ -106,6 +114,8 @@ func openPublicationRoot(mirror string, info fs.FileInfo) (*os.Root, error) {
 	return root, nil
 }
 
+// publishNewMirror 在同一父目录下建立完整镜像，
+// 确认写入成功且请求仍有效后一次性切换到目标路径。
 func (p *sparsePack) publishNewMirror(ctx context.Context, parent, mirror, work string) (_ PackPublication, resultErr error) {
 	if _, err := os.Lstat(mirror); !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
@@ -135,6 +145,8 @@ func (p *sparsePack) publishNewMirror(ctx context.Context, parent, mirror, work 
 	return result, platform.PublishNewDirectory(staging, mirror)
 }
 
+// readConfig 新建仓库时按发布者设置生成初始配置。向已有仓库追加时，
+// 先核对名称、签名与当前密钥是否符合既有策略。
 func (p *sparsePack) readConfig(path string) (sparseConfigDocument, []byte, error) {
 	body, err := readMetadataFile(path, "config.json", signedSize(maxSparseConfig))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -163,6 +175,8 @@ func (p *sparsePack) readConfig(path string) (sparseConfigDocument, []byte, erro
 	if err := parseSparseConfig(payload, name, &config); err != nil {
 		return sparseConfigDocument{}, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: existing sparse config: %w", err)
 	}
+	// 这里一次只使用一把发布密钥。既有签名配置必须认可该密钥且单把即可满足阈值，
+	// 未签名配置不能自行声明受信密钥。
 	if signed && (config.TrustedKeys[p.keyID] != p.trusted[p.keyID] || config.SignatureThreshold > 1) ||
 		!signed && (config.RequireSignature || config.TrustedKeys != nil || config.SignatureThreshold != 0) {
 		return sparseConfigDocument{}, nil, fmt.Errorf("ARTIFACT_UNTRUSTED: existing registry signing policy does not allow this publisher")
@@ -170,6 +184,8 @@ func (p *sparsePack) readConfig(path string) (sparseConfigDocument, []byte, erro
 	return config, body, nil
 }
 
+// publishInto 组装配方归档、版本索引和可选签名。先发布所有按摘要寻址的不可变对象及证明，
+// 最后才切换可变索引与仓库配置。
 func (p *sparsePack) publishInto(ctx context.Context, root *os.Root, destination, mirror, work string) (_ PackPublication, resultErr error) {
 	config, existingConfig, err := p.readConfig(destination)
 	if err != nil {
@@ -206,6 +222,7 @@ func (p *sparsePack) publishInto(ctx context.Context, root *os.Root, destination
 	if err != nil {
 		return PackPublication{}, err
 	}
+	// 只有新增包名时才改写根配置。已有包新增修订时沿用原配置字节及其证明摘要。
 	configBytes := existingConfig
 	if !slices.Contains(config.Packages, port.Name) {
 		config.Packages = append(config.Packages, port.Name)
@@ -249,6 +266,8 @@ func (p *sparsePack) publishInto(ctx context.Context, root *os.Root, destination
 		SigningKey: p.keyID, Artifacts: port.artifacts}, nil
 }
 
+// publishSparseObject 为已核实的稀疏对象建立必要父目录，
+// 再通过统一的镜像对象发布流程核验并落盘。
 func publishSparseObject(ctx context.Context, root *os.Root, destination, stage string, object preparedSourceObject, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -259,6 +278,8 @@ func publishSparseObject(ctx context.Context, root *os.Root, destination, stage 
 	return publishMirrorObjectAt(root, destination, stage, object, path)
 }
 
+// ensureSparseParents 自顶向下逐级创建或验证目标父目录，
+// 不能通过现有的非常规目录条目发布对象。
 func ensureSparseParents(root *os.Root, path string) error {
 	dir := filepath.Dir(path)
 	if dir == "." {
@@ -270,6 +291,8 @@ func ensureSparseParents(root *os.Root, path string) error {
 	return ensureMirrorDirectory(root, dir)
 }
 
+// publishSparseProof 内容完全一致的已有证明可以复用，冲突时拒绝覆盖。
+// 缺失时先写暂存文件再移动到摘要路径。
 func publishSparseProof(root *os.Root, destination, stage, path string, body []byte) error {
 	if err := ensureSparseParents(root, path); err != nil {
 		return err
@@ -291,6 +314,8 @@ func publishSparseProof(root *os.Root, destination, stage, path string, body []b
 	return renameMirrorPath(root, pending, path)
 }
 
+// encodeMetadata 以统一缩进和结尾换行编码文档，限制签名前的原文大小。
+// 配置了私钥时用指定业务身份封装签名。
 func (p *sparsePack) encodeMetadata(kind, identity string, doc any, maxBytes int64) ([]byte, error) {
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -306,6 +331,8 @@ func (p *sparsePack) encodeMetadata(kind, identity string, doc any, maxBytes int
 	return body, nil
 }
 
+// readIndex 验证已有单包索引的签名、格式、包名、版本集合和摘要信息，
+// 同时保留原始字节供后续比较或回滚。
 func (p *sparsePack) readIndex(destination, path, name string) (sparseIndexDocument, []byte, error) {
 	index := sparseIndexDocument{Format: 1, Name: name}
 	previous, err := readMetadataFile(destination, path, signedSize(maxSparseIndex))
@@ -332,6 +359,8 @@ func (p *sparsePack) readIndex(destination, path, name string) (sparseIndexDocum
 	return index, previous, nil
 }
 
+// updateIndex 相同修订重复发布时要求内容一致，并保留已有的撤回状态。
+// 新修订追加后重新检查、排序和编码索引。
 func (p *sparsePack) updateIndex(destination, path string, version Version, summary CatalogSummary) ([]byte, []byte, error) {
 	index, previous, err := p.readIndex(destination, path, version.Name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -363,6 +392,8 @@ func (p *sparsePack) updateIndex(destination, path string, version Version, summ
 	return previous, body, err
 }
 
+// publishSparseIndex 只暂存发生变化的元数据，先发布包索引再发布引用它的根配置。
+// 切换失败时结合磁盘实际可见内容决定是否恢复旧索引。
 func publishSparseIndex(ctx context.Context, root *os.Root, destination, stage, indexPath string, previous, index, oldConfig, config []byte) error {
 	indexPath = filepath.FromSlash(indexPath)
 	updateIndex, updateConfig := !bytes.Equal(previous, index), !bytes.Equal(oldConfig, config)
@@ -400,14 +431,16 @@ func publishSparseIndex(ctx context.Context, root *os.Root, destination, stage, 
 	if err == nil || !updateIndex {
 		return err
 	}
-	// A sync error can occur after the new config is visible. Keep the index
-	// when that config refers to it, otherwise restore the previous index.
+	// 同步错误可能发生在新配置已可见之后。若它已经引用新索引，就要保留这份索引，
+	// 否则恢复旧版本。
 	if visible, readErr := readMetadataFile(destination, "config.json", signedSize(maxSparseConfig)); readErr == nil && bytes.Equal(visible, config) {
 		return err
 	}
 	return errors.Join(err, restoreSparseIndex(root, indexPending, indexPath, previous))
 }
 
+// restoreSparseIndex 回滚本次单包索引切换。原先不存在时移除新增文件，
+// 否则重新暂存并发布旧字节。
 func restoreSparseIndex(root *os.Root, pending, path string, previous []byte) error {
 	if previous == nil {
 		return errors.Join(root.Remove(path), syncMirrorDirectory(root, filepath.Dir(path)))
