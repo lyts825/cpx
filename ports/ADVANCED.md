@@ -2,20 +2,20 @@
 
 [配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
 
-从 cpx 3.0.0-dev.15 开始，`cpx/algorithms 0.2.0` 同时提供本页的 10 个新子库和[原有 10 个子库](ALGORITHMS.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
+本页介绍随 `cpx/algorithms 0.2.0` 加入的 10 个子库。整包 0.3.0 同时包含这些库、[10 个基础库](ALGORITHMS.md)和 [13 个实用库](PRACTICAL.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
 
 ```sh
 cpx add cpx/algorithms --offline
 ```
 
-如只需要滚动中位数和任务分配，执行 `cpx add cpx/collections cpx/assignment --offline`。各子库的版本都是 0.1.0，使用 C++17。原生和两种 Wasm 目标均可用。可用 [algokit](../examples/algokit/README.md) 直接试用五个新增命令。
+如只需要滚动中位数和任务分配，执行 `cpx add cpx/collections cpx/assignment --offline`。各子库的版本都是 0.1.0，使用 C++17。原生和两种 Wasm 目标均可用。可用 [algokit](../examples/algokit/README.md) 直接试用五个扩展命令。
 
 **升级已有工程**
 
-已锁定的整包 0.1.0 仍提供原来的十个库。清单中的 `^0.1.0` 不会选中 0.2.0。需要全部新接口时，在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行，执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。也可保留原有整包约束，单独添加新子库并包含相应头文件。
+已锁定的整包 0.1.0 仍提供最初的 10 个库，0.2.0 仍提供前 20 个库。需要全部 33 个子库时，在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行，执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。也可保留原有整包约束，单独添加新子库并包含相应头文件。
 
 ```toml
-algorithms = { registry = "cpx", version = "^0.2.0" }
+algorithms = { registry = "cpx", version = "^0.3.0" }
 ```
 
 ## 如何选库

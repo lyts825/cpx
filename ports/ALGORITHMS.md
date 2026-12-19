@@ -2,13 +2,13 @@
 
 [配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
 
-在已有的 cpx 工程里运行以下命令，安装全部算法库。源文件中包含 `<cpx/algorithms.hpp>` 即可使用全部 20 个子库。本页列出最初的 10 个库，另见[扩展算法与数据结构](ADVANCED.md)。
+在已有的 cpx 工程里运行以下命令，安装全部算法库。源文件中包含 `<cpx/algorithms.hpp>` 即可使用全部 33 个子库。本页列出最初的 10 个库，另见[扩展算法与数据结构](ADVANCED.md)和[实用算法与数据结构](PRACTICAL.md)。
 
 ```sh
 cpx add cpx/algorithms --offline
 ```
 
-只需要最短路和区间查询时，运行 `cpx add cpx/graph cpx/range --offline`，分别包含 `<cpx/graph.hpp>` 和 `<cpx/range.hpp>`。cpx 会解析公开依赖。整包当前为 0.2.0 修订 1，各子库为 0.1.0 修订 1。各包均为 C++17 头文件库，支持三个原生目标和两种 Wasm 目标。可直接运行[命令行示例](../examples/algokit/README.md)处理自己的数据。
+只需要最短路和区间查询时，运行 `cpx add cpx/graph cpx/range --offline`，分别包含 `<cpx/graph.hpp>` 和 `<cpx/range.hpp>`。cpx 会解析公开依赖。整包当前为 0.3.0 修订 1，各子库为 0.1.0 修订 1。各包均为 C++17 头文件库，支持三个原生目标和两种 Wasm 目标。可在命令行运行 [algokit](../examples/algokit/README.md) 或 [algolab](../examples/algolab/README.md) 处理自己的数据。
 
 | 任务 | 包和命名空间 | 常用接口 |
 | --- | --- | --- |
@@ -271,7 +271,7 @@ int main() {
 
 ## 接入外部工程
 
-已有 C++17 工程也可以直接使用本地交付的 `cpx-algorithms-0.2.0-headers.zip`。解压后将 `include/` 加入头文件搜索路径，包含 `<cpx/algorithms.hpp>` 或所需的单个头文件。该包带有 `cpx/result.hpp` 和全部子库的头文件。名称以 `-r1.zip` 结尾的源码归档仅包含各自配方的文件，依赖由 cpx 安装。
+已有 C++17 工程也可以直接使用本地交付的 `cpx-algorithms-0.3.0-headers.zip`。解压后将 `include/` 加入头文件搜索路径，包含 `<cpx/algorithms.hpp>` 或所需的单个头文件。该包带有 `cpx/result.hpp` 和全部子库的头文件。名称以 `-r1.zip` 结尾的源码归档仅包含各自配方的文件，依赖由 cpx 安装。
 
 使用 cpx 管理依赖时，先执行 `cpx venv --frozen` 创建[项目环境](../docs/environments.md#external-cmake)。CMake 可按需使用整包或子库。下列配置以当前目录的 `main.cpp` 为入口。
 

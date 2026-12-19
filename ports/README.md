@@ -8,17 +8,18 @@
 
 开发版将 `cpx-registry.zip` 的内容嵌入管理器。`ports/<包名>/` 保存当前配方，`ports/cpx-history/` 提供仍需按锁重放的旧修订。来源、上游版本和配方修订共同确定所选包。用 `cpx search --target wasm32-wasip1` 查询单线程配方，用 `cpx search --target wasm32-wasip1-threads` 查询多线程配方。
 
-下表列出 71 个包的当前修订和常用导出名。点击包名可查看用法、示例或配方。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 62 个包。具体可用接口见[使用限制](#wasm-limits)。CMake 和 pkg-config 列供原生项目使用。
+下表列出 84 个包的当前修订和常用导出名。点击包名可查看用法、示例或配方。原生目标覆盖 Windows x64 上的 LLVM-MinGW 和 LLVM MSVC ABI，以及 Linux x86_64 上的 GNU ABI。Wasm 栏的“支持”表示该包同时有单线程和多线程配方，共 75 个包。具体可用接口见[使用限制](#wasm-limits)。CMake 和 pkg-config 列供原生项目使用。
 
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | [`algo`](ALGORITHMS.md#algo) | 0.1.0 #1 | `cpx_algo::algo` | `cpx-algo` | 支持 |
-| [`algorithms`](ALGORITHMS.md) | 0.2.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
+| [`algorithms`](ALGORITHMS.md) | 0.3.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
 | [`app`](../examples/wordcount/README.md#app-info) | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
 | [`args`](DAILY.md#args) | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
 | [`asio`](asio/port.toml) | 1.38.2 #2 | `asio::asio` | `asio` | — |
 | [`assignment`](ADVANCED.md#assignment) | 0.1.0 #1 | `cpx_assignment::assignment` | `cpx-assignment` | 支持 |
 | [`bits`](ADVANCED.md#bits) | 0.1.0 #1 | `cpx_bits::bits` | `cpx-bits` | 支持 |
+| [`cache`](PRACTICAL.md#cache) | 0.1.0 #1 | `cpx_cache::cache` | `cpx-cache` | 支持 |
 | [`cjson`](cjson/port.toml) | 1.7.19 #5 | `cJSON::cJSON` | `libcjson` | 支持 |
 | [`cli11`](cli11/port.toml) | 2.7.2 #1 | `CLI11::CLI11` | `cli11` | — |
 | [`codec`](DAILY.md#codec) | 0.1.0 #1 | `cpx_codec::codec` | `cpx-codec` | 支持 |
@@ -26,12 +27,14 @@
 | [`combinatorics`](ADVANCED.md#combinatorics) | 0.1.0 #1 | `cpx_combinatorics::combinatorics` | `cpx-combinatorics` | 支持 |
 | [`config`](LIBRARIES.md#configuration) | 0.1.0 #1 | `cpx_config::config` | `cpx-config` | 支持 |
 | [`connectivity`](ADVANCED.md#connectivity) | 0.1.0 #1 | `cpx_connectivity::connectivity` | `cpx-connectivity` | 支持 |
+| [`constraints`](PRACTICAL.md#constraints) | 0.1.0 #1 | `cpx_constraints::constraints` | `cpx-constraints` | 支持 |
 | [`core`](core/include/cpx/result.hpp) | 0.1.0 #1 | `cpx_core::core` | `cpx-core` | 支持 |
 | [`cpp-httplib`](#zip-yaml-http) | 0.70.0 #1 | `httplib::httplib` | `cpp-httplib` | — |
 | [`csv-parser`](#data-and-images) | 5.9.1 #2 | `csv::csv` | `csv-parser` | 支持 |
 | [`date`](DAILY.md#date) | 0.1.0 #1 | `cpx_date::date` | `cpx-date` | 支持 |
 | [`decimal`](DAILY.md#decimal) | 0.1.0 #1 | `cpx_decimal::decimal` | `cpx-decimal` | 支持 |
 | [`diag`](LIBRARIES.md#diagnostics) | 0.1.0 #1 | `cpx_diag::diag` | `cpx-diag` | 支持 |
+| [`diff`](PRACTICAL.md#diff) | 0.1.0 #1 | `cpx_diff::diff` | `cpx-diff` | 支持 |
 | [`doctest`](doctest/port.toml) | 2.5.3 #2 | `doctest::doctest` | `doctest` | 支持 |
 | [`dp`](ALGORITHMS.md#dp) | 0.1.0 #1 | `cpx_dp::dp` | `cpx-dp` | 支持 |
 | [`ds`](ALGORITHMS.md#ds) | 0.1.0 #1 | `cpx_ds::ds` | `cpx-ds` | 支持 |
@@ -39,6 +42,7 @@
 | [`embed`](../examples/wordcount/README.md#embedded-files) | 0.1.0 #1 | `cpx_embed::embed` | `cpx-embed` | 支持 |
 | [`fault`](FAULT.md) | 0.1.0 #1 | `cpx_fault::fault` | `cpx-fault` | 支持 |
 | [`fmt`](../docs/dependencies.md#add-fmt) | 12.2.0 #7 | `fmt::fmt` | `fmt` | 支持 |
+| [`forest`](PRACTICAL.md#forest) | 0.1.0 #1 | `cpx_forest::forest` | `cpx-forest` | 支持 |
 | [`fs`](../examples/wordcount/README.md#directories) | 0.1.0 #1 | `cpx_fs::fs` | `cpx-fs` | 支持 |
 | [`gen`](LIBRARIES.md#diagnostics) | 0.1.0 #1 | `cpx_gen::gen` | `cpx-gen` | 支持 |
 | [`geometry`](ALGORITHMS.md#geometry) | 0.1.0 #1 | `cpx_geometry::geometry` | `cpx-geometry` | 支持 |
@@ -53,15 +57,21 @@
 | [`libyaml`](#zip-yaml-http) | 0.2.7 #1 | `yaml::yaml` | `yaml-0.1` | 支持 |
 | [`lz4`](lz4/port.toml) | 1.11.1 #2 | `LZ4::lz4_static` | `liblz4` | 支持 |
 | [`match`](ALGORITHMS.md#match) | 0.1.0 #1 | `cpx_match::match` | `cpx-match` | 支持 |
+| [`matrix`](PRACTICAL.md#matrix) | 0.1.0 #1 | `cpx_matrix::matrix` | `cpx-matrix` | 支持 |
 | [`mbedtls`](NETWORK.md#tls) | 4.1.2 #1 | `MbedTLS::mbedtls` | `mbedtls` | — |
+| [`merge`](PRACTICAL.md#merge) | 0.1.0 #1 | `cpx_merge::merge` | `cpx-merge` | 支持 |
 | [`minizip-ng`](#zip-yaml-http) | 4.2.2 #1 | `MINIZIP::minizip-ng` | `minizip-ng` | 支持 |
 | [`net`](NETWORK.md#net) | 0.1.0 #1 | `cpx_net::net` | `cpx-net` | — |
 | [`nlohmann-json`](nlohmann-json/port.toml) | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | [`number`](ALGORITHMS.md#number) | 0.1.0 #1 | `cpx_number::number` | `cpx-number` | 支持 |
+| [`paths`](PRACTICAL.md#paths) | 0.1.0 #1 | `cpx_paths::paths` | `cpx-paths` | 支持 |
 | [`project`](LIBRARIES.md#host-scripts) | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
 | [`pugixml`](pugixml/port.toml) | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
 | [`qrcodegen`](#data-and-images) | 1.8.0 #1 | `qrcodegen::qrcodegen` | `qrcodegen` | 支持 |
 | [`range`](ALGORITHMS.md#range) | 0.1.0 #1 | `cpx_range::range` | `cpx-range` | 支持 |
+| [`rangeset`](PRACTICAL.md#rangeset) | 0.1.0 #1 | `cpx_rangeset::rangeset` | `cpx-rangeset` | 支持 |
+| [`schedule`](PRACTICAL.md#schedule) | 0.1.0 #1 | `cpx_schedule::schedule` | `cpx-schedule` | 支持 |
+| [`sequence`](PRACTICAL.md#sequence) | 0.1.0 #1 | `cpx_sequence::sequence` | `cpx-sequence` | 支持 |
 | [`spatial`](ADVANCED.md#spatial) | 0.1.0 #1 | `cpx_spatial::spatial` | `cpx-spatial` | 支持 |
 | [`spdlog`](spdlog/port.toml) | 1.17.0 #4 | `spdlog::spdlog` | `spdlog` | 支持 |
 | [`sqlite3`](../docs/wasm.md#sqlite-storage) | 3.55.0 #2 | `SQLite::SQLite3` | `sqlite3` | 支持 |
@@ -74,12 +84,15 @@
 | [`task`](../examples/wordcount/README.md#tasks) | 0.1.0 #1 | `cpx_task::task` | `cpx-task` | 支持 |
 | [`test`](LIBRARIES.md#compare-environments) | 0.1.0 #1 | `cpx_test::test` | `cpx-test` | — |
 | [`text`](DAILY.md#text) | 0.1.0 #1 | `cpx_text::text` | `cpx-text` | 支持 |
+| [`timeline`](PRACTICAL.md#timeline) | 0.1.0 #1 | `cpx_timeline::timeline` | `cpx-timeline` | 支持 |
 | [`tomlplusplus`](tomlplusplus/port.toml) | 3.5.1 #3 | `tomlplusplus::tomlplusplus` | `tomlplusplus` | 支持 |
+| [`totals`](PRACTICAL.md#totals) | 0.1.0 #1 | `cpx_totals::totals` | `cpx-totals` | 支持 |
 | [`tree`](ALGORITHMS.md#tree) | 0.1.0 #1 | `cpx_tree::tree` | `cpx-tree` | 支持 |
 | [`url`](NETWORK.md#build-url) | 0.1.0 #1 | `cpx_url::url` | `cpx-url` | 支持 |
 | [`utf8cpp`](utf8cpp/port.toml) | 5.0.1 #2 | `utf8cpp::utf8cpp` | `utf8cpp` | 支持 |
 | [`utf8proc`](#data-and-images) | 2.12.0 #1 | `utf8proc::utf8proc` | `libutf8proc` | 支持 |
 | [`websocket`](NETWORK.md#websocket-client) | 0.1.0 #1 | `cpx_websocket::websocket` | `cpx-websocket` | — |
+| [`window`](PRACTICAL.md#window) | 0.1.0 #1 | `cpx_window::window` | `cpx-window` | 支持 |
 | [`xxhash`](../examples/ledger/README.md) | 0.8.4 #2 | `xxHash::xxhash` | `libxxhash` | 支持 |
 | [`zlib`](zlib/port.toml) | 1.4.0 #5 | `ZLIB::ZLIB` | `zlib` | 支持 |
 | [`zstd`](../examples/ledger/README.md) | 1.5.7 #5 | `zstd::libzstd_static` | `libzstd` | 支持 |
@@ -146,9 +159,11 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 ### 算法与数据结构
 
-运行 `cpx add cpx/algorithms --offline` 安装 0.2.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
+运行 `cpx add cpx/algorithms --offline` 安装 0.3.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
 
-[基础算法指南](ALGORITHMS.md)介绍序列、容器、图、动态规划、统计等十个库。[扩展算法指南](ADVANCED.md)介绍新增的十个库，包括批量区间更新、后缀索引、近邻检索、任务分配和流式统计。[algokit 示例](../examples/algokit/README.md)可以直接从命令行运行。已有 `algorithms 0.1.0` 的锁文件可以原样重建，升级整包时请同步修改清单约束。
+[基础算法指南](ALGORITHMS.md)介绍序列、容器、图、动态规划和统计等 10 个库。[扩展算法指南](ADVANCED.md)介绍批量区间更新、后缀索引、近邻检索、任务分配和流式统计等 10 个库。两组算法都可用 [algokit](../examples/algokit/README.md) 试用。
+
+[实用算法指南](PRACTICAL.md)介绍另外 13 个库，包括列表编辑、缓存、区间集合、差异比较、二维查询、排期和动态连通性。[algolab](../examples/algolab/README.md) 提供 8 个命令。已锁定 0.1.0 或 0.2.0 的工程可原样重建。要通过整包使用全部新接口，请修改清单约束并重新锁定。
 
 <a id="libraries"></a>
 
@@ -176,7 +191,7 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 | 包 | 可用功能和限制 |
 | --- | --- |
-| `algorithms` 及其 20 个子库 | 使用当前实例的内存。两种目标均可运行，线程目标不会自动并行计算。处理大输入前请核对[基础库上限](ALGORITHMS.md)和[扩展库的内存开销](ADVANCED.md) |
+| `algorithms` 及其 33 个子库 | 使用当前实例的内存。两种目标均可运行，线程目标不会自动并行计算。处理大输入前请核对[基础库上限](ALGORITHMS.md)、[扩展库的内存开销](ADVANCED.md)和[实用库的工作量上限](PRACTICAL.md) |
 | `fault` | 支持类型化错误、传播位置、恢复与 C 状态转换。没有原生异常捕获和原生调用栈接口 |
 | `ip`、`url` | 只处理地址、网段、查询参数和表单。没有名称解析和套接字接口 |
 | `sqlite3` | 支持内存库和磁盘事务。单线程目标使用 `SQLITE_THREADSAFE=0`，线程目标使用 `SQLITE_THREADSAFE=1`。临时表存入内存，关闭 WAL 和扩展加载 |
