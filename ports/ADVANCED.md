@@ -2,7 +2,7 @@
 
 [配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
 
-本页介绍随 `cpx/algorithms 0.2.0` 加入的 10 个子库。整包 0.3.0 同时包含这些库、[10 个基础库](ALGORITHMS.md)和 [13 个实用库](PRACTICAL.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
+本页介绍随 `cpx/algorithms 0.2.0` 加入的 10 个子库。整包 0.4.0 同时包含这些库、[10 个基础库](ALGORITHMS.md)、[13 个实用库](PRACTICAL.md)和[优化算法库](OPTIMIZE.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
 
 ```sh
 cpx add cpx/algorithms --offline
@@ -12,10 +12,10 @@ cpx add cpx/algorithms --offline
 
 **升级已有工程**
 
-已锁定的整包 0.1.0 仍提供最初的 10 个库，0.2.0 仍提供前 20 个库。需要全部 33 个子库时，在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行，执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。也可保留原有整包约束，单独添加新子库并包含相应头文件。
+整包 0.1.0、0.2.0 和 0.3.0 分别提供 10、20 和 33 个子库。需要全部 34 个子库时，在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行，执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。也可保留原有整包约束，单独添加新子库并包含相应头文件。
 
 ```toml
-algorithms = { registry = "cpx", version = "^0.3.0" }
+algorithms = { registry = "cpx", version = "^0.4.0" }
 ```
 
 ## 如何选库

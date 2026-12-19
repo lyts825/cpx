@@ -89,7 +89,7 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 ## 选择内置库
 
-默认开发版的 [`cpx` 源](../ports/README.md#packages)含 26 个第三方库和 58 个 cpx 库。84 个包都提供原生配方，其中 75 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。
+默认开发版的 [`cpx` 源](../ports/README.md#packages)含 26 个第三方库和 59 个 cpx 库。85 个包都提供原生配方，其中 76 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。
 
 仅提供原生配方的包有 `asio`、`cli11`、`cpp-httplib`、`http`、`mbedtls`、`net`、`project`、`test` 和 `websocket`。运行 `cpx search --target wasm32-wasip1-threads --limit 100` 查询可用库。同名包的不同修订会一起显示。历史 `curated` 源见[旧版离线 ZIP](#curated)。
 
@@ -97,7 +97,9 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 `algorithms 0.2.0` 加入[十个扩展库](../ports/ADVANCED.md)。例如，运行 `cpx add cpx/assignment --offline` 即可在工程中使用二分图匹配和最小成本分配。在 `algokit` 目录运行 `cpx run --frozen -- assign "4,1,3" "2,0,5" "3,2,2"`，得到 `cost=5 columns 1 0 2`。
 
-`algorithms 0.3.0` 再加入 [13 个实用库](../ports/PRACTICAL.md)。在 [algolab 示例目录](../examples/algolab/README.md)运行 `cpx run --frozen -- rooms 1:4 2:5 4:7 7:9`，可以看到最少需要两间会议室。旧工程可单独运行 `cpx add cpx/schedule --offline`，也可把整包约束改为 `^0.3.0` 后执行 `cpx lock --offline`。
+`algorithms 0.3.0` 再加入 [13 个实用库](../ports/PRACTICAL.md)。在 [algolab 示例目录](../examples/algolab/README.md)运行 `cpx run --frozen -- rooms 1:4 2:5 4:7 7:9`，可以看到最少需要两间会议室。
+
+`algorithms 0.4.0` 新增 [`optimize`](../ports/OPTIMIZE.md)。在 [optlab 示例目录](../examples/optlab/README.md)运行 `cpx run --frozen -- balance ga 8 7 6 5 4`，遗传算法会把 5 项任务分给两台机器，每台的总耗时都是 15。已有工程可直接运行 `cpx add cpx/optimize --offline`，也可把整包约束改为 `^0.4.0` 后运行 `cpx lock --offline`。
 
 在工程目录运行 `cpx add cpx/csv-parser cpx/utf8proc --offline`，即可读取 CSV 并规范化文本。图像解码和二维码生成可分别添加 `cpx/stb-image` 和 `cpx/qrcodegen`。见[头文件、接口和平台限制](../ports/README.md#data-and-images)。
 
