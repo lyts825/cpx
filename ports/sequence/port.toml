@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "sequence"
+version = "0.1.0"
+revision = 1
+description = "Indexed AVL sequence with range reversal, splitting and splicing"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "e60a712fd24ade57aaa39495b3a83e2959ab72a25f5ea848ff23004ec53cc661"
+tree-sha256 = "c87a297c6860756d4923c7e535a7d68d972b252e4c25680d258d2888ce63aff9"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "sequence"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_sequence"
+cmake-targets = ["cpx_sequence::sequence"]
+pkg-config = ["cpx-sequence"]

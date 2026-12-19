@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "merge"
+version = "0.1.0"
+revision = 1
+description = "Stable k-way merge, grouped joins and optimal merge plans"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "0612cb3a1efff0a6e77754a4ba992b40238a7bce89674d5d25970fba4c22ca69"
+tree-sha256 = "460dfb0a6b80b61406049a1aa0ff3151f8a2edcdb09ae72dc720d13510d974e1"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "merge"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_merge"
+cmake-targets = ["cpx_merge::merge"]
+pkg-config = ["cpx-merge"]

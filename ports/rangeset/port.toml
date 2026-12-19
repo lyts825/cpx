@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "rangeset"
+version = "0.1.0"
+revision = 1
+description = "Disjoint integer intervals with dynamic coverage, gap queries and set operations"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "ba036c6784915d79b9f1d1d040c61a595b9a47bfab61df3e1f290aa328390a69"
+tree-sha256 = "e143d9d73cf9eddea6cabfa0faf4d688dc6a83e2af8cfc75f7c40e5dac468489"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "rangeset"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_rangeset"
+cmake-targets = ["cpx_rangeset::rangeset"]
+pkg-config = ["cpx-rangeset"]

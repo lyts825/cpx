@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "timeline"
+version = "0.1.0"
+revision = 1
+description = "Offline connectivity, group sizes and component counts under edge updates"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "aefee8f6f6efdf9a344d6c123077386b107212b8eccc3e47cc34136d4dab2791"
+tree-sha256 = "14360f5cb2e8550e2ff5019c23c4fa6ad9da0e852f723801d46a611b6e799385"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+collections = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "timeline"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "collections"]
+
+[targets.export]
+cmake-package = "cpx_timeline"
+cmake-targets = ["cpx_timeline::timeline"]
+pkg-config = ["cpx-timeline"]

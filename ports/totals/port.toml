@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "totals"
+version = "0.1.0"
+revision = 1
+description = "Checked wide accumulation and range sums with exact intermediate values"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "625ecf0abb87343abe605302732728bf231aa9712ed49c6f8e587d28de83de96"
+tree-sha256 = "11a2d77616d21187b29a4340a4f503557f2178f695f69452d0abcbaa0928a638"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "totals"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_totals"
+cmake-targets = ["cpx_totals::totals"]
+pkg-config = ["cpx-totals"]

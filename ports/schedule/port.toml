@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "schedule"
+version = "0.1.0"
+revision = 1
+description = "Interval partitioning, activity selection and critical path analysis"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "16dfdb7b2d0595f0e6a19bcf16c46b0ab169b63b2527bcdff89443acfa4fb185"
+tree-sha256 = "a9501521084e82e4587b66e59ad0a12ba5be4e775401c3d7fe49cf2408cd61ec"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "schedule"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "graph", "number"]
+
+[targets.export]
+cmake-package = "cpx_schedule"
+cmake-targets = ["cpx_schedule::schedule"]
+pkg-config = ["cpx-schedule"]

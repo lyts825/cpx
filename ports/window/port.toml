@@ -1,0 +1,40 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "window"
+version = "0.1.0"
+revision = 1
+description = "Sliding frequencies, distinct limits and shortest signed sum windows"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "d0a63d3a12583e6c2e62424a368dee34427586f4d3bd4fb30f38e59e977adf39"
+tree-sha256 = "f7403d7ef484f5968ef97de8a81a10af0e6969550bb17fd4ffd3486893803bc3"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+totals = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "window"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "totals"]
+
+[targets.export]
+cmake-package = "cpx_window"
+cmake-targets = ["cpx_window::window"]
+pkg-config = ["cpx-window"]

@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "cache"
+version = "0.1.0"
+revision = 1
+description = "Bounded LFU and expiring LRU caches with explicit timestamps"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "2e3a3e6352429ca0739b611656fb3310bc2114f784640882242c7a9d6baca321"
+tree-sha256 = "6e0ac9b4ee9868f5e7dd63500df361cb1137031d26790301b8a5b24da7221a6f"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "cache"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_cache"
+cmake-targets = ["cpx_cache::cache"]
+pkg-config = ["cpx-cache"]

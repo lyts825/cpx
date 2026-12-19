@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "constraints"
+version = "0.1.0"
+revision = 1
+description = "Two-choice clauses, parity union-find and difference constraints"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "89da1a88c17ea5e9c2ffecb95aae547bc6dc023333b42c69ffc87b3325f7d4e4"
+tree-sha256 = "b38bc5faf2e82e54d03e4d11f47eaf647b4839d21820ef075b2b0c215b7b6709"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+totals = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "constraints"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "graph", "totals"]
+
+[targets.export]
+cmake-package = "cpx_constraints"
+cmake-targets = ["cpx_constraints::constraints"]
+pkg-config = ["cpx-constraints"]

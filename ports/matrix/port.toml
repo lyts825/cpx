@@ -1,0 +1,41 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "matrix"
+version = "0.1.0"
+revision = 1
+description = "Mutable 2D sums, largest histogram rectangles and filled submatrices"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "d7cd76b30c009bb5699c4e50f0660e37256811640ba836e9f1f35202fac01c73"
+tree-sha256 = "1452bb923d71e30381299c56bc752e839d050b6b4de9d8bea972cfbc4829c14c"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+totals = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "matrix"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "number", "totals"]
+
+[targets.export]
+cmake-package = "cpx_matrix"
+cmake-targets = ["cpx_matrix::matrix"]
+pkg-config = ["cpx-matrix"]

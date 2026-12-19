@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "diff"
+version = "0.1.0"
+revision = 1
+description = "Linear-space shortest edit scripts, validated replay and reversal"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "2a5ed6cadbb38df81a78cd5603b2c6de7c8b2f125a9e428fbdc9ab97f369d3e3"
+tree-sha256 = "96660c19d9df79cb7c3285f39a5f4aa0615827081d2f88e994824d22a66d09f3"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "diff"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_diff"
+cmake-targets = ["cpx_diff::diff"]
+pkg-config = ["cpx-diff"]

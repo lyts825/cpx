@@ -1,0 +1,42 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "paths"
+version = "0.1.0"
+revision = 1
+description = "Multi-source Dijkstra, DAG paths and all-pairs shortest routes"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "6db25781fe7cd894da871027c28dcc541a55060b20259997ecce3b4ed450a31a"
+tree-sha256 = "faf1f09509611668a082c55f9ebadb9c2394156ed411e2357f64431955222b4c"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+totals = { registry = "cpx", version = "=0.1.0", public = true }
+ds = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "paths"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core", "graph", "totals", "ds"]
+
+[targets.export]
+cmake-package = "cpx_paths"
+cmake-targets = ["cpx_paths::paths"]
+pkg-config = ["cpx-paths"]
