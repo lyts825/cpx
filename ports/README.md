@@ -13,7 +13,7 @@
 | 包 | 版本和修订 | CMake 链接目标 | pkg-config 模块 | Wasm |
 | --- | --- | --- | --- | --- |
 | [`algo`](ALGORITHMS.md#algo) | 0.1.0 #1 | `cpx_algo::algo` | `cpx-algo` | 支持 |
-| [`algorithms`](ALGORITHMS.md) | 0.4.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
+| [`algorithms`](ALGORITHMS.md) | 0.5.0 #1 | `cpx_algorithms::algorithms` | `cpx-algorithms` | 支持 |
 | [`app`](../examples/wordcount/README.md#app-info) | 0.1.0 #1 | `cpx_app::app` | `cpx-app` | 支持 |
 | [`args`](DAILY.md#args) | 0.1.0 #2 | `cpx_args::args` | `cpx-args` | 支持 |
 | [`asio`](asio/port.toml) | 1.38.2 #2 | `asio::asio` | `asio` | — |
@@ -64,7 +64,7 @@
 | [`net`](NETWORK.md#net) | 0.1.0 #1 | `cpx_net::net` | `cpx-net` | — |
 | [`nlohmann-json`](nlohmann-json/port.toml) | 3.12.0 #7 | `nlohmann_json::nlohmann_json` | `nlohmann_json` | 支持 |
 | [`number`](ALGORITHMS.md#number) | 0.1.0 #1 | `cpx_number::number` | `cpx-number` | 支持 |
-| [`optimize`](OPTIMIZE.md) | 0.1.0 #1 | `cpx_optimize::optimize` | `cpx-optimize` | 支持 |
+| [`optimize`](OPTIMIZE.md) | 0.2.0 #1 | `cpx_optimize::optimize` | `cpx-optimize` | 支持 |
 | [`paths`](PRACTICAL.md#paths) | 0.1.0 #1 | `cpx_paths::paths` | `cpx-paths` | 支持 |
 | [`project`](LIBRARIES.md#host-scripts) | 0.1.0 #1 | `cpx_project::project` | `cpx-project` | — |
 | [`pugixml`](pugixml/port.toml) | 1.16.0 #2 | `pugixml::pugixml` | `pugixml` | 支持 |
@@ -160,13 +160,15 @@ Linux 和 Windows LLVM-MinGW 已用 C++11 验证。选择 Windows MSVC ABI 时�
 
 ### 算法与数据结构
 
-运行 `cpx add cpx/algorithms --offline` 安装 0.4.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
+运行 `cpx add cpx/algorithms --offline` 安装 0.5.0 整包，或单独添加需要的库。所有算法均使用 C++17 头文件，原生与 Wasm 共用相同的实现。`graph` 公开依赖 `ds` 和 `number`，`range` 与 `dp` 复用 `number` 的整数运算。各库均可使用 `core` 中的 `cpx::result`。
 
 [基础算法指南](ALGORITHMS.md)介绍序列、容器、图、动态规划和统计等 10 个库。[扩展算法指南](ADVANCED.md)介绍批量区间更新、后缀索引、近邻检索、任务分配和流式统计等 10 个库。两组算法都可用 [algokit](../examples/algokit/README.md) 试用。
 
 [实用算法指南](PRACTICAL.md)介绍另外 13 个库，包括列表编辑、缓存、区间集合、差异比较、二维查询、排期和动态连通性。[algolab](../examples/algolab/README.md) 提供 8 个命令。
 
-[优化算法指南](OPTIMIZE.md)介绍遗传算法、模拟退火、差分进化、粒子群、Nelder–Mead 单纯形法和蚁群算法。[optlab](../examples/optlab/README.md) 演示任务分配、路线搜索和参数拟合。已锁定 0.1.0、0.2.0 或 0.3.0 的工程可原样重建。要通过整包使用全部 34 个子库，请把版本约束改为 `^0.4.0` 后运行 `cpx lock --offline`。
+[优化算法指南](OPTIMIZE.md)介绍遗传算法、模拟退火等 16 种方法。已知偏导数时可用[投影梯度法或 Adam](OPTIMIZE.md#gradient)。目标相互冲突时，可用 [NSGA-II](OPTIMIZE.md#pareto) 比较不同方案。[optlab](../examples/optlab/README.md) 提供任务分配、路线搜索、参数拟合、沿线选址和成本收益取舍的命令行示例。
+
+已锁定 `algorithms` 0.1.0 至 0.4.0 的工程可原样重建。要通过整包使用 `optimize 0.2.0`，请将整包约束改为 `^0.5.0`。若还直接依赖 `optimize`，请同步改为 `^0.2.0`，再运行 `cpx lock --offline`。
 
 <a id="libraries"></a>
 

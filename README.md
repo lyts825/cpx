@@ -4,7 +4,7 @@ cpx 是一个 C/C++ 命令行工具，负责管理依赖、构建、运行和测
 
 [快速开始](#quick-start) · [命令速查](docs/commands.md) · [按错误码排查](docs/commands.md#troubleshooting) · [按任务查文档](#guides) · [应用库和示例](#libraries)
 
-本地个人开发版为 **3.0.0-dev.17**。需要签名共享编译缓存时，请切换到 [Team 版](https://github.com/lyts825/cpx/tree/team)。源码版本见 [`internal/version/VERSION`](internal/version/VERSION)。运行 `cpx version --json` 查看程序版本和主机平台。`edition` 为 `personal` 表示个人版，`team` 表示 Team 版。
+本地个人开发版为 **3.0.0-dev.18**。需要签名共享编译缓存时，请切换到 [Team 版](https://github.com/lyts825/cpx/tree/team)。源码版本见 [`internal/version/VERSION`](internal/version/VERSION)。运行 `cpx version --json` 查看程序版本和主机平台。`edition` 为 `personal` 表示个人版，`team` 表示 Team 版。
 
 使用 [GitHub 公开版 1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0) 时，请查看[该版使用指南](https://github.com/lyts825/cpx/blob/4e56494aea91ce14338a61d66e415193d430b6b2/USAGE.md)。各版功能、提交和本机目录见[版本索引](CHANGELOG.md#versions)。
 
@@ -98,7 +98,7 @@ cpx add cpx/net cpx/http cpx/websocket --offline
 | 声明错误类型、传播原因、按错误码恢复和捕获原生 C++ 异常 | `fault` | [错误处理指南](ports/FAULT.md) · [结算示例](examples/checkout/README.md) |
 | 排名、区间查询、路径规划、文本检索和统计 | `algorithms` 整包，或按需选择 34 个子库 | [基础算法](ports/ALGORITHMS.md) · [扩展算法](ports/ADVANCED.md) · [algokit 示例](examples/algokit/README.md) |
 | 调整列表顺序、分配会议室、计算工期、查找空档、回放网络变更 | `sequence`、`schedule`、`rangeset`、`timeline` 等 | [实用算法](ports/PRACTICAL.md) · [algolab 示例](examples/algolab/README.md) |
-| 平衡任务负载、搜索闭环路线、拟合参数 | `optimize` 中的遗传算法、模拟退火等 6 种方法 | [优化算法](ports/OPTIMIZE.md) · [optlab 示例](examples/optlab/README.md) |
+| 分配任务、规划路线、拟合参数、沿线选址、权衡成本和收益 | `optimize` 中的遗传算法、模拟退火、Adam、NSGA-II 等 16 种方法 | [优化算法](ports/OPTIMIZE.md) · [optlab 示例](examples/optlab/README.md) |
 | 解析 IP 和 URL，收发 TCP、UDP、HTTP(S) 和 WebSocket 消息 | `ip`、`url`、`net`、`http`、`websocket` | [网络库指南](ports/NETWORK.md) · [本机便笺](examples/netnote/README.md) |
 | 筛选文件、合并项目名、按周汇总 CSV 和 TSV | `args`、`glob`、`text`、`date`、`decimal`、`table` | [工时周报](examples/worklog/README.md) |
 | 转换 Base64、十六进制和 URL 参数 | `codec` | [日常工具库](ports/DAILY.md#codec) |

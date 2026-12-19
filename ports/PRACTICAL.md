@@ -4,17 +4,17 @@
 
 ## 安装与升级
 
-本页介绍 `cpx/algorithms 0.3.0` 新增的 13 个实用算法库。当前整包 0.4.0 还包含[优化算法](OPTIMIZE.md)，共 34 个 C++17 头文件库。三个原生目标和两种 Wasm 目标使用同一套接口。
+本页介绍 `cpx/algorithms 0.3.0` 新增的 13 个实用算法库。当前整包 0.5.0 还包含[优化算法](OPTIMIZE.md)，共 34 个 C++17 头文件库。三个原生目标和两种 Wasm 目标使用同一套接口。
 
 在工程目录运行 `cpx add cpx/algorithms --offline`，然后包含 `<cpx/algorithms.hpp>`。只要排期和空档查询时，运行 `cpx add cpx/schedule cpx/rangeset --offline`，分别包含 `<cpx/schedule.hpp>` 和 `<cpx/rangeset.hpp>`。本页每段 C++ 代码都能单独编译运行。
 
-已有工程可保留旧锁。`^0.1.0`、`^0.2.0` 和 `^0.3.0` 分别选择包含 10、20 和 33 个子库的整包。此时也能单独添加新库，需显式包含它的头文件。要让整包头文件导出全部 34 个子库，把 `cpx.toml` 的 `[dependencies]` 中原有条目改为
+已有工程可保留旧锁。`^0.1.0`、`^0.2.0` 和 `^0.3.0` 分别选择包含 10、20 和 33 个子库的整包。`^0.4.0` 选择的整包还包含 `optimize 0.1.0`。要使用 `optimize 0.2.0`，请将清单中直接依赖它的条目改为 `^0.2.0`。通过整包使用时，请将 `cpx.toml` 的 `[dependencies]` 中的整包约束改为
 
 ```toml
-algorithms = { registry = "cpx", version = "^0.4.0" }
+algorithms = { registry = "cpx", version = "^0.5.0" }
 ```
 
-然后运行 `cpx lock --offline` 和 `cpx build --frozen`。已有的 CMake 工程可链接 `cpx_algorithms::algorithms`，pkg-config 模块名为 `cpx-algorithms`。单库导出名见[包清单](README.md#packages)。独立头文件包 `cpx-algorithms-0.4.0-headers.zip` 已带齐依赖，解压后将 `include/` 加入头文件搜索路径即可。
+然后运行 `cpx lock --offline` 和 `cpx build --frozen`。已有的 CMake 工程可链接 `cpx_algorithms::algorithms`，pkg-config 模块名为 `cpx-algorithms`。单库导出名见[包清单](README.md#packages)。独立头文件包 `cpx-algorithms-0.5.0-headers.zip` 已带齐依赖，解压后将 `include/` 加入头文件搜索路径即可。
 
 ## 按任务选库
 
