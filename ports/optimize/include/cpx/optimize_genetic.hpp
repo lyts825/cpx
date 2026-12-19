@@ -70,6 +70,14 @@ struct mutate_coordinate {
     }
 };
 
+inline binary uniform_child(binary a, const binary& b, random_stream& rng) {
+    for (std::size_t j = 0; j < a.size(); ++j)
+        if (rng.unit() < 0.5) a[j] = b[j];
+    return a;
+}
+
+inline void flip_bit(binary& x, random_stream& rng) { x[rng.index(x.size())].flip(); }
+
 inline permutation order_child(const permutation& a, const permutation& b, random_stream& rng) {
     const auto n = a.size();
     auto left = rng.index(n), right = rng.index(n);
@@ -173,13 +181,7 @@ result<solution<binary>> binary_genetic(std::size_t length, Objective&& objectiv
         if (i) for (std::size_t j = 0; j < length; ++j) x[j] = rng.unit() < 0.5;
         return x;
     };
-    auto cross = [](binary a, const binary& b, random_stream& rng) {
-        for (std::size_t j = 0; j < a.size(); ++j)
-            if (rng.unit() < 0.5) a[j] = b[j];
-        return a;
-    };
-    auto mutate = [](binary& x, random_stream& rng) { x[rng.index(x.size())].flip(); };
-    return genetic_search(init, objective, cross, mutate, o);
+    return genetic_search(init, objective, detail::uniform_child, detail::flip_bit, o);
 }
 
 template<class Objective>

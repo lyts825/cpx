@@ -118,6 +118,7 @@ public:
     bool better(double a, double b) const {
         return opt_.direction == goal::minimize ? a < b : a > b;
     }
+    double best_value() const { return value_; }
     const std::optional<State>& best() const { return best_; }
 
     template<class Objective>
@@ -141,9 +142,9 @@ public:
         return std::nullopt;
     }
     bool done() const { return stop().has_value(); }
-    solution<State> finish() {
+    solution<State> finish(stop_reason fallback = stop_reason::converged) {
         return {std::move(*best_), value_, first_, calls_, improved_, iterations,
-                stop().value_or(stop_reason::converged)};
+                stop().value_or(fallback)};
     }
 };
 

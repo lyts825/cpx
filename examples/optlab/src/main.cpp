@@ -1,4 +1,4 @@
-// optlab 演示离散分配、路线排序和带边界的实数优化。
+// optlab 演示任务分配、路线排序、参数拟合、选址和多目标取舍。
 #include <cpx/optimize.hpp>
 #include <cpx/process_args.hpp>
 #include <algorithm>
@@ -26,9 +26,11 @@ using arguments = std::vector<std::string>;
 
 constexpr auto usage =
     "Usage: optlab [--seed N] [--budget N] [--stats] COMMAND\n"
-    "  balance ga|sa DURATION ...\n"
-    "  route ants|ga|sa [--] X:Y X:Y ...\n"
-    "  fit ga|sa|de|pso|nm LIMIT [--polish] [--] X:Y X:Y ...\n";
+    "  balance ga|sa|tabu|ce DURATION ...\n"
+    "  route ants|ga|sa|tabu|2opt [--polish] [--] X:Y X:Y ...\n"
+    "  fit ga|sa|de|pso|nm|bees|ce|cma|pattern|gd|adam LIMIT [--polish] [--] X:Y X:Y ...\n"
+    "  axis golden [--] X:Y X:Y ...\n"
+    "  trade nsga2 COST:GAIN ...\n";
 
 template<class T>
 bool integer(std::string_view s, T& value) {
@@ -86,7 +88,26 @@ struct settings {
         std::cout << "seed=" << seed << " evaluations=" << answer.evaluations
                   << " best_at=" << answer.best_evaluation << " stop=" << reason << '\n';
     }
+
+    std::size_t reserve() const {
+        return polish ? (std::min)(budget / 5, std::size_t{500}) : 0;
+    }
 };
+
+// 两段搜索共用总预算。第二段的起点评估也计入总数。
+template<class State>
+void combine(opt::solution<State>& first, opt::solution<State>&& second) {
+    if (second.value < first.value) {
+        first.best = std::move(second.best);
+        first.value = second.value;
+        first.best_evaluation = first.evaluations + second.best_evaluation;
+    }
+    first.evaluations += second.evaluations;
+    first.iterations += second.iterations;
+    first.reason = second.reason;
+}
+
+double display(double x) { return std::abs(x) < 0.00005 ? 0.0 : x; }
 
 // 每一位表示一项任务交给哪台机器。总时长为奇数时，最小负载差至少为 1。
 result<void> balance(const arguments& args, const settings& cfg) {
@@ -119,6 +140,16 @@ result<void> balance(const arguments& args, const settings& cfg) {
             };
             return opt::annealing_search(opt::binary(jobs.size()), gap, move, o);
         }
+        if (args[1] == "tabu") {
+            auto o = cfg.configure<opt::tabu_options>();
+            o.target = total % 2;
+            return opt::binary_tabu(opt::binary(jobs.size()), gap, o);
+        }
+        if (args[1] == "ce") {
+            auto o = cfg.configure<opt::entropy_options>();
+            o.target = total % 2;
+            return opt::binary_cross_entropy(jobs.size(), gap, o);
+        }
         return errc::invalid_argument;
     };
     auto r = solve();
@@ -136,7 +167,8 @@ result<void> balance(const arguments& args, const settings& cfg) {
 }
 
 result<void> route(const arguments& args, const settings& cfg) {
-    if (cfg.polish) return errc::invalid_argument;
+    if (args.size() < 2 || (cfg.polish && (cfg.budget < 5 || args[1] == "2opt")))
+        return errc::invalid_argument;
     auto cities = parse_pairs(args, 2, 64);
     if (!cities) return cities.error();
     const auto n = cities->size();
@@ -152,20 +184,25 @@ result<void> route(const arguments& args, const settings& cfg) {
         }
     }
     auto length = [&](const opt::permutation& x) { return opt::tour_cost(costs, x); };
+    settings primary = cfg;
+    primary.budget -= cfg.reserve();
     auto solve = [&]() -> result<opt::solution<opt::permutation>> {
-        if (args[1] == "ants") return opt::ant_colony(costs, cfg.configure<opt::ant_options>());
+        if (args[1] == "ants") return opt::ant_colony(costs, primary.configure<opt::ant_options>());
         if (args[1] == "ga")
-            return opt::permutation_genetic(n, length, cfg.configure<opt::genetic_options>());
+            return opt::permutation_genetic(n, length, primary.configure<opt::genetic_options>());
+        if (args[1] == "2opt") return opt::two_opt(costs, {}, primary.configure<opt::options>());
+        opt::permutation path(n);
+        std::iota(path.begin(), path.end(), std::size_t{0});
+        if (args[1] == "tabu")
+            return opt::permutation_tabu(std::move(path), length, primary.configure<opt::tabu_options>());
         if (args[1] == "sa") {
-            opt::permutation path(n);
-            std::iota(path.begin(), path.end(), std::size_t{0});
             auto reverse = [](opt::permutation& x, opt::random_stream& rng, double) {
                 auto i = rng.index(x.size()), j = rng.index(x.size() - 1);
                 if (j >= i) ++j;
                 if (j < i) std::swap(i, j);
                 std::reverse(x.begin() + i, x.begin() + j + 1);
             };
-            auto o = cfg.configure<opt::annealing_options>();
+            auto o = primary.configure<opt::annealing_options>();
             o.initial_temperature = (std::max)(1e-6, scale);
             return opt::annealing_search(std::move(path), length, reverse, o);
         }
@@ -173,6 +210,13 @@ result<void> route(const arguments& args, const settings& cfg) {
     };
     auto r = solve();
     if (!r) return r.error();
+    if (cfg.polish) {
+        opt::options local;
+        local.max_evaluations = cfg.reserve();
+        auto refined = opt::two_opt(costs, r->best, local);
+        if (!refined) return refined.error();
+        combine(*r, std::move(*refined));
+    }
     // 欧氏距离对称，同一条环路按从 0 出发、第二个编号较小的方向输出。
     auto& path = r->best;
     std::rotate(path.begin(), std::find(path.begin(), path.end(), 0), path.end());
@@ -192,18 +236,34 @@ result<void> fit(const arguments& args, const settings& cfg) {
     auto data = parse_pairs(args, 3, 256);
     if (!data) return data.error();
     opt::box domain{{-limit, limit}, {-limit, limit}};
-    auto error = [&](const opt::point& p) -> result<double> {
+    auto loss = [&](const opt::point& p, opt::point* gradient) -> result<double> {
         double sum = 0;
         for (auto [x, y] : *data) {
             const double delta = p[0] * x + p[1] - y;
             sum += delta * delta;
+            if (gradient) {
+                (*gradient)[0] += delta * x;
+                (*gradient)[1] += delta;
+            }
         }
         if (!std::isfinite(sum)) return errc::too_large;
+        if (gradient) {
+            for (auto& g : *gradient) {
+                g *= 2.0 / data->size();
+                if (!std::isfinite(g)) return errc::too_large;
+            }
+        }
         return sum / data->size();
     };
+    auto error = [&](const opt::point& p) { return loss(p, nullptr); };
+    auto derivative = [&](const opt::point& p) -> result<opt::value_gradient> {
+        opt::point gradient(2);
+        auto value = loss(p, &gradient);
+        if (!value) return value.error();
+        return opt::value_gradient{*value, std::move(gradient)};
+    };
     settings primary = cfg;
-    const auto reserve = cfg.polish ? (std::min)(cfg.budget / 5, std::size_t{500}) : 0;
-    primary.budget -= reserve;
+    primary.budget -= cfg.reserve();
     auto solve = [&]() -> result<opt::solution<opt::point>> {
         if (args[1] == "ga") return opt::genetic(domain, error, primary.configure<opt::genetic_options>());
         if (args[1] == "sa")
@@ -212,30 +272,96 @@ result<void> fit(const arguments& args, const settings& cfg) {
             return opt::differential_evolution(domain, error, primary.configure<opt::differential_options>());
         if (args[1] == "pso") return opt::particle_swarm(domain, error, primary.configure<opt::swarm_options>());
         if (args[1] == "nm") return opt::nelder_mead(domain, error, primary.configure<opt::simplex_options>());
+        if (args[1] == "bees")
+            return opt::artificial_bee_colony(domain, error, primary.configure<opt::bee_options>());
+        if (args[1] == "ce") return opt::cross_entropy(domain, error, primary.configure<opt::entropy_options>());
+        if (args[1] == "cma") return opt::cma_es(domain, error, primary.configure<opt::cma_options>());
+        if (args[1] == "pattern")
+            return opt::pattern_search(domain, error, primary.configure<opt::pattern_options>());
+        if (args[1] == "gd")
+            return opt::projected_gradient(domain, derivative, primary.configure<opt::gradient_options>());
+        if (args[1] == "adam") return opt::adam(domain, derivative, primary.configure<opt::adam_options>());
         return errc::invalid_argument;
     };
     auto r = solve();
     if (!r) return r.error();
-    if (reserve) {
+    if (cfg.polish) {
         for (std::size_t i = 0; i < domain.size(); ++i) domain[i].initial = r->best[i];
         opt::simplex_options local;
-        local.max_evaluations = reserve;
+        local.max_evaluations = cfg.reserve();
         auto refined = opt::nelder_mead(domain, error, local);
         if (!refined) return refined.error();
-        if (refined->value < r->value) {
-            r->best = std::move(refined->best);
-            r->value = refined->value;
-            r->best_evaluation = r->evaluations + refined->best_evaluation;
-        }
-        r->evaluations += refined->evaluations;
-        r->iterations += refined->iterations;
-        r->reason = refined->reason;
+        combine(*r, std::move(*refined));
     }
-    auto display = [](double x) { return std::abs(x) < 0.00005 ? 0.0 : x; };
     std::cout << std::fixed << std::setprecision(4)
               << "slope=" << display(r->best[0]) << " intercept=" << display(r->best[1])
               << " mse=" << r->value << '\n';
     cfg.report(*r);
+    return {};
+}
+
+// 在 x 轴上选一个位置，让它到各个站点的直线距离之和尽量小。
+result<void> axis(const arguments& args, const settings& cfg) {
+    if (cfg.polish || args.size() < 2 || args[1] != "golden") return errc::invalid_argument;
+    auto sites = parse_pairs(args, 2, 256);
+    if (!sites) return sites.error();
+    auto ends = std::minmax_element(sites->begin(), sites->end());
+    opt::bound region{ends.first->first, ends.second->first};
+    auto distance = [&](double x) -> result<double> {
+        double sum = 0;
+        for (auto [u, v] : *sites) sum += std::hypot(x - u, v);
+        if (!std::isfinite(sum)) return errc::too_large;
+        return sum;
+    };
+    auto r = opt::golden_section(region, distance, cfg.configure<opt::golden_options>());
+    if (!r) return r.error();
+    std::cout << std::fixed << std::setprecision(4)
+              << "x=" << display(r->best) << " distance=" << r->value << '\n';
+    cfg.report(*r);
+    return {};
+}
+
+// 每个条目只选一次。保留成本更低与收益更高之间的不同取舍。
+result<void> trade(const arguments& args, const settings& cfg) {
+    if (cfg.polish || args.size() < 3 || args[1] != "nsga2") return errc::invalid_argument;
+    if (args.size() - 2 > 32) return errc::too_large;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> items;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string_view s(args[i]);
+        const auto sep = s.find(':');
+        std::uint32_t cost, gain;
+        if (sep == s.npos || !integer(s.substr(0, sep), cost) || !integer(s.substr(sep + 1), gain))
+            return errc::invalid_argument;
+        items.emplace_back(cost, gain);
+    }
+    auto objectives = [&](const opt::binary& take) {
+        opt::point totals(2);
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (!take[i]) continue;
+            totals[0] += items[i].first;
+            totals[1] += items[i].second;
+        }
+        return totals;
+    };
+    auto o = cfg.configure<opt::nsga_options>();
+    o.directions = {opt::goal::minimize, opt::goal::maximize};
+    auto r = opt::binary_nsga2(items.size(), objectives, o);
+    if (!r) return r.error();
+    for (const auto& item : r->front) {
+        std::cout << "cost=" << static_cast<std::uint64_t>(item.values[0])
+                  << " gain=" << static_cast<std::uint64_t>(item.values[1]) << " take";
+        bool any = false;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (!item.state[i]) continue;
+            std::cout << ' ' << i;
+            any = true;
+        }
+        if (!any) std::cout << " -";
+        std::cout << '\n';
+    }
+    if (cfg.stats)
+        std::cout << "seed=" << cfg.seed << " evaluations=" << r->evaluations
+                  << " front=" << r->front.size() << " stop=budget\n";
     return {};
 }
 
@@ -252,6 +378,8 @@ result<void> run(const cpx::args::arguments& args) {
     if (fields[0] == "balance") return balance(fields, cfg);
     if (fields[0] == "route") return route(fields, cfg);
     if (fields[0] == "fit") return fit(fields, cfg);
+    if (fields[0] == "axis") return axis(fields, cfg);
+    if (fields[0] == "trade") return trade(fields, cfg);
     return errc::invalid_argument;
 }
 

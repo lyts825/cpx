@@ -9,17 +9,17 @@ supports = [
 
 [port]
 name = "optimize"
-version = "0.1.0"
+version = "0.2.0"
 revision = 1
-description = "Genetic algorithms, simulated annealing, differential evolution, particle swarm, Nelder-Mead and ant colony optimization"
+description = "Bounded, discrete, gradient and multi-objective optimization, from genetic algorithms and annealing to CMA-ES, Adam and NSGA-II"
 license-file = "NOTICE"
 abi = "cxx"
 edition = "c++17"
 
 [source]
 kind = "archive"
-sha256 = "aa242ccfd6deb4c25bd37e9d0d77e6a226974beca80a451d893ab0885139613e"
-tree-sha256 = "b9a98329b66f5f836d04e6dc06794122a53787b74ff6f374360a0d4c9beeca58"
+sha256 = "aad641777d730ec5031311c68ffff244c4ac1e03f0db29797032eb536a45edd0"
+tree-sha256 = "4b94610fe7cf6e4966daab99586f3c8c9d7ff17f3460863390fefcecd15a0826"
 
 [build]
 driver = "header-only"

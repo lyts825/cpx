@@ -39,6 +39,29 @@ inline result<double> tour_cost(const cost_matrix& costs, const permutation& ord
 
 namespace detail {
 
+struct cost_info {
+    double scale;
+    bool symmetric;
+};
+
+inline result<cost_info> inspect_costs(const cost_matrix& costs, const options& o) {
+    const auto n = costs.size();
+    if (!n) return errc::invalid_argument;
+    if (!fits(n, n, o)) return errc::too_large;
+    double scale = 0;
+    bool symmetric = true;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (costs[i].size() != n) return errc::invalid_argument;
+        for (std::size_t j = 0; j < n; ++j) {
+            const double c = costs[i][j];
+            if (c < 0 || !std::isfinite(c)) return errc::invalid_argument;
+            if (i != j) scale = (std::max)(scale, c);
+            if (j < i && costs[j][i] != c) symmetric = false;
+        }
+    }
+    return cost_info{scale, symmetric};
+}
+
 // Draw one Hamiltonian tour without replacement. Subtract the largest
 // log weight before exponentiation so at least one candidate has weight 1.
 inline permutation draw_tour(const cost_matrix& log_weight, std::size_t start, double exploration,
@@ -88,18 +111,10 @@ inline result<solution<permutation>> ant_colony(const cost_matrix& costs, const 
         !(o.evaporation > 0 && o.evaporation <= 1) ||
         !std::isfinite(o.trail_weight) || o.trail_weight < 0 ||
         !std::isfinite(o.heuristic_weight) || o.heuristic_weight < 0) return errc::invalid_argument;
-    if (!detail::fits(n, n, o)) return errc::too_large;
-    double scale = 0;
-    bool symmetric = true;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (costs[i].size() != n) return errc::invalid_argument;
-        for (std::size_t j = 0; j < n; ++j) {
-            const double c = costs[i][j];
-            if (c < 0 || !std::isfinite(c)) return errc::invalid_argument;
-            if (i != j) scale = (std::max)(scale, c);
-            if (j < i && costs[j][i] != c) symmetric = false;
-        }
-    }
+    auto info = detail::inspect_costs(costs, o);
+    if (!info) return info.error();
+    const double scale = info->scale;
+    const bool symmetric = info->symmetric;
 
     detail::search<permutation> run(o);
     auto objective = [&](const permutation& route) { return tour_cost(costs, route); };

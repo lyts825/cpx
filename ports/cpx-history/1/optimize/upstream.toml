@@ -1,0 +1,4 @@
+kind = "local"
+notice = "NOTICE.library"
+include = ["include/cpx/optimize.hpp", "include/cpx/optimize_annealing.hpp", "include/cpx/optimize_ants.hpp", "include/cpx/optimize_common.hpp", "include/cpx/optimize_genetic.hpp", "include/cpx/optimize_population.hpp", "include/cpx/optimize_simplex.hpp"]
+licenses = ["NOTICE"]

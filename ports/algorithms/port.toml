@@ -9,7 +9,7 @@ supports = [
 
 [port]
 name = "algorithms"
-version = "0.4.0"
+version = "0.5.0"
 revision = 1
 description = "All portable cpx algorithms and data structures in one header"
 license-file = "NOTICE"
@@ -45,7 +45,7 @@ match = { registry = "cpx", version = "=0.1.0", public = true }
 matrix = { registry = "cpx", version = "=0.1.0", public = true }
 merge = { registry = "cpx", version = "=0.1.0", public = true }
 number = { registry = "cpx", version = "=0.1.0", public = true }
-optimize = { registry = "cpx", version = "=0.1.0", public = true }
+optimize = { registry = "cpx", version = "=0.2.0", public = true }
 paths = { registry = "cpx", version = "=0.1.0", public = true }
 range = { registry = "cpx", version = "=0.1.0", public = true }
 rangeset = { registry = "cpx", version = "=0.1.0", public = true }
