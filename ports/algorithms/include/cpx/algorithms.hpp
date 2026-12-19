@@ -20,6 +20,7 @@
 #include <cpx/matrix.hpp>
 #include <cpx/merge.hpp>
 #include <cpx/number.hpp>
+#include <cpx/optimize.hpp>
 #include <cpx/paths.hpp>
 #include <cpx/range.hpp>
 #include <cpx/rangeset.hpp>

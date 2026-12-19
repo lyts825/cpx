@@ -1,0 +1,138 @@
+format = 2
+manifest-sha256 = 'f2ff6b72451d600bec6dca06c37d954d67fcbab095b3bd0f7151ff2baa746828'
+
+[[registry]]
+name = 'cpx'
+snapshot-sha256 = '8984581a50dec609b85f3a75ea48918395248f696849317db31ebfe0bc385bf8'
+kind = 'sparse'
+
+[[package]]
+id = 'cpx/args@0.1.0#2'
+archive-sha256 = '3a3b61730753bbdf522e212bc77960369a81a9fa7e9982eff6eb082191ab3e3f'
+source-tree-sha256 = 'ac16487511a9420589c838ad8f4ba7d5999f87ea476b0ecfe2240e9059283fae'
+port-tree-sha256 = 'b72f37dfee79efa2b831a9614f131863d58a4bd0371e4d670c915d650e092469'
+port-archive-sha256 = '9ce490e1547691418d4944265bfb93df19fcb87ac9194ff472dffc3e013b9475'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/core@0.1.0#1'
+archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
+source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
+port-tree-sha256 = '5386cc1895d8304d3683bfa492773b97325db9423c94a58f98cbf766ab935c94'
+port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357fbb4dd09'
+patch-sha256 = []
+
+[[package]]
+id = 'cpx/optimize@0.1.0#1'
+archive-sha256 = 'aa242ccfd6deb4c25bd37e9d0d77e6a226974beca80a451d893ab0885139613e'
+source-tree-sha256 = 'b9a98329b66f5f836d04e6dc06794122a53787b74ff6f374360a0d4c9beeca58'
+port-tree-sha256 = '781d91cf88dfe98ea336b7e92795edc3742580e9b3ede5053d294bbc9a5dcfc4'
+port-archive-sha256 = '7096f6cfd70b2c93432efeacf8a7c50e5c1202609660038b2cb831f7aae7770a'
+patch-sha256 = []
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '5275713ee49e500f7c0111cb0a641bf80e7e0d7c5774e270c986f7723635df4e'
+
+[[solution.edge]]
+from = 'cpx/args@0.1.0#2'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/optimize@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'workspace:optlab'
+to = 'cpx/args@0.1.0#2'
+name = 'args'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution.edge]]
+from = 'workspace:optlab'
+to = 'cpx/optimize@0.1.0#1'
+name = 'optimize'
+context = 'target'
+public = false
+features = []
+request = '^0.1.0'
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-unknown-linux-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9b4f85f1d263d3a1af13d26846932421d74f27022db034e7fbed10bde636082c'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '01556851c0a7de694ccf035dc9e7bd88e2d3e51e2006b348e61327243b26a3ab'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-unknown-linux-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = 'c6591c96e33eae65c348c353fe5a4473159fe3277ca480a061c919f79e047f64'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1'
+root-features = []
+selector-sha256 = '61aab288e2609a1a28d5e5ef9f8f28d28a053e45013e9e4a02c72b28f8021411'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-w64-windows-gnu'
+target = 'wasm32-wasip1-threads'
+root-features = []
+selector-sha256 = '9a0b7449e1128a93cd8b1988ff9f5838e5ec4f6a1810135e0208ab6a3fc10c3a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-pc-windows-msvc'
+root-features = []
+selector-sha256 = '04a52663ad36fb938dde4b496c05acf1b903e55a2004cbdc51741d6a87c1c48a'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-unknown-linux-gnu'
+root-features = []
+selector-sha256 = '7b6a12f68a938738d0eef13197b3c029744e19ac4bf7b3040a8a4f5ded542966'
+edges-from = 1
+
+[[solution]]
+domain = 'workspace:optlab/optlab'
+host = 'x86_64-w64-windows-gnu'
+target = 'x86_64-w64-windows-gnu'
+root-features = []
+selector-sha256 = '80d50f83eeeff1f71f6c40df5f14d174d52e518870369657a98e501bdb5f927c'
+edges-from = 1

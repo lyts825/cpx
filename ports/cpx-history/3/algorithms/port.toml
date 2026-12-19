@@ -1,0 +1,71 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "algorithms"
+version = "0.3.0"
+revision = 1
+description = "All portable cpx algorithms and data structures in one header"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "6879367a3330b1ff49081838ff1d02d8ccdc789e0505ac71fd53808ced722813"
+tree-sha256 = "6b9d1fe0630b03c01f7a52577d589eb59b8ba5a2ad32f1bc048460336f50396b"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+algo = { registry = "cpx", version = "=0.1.0", public = true }
+assignment = { registry = "cpx", version = "=0.1.0", public = true }
+bits = { registry = "cpx", version = "=0.1.0", public = true }
+cache = { registry = "cpx", version = "=0.1.0", public = true }
+collections = { registry = "cpx", version = "=0.1.0", public = true }
+combinatorics = { registry = "cpx", version = "=0.1.0", public = true }
+connectivity = { registry = "cpx", version = "=0.1.0", public = true }
+constraints = { registry = "cpx", version = "=0.1.0", public = true }
+diff = { registry = "cpx", version = "=0.1.0", public = true }
+dp = { registry = "cpx", version = "=0.1.0", public = true }
+ds = { registry = "cpx", version = "=0.1.0", public = true }
+forest = { registry = "cpx", version = "=0.1.0", public = true }
+geometry = { registry = "cpx", version = "=0.1.0", public = true }
+graph = { registry = "cpx", version = "=0.1.0", public = true }
+grid = { registry = "cpx", version = "=0.1.0", public = true }
+interval = { registry = "cpx", version = "=0.1.0", public = true }
+match = { registry = "cpx", version = "=0.1.0", public = true }
+matrix = { registry = "cpx", version = "=0.1.0", public = true }
+merge = { registry = "cpx", version = "=0.1.0", public = true }
+number = { registry = "cpx", version = "=0.1.0", public = true }
+paths = { registry = "cpx", version = "=0.1.0", public = true }
+range = { registry = "cpx", version = "=0.1.0", public = true }
+rangeset = { registry = "cpx", version = "=0.1.0", public = true }
+schedule = { registry = "cpx", version = "=0.1.0", public = true }
+sequence = { registry = "cpx", version = "=0.1.0", public = true }
+spatial = { registry = "cpx", version = "=0.1.0", public = true }
+stats = { registry = "cpx", version = "=0.1.0", public = true }
+stream = { registry = "cpx", version = "=0.1.0", public = true }
+suffix = { registry = "cpx", version = "=0.1.0", public = true }
+timeline = { registry = "cpx", version = "=0.1.0", public = true }
+totals = { registry = "cpx", version = "=0.1.0", public = true }
+tree = { registry = "cpx", version = "=0.1.0", public = true }
+window = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "algorithms"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["algo", "assignment", "bits", "cache", "collections", "combinatorics", "connectivity", "constraints", "diff", "dp", "ds", "forest", "geometry", "graph", "grid", "interval", "match", "matrix", "merge", "number", "paths", "range", "rangeset", "schedule", "sequence", "spatial", "stats", "stream", "suffix", "timeline", "totals", "tree", "window"]
+
+[targets.export]
+cmake-package = "cpx_algorithms"
+cmake-targets = ["cpx_algorithms::algorithms"]
+pkg-config = ["cpx-algorithms"]
