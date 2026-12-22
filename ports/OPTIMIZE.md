@@ -4,7 +4,7 @@
 
 ## 先选方法
 
-`cpx/optimize` 0.2.0 提供 16 种优化算法。单目标方法返回已评估的最佳方案。多目标方法返回一组互不支配的候选。**这些方法不保证找到全局最优解。** 若问题已有合适的精确算法，例如[最小成本分配](ADVANCED.md#assignment)或[有向无环图上的关键路径](PRACTICAL.md#schedule)，可以先用精确算法。
+`cpx/optimize` 0.3.0 提供 16 种优化算法。投影梯度法和 Adam 可以[自动计算梯度](#gradient)。单目标方法返回已评估的最佳方案。多目标方法返回一组互不支配的候选。**这些方法不保证找到全局最优解。** 若问题已有合适的精确算法，例如[最小成本分配](ADVANCED.md#assignment)或[有向无环图上的关键路径](PRACTICAL.md#schedule)，可以先用精确算法。
 
 下表列出 `cpx::optimize` 命名空间里的常用函数。位串表示每个条目选或不选，排列表示每个条目恰好出现一次。最后一列是 [optlab](../examples/optlab/README.md) 的命令开头，完整参数和输出见示例页。
 
@@ -26,7 +26,7 @@
 | 探索多个区域，替换长期停滞的候选 | [人工蜂群](#sampling) | `artificial_bee_colony` | `fit bees` |
 | 从较好的样本估计下一轮的分布 | [交叉熵法](#sampling) | `cross_entropy`、`binary_cross_entropy` | `fit ce`、`balance ce` |
 | 联合调整相关性较强的参数 | [CMA-ES](#sampling) | `cma_es` | `fit cma` |
-| 已知偏导数，沿梯度方向调整并限制范围 | [投影梯度法](#gradient) | `projected_gradient` | `fit gd` |
+| 目标可导，沿下降方向调整并限制参数范围 | [投影梯度法](#gradient) | `projected_gradient` | `fit gd` |
 | 利用历史梯度调整每个坐标的步长 | [Adam](#gradient) | `adam` | `fit adam` |
 | 同时考虑成本和收益 | [NSGA-II](#pareto) | `binary_nsga2`、`nsga2` | `trade nsga2` |
 
@@ -34,27 +34,27 @@
 
 ## 安装
 
-在 cpx 3.0.0-dev.18 的工程目录运行
+在 cpx 3.0.0-dev.19 的工程目录运行
 
 ```sh
 cpx add cpx/optimize --offline
 ```
 
-包含 `<cpx/optimize.hpp>` 后即可使用全部接口。该包只依赖 `cpx/core`，支持 C++17、三个原生目标和两种 Wasm 目标。原生工程可链接 CMake 目标 `cpx_optimize::optimize`，pkg-config 模块名为 `cpx-optimize`。
+包含 `<cpx/optimize.hpp>` 后即可使用全部接口。cpx 会同时安装 [`autodiff`](AUTODIFF.md) 和 `core`。该包支持 C++17、三个原生目标和两种 Wasm 目标。原生工程可链接 CMake 目标 `cpx_optimize::optimize`，pkg-config 模块名为 `cpx-optimize`。
 
-`optimize 0.1.0` 和 `algorithms 0.4.0` 仍可按原锁文件使用，包含最初的 6 种方法。要使用新增方法，请按项目的直接依赖修改 `cpx.toml`。只依赖单库时，在 `[dependencies]` 中使用下面的条目。
-
-```toml
-optimize = { registry = "cpx", version = "^0.2.0" }
-```
-
-通过 `<cpx/algorithms.hpp>` 使用时，改成下面的整包版本。如果清单同时列出了这两个包，请一起调整约束。`algorithms 0.4.0` 固定依赖 `optimize 0.1.0`。
+旧锁文件仍可原样构建。`optimize 0.1.0` 包含最初的 6 种方法，0.2.0 扩展到 16 种，0.3.0 加入自动求导。升级时按项目的直接依赖修改 `cpx.toml`。只依赖单库时，在 `[dependencies]` 中使用下面的条目。
 
 ```toml
-algorithms = { registry = "cpx", version = "^0.5.0" }
+optimize = { registry = "cpx", version = "^0.3.0" }
 ```
 
-运行 `cpx lock --offline` 重新锁定，然后运行 `cpx build --frozen`。独立 C++ 工程也可解压 `cpx-optimize-0.2.0-headers.zip`，将 `include/` 加入编译器的头文件搜索路径。下文每段 C++ 代码都可单独运行。
+通过 `<cpx/algorithms.hpp>` 使用时，改成下面的整包版本。`algorithms` 0.4.0 和 0.5.0 分别固定依赖 `optimize` 0.1.0 和 0.2.0。如果清单同时列出了这两个包，请一起调整约束。
+
+```toml
+algorithms = { registry = "cpx", version = "^0.6.0" }
+```
+
+运行 `cpx lock --offline` 重新锁定，然后运行 `cpx build --frozen`。独立 C++ 工程也可解压 `cpx-optimize-0.3.0-headers.zip`，将 `include/` 加入编译器的头文件搜索路径。下文每段 C++ 代码都可单独运行。
 
 <a id="genetic"></a>
 
@@ -450,9 +450,41 @@ int main() {
 
 <a id="gradient"></a>
 
-## 已知梯度时怎样拟合参数
+## 怎样让投影梯度法和 Adam 自动求导
 
-`projected_gradient` 和 `adam` 要求回调一次返回得分与全部偏导数，类型为 `value_gradient` 或 `cpx::result<value_gradient>`。下面把第一个坐标限制在 [−5, 1]。无约束时它的最优值为 2，加入约束后最优值为 1。
+把目标写成接受 `const auto&` 的函数，只返回一个标量。下面两个求解器都从 (0, 0) 出发，最小化 (x − 2)² + (y + 1)²。参数依次是每个坐标的允许范围、目标函数和可省略的求解器配置。
+
+```cpp
+#include <cpx/optimize.hpp>
+#include <iomanip>
+#include <iostream>
+
+int main() {
+    namespace opt = cpx::optimize;
+    opt::box bounds{{-5, 5}, {-5, 5}};
+    auto loss = [](const auto& p) {
+        const auto a = p[0] - 2;
+        const auto b = p[1] + 1;
+        return a * a + b * b;
+    };
+    auto gd = opt::projected_gradient(bounds, loss);
+    auto adam = opt::adam(bounds, loss);
+    if (!gd || !adam) return 1;
+    std::cout << std::fixed << std::setprecision(2);
+    for (const auto* s : {&*gd, &*adam})
+        std::cout << s->best[0] << ' ' << s->best[1] << ' ' << s->value << '\n';
+}
+```
+
+两行都输出 `2.00 -1.00 0.00`。`best` 是找到的最佳参数，`value` 是对应的函数值。只想查看某一点的梯度时，可用 [`cpx::autodiff::value_and_gradient`](AUTODIFF.md)。每个试探点只调用一次目标函数，函数值和全部偏导合计一次评估。
+
+两个求解器都在编译时识别回调类型。对支持普通数值和前向变量的泛型目标，最多 4 个坐标且 `max_cells` 至少为坐标数的 4 倍时使用前向模式。其他可求导目标使用反向模式，输入与运算节点合计不得超过 `max_cells`，否则返回 `too_large`。工作区在同一次搜索中反复使用。
+
+中间量要保留求导类型，数学函数可写成 `using std::sin;` 后接 `sin(p[0])`。仅接受 `const opt::point&` 并返回 `double` 的回调无法传播导数。请将它[改成泛型函数](AUTODIFF.md#callbacks)或提供解析梯度。要在求导过程中返回错误，可显式接收 `const cpx::autodiff::variables&` 并返回 `cpx::result<cpx::autodiff::var>`。
+
+### 已有解析梯度时怎么用
+
+原有回调仍可一次返回得分与全部偏导数，类型为 `value_gradient` 或 `cpx::result<value_gradient>`。若两种回调都可用，求解器优先使用手写梯度。下面把第一个坐标限制在 [−5, 1]。无约束时它的最优值为 2，加入约束后最优值为 1。
 
 ```cpp
 #include <cpx/optimize.hpp>
@@ -476,6 +508,8 @@ int main() {
 ```
 
 两行都输出 `1.00 -0.50 1.00`。**梯度按原始坐标和原始得分计算。** 最大化时也不用自行变号。固定坐标仍需提供有限导数，可填 0。梯度长度与参数个数不符、出现无穷大或非数值（NaN）时，返回 `invalid_data`。
+
+### 步长、边界和停止条件
 
 两个求解器都会把越界坐标投影到允许范围。若某个坐标已到边界，且改进方向朝外，该分量按 0 处理。处理后各分量绝对值均不超过 `tolerance` 时返回 `converged`。容差默认为 1e−8，须为有限非负数。
 
@@ -569,7 +603,7 @@ int main() {
 | `max_evaluations` | 10,000 | 评估次数的硬上限，须为正数。初始解、初始种群和被拒绝的候选都计入预算 |
 | `target` | 不设置 | 最小化时达到或低于目标，最大化时达到或高于目标，即停止 |
 | `stall_evaluations` | 0 | 连续多少次评估没有严格改善就停止。0 表示关闭 |
-| `max_cells` | 1,000,000 | 限制单张稠密表中的元素数。自定义方案内部的内存由调用方控制 |
+| `max_cells` | 1,000,000 | 限制单张稠密表的元素数，也限制[自动求导](#gradient)的切向分量数或反向节点数。自定义方案内部的内存由调用方控制 |
 
 返回类型是 `cpx::result<solution<State>>`。先检查 `if (!r)`，失败时读取 `r.error().code`。成功时通过 `r->best` 取方案，用 `r->value` 取最佳得分。得分相同时保留最早出现的方案。即使预算在一代中途用完，当前已评估的候选仍参与比较。
 

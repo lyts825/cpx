@@ -4,7 +4,7 @@
 
 ## 先试一次
 
-在本目录用 cpx 3.0.0-dev.18 运行
+在本目录用 cpx 3.0.0-dev.19 运行
 
 ```sh
 cpx run --frozen -- balance ga 8 7 6 5 4
@@ -50,6 +50,12 @@ loads=15,15 first 0 1
 - **沿线选址**。`axis` 接受 2 至 256 个 `x:y` 坐标，在最小和最大横坐标之间找一个点 (x, 0)，使它到各站点的直线距离之和尽量小。示例中，(2, 0) 到两站的距离都是 5。
 
 坐标、样本值和 L 支持有限十进制数和科学计数法。运行 `cpx run --frozen -- --help` 查看语法。参数错误返回退出码 2，超出数值范围或工作量上限返回 1。
+
+## 两种梯度算法共用一个损失函数
+
+在 [`fit` 的实现](src/main.cpp)中，11 种拟合方法共用一个均方误差函数。输入 `p[0]` 和 `p[1]` 分别是斜率和截距。`fit gd` 和 `fit adam` 用[自动求导](../../ports/AUTODIFF.md)同时计算这两个参数的偏导，每个点只调用一次损失函数。其余 9 种方法用普通 `double` 计算同一个函数值。
+
+替换拟合公式时，将与参数有关的中间量保留为 `auto`，让累加器沿用输入的标量类型。无需另写梯度函数。已有解析梯度的项目可继续使用[手写梯度回调](../../ports/OPTIMIZE.md#gradient)。
 
 ## 比较成本与收益
 
@@ -112,7 +118,7 @@ cpx run --env-name portable --frozen -- route ga 0:0 3:4 3:0 0:4
 cpx run --env-name parallel --frozen -- route ga 0:0 3:4 3:0 0:4
 ```
 
-本地交付包 `cpx-optlab-3.0.0-dev.18.zip` 包含工程、依赖镜像和五个目标的成品。从解压后的 `cpx-optlab/` 目录可按平台运行 `windows-gnu/optlab.exe`、`windows-msvc/optlab.exe` 或 `linux-gnu/bin/optlab`。让同一版本的 `cpx-vm` 运行 Wasm 成品，或进入 `project/` 用镜像重建工程。
+本地交付包 `cpx-optlab-3.0.0-dev.19.zip` 包含工程、依赖镜像和五个目标的成品。从解压后的 `cpx-optlab/` 目录可按平台运行 `windows-gnu/optlab.exe`、`windows-msvc/optlab.exe` 或 `linux-gnu/bin/optlab`。让同一版本的 `cpx-vm` 运行 Wasm 成品，或进入 `project/` 用镜像重建工程。
 
 ```sh
 cpx-vm wasm32-wasip1/optlab.wasm -- balance ga 8 7 6 5 4
@@ -120,4 +126,4 @@ cd project
 cpx run --frozen --registry-dir ../optlab-deps.zip -- balance ga 8 7 6 5 4
 ```
 
-依赖镜像包含 `optimize`、`args` 和 `core` 三个包。离线重建还需备好相应的编译工具链。
+依赖镜像包含 `optimize`、`autodiff`、`args` 和 `core` 四个包。离线重建还需备好相应的编译工具链。

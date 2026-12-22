@@ -89,7 +89,7 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 ## 选择内置库
 
-默认开发版的 [`cpx` 源](../ports/README.md#packages)含 26 个第三方库和 59 个 cpx 库。85 个包都提供原生配方，其中 76 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。
+默认开发版的 [`cpx` 源](../ports/README.md#packages)含 26 个第三方库和 60 个 cpx 库。86 个包都提供原生配方，其中 77 个同时支持 `wasm32-wasip1` 和 `wasm32-wasip1-threads`。
 
 仅提供原生配方的包有 `asio`、`cli11`、`cpp-httplib`、`http`、`mbedtls`、`net`、`project`、`test` 和 `websocket`。运行 `cpx search --target wasm32-wasip1-threads --limit 100` 查询可用库。同名包的不同修订会一起显示。历史 `curated` 源见[旧版离线 ZIP](#curated)。
 
@@ -101,7 +101,9 @@ cpx build --locked --offline --registry-dir ../hello-offline.zip --cache-dir ../
 
 新工程只需要优化算法时，运行 `cpx add cpx/optimize --offline`。在 [optlab 示例目录](../examples/optlab/README.md)运行 `cpx run --frozen -- balance ga 8 7 6 5 4`，遗传算法会把 5 项任务分给两台机器，每台的总耗时都是 15。
 
-`algorithms 0.4.0` 首次引入 [`optimize`](../ports/OPTIMIZE.md)，固定依赖 0.1.0。要使用新版的 16 种方法，将整包约束改为 `^0.5.0`。如果工程直接依赖 `optimize`，把该条目改为 `^0.2.0`。两项都在清单里时需一起修改，再运行 `cpx lock --offline`。旧锁文件仍可直接用于冻结构建。
+只需要导数或梯度时，运行 `cpx add cpx/autodiff --offline`，包含 [`<cpx/autodiff.hpp>`](../ports/AUTODIFF.md)。[`optimize 0.3.0`](../ports/OPTIMIZE.md#gradient) 已公开依赖 `autodiff 0.1.0`。投影梯度法和 Adam 可以直接接收同一个泛型标量函数。
+
+`algorithms` 0.4.0 和 0.5.0 分别固定依赖 `optimize` 0.1.0 和 0.2.0。要使用自动求导，将整包约束改为 `^0.6.0`。如果工程直接依赖 `optimize`，把该条目改为 `^0.3.0`。两项都在清单里时需一起修改，再运行 `cpx lock --offline`。旧锁文件仍可直接用于冻结构建。
 
 在工程目录运行 `cpx add cpx/csv-parser cpx/utf8proc --offline`，即可读取 CSV 并规范化文本。图像解码和二维码生成可分别添加 `cpx/stb-image` 和 `cpx/qrcodegen`。见[头文件、接口和平台限制](../ports/README.md#data-and-images)。
 

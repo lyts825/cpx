@@ -2,7 +2,7 @@
 
 [配方与平台](README.md#packages) · [Wasm 限制](README.md#wasm-limits) · [应用库和示例](../README.md#libraries)
 
-本页介绍随 `cpx/algorithms 0.2.0` 加入的 10 个子库。整包 0.5.0 同时包含这些库、[10 个基础库](ALGORITHMS.md)、[13 个实用库](PRACTICAL.md)和[优化算法库](OPTIMIZE.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
+本页介绍随 `cpx/algorithms 0.2.0` 加入的 10 个子库。整包 0.6.0 同时包含这些库、[10 个基础库](ALGORITHMS.md)、[13 个实用库](PRACTICAL.md)、[优化算法库](OPTIMIZE.md)和[自动求导库](AUTODIFF.md)。在工程目录运行以下命令，然后包含 `<cpx/algorithms.hpp>`。
 
 ```sh
 cpx add cpx/algorithms --offline
@@ -12,10 +12,10 @@ cpx add cpx/algorithms --offline
 
 **升级已有工程**
 
-整包 0.1.0、0.2.0 和 0.3.0 分别提供 10、20 和 33 个子库。0.4.0 加入第 34 个子库 `optimize`，0.5.0 将它升级至 0.2.0。要使用最新整包，请在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行。若清单还直接依赖 `optimize`，将其约束同步改为 `^0.2.0`。执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。
+整包 0.1.0、0.2.0 和 0.3.0 分别提供 10、20 和 33 个子库。0.4.0 加入第 34 个子库 `optimize`，0.5.0 将它升级至 0.2.0。0.6.0 加入第 35 个子库 `autodiff`，并将 `optimize` 升级至 0.3.0。要使用最新整包，请在 `cpx.toml` 的 `[dependencies]` 下把原有条目改成下面这一行。若清单还直接依赖 `optimize`，将其约束同步改为 `^0.3.0`。执行 `cpx lock --offline` 更新锁文件，再用 `cpx build --frozen` 构建。
 
 ```toml
-algorithms = { registry = "cpx", version = "^0.5.0" }
+algorithms = { registry = "cpx", version = "^0.6.0" }
 ```
 
 ## 如何选库

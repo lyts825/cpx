@@ -37,7 +37,7 @@ cpx run --frozen -- rooms 1:4 2:5 4:7 7:9
 
 ## 复用或升级
 
-只用排期时，在自己的工程运行 `cpx add cpx/schedule --offline` 并包含 `<cpx/schedule.hpp>`。本示例继续锁定 `algorithms 0.3.0`，包含 33 个子库。需要遗传算法或模拟退火时，可单独添加 [`cpx/optimize`](../../ports/OPTIMIZE.md)，也可按[安装与升级说明](../../ports/PRACTICAL.md)将整包升级到 0.5.0。
+只用排期时，在自己的工程运行 `cpx add cpx/schedule --offline` 并包含 `<cpx/schedule.hpp>`。本示例继续锁定 `algorithms 0.3.0`，包含 33 个子库。需要优化算法或自动求导时，可单独添加 [`cpx/optimize`](../../ports/OPTIMIZE.md) 或 [`cpx/autodiff`](../../ports/AUTODIFF.md)，也可按[安装与升级说明](../../ports/PRACTICAL.md)将整包升级到 0.6.0。
 
 ## 原生和 Wasm 交付
 
