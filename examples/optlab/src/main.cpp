@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -236,31 +237,15 @@ result<void> fit(const arguments& args, const settings& cfg) {
     auto data = parse_pairs(args, 3, 256);
     if (!data) return data.error();
     opt::box domain{{-limit, limit}, {-limit, limit}};
-    auto loss = [&](const opt::point& p, opt::point* gradient) -> result<double> {
-        double sum = 0;
+    // 无导数算法用 double 计算，投影梯度法与 Adam 传入可求导变量。
+    // 中间值和累加器要保留输入的标量类型，样本仍是普通 double。
+    auto error = [&](const auto& p) {
+        std::decay_t<decltype(p[0])> sum = 0;
         for (auto [x, y] : *data) {
-            const double delta = p[0] * x + p[1] - y;
+            const auto delta = p[0] * x + p[1] - y;
             sum += delta * delta;
-            if (gradient) {
-                (*gradient)[0] += delta * x;
-                (*gradient)[1] += delta;
-            }
-        }
-        if (!std::isfinite(sum)) return errc::too_large;
-        if (gradient) {
-            for (auto& g : *gradient) {
-                g *= 2.0 / data->size();
-                if (!std::isfinite(g)) return errc::too_large;
-            }
         }
         return sum / data->size();
-    };
-    auto error = [&](const opt::point& p) { return loss(p, nullptr); };
-    auto derivative = [&](const opt::point& p) -> result<opt::value_gradient> {
-        opt::point gradient(2);
-        auto value = loss(p, &gradient);
-        if (!value) return value.error();
-        return opt::value_gradient{*value, std::move(gradient)};
     };
     settings primary = cfg;
     primary.budget -= cfg.reserve();
@@ -279,8 +264,8 @@ result<void> fit(const arguments& args, const settings& cfg) {
         if (args[1] == "pattern")
             return opt::pattern_search(domain, error, primary.configure<opt::pattern_options>());
         if (args[1] == "gd")
-            return opt::projected_gradient(domain, derivative, primary.configure<opt::gradient_options>());
-        if (args[1] == "adam") return opt::adam(domain, derivative, primary.configure<opt::adam_options>());
+            return opt::projected_gradient(domain, error, primary.configure<opt::gradient_options>());
+        if (args[1] == "adam") return opt::adam(domain, error, primary.configure<opt::adam_options>());
         return errc::invalid_argument;
     };
     auto r = solve();
@@ -397,7 +382,8 @@ int main(int argc, char** argv) {
         }
         auto status = run(*args);
         if (status) return 0;
-        if (status.error().code == errc::too_large) {
+        // 参数格式已在入口检查。目标值或梯度超出浮点范围也属于计算失败。
+        if (status.error().code == errc::too_large || status.error().code == errc::invalid_data) {
             std::cerr << "Numeric range or work limit exceeded\n";
             return 1;
         }

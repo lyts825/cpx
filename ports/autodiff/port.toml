@@ -1,0 +1,39 @@
+format = 1
+supports = [
+  { target = "x86_64-w64-windows-gnu" },
+  { target = "x86_64-unknown-linux-gnu" },
+  { target = "x86_64-pc-windows-msvc" },
+  { target = "wasm32-wasip1" },
+  { target = "wasm32-wasip1-threads" },
+]
+
+[port]
+name = "autodiff"
+version = "0.1.0"
+revision = 1
+description = "Forward and reverse automatic differentiation of scalar functions with reusable gradient storage"
+license-file = "NOTICE"
+abi = "cxx"
+edition = "c++17"
+
+[source]
+kind = "archive"
+sha256 = "7a0c82c24bad2c74ac1dcce59b92ac6a7bfaa2f4371b7030634e411e19ba341b"
+tree-sha256 = "5130b2918e821ac0da9a15b571d31b9841117447fa0b492ae7215fe4f8570fb8"
+
+[build]
+driver = "header-only"
+
+[dependencies]
+core = { registry = "cpx", version = "=0.1.0", public = true }
+
+[[targets]]
+name = "autodiff"
+kind = "header-only"
+public-headers = ["include"]
+dependencies = ["core"]
+
+[targets.export]
+cmake-package = "cpx_autodiff"
+cmake-targets = ["cpx_autodiff::autodiff"]
+pkg-config = ["cpx-autodiff"]

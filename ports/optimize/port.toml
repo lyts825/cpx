@@ -9,29 +9,30 @@ supports = [
 
 [port]
 name = "optimize"
-version = "0.2.0"
+version = "0.3.0"
 revision = 1
-description = "Bounded, discrete, gradient and multi-objective optimization, from genetic algorithms and annealing to CMA-ES, Adam and NSGA-II"
+description = "Bounded, discrete and multi-objective optimization with automatic or analytic gradients for projected descent and Adam"
 license-file = "NOTICE"
 abi = "cxx"
 edition = "c++17"
 
 [source]
 kind = "archive"
-sha256 = "aad641777d730ec5031311c68ffff244c4ac1e03f0db29797032eb536a45edd0"
-tree-sha256 = "4b94610fe7cf6e4966daab99586f3c8c9d7ff17f3460863390fefcecd15a0826"
+sha256 = "9f790a7257aade6bded49a597811794ba55a12daee4c9e92b102c98d9f6815ed"
+tree-sha256 = "42eda6617b845a388e2c0fef8687f2ba71519ac8198f1450a133666ccd3c9aeb"
 
 [build]
 driver = "header-only"
 
 [dependencies]
+autodiff = { registry = "cpx", version = "=0.1.0", public = true }
 core = { registry = "cpx", version = "=0.1.0", public = true }
 
 [[targets]]
 name = "optimize"
 kind = "header-only"
 public-headers = ["include"]
-dependencies = ["core"]
+dependencies = ["autodiff", "core"]
 
 [targets.export]
 cmake-package = "cpx_optimize"

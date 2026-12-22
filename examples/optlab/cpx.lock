@@ -1,9 +1,9 @@
 format = 2
-manifest-sha256 = 'af933181144d8a3aef6e49cd0f9f7b55580b0939b35c9b20c79726686870ca6c'
+manifest-sha256 = '5930c45c0267553d7d3d06a145750eabfe985e097b89495b68be85d77e89a596'
 
 [[registry]]
 name = 'cpx'
-snapshot-sha256 = '8984581a50dec609b85f3a75ea48918395248f696849317db31ebfe0bc385bf8'
+snapshot-sha256 = '4f8e09abf980ea3680f899d16a3bd648d938c2bed3ad1be2cddbca73857af696'
 kind = 'sparse'
 
 [[package]]
@@ -15,6 +15,14 @@ port-archive-sha256 = '9ce490e1547691418d4944265bfb93df19fcb87ac9194ff472dffc3e0
 patch-sha256 = []
 
 [[package]]
+id = 'cpx/autodiff@0.1.0#1'
+archive-sha256 = '7a0c82c24bad2c74ac1dcce59b92ac6a7bfaa2f4371b7030634e411e19ba341b'
+source-tree-sha256 = '5130b2918e821ac0da9a15b571d31b9841117447fa0b492ae7215fe4f8570fb8'
+port-tree-sha256 = '974ba3eedc73ffe1f3ba344d5dba947b76b8e4872c968a431d23518be7445b46'
+port-archive-sha256 = '7d262f82dec0c9724f9627691a817ee5a4e505b79ee514cfc52f2c611db403da'
+patch-sha256 = []
+
+[[package]]
 id = 'cpx/core@0.1.0#1'
 archive-sha256 = 'deb3522a67ca00a52d510682a748b22410e669ec6c7b7745189ae0700ffee024'
 source-tree-sha256 = 'cb5f5dc173fec7f7b6b652979468a78bd7216e7e134f25e3e442f8df38c822d7'
@@ -23,11 +31,11 @@ port-archive-sha256 = 'c0d7a4ea526e465510e7e0ccef25ef0072d21f788ea7614e4b1ca357f
 patch-sha256 = []
 
 [[package]]
-id = 'cpx/optimize@0.2.0#1'
-archive-sha256 = 'aad641777d730ec5031311c68ffff244c4ac1e03f0db29797032eb536a45edd0'
-source-tree-sha256 = '4b94610fe7cf6e4966daab99586f3c8c9d7ff17f3460863390fefcecd15a0826'
-port-tree-sha256 = '04feaa8cf0e1d3da8a0b3fc6cfdf2e4cddff2b05c3ed24f9de3b21d84dbec635'
-port-archive-sha256 = '6218c98c8da0b356e99a06b782358471fc0b3737a7a41ad04e3bbb9a733eaec0'
+id = 'cpx/optimize@0.3.0#1'
+archive-sha256 = '9f790a7257aade6bded49a597811794ba55a12daee4c9e92b102c98d9f6815ed'
+source-tree-sha256 = '42eda6617b845a388e2c0fef8687f2ba71519ac8198f1450a133666ccd3c9aeb'
+port-tree-sha256 = '12af5689dcca4961fbc55c552dfc8f37a6b36151434c7a162f7e8884a8010dec'
+port-archive-sha256 = '970b1445e333bee4352dc890d9c993139100ab69816e3b8317093a971a680f9b'
 patch-sha256 = []
 
 [[solution]]
@@ -47,7 +55,25 @@ features = []
 request = '=0.1.0'
 
 [[solution.edge]]
-from = 'cpx/optimize@0.2.0#1'
+from = 'cpx/autodiff@0.1.0#1'
+to = 'cpx/core@0.1.0#1'
+name = 'core'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/optimize@0.3.0#1'
+to = 'cpx/autodiff@0.1.0#1'
+name = 'autodiff'
+context = 'target'
+public = true
+features = []
+request = '=0.1.0'
+
+[[solution.edge]]
+from = 'cpx/optimize@0.3.0#1'
 to = 'cpx/core@0.1.0#1'
 name = 'core'
 context = 'target'
@@ -66,12 +92,12 @@ request = '^0.1.0'
 
 [[solution.edge]]
 from = 'workspace:optlab'
-to = 'cpx/optimize@0.2.0#1'
+to = 'cpx/optimize@0.3.0#1'
 name = 'optimize'
 context = 'target'
 public = false
 features = []
-request = '^0.2.0'
+request = '^0.3.0'
 
 [[solution]]
 domain = 'workspace:optlab/optlab'

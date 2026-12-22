@@ -9,7 +9,7 @@ supports = [
 
 [port]
 name = "algorithms"
-version = "0.5.0"
+version = "0.6.0"
 revision = 1
 description = "All portable cpx algorithms and data structures in one header"
 license-file = "NOTICE"
@@ -18,8 +18,8 @@ edition = "c++17"
 
 [source]
 kind = "archive"
-sha256 = "a6b8792216b3aa2be1e4c90582ee66e822440bfa04f5d884cf6decf2a5aec306"
-tree-sha256 = "ed22020d2946529799e9114ceb20179296e2192a7f00fede110b0c7a10708c81"
+sha256 = "8c041b16e32f2fb31700ab6ea4fb987e9be2750f46d9645e5c4006fe1d20c2e6"
+tree-sha256 = "2ab132e822213a02b76dbae9008e6b74d484aabc905252b4659069af39d7baac"
 
 [build]
 driver = "header-only"
@@ -27,6 +27,7 @@ driver = "header-only"
 [dependencies]
 algo = { registry = "cpx", version = "=0.1.0", public = true }
 assignment = { registry = "cpx", version = "=0.1.0", public = true }
+autodiff = { registry = "cpx", version = "=0.1.0", public = true }
 bits = { registry = "cpx", version = "=0.1.0", public = true }
 cache = { registry = "cpx", version = "=0.1.0", public = true }
 collections = { registry = "cpx", version = "=0.1.0", public = true }
@@ -45,7 +46,7 @@ match = { registry = "cpx", version = "=0.1.0", public = true }
 matrix = { registry = "cpx", version = "=0.1.0", public = true }
 merge = { registry = "cpx", version = "=0.1.0", public = true }
 number = { registry = "cpx", version = "=0.1.0", public = true }
-optimize = { registry = "cpx", version = "=0.2.0", public = true }
+optimize = { registry = "cpx", version = "=0.3.0", public = true }
 paths = { registry = "cpx", version = "=0.1.0", public = true }
 range = { registry = "cpx", version = "=0.1.0", public = true }
 rangeset = { registry = "cpx", version = "=0.1.0", public = true }
@@ -64,7 +65,7 @@ window = { registry = "cpx", version = "=0.1.0", public = true }
 name = "algorithms"
 kind = "header-only"
 public-headers = ["include"]
-dependencies = ["algo", "assignment", "bits", "cache", "collections", "combinatorics", "connectivity", "constraints", "diff", "dp", "ds", "forest", "geometry", "graph", "grid", "interval", "match", "matrix", "merge", "number", "optimize", "paths", "range", "rangeset", "schedule", "sequence", "spatial", "stats", "stream", "suffix", "timeline", "totals", "tree", "window"]
+dependencies = ["algo", "assignment", "autodiff", "bits", "cache", "collections", "combinatorics", "connectivity", "constraints", "diff", "dp", "ds", "forest", "geometry", "graph", "grid", "interval", "match", "matrix", "merge", "number", "optimize", "paths", "range", "rangeset", "schedule", "sequence", "spatial", "stats", "stream", "suffix", "timeline", "totals", "tree", "window"]
 
 [targets.export]
 cmake-package = "cpx_algorithms"

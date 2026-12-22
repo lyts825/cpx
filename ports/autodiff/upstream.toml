@@ -1,0 +1,8 @@
+kind = "local"
+notice = "NOTICE.library"
+include = [
+  "include/cpx/autodiff.hpp",
+  "include/cpx/autodiff_math.hpp",
+  "include/cpx/autodiff_scalar.hpp",
+]
+licenses = ["NOTICE"]

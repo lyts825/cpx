@@ -2,6 +2,7 @@
 
 #include <cpx/algo.hpp>
 #include <cpx/assignment.hpp>
+#include <cpx/autodiff.hpp>
 #include <cpx/bits.hpp>
 #include <cpx/cache.hpp>
 #include <cpx/collections.hpp>

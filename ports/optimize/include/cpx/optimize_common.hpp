@@ -128,7 +128,10 @@ public:
         if (!calls_) first_ = *v;
         ++calls_;
         if (!best_ || better(*v, value_)) {
-            best_.emplace(state);
+            // 连续优化常会在连续多步刷新最优值，沿用等长向量的存储空间。
+            // 自定义状态仍只要求可复制构造，不额外要求可赋值。
+            if constexpr (std::is_same_v<State, point>) best_ = state;
+            else best_.emplace(state);
             value_ = *v;
             improved_ = calls_;
         }
@@ -177,6 +180,12 @@ inline double interpolate(const bound& b, double u) {
     return (std::max)(b.lower, (std::min)(b.upper, x));
 }
 
+// 有界无导数算法与梯度算法共用区间校验。上下限相等表示固定坐标。
+inline bool valid_bound(const bound& b) {
+    return std::isfinite(b.lower) && std::isfinite(b.upper) && b.lower <= b.upper &&
+           (!b.initial || (std::isfinite(*b.initial) && *b.initial >= b.lower && *b.initial <= b.upper));
+}
+
 // Keep the coordinate transform independent of each solver and objective.
 // Reuse one full-size point for the duration of a synchronous search.
 class unit_box {
@@ -191,9 +200,7 @@ public:
         if (!valid(o) || domain_.empty()) return errc::invalid_argument;
         if (!fits(1, domain_.size(), o)) return errc::too_large;
         for (const auto& b : domain_) {
-            if (!std::isfinite(b.lower) || !std::isfinite(b.upper) || b.lower > b.upper ||
-                (b.initial && (!std::isfinite(*b.initial) || *b.initial < b.lower || *b.initial > b.upper)))
-                return errc::invalid_argument;
+            if (!valid_bound(b)) return errc::invalid_argument;
             if (b.lower < b.upper) {
                 free_.push_back(x.size());
                 start.push_back(normalized(b));
