@@ -83,7 +83,7 @@ cpx test --env-name portable --frozen --engine auto --jobs 3
 cpx-vm --engine interpreter guide.wasm
 ```
 
-自动选择只做估算。对于需要读文件的单线程应用，运行器可能查看首个已授权只读目录中至多 8 个条目的属性。估算时不读取文件内容，不跟随符号链接，也不递归。目录中有无关大文件时，可以手动指定引擎。详见[选择规则](../DESIGN.md#wasm-execution)和[本机实测](../PROJECT_STATUS.md)。
+自动选择只做估算。对于需要读文件的单线程应用，运行器可能查看首个已授权只读目录中至多 8 个条目的属性。估算时不读取文件内容，不跟随符号链接，也不递归。目录中有无关大文件时，可以手动指定引擎。详见[选择规则](DESIGN.md#wasm-execution)。
 
 编译器需要支持 SSE4.1 的 x86-64 处理器和可执行内存。编译器不可用时，单线程 `auto` 可在启动前回退到解释器。强制编译或运行多线程模块时会报告 `TARGET_UNSUPPORTED`。应用开始执行后，运行器不会切换引擎重试。`--inspect` 始终只校验模块。
 

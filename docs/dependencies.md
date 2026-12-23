@@ -161,7 +161,7 @@ retries = 2
 "https://sources.example.com/releases" = "https://mirror.example.com/releases"
 ```
 
-私有 CA 文件用于补充系统信任根，相对路径以配置文件所在目录为基准。代理默认使用环境设置，`proxy = "direct"` 可直连。Bearer 令牌只发往配置绑定的 HTTPS 来源，同源跳转才保留。镜像可提供首次求解所读的注册表元数据，应配置为你信任的来源。下载的配方与源码仍须通过摘要校验。[协议路径、对象限额和续传](../DESIGN.md#sparse-registry)
+私有 CA 文件用于补充系统信任根，相对路径以配置文件所在目录为基准。代理默认使用环境设置，`proxy = "direct"` 可直连。Bearer 令牌只发往配置绑定的 HTTPS 来源，同源跳转才保留。镜像可提供首次求解所读的注册表元数据，应配置为你信任的来源。下载的配方与源码仍须通过摘要校验。[协议路径、对象限额和续传](DESIGN.md#sparse-registry)
 
 <a id="patches"></a>
 

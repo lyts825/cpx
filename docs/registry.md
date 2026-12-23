@@ -86,7 +86,7 @@ cpx registry verify --registry-dir ./mirror
 
 需要覆盖上游文件时，把普通文件放入 `recipe/overlay/`，其中的路径相对于源码树根。需要补丁时，把文件放在 `recipe/patches/`，并在 `[source]` 中按顺序列出 `patches = ["fix.patch"]`。cpx 先合并 overlay，再应用配方补丁，以 `patched-tree-sha256` 固定结果。
 
-发布命令核对已填写的摘要，并在注册表中的配方副本补齐省略的源码树摘要。该命令读取本地输入。配置在线注册表后，构建可在摘要对象缺失时按配方的 `urls` 获取源码。[配方与锁格式](../DESIGN.md#manifests)
+发布命令核对已填写的摘要，并在注册表中的配方副本补齐省略的源码树摘要。该命令读取本地输入。配置在线注册表后，构建可在摘要对象缺失时按配方的 `urls` 获取源码。[配方与锁格式](DESIGN.md#manifests)
 
 <a id="single-headers"></a>
 
@@ -167,7 +167,7 @@ require-signature = true
 "<公钥的 64 位十六进制 SHA-256>" = "<原始 Ed25519 公钥的 Base64>"
 ```
 
-开启 `require-signature` 后，客户端要求受信签名通过验证。严格离线重放仍需要适用的信任配置和镜像内的验证材料。[签名协议](../DESIGN.md#registry-signatures)
+开启 `require-signature` 后，客户端要求受信签名通过验证。严格离线重放仍需要适用的信任配置和镜像内的验证材料。[签名协议](DESIGN.md#registry-signatures)
 
 <a id="revocation"></a>
 

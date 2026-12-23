@@ -13,6 +13,7 @@
   },
   "derived_runtime": {
     "filename": "libcpx-cxx.so",
+    "size": 1432288,
     "sha256": "4c515280738e03a42248d2a319e45f3a138689527858a39f928edded5c83f06e",
     "source": "runtime/linux-amd64/libcpx-cxx.so",
     "path": "cpx-runtime/libcpx-cxx.so",

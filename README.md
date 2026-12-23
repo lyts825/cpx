@@ -1,18 +1,16 @@
 # cpx
 
-cpx 是一个 C/C++ 命令行工具，负责管理依赖、构建、运行和测试。Windows x64 和 Linux x86_64 的完整版都内置原生工具链和离线库，新工程可以直接断网构建。
+cpx 是 Windows x64 和 Linux x86_64 上的 C/C++ 命令行工具。它用 `cpx.toml` 声明工程和依赖，用 `cpx.lock` 重放构建。完整版自带原生工具链和离线库，支持构建、运行、测试和 SDK 导出。
 
-[快速开始](#quick-start) · [命令速查](docs/commands.md) · [按错误码排查](docs/commands.md#troubleshooting) · [按任务查文档](#guides) · [应用库和示例](#libraries)
-
-本地个人开发版为 **3.0.0-dev.19**。需要签名共享编译缓存时，请切换到 [Team 版](https://github.com/lyts825/cpx/tree/team)。源码版本见 [`internal/version/VERSION`](internal/version/VERSION)。运行 `cpx version --json` 查看程序版本和主机平台。`edition` 为 `personal` 表示个人版，`team` 表示 Team 版。
-
-使用 [GitHub 公开版 1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0) 时，请查看[该版使用指南](https://github.com/lyts825/cpx/blob/4e56494aea91ce14338a61d66e415193d430b6b2/USAGE.md)。各版功能、提交和本机目录见[版本索引](CHANGELOG.md#versions)。
+[GitHub Releases](https://github.com/lyts825/cpx/releases) · [快速开始](#quick-start) · [使用指南](docs/USAGE.md) · [命令速查](docs/commands.md) · [版本记录](CHANGELOG.md)
 
 <a id="quick-start"></a>
 
-## 构建第一个工程
+## 安装并运行
 
-在完整版程序所在目录打开终端，按主机选择一组命令。请先确认 `hello` 目录尚不存在。仓库本地的成品位于 `dist/<软件版本>/`，只有源码时可先[构建 cpx](docs/release.md)。
+从 [GitHub Releases](https://github.com/lyts825/cpx/releases) 下载 `cpx-windows-amd64.exe` 或 `cpx-linux-amd64`，用同版的 `SHA256SUMS` 核对摘要。当前公开下载版为 [1.0.0](https://github.com/lyts825/cpx/releases/tag/v1.0.0)，使用细节见[该版指南](https://github.com/lyts825/cpx/blob/v1.0.0/USAGE.md)。在二进制所在目录打开终端，并确认 `hello` 目录尚未存在。
+
+本分支记录个人开发版。源码版本见 [`internal/version/VERSION`](internal/version/VERSION)，构建方式见[发行指南](docs/release.md#build)。需要共享编译缓存时，见 [Team 版](https://github.com/lyts825/cpx/tree/team)。
 
 ### Windows PowerShell
 
@@ -76,7 +74,7 @@ cd hello
 | 交付程序和库 | [分发应用](docs/sdk.md) · <a id="导出库与安装清单"></a><a id="声明-sdk-导出名"></a><a id="从上游-cmake-安装采集-sdk"></a>[导出 SDK](docs/sdk.md#export) · <a id="在另一个工程使用私有-sdk"></a>[私有 SDK](docs/sdk.md#private-sdk) · <a id="使用预编译库私有-sdk-和直连源码"></a><a id="binary-dependencies"></a><a id="选择签名预编译产物"></a><a id="发布预编译静态库和共享库"></a>[预编译库](docs/sdk.md#binary-dependencies) · <a id="直连带-cpx-清单的源码归档"></a>[源码归档](docs/sdk.md#source-archive) |
 | 维护注册表 | <a id="建立本地注册表"></a><a id="发布裸文件并合成-stb-实现"></a>[本地配方](docs/registry.md#local-registry) · <a id="从原生项目制包"></a>[从项目制包](docs/registry.md#package-project) · <a id="制作并签名静态注册表"></a><a id="pack-port"></a>[静态注册表](docs/registry.md#pack-port) · <a id="使用-ed25519-签名"></a>[签名](docs/registry.md#signing) · <a id="撤回配方和本机禁用"></a>[撤回](docs/registry.md#revocation) |
 | 迁移旧工程 | <a id="从-2x-迁移到-30"></a>[2.x → 3.0](docs/migration.md#from-2-x) · <a id="从-1x-迁移到-20"></a>[早期 1.x 命令](docs/migration.md#from-1-x) · <a id="从-070-迁移脚本"></a>[0.7 脚本](docs/migration.md#from-0-7) · <a id="迁移历史注册表"></a>[迁移旧源](docs/migration.md#registry) |
-| 构建和核验 cpx | <a id="从源码重建发行文件"></a>[从源码打包](docs/release.md#build) · <a id="发行签名和回归验收"></a>[签名与回归验收](docs/release.md#verification) · [设计说明](DESIGN.md) · [项目状态](PROJECT_STATUS.md) |
+| 构建和核验 cpx | <a id="从源码重建发行文件"></a>[从源码打包](docs/release.md#build) · <a id="发行签名和回归验收"></a>[签名与回归验收](docs/release.md#verification) · [设计说明](docs/DESIGN.md) |
 
 <a id="libraries"></a>
 
@@ -119,3 +117,7 @@ cpx run --frozen -- --week 2026-12-09 --format csv
 C++ 接口要求 C++17 或更新标准。`app`、`fs`、`task`、`embed`、`diag`、`fault` 和 `gen` 还提供同名 C 头文件。构建时，cpx 为程序或测试生成应用信息、Wasm 目录声明及资源索引。资源表 `[targets.assets]` 将数据嵌入程序，`assets = [...]` 将文件复制到分发目录。
 
 `project` 和 `test` 只在宿主上运行。需要构建 Wasm 的项目可将这两个依赖写进单文件脚本，参见 [release.cpp](examples/settings/release.cpp)。应用本身只依赖适用于目标平台的库。
+
+## 许可证
+
+项目源码采用 [MIT 许可证](LICENSE)。第三方组件的许可见 [发行许可清单](release/licenses/SOURCES.json)。

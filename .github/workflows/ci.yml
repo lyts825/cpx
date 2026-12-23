@@ -124,6 +124,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $output = Join-Path $env:RUNNER_TEMP 'native-release'
           python scripts/fetch_posix.py linux-amd64
+          python -B scripts/fetch_release_runtime.py
           python scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --platform windows-amd64 --dist $output
           $cpx = Join-Path $output 'cpx-windows-amd64.exe'
           $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
@@ -200,6 +201,7 @@ jobs:
           output="$RUNNER_TEMP/cpx-release"
           mkdir -p "$output"
           python3 scripts/fetch_posix.py linux-amd64
+          python3 -B scripts/fetch_release_runtime.py
           python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
           python3 scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --dist "$output"
           cd "$output"

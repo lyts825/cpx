@@ -329,6 +329,6 @@ cpx sync --ide-only --locked
 
 cpx 先完成生成和扫描，再按导入关系构建二进制模块接口（BMI）。当前 Windows LLVM-MinGW 和 Linux Zig 发行载荷使用编译器预处理，由 cpx 读取预处理输出中的命名模块声明。带经校验 `clang-scan-deps` 的 Clang 载荷可读取 P1689 格式。
 
-导入须有可见的模块提供者，模块重名和循环依赖会在编译前报告。导出的编译数据库为使用方记录实际的模块文件参数。[模块调度](../DESIGN.md#module-scheduling)
+导入须有可见的模块提供者，模块重名和循环依赖会在编译前报告。导出的编译数据库为使用方记录实际的模块文件参数。[模块调度](DESIGN.md#module-scheduling)
 
 也可以用 `cpx export --frozen -o ../sdk` 导出应用依赖的 `mathkit` 库。按[私有 SDK 用法](sdk.md#private-sdk)将应用依赖切换到导出的前缀，再运行 `cpx lock` 和 `cpx run --frozen`。安装前缀随库携带模块接口源文件及其 SHA-256。cpx 校验后为消费方构建 BMI，并链接 SDK 中已有的接口对象。

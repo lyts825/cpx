@@ -19,6 +19,7 @@ py -3 scripts/bootstrap_go.py
 .\.bootstrap\go\bin\go.exe mod download
 .\.bootstrap\go\bin\go.exe mod verify
 py -3 scripts/fetch_posix.py linux-amd64
+py -3 -B scripts/fetch_release_runtime.py
 py -3 scripts/package.py --platform windows-amd64 --fetch-windows --prepare
 py -3 scripts/make_registry.py --fetch
 py -3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross
@@ -31,6 +32,7 @@ python3 scripts/bootstrap_go.py
 ./.bootstrap/go/bin/go mod download
 ./.bootstrap/go/bin/go mod verify
 python3 scripts/fetch_posix.py linux-amd64
+python3 -B scripts/fetch_release_runtime.py
 python3 scripts/package.py --platform windows-amd64 --fetch-windows --prepare
 python3 scripts/make_registry.py --fetch
 python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross
@@ -46,7 +48,13 @@ python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-
 
 上游工具归档位于 `.bootstrap/`。Windows 交叉编译包还使用 Linux 的 Zig 归档和[固定的目标运行库](../release/cross.json)。
 
-在 Linux x86_64 上用 Python 3.12 或更高版本和 GNU objcopy 2.46 执行 `python3 scripts/prepare_linux_sysroot.py`，可生成并核对 `.bootstrap/cpx-linux-sysroot.tar`。仓库内的固定副本和 Linux 私有共享运行库位于 `release/runtime/linux-amd64/`。共享运行库可用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 重建。
+### Linux 运行时输入
+
+`cpx-linux-sysroot.tar` 和 `libcpx-cxx.so` 作为 [GitHub Releases](https://github.com/lyts825/cpx/releases) 附件分发。需要重建发行包时，将两份文件放到 `release/runtime/linux-amd64/`。也可以运行 `python3 -B scripts/fetch_release_runtime.py --release-tag <标签>`，从提供这两份附件的发行版下载。
+
+首次迁移期间，省略 `--release-tag` 会从固定的历史提交取得同一份输入。脚本复用已存在的本地文件，下载时验证长度和 SHA-256。打包脚本按 [`release/cross.json`](../release/cross.json) 和 [`release/linux-amd64.json`](../release/linux-amd64.json) 再次核对摘要。
+
+也可在 Linux x86_64 上重建。在配有 Python 3.12 或更高版本和 GNU objcopy 2.46 的环境中，用 `python3 scripts/prepare_linux_sysroot.py` 生成 `.bootstrap/cpx-linux-sysroot.tar`，再复制到上述目录。用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 重建共享库，并将通过校验的文件放入同一目录。
 
 制作脚本使用 `go.mod` 固定版本的纯 Go Zstandard 编码器。工具链原始归档、精选源码和 Go 模块备齐后，可断网重复制作。
 

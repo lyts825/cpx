@@ -13,3 +13,8 @@
 
 # Local Go test sources.
 /internal/**/*_test.go
+
+# Local project notes and verified release inputs.
+/PROJECT_STATUS.md
+/release/runtime/linux-amd64/cpx-linux-sysroot.tar
+/release/runtime/linux-amd64/libcpx-cxx.so
