@@ -50,9 +50,9 @@ python3 scripts/package.py --fetch-registry --fetch-wasi --with-wasi-sdk --with-
 
 ### Linux 运行时输入
 
-`cpx-linux-sysroot.tar` 和 `libcpx-cxx.so` 作为 [GitHub Releases](https://github.com/lyts825/cpx/releases) 附件分发。需要重建发行包时，将两份文件放到 `release/runtime/linux-amd64/`。也可以运行 `python3 -B scripts/fetch_release_runtime.py --release-tag <标签>`，从提供这两份附件的发行版下载。
+`cpx-linux-sysroot.tar` 和 `libcpx-cxx.so` 作为 [`linux-runtime-v1` Release](https://github.com/lyts825/cpx/releases/tag/linux-runtime-v1) 附件分发。运行 `python3 -B scripts/fetch_release_runtime.py` 下载到 `release/runtime/linux-amd64/`。从包含同一组文件的其他 Release 下载时，可指定 `--release-tag <标签>`。
 
-首次迁移期间，省略 `--release-tag` 会从固定的历史提交取得同一份输入。脚本复用已存在的本地文件，下载时验证长度和 SHA-256。打包脚本按 [`release/cross.json`](../release/cross.json) 和 [`release/linux-amd64.json`](../release/linux-amd64.json) 再次核对摘要。
+脚本验证已存在的本地文件和下载文件的长度及 SHA-256。打包脚本按 [`release/cross.json`](../release/cross.json) 和 [`release/linux-amd64.json`](../release/linux-amd64.json) 再次核对摘要。
 
 也可在 Linux x86_64 上重建。在配有 Python 3.12 或更高版本和 GNU objcopy 2.46 的环境中，用 `python3 scripts/prepare_linux_sysroot.py` 生成 `.bootstrap/cpx-linux-sysroot.tar`，再复制到上述目录。用 `python3 scripts/fetch_posix.py linux-amd64 --build-linux-runtime` 重建共享库，并将通过校验的文件放入同一目录。
 

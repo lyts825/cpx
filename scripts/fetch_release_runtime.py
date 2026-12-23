@@ -9,13 +9,13 @@ from urllib.parse import quote
 from package import ROOT, fetch_archive, sha256
 
 REPOSITORY = "lyts825/cpx"
-# Bootstrap packagers until these same bytes are available as release assets.
-BOOTSTRAP_REVISION = "b9b3acfb3d8cd639891dfc05be2c820a65d79399"
+RUNTIME_RELEASE_TAG = "linux-runtime-v1"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release-tag", help="download missing inputs from this GitHub release tag")
+    parser.add_argument("--release-tag", default=RUNTIME_RELEASE_TAG,
+                        help=f"download missing inputs from this GitHub release tag (default: {RUNTIME_RELEASE_TAG})")
     args = parser.parse_args()
 
     release = ROOT / "release"
@@ -28,11 +28,8 @@ def main():
                 if destination.stat().st_size != pin["size"] or sha256(destination) != pin["sha256"]:
                     raise ValueError(f"local input failed verification: {destination}")
             else:
-                if args.release_tag:
-                    tag = quote(args.release_tag, safe="")
-                    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{pin['filename']}"
-                else:
-                    url = f"https://raw.githubusercontent.com/{REPOSITORY}/{BOOTSTRAP_REVISION}/release/{pin['source']}"
+                tag = quote(args.release_tag or RUNTIME_RELEASE_TAG, safe="")
+                url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{pin['filename']}"
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 fetch_archive({**pin, "url": url}, destination)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
