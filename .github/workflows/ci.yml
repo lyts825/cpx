@@ -43,10 +43,10 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $cpx = Join-Path $env:RUNNER_TEMP 'kaede-smoke.exe'
+          $kaede = Join-Path $env:RUNNER_TEMP 'kaede-smoke.exe'
           $project = Join-Path $env:RUNNER_TEMP 'kaede-smoke'
           $cache = Join-Path $env:RUNNER_TEMP 'kaede-cache'
-          go build -o $cpx ./cmd/kaede
+          go build -o $kaede ./cmd/kaede
           go build -o (Join-Path $env:RUNNER_TEMP 'kaede-vm.exe') ./cmd/kaede-vm
           & $kaede init $project
           & $kaede lock --project $project --cache-dir $cache
@@ -126,7 +126,7 @@ jobs:
           python scripts/fetch_posix.py linux-amd64
           python -B scripts/fetch_release_runtime.py
           python scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --platform windows-amd64 --dist $output
-          $cpx = Join-Path $output 'kaede-windows-amd64.exe'
+          $kaede = Join-Path $output 'kaede-windows-amd64.exe'
           $env:KAEDE_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
           $project = Join-Path $env:RUNNER_TEMP 'native-app'
           & $kaede init $project --c --edition c17
@@ -170,7 +170,7 @@ jobs:
           $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
           & $kaede init $library --c --lib --edition c17
           & $kaede lock --project $library
-          $prefix = & $cpx export --project $library --frozen -o $sdk
+          $prefix = & $kaede export --project $library --frozen -o $sdk
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'share/cpx/install.json') -PathType Leaf)) {
             throw 'The packaged cpx SDK export did not create an installation manifest'
           }
