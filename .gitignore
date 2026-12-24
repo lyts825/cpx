@@ -1,14 +1,21 @@
 # Local build tools, immutable upstream archives and verification fixtures.
 /.bootstrap/
 /.qa/
-/.cpx/
-/examples/settings/.cpx/
+/.kaede/
+/examples/settings/.kaede/
 /examples/settings/store/
 /examples/settings/input/settings.db
-/examples/versiongen/.cpx/
-/examples/wordcount/.cpx/
+/examples/versiongen/.kaede/
+/examples/wordcount/.kaede/
 /examples/wordcount/out/report.txt
 /dist/
+
+# Keep pre-rename workspace caches local.
+/.cpx/
+/examples/ledger/.cpx/
+/examples/settings/.cpx/
+/examples/versiongen/.cpx/
+/examples/wordcount/.cpx/
 /scripts/__pycache__/
 
 # Local Go test sources.
@@ -18,3 +25,31 @@
 /PROJECT_STATUS.md
 /release/runtime/linux-amd64/cpx-linux-sysroot.tar
 /release/runtime/linux-amd64/libcpx-cxx.so
+
+# Local development documentation.
+/development-docs/
+/CHANGELOG.md
+/docs/**/*.md
+/docs/**/*.mdx
+/docs/**/*.rst
+/docs/**/*.adoc
+/examples/algokit/README.md
+/examples/algolab/README.md
+/examples/checkout/README.md
+/examples/ledger/README.md
+/examples/netnote/README.md
+/examples/optlab/README.md
+/examples/settings/README.md
+/examples/versiongen/README.md
+/examples/wordcount/README.md
+/examples/worklog/README.md
+/ports/ADVANCED.md
+/ports/ALGORITHMS.md
+/ports/AUTODIFF.md
+/ports/DAILY.md
+/ports/FAULT.md
+/ports/LIBRARIES.md
+/ports/NETWORK.md
+/ports/OPTIMIZE.md
+/ports/PRACTICAL.md
+/ports/README.md

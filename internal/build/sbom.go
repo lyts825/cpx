@@ -5,9 +5,9 @@ import (
 	"runtime/debug"
 	"slices"
 
-	"cpx/internal/model"
-	"cpx/internal/sbom"
-	"cpx/internal/wasigen"
+	"kaede/internal/model"
+	"kaede/internal/sbom"
+	"kaede/internal/wasigen"
 )
 
 // inventoryForBuild 根据实际参与构建的单元收集物料清单，锁图中未选中的目标不会进入清单。

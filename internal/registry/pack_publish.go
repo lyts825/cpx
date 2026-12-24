@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // sparseConfigName 从普通配置或签名信封负载提取仓库名，
@@ -54,7 +54,7 @@ func rejectConflictingSparsePublication(mirror, name string) error {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: existing sparse config: %w", err)
 	}
 	if registry == name {
-		return fmt.Errorf("USAGE: registry %q already uses the sparse format; use cpx registry pack", name)
+		return fmt.Errorf("USAGE: registry %q already uses the sparse format; use kaede registry pack", name)
 	}
 	return nil
 }
@@ -195,7 +195,7 @@ func (p *sparsePack) publishInto(ctx context.Context, root *os.Root, destination
 		if err != nil {
 			return PackPublication{}, err
 		}
-		return PackPublication{}, fmt.Errorf("USAGE: registry %q already uses the legacy format; use cpx registry publish or choose a new sparse registry directory", p.name)
+		return PackPublication{}, fmt.Errorf("USAGE: registry %q already uses the legacy format; use kaede registry publish or choose a new sparse registry directory", p.name)
 	}
 	port, err := prepareAuthorPort(ctx, work, p.options.Directory, p.options.Source, p)
 	if err != nil {

@@ -12,9 +12,9 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// LoadManifest 从工程根目录读取 cpx.toml，并按工程格式校验。
+// LoadManifest 从工程根目录读取 kaede.toml，并按工程格式校验。
 func LoadManifest(dir string) (*Manifest, error) {
-	return load(filepath.Join(dir, "cpx.toml"), ParseManifest)
+	return load(filepath.Join(dir, "kaede.toml"), ParseManifest)
 }
 
 // LoadPort 从配方目录读取 port.toml。配方对来源、修订号和驱动另有约束。

@@ -10,7 +10,7 @@ import (
 	"path"
 	"path/filepath"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // 补丁数量、输入文本和保留在内存中的修改结果分别计量，配方补丁与工作区补丁共用一组上限。

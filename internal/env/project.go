@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // Toolchain 记录环境实际使用的工具和默认参数。工具路径相对工具链根目录保存，

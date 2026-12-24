@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // renderEmbedded 将输入逐字节展开成 C 数组，按输出名与符号生成防重宏。

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 	"github.com/Masterminds/semver/v3"
 )
 

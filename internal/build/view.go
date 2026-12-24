@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
 )
 
 // 当前视图指针与各代实际目录分开保存。新目录只使用摘要前缀以缩短路径，复用时仍需核对内容。
@@ -25,7 +25,7 @@ func workspaceLease(ctx context.Context, root string, mode platform.LeaseMode) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	state := filepath.Join(root, ".cpx")
+	state := filepath.Join(root, ".kaede")
 	dir := filepath.Join(state, "leases")
 	if err := makeBuildDirectory(state); err != nil {
 		return nil, err
@@ -218,7 +218,7 @@ func PruneViews(ctx context.Context, root string, dry bool) (removed int, result
 	if err != nil {
 		return 0, err
 	}
-	state := filepath.Join(root, ".cpx")
+	state := filepath.Join(root, ".kaede")
 	views := filepath.Join(state, "view")
 	for _, dir := range []string{state, views} {
 		if ok, err := platform.DirectoryExists(dir); err != nil || !ok {
@@ -383,7 +383,7 @@ func Clean(ctx context.Context, root string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	state := filepath.Join(root, ".cpx")
+	state := filepath.Join(root, ".kaede")
 	if exists, err := platform.DirectoryExists(state); err != nil || !exists {
 		return err
 	}

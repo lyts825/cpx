@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // DirectRequest 描述按 URL 与原始摘要指定的直接依赖。
@@ -155,7 +155,7 @@ func (pkg *DirectPackage) Materialize(hold func(func() error)) (string, error) {
 	})
 }
 
-// readEmbedded 按归档逻辑布局选择根目录并读取 cpx.toml，验证包名和清单作用域。
+// readEmbedded 按归档逻辑布局选择根目录并读取 kaede.toml，验证包名和清单作用域。
 // 源码树与清单原文分别计算摘要。
 func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error {
 	var treePin string
@@ -174,20 +174,20 @@ func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error 
 		return err
 	}
 	pkg.pin.SourceTreeSHA256 = treeDigest(logical)
-	data, err := readMetadataFile(filepath.Join(stage, "tree"), "cpx.toml", maxSparsePortManifest)
+	data, err := readMetadataFile(filepath.Join(stage, "tree"), "kaede.toml", maxSparsePortManifest)
 	if err != nil {
-		return fmt.Errorf("ARTIFACT_UNTRUSTED: embedded cpx.toml: %w", err)
+		return fmt.Errorf("ARTIFACT_UNTRUSTED: embedded kaede.toml: %w", err)
 	}
 	manifest, err := model.ParseManifest(data)
 	if err != nil {
-		return fmt.Errorf("MANIFEST_INVALID: embedded cpx.toml for %s: %w", pkg.name, err)
+		return fmt.Errorf("MANIFEST_INVALID: embedded kaede.toml for %s: %w", pkg.name, err)
 	}
 	if manifest.Package.Name != pkg.name {
 		return fmt.Errorf("ARTIFACT_UNTRUSTED: direct dependency %s does not match the embedded package name", pkg.name)
 	}
 	// 下载得到的依赖不能替消费方声明仓库路由、工作区成员、覆盖规则或补丁策略。
 	if len(manifest.Registries)+len(manifest.Mirrors)+len(manifest.Workspace.Members)+len(manifest.Overrides)+len(manifest.Patches) != 0 {
-		return fmt.Errorf("MANIFEST_INVALID: embedded cpx.toml for %s must describe a standalone dependency", pkg.name)
+		return fmt.Errorf("MANIFEST_INVALID: embedded kaede.toml for %s must describe a standalone dependency", pkg.name)
 	}
 	pkg.Manifest, pkg.Version, pkg.Revision = manifest, manifest.Package.Version, 1
 	pkg.pin.ManifestSHA256 = digestBytes(data)
@@ -197,9 +197,9 @@ func (pkg *DirectPackage) readEmbedded(stage string, expected *DirectPin) error 
 // directArchiveRoot 只接受根部或唯一顶层目录中的常规清单。按原始条目类型判定，
 // 避免 Windows 的链接副本看起来像合法清单或目录。
 func directArchiveRoot(x *extractor, stage string) (int, error) {
-	if manifest, exists := x.entries["cpx.toml"]; exists {
+	if manifest, exists := x.entries["kaede.toml"]; exists {
 		if manifest.Kind != fileEntry {
-			return 0, fmt.Errorf("embedded cpx.toml must be a regular archive member")
+			return 0, fmt.Errorf("embedded kaede.toml must be a regular archive member")
 		}
 		return 0, nil
 	}
@@ -207,12 +207,12 @@ func directArchiveRoot(x *extractor, stage string) (int, error) {
 	for name := range x.entries {
 		first, _, _ := strings.Cut(name, "/")
 		if root != "" && root != first {
-			return 0, fmt.Errorf("direct archive requires cpx.toml at its root or in its only top-level directory")
+			return 0, fmt.Errorf("direct archive requires kaede.toml at its root or in its only top-level directory")
 		}
 		root = first
 	}
-	if x.entries[root].Kind != directoryEntry || x.entries[root+"/cpx.toml"].Kind != fileEntry {
-		return 0, fmt.Errorf("direct archive requires a regular embedded cpx.toml or a workspace port")
+	if x.entries[root].Kind != directoryEntry || x.entries[root+"/kaede.toml"].Kind != fileEntry {
+		return 0, fmt.Errorf("direct archive requires a regular embedded kaede.toml or a workspace port")
 	}
 	prefix := root + "/"
 	relative := make(tree, len(x.entries)-1)

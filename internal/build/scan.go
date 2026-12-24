@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
+	"kaede/internal/actioncache"
 )
 
 // undefinedMacroProbe 按需向实际编译器查询预定义宏，首次查询结果由后续调用共享。

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // Image 保存导入库名、搜索路径、装载标识和 glibc 版本需求。

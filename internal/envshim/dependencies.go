@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // driverLinks 识别仅查询、预处理、扫描和编译的驱动调用，

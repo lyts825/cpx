@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -39,7 +39,7 @@ func StageProjectDraft(ctx context.Context, dir, stage string, shared map[string
 		return ProjectDraft{}, err
 	}
 	defer root.Close()
-	manifest, err := boundedPatchFile(dir, "cpx.toml", 1<<20)
+	manifest, err := boundedPatchFile(dir, "kaede.toml", 1<<20)
 	if err != nil {
 		return ProjectDraft{}, err
 	}
@@ -260,7 +260,7 @@ func copyProjectFiles(ctx context.Context, root *os.Root, dest string, include, 
 			return err
 		}
 		switch strings.ToLower(path.Base(name)) {
-		case ".cpx", ".git", ".hg", ".svn", "build", "dist", "cpx.toml", "cpx.lock":
+		case ".kaede", ".git", ".hg", ".svn", "build", "dist", "kaede.toml", "kaede.lock":
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

@@ -17,7 +17,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // 分开限制仓库配置、单包索引和历史记录的字节数，避免一个大型索引耗尽全部元数据预算。

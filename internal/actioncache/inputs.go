@@ -161,7 +161,7 @@ func excludedPaths(a Action) []string {
 	if a.inputState != nil && a.inputState.excluded != nil {
 		return a.inputState.excluded
 	}
-	paths := []string{filepath.Join(a.Workspace, ".git"), filepath.Join(a.Workspace, ".cpx")}
+	paths := []string{filepath.Join(a.Workspace, ".git"), filepath.Join(a.Workspace, ".kaede")}
 	if a.CacheDir != "" && pathID(a.CacheDir) != pathID(a.Workspace) && under(a.Workspace, a.CacheDir) {
 		paths = append(paths, a.CacheDir)
 	}
@@ -376,7 +376,7 @@ func validateTree(a Action, root string, state treeState) (string, error) {
 // 即使文件不存在，也要跟踪这组名称的变化。
 func managementFile(name string) bool {
 	switch strings.ToLower(name) {
-	case "cpx.lock", "cpx.toml", "cpx-toolchain.toml", ".gitignore", ".gitattributes", ".editorconfig", "readme.md", "changelog.md", "project_status.md", "design.md", "agents.md":
+	case "kaede.lock", "kaede.toml", "kaede-toolchain.toml", ".gitignore", ".gitattributes", ".editorconfig", "readme.md", "changelog.md", "project_status.md", "design.md", "agents.md":
 		return true
 	}
 	return false

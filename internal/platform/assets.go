@@ -64,7 +64,7 @@ func AssetMatches(ctx context.Context, root *os.Root, patternPath string) (names
 			}
 			return nil
 		}
-		if strings.EqualFold(entry.Name(), ".git") || strings.EqualFold(entry.Name(), ".cpx") {
+		if strings.EqualFold(entry.Name(), ".git") || strings.EqualFold(entry.Name(), ".kaede") {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

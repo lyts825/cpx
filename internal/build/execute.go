@@ -13,9 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // executor 保存一次构建共享的工具环境、输入快照和缓存会话。
@@ -34,7 +34,7 @@ type executor struct {
 
 // logical 按目标平台、配置、运行库和构建单元构造稳定路径，避免随机暂存目录进入动作键。
 func (b executor) logical(p *plan, u *unit, file string) string {
-	return filepath.Join(b.opt.Root, ".cpx", "work", "actions", b.opt.Target, b.opt.Profile, p.runtime, stem(u), file)
+	return filepath.Join(b.opt.Root, ".kaede", "work", "actions", b.opt.Target, b.opt.Profile, p.runtime, stem(u), file)
 }
 
 // action 汇集编译、归档和链接共用的缓存参数。调用方再声明具体输入、输出和执行回调。

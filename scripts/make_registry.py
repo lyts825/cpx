@@ -298,10 +298,10 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
     with tempfile.TemporaryDirectory(prefix="cpx-site-") as tmp:
         work = Path(tmp)
         site = work / "site"
-        env = dict(os.environ, CPX_CACHE_DIR=str(work / "cache"))
-        env.pop("CPX_REGISTRY_DIR", None)
-        env.pop("CPX_MIRROR", None)
-        env.pop("CPX_REGISTRY_CONFIG", None)
+        env = dict(os.environ, KAEDE_CACHE_DIR=str(work / "cache"))
+        env.pop("KAEDE_REGISTRY_DIR", None)
+        env.pop("KAEDE_MIRROR", None)
+        env.pop("KAEDE_REGISTRY_CONFIG", None)
         # 隔离开发者的默认仓库与本机密钥配置，保证发布验证只使用此次指定的来源。
         env["APPDATA"] = env["XDG_CONFIG_HOME"] = str(work / "config")
 
@@ -346,7 +346,7 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
                     trust = work / "registries.toml"
                     trust.write_text('offline = true\n[registries.cpx]\nrequire-signature = true\n'
                                      f'[registries.cpx.trusted-keys]\n"{key_id}" = "{key}"\n', encoding="utf-8")
-                    env["CPX_REGISTRY_CONFIG"] = str(trust)
+                    env["KAEDE_REGISTRY_CONFIG"] = str(trust)
         if not names:
             raise ValueError("no cpx ports found")
         # 使用客户端独立配置的信任信息，分别验证目录镜像与最终 ZIP。
@@ -360,7 +360,7 @@ def build_site(cpx, downloads, fetch, bundle, output_dir=None, sign_key=None):
         # 且锁文件没有引入其他仓库。
         run("init", "consumer")
         run("add", *names, "--project", "consumer", "--offline", "--registry-dir", mirror)
-        lock = tomllib.loads((work / "consumer/cpx.lock").read_text(encoding="utf-8"))
+        lock = tomllib.loads((work / "consumer/kaede.lock").read_text(encoding="utf-8"))
         if {reg["name"] for reg in lock["registry"]} != {"cpx"}:
             raise ValueError("bundled dependencies must resolve entirely from cpx")
         if output_dir is not None:
@@ -413,7 +413,7 @@ def main():
         if not args.cpx:
             parser.error("--source cpx requires --cpx PATH")
         try:
-            build_site(args.cpx, args.downloads, args.fetch, args.bundle or dist / "cpx-registry.zip",
+            build_site(args.cpx, args.downloads, args.fetch, args.bundle or dist / "kaede-registry.zip",
                        args.output_dir or dist / "cpx-registry", args.sign_key)
         except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
             parser.exit(status=1, message=f"{error}\n")
@@ -421,7 +421,7 @@ def main():
     if args.sign_key or args.cpx:
         parser.error("--sign-key and --cpx require --source cpx")
     args.output_dir = args.output_dir or dist / "offline-registry"
-    args.bundle = args.bundle or dist / "cpx-offline-registry.zip"
+    args.bundle = args.bundle or dist / "kaede-offline-registry.zip"
 
     try:
         versions, files = [], {}

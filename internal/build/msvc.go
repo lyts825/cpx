@@ -2,7 +2,7 @@ package build
 
 import (
 	"cmp"
-	"cpx/internal/model"
+	"kaede/internal/model"
 	"fmt"
 	"os"
 	"path/filepath"

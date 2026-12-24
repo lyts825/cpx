@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // 默认超时和并发数适用于同一个传输实例。重定向次数和 ETag 长度另设硬上限。

@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/resolve"
-	"cpx/internal/timings"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/resolve"
+	"kaede/internal/timings"
+	"kaede/internal/toolchain"
 )
 
 // compilerBinding 保存一个工程在本机选择的编译器组合及当时验证的工具链摘要。
@@ -47,7 +47,7 @@ func compilerBindingPath(root string) (string, string, error) {
 		return project, "", nil
 	}
 	key := sha256.Sum256([]byte(toolchain.HostTarget() + "\x00" + project))
-	return project, filepath.Join(config, "cpx", "compilers", fmt.Sprintf("%x.json", key)), nil
+	return project, filepath.Join(config, "kaede", "compilers", fmt.Sprintf("%x.json", key)), nil
 }
 
 // readCompilerBinding 限量读取绑定记录并检查文件类型、格式与工程归属。缺失表示没有绑定，
@@ -77,7 +77,7 @@ func readCompilerBinding(project, file string) (*compilerBinding, error) {
 	}
 	var b compilerBinding
 	if len(data) > 65536 || json.Unmarshal(data, &b) != nil || b.Format != 1 || b.Project != project || b.Compiler.ID == "" || len(b.Digest) != 64 {
-		return nil, fmt.Errorf("COMPILER_BINDING_STALE: 本机编译器绑定记录无效，请运行 cpx compiler bind 或 cpx compiler unbind")
+		return nil, fmt.Errorf("COMPILER_BINDING_STALE: 本机编译器绑定记录无效，请运行 kaede compiler bind 或 kaede compiler unbind")
 	}
 	return &b, nil
 }
@@ -253,7 +253,7 @@ func probeLocalCompiler(ctx context.Context, root, cache, selector, target strin
 	if len(failures) > 0 {
 		return nil, fmt.Errorf("COMPILER_CHECK_FAILED: 未找到通过编译和链接自检的本机工具链\n%w", errors.Join(failures...))
 	}
-	return nil, withHint(fmt.Errorf("TOOLCHAIN_MISSING: 未找到本机编译器 %q（%s）", selector, cmp.Or(target, "当前主机")), "用 cpx compiler list 查看候选，或用 --compiler default 恢复默认选择")
+	return nil, withHint(fmt.Errorf("TOOLCHAIN_MISSING: 未找到本机编译器 %q（%s）", selector, cmp.Or(target, "当前主机")), "用 kaede compiler list 查看候选，或用 --compiler default 恢复默认选择")
 }
 
 // selectLocalCompiler 在目标解析前应用本次选择或本机工程绑定。
@@ -310,7 +310,7 @@ func (o *options) selectLocalCompiler(ctx context.Context, root string, opt *res
 			if errors.Is(err, toolchain.ErrUntrusted) || ctx.Err() != nil {
 				return err
 			}
-			return withHint(fmt.Errorf("COMPILER_BINDING_STALE: %s: %w", binding.Compiler.CC, err), "用 cpx compiler bind 重新检查并绑定，或用 cpx compiler unbind 解除绑定")
+			return withHint(fmt.Errorf("COMPILER_BINDING_STALE: %s: %w", binding.Compiler.CC, err), "用 kaede compiler bind 重新检查并绑定，或用 kaede compiler unbind 解除绑定")
 		}
 		if t.Version == "" {
 			t.Version = binding.Version

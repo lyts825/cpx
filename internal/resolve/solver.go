@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 	"github.com/Masterminds/semver/v3"
 )
 

@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/build"
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/toolchain"
-	"cpx/internal/wasirun"
+	"kaede/internal/build"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/toolchain"
+	"kaede/internal/wasirun"
 )
 
 // metadataResult 为外部工具提供带版本号的工作区和依赖图数据。
@@ -174,7 +174,7 @@ func runtimeMetadata(triple string, t metadataTarget, permissions *model.WASIPer
 	if permissions == nil {
 		permissions = &model.WASIPermissions{}
 	}
-	r := &metadataRuntime{Runner: "cpx-vm", ABI: wasirun.ABI, Permissions: permissions, Threads: triple == model.WASIThreadsTarget}
+	r := &metadataRuntime{Runner: "kaede-vm", ABI: wasirun.ABI, Permissions: permissions, Threads: triple == model.WASIThreadsTarget}
 	if t.Output != "" {
 		if st, err := os.Lstat(t.Output + ".json"); err == nil && st.Mode().IsRegular() {
 			r.Descriptor = t.Output + ".json"

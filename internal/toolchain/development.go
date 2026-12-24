@@ -1,8 +1,8 @@
-//go:build !cpx_bundle
+//go:build !kaede_bundle
 
 package toolchain
 
-// embeddedBundle 在未启用 cpx_bundle 的开发构建中保持为空，
+// embeddedBundle 在未启用 kaede_bundle 的开发构建中保持为空，
 // 使打开内置工具链的请求报告缺少发行资源。
 var embeddedBundle string
 

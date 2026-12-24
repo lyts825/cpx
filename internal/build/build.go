@@ -13,12 +13,12 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/sbom"
-	"cpx/internal/toolchain"
-	"cpx/internal/wasirun"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/sbom"
+	"kaede/internal/toolchain"
+	"kaede/internal/wasirun"
 )
 
 // Options 描述整次构建的目标、工具链、并发度和输出用途。
@@ -120,7 +120,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 		return nil, nil, err
 	}
 	if opt.CacheDir == "" {
-		opt.CacheDir = filepath.Join(opt.Root, ".cpx", "cache")
+		opt.CacheDir = filepath.Join(opt.Root, ".kaede", "cache")
 	}
 	opt.CacheDir, err = filepath.Abs(opt.CacheDir)
 	if err != nil {
@@ -170,7 +170,7 @@ func BuildLeasedContext(ctx context.Context, graphs []model.Graph, opt Options) 
 	}()
 	ctx, closeNativeTools := ownNativeGeneratorTools(ctx)
 	defer func() { resultErr = errors.Join(resultErr, closeNativeTools()) }()
-	state := filepath.Join(opt.Root, ".cpx")
+	state := filepath.Join(opt.Root, ".kaede")
 	work := filepath.Join(state, "work")
 	if len(graphs) == 0 && opt.SyncOnly {
 		return nil, closeBuild, syncIDE(ctx, opt, work, nil, nil)

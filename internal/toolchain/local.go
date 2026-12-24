@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // Candidate 记录一套完整的本机编译、归档和链接工具。发现阶段按路径识别，

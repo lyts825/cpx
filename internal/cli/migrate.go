@@ -7,15 +7,15 @@ import (
 	"io"
 	"strings"
 
-	"cpx/internal/platform"
-	"cpx/internal/resolve"
+	"kaede/internal/platform"
+	"kaede/internal/resolve"
 )
 
 // migrateRegistry 在共享缓存租约内生成或应用仓库迁移计划。默认从 curated 迁往 cpx，
 // 只有提供匹配的计划摘要时才提交清单与锁的变更。
 func migrateRegistry(ctx context.Context, o options, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) > 0 {
-		return usageError("用法  cpx registry migrate [选项]")
+		return usageError("用法  kaede registry migrate [选项]")
 	}
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
@@ -69,7 +69,7 @@ func migrateRegistry(ctx context.Context, o options, out, errOut io.Writer) (res
 	edges("-", report.RemovedEdges)
 	edges("+", report.AddedEdges)
 	if report.Applied {
-		b.WriteString("已更新清单与锁。使用 cpx env repair --verify 重建受影响的环境。\n")
+		b.WriteString("已更新清单与锁。使用 kaede env repair --verify 重建受影响的环境。\n")
 	} else {
 		fmt.Fprintf(&b, "确认后以相同选项再次运行，并追加 --apply %s\n", report.PlanSHA256)
 	}

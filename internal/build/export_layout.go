@@ -16,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/sbom"
-	"cpx/internal/sdkglue"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/sbom"
+	"kaede/internal/sdkglue"
 )
 
 // exportViewFiles 隔离构建视图中专供安装使用的文件，真正安装时会去掉这一层目录。
@@ -223,7 +223,7 @@ func (tree exportHeaderTree) walk(ctx context.Context, visit func(file, relative
 			return err
 		}
 		if entry.IsDir() {
-			if file != resolved && (entry.Name() == ".cpx" || entry.Name() == ".git") {
+			if file != resolved && (entry.Name() == ".kaede" || entry.Name() == ".git") {
 				return filepath.SkipDir
 			}
 			return nil

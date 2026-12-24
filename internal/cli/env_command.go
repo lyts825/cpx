@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"strings"
 
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // envCommand 分派环境查询、选择、校验、修复和激活脚本生成。
@@ -41,7 +41,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 		return useEnvironment(o, out)
 	}
 	if sub.name == "hook" && len(o.positional) != 1 || sub.name != "hook" && len(o.positional) != 0 {
-		return usageError("用法 cpx %s", sub.usage)
+		return usageError("用法 kaede %s", sub.usage)
 	}
 	if sub.name == "list" {
 		cache, err := cacheDirectory(o.values["cache-dir"])
@@ -81,7 +81,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 			return err
 		}
 		if info.Stale && o.showProgress() {
-			fmt.Fprintf(errOut, "warning[ENV_STALE]: %v，请运行 cpx env repair --verify\n", info.StaleReasons)
+			fmt.Fprintf(errOut, "warning[ENV_STALE]: %v，请运行 kaede env repair --verify\n", info.StaleReasons)
 		}
 		if o.values["json"] != "" {
 			return writeJSON(out, info)
@@ -139,7 +139,7 @@ func envCommand(ctx context.Context, cmd command, args []string, inv Invocation,
 func envExecute(ctx context.Context, name string, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) != 0 || name == "exec" && len(o.forward) == 0 {
 		cmd, _ := lookup(name)
-		return usageError("用法 cpx %s", cmd.usage)
+		return usageError("用法 kaede %s", cmd.usage)
 	}
 	var dest string
 	var err error
@@ -232,11 +232,11 @@ func environmentProgram(root, name string) (string, error) {
 	return exec.LookPath(name)
 }
 
-// environmentShell 优先采用 CPX_SHELL，未指定时逐个尝试平台默认程序。
+// environmentShell 优先采用 KAEDE_SHELL，未指定时逐个尝试平台默认程序。
 // 为 PowerShell 构造提示符时转义环境名称中的单引号。
 func environmentShell(m envshim.Metadata) (string, []string, error) {
 	var candidates []string
-	if shell := os.Getenv("CPX_SHELL"); shell != "" {
+	if shell := os.Getenv("KAEDE_SHELL"); shell != "" {
 		candidates = []string{shell}
 	} else if runtime.GOOS == "windows" {
 		candidates = []string{"pwsh", "powershell", os.Getenv("COMSPEC"), "cmd.exe"}
@@ -254,7 +254,7 @@ func environmentShell(m envshim.Metadata) (string, []string, error) {
 		switch strings.TrimSuffix(strings.ToLower(filepath.Base(tool)), ".exe") {
 		case "powershell", "pwsh":
 			prefix := strings.ReplaceAll("(cpx:"+m.Prompt+") ", "'", "''")
-			return tool, []string{"-NoLogo", "-NoExit", "-Command", "if (-not $env:CPX_ENV_DISABLE_PROMPT) { $global:_CPX_ORIGINAL_PROMPT = (Get-Item Function:prompt).ScriptBlock; function global:prompt { '" + prefix + "' + (& $global:_CPX_ORIGINAL_PROMPT) } }"}, nil
+			return tool, []string{"-NoLogo", "-NoExit", "-Command", "if (-not $env:KAEDE_ENV_DISABLE_PROMPT) { $global:_CPX_ORIGINAL_PROMPT = (Get-Item Function:prompt).ScriptBlock; function global:prompt { '" + prefix + "' + (& $global:_CPX_ORIGINAL_PROMPT) } }"}, nil
 		case "cmd":
 			return tool, []string{"/D"}, nil
 		}

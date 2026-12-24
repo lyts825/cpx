@@ -14,7 +14,7 @@ const (
 	ToolchainPath    = "/cpx-toolchain"
 	DependencyPath   = "/cpx-dep/"
 	StagingPath      = "/cpx-stage"
-	cachePath        = "/cpx-cache"
+	cachePath        = "/kaede-cache"
 	nativePathPrefix = "native:"
 )
 

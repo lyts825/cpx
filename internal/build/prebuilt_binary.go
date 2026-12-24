@@ -15,10 +15,10 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/bininspect"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/bininspect"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // prebuiltImage 将运行时文件的装载名、已验证的磁盘路径与解析出的二进制信息关联起来。

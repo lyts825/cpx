@@ -17,7 +17,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // Config 汇集工程路由、用户设置和发行版内置的信任配置。这里只保存凭据对应的环境变量名，
@@ -91,9 +91,9 @@ var officialRegistryURL, officialRegistryKey string
 func LoadConfig(project *model.Manifest) (Config, error) {
 	userPath := ""
 	if dir, err := os.UserConfigDir(); err == nil {
-		userPath = filepath.Join(dir, "cpx", "registries.toml")
+		userPath = filepath.Join(dir, "kaede", "registries.toml")
 	}
-	return loadRegistryConfig(project, userPath, os.Getenv("CPX_REGISTRY_CONFIG"), os.Getenv("CPX_MIRROR"), os.Getenv("CPX_REGISTRY_DIR"))
+	return loadRegistryConfig(project, userPath, os.Getenv("KAEDE_REGISTRY_CONFIG"), os.Getenv("KAEDE_MIRROR"), os.Getenv("KAEDE_REGISTRY_DIR"))
 }
 
 // loadRegistryConfig 以发行版默认值为起点叠加各层设置。
@@ -125,10 +125,10 @@ func loadRegistryConfig(project *model.Manifest, userPath, overridePath, mirror,
 	if mirror != "" {
 		from, to, ok := strings.Cut(mirror, "=")
 		if !ok {
-			return Config{}, fmt.Errorf("CPX_MIRROR must specify a FROM=TO URL prefix mapping")
+			return Config{}, fmt.Errorf("KAEDE_MIRROR must specify a FROM=TO URL prefix mapping")
 		}
 		if err := mergeRegistryRoutes(config.Registries, mirrors, nil, map[string]string{from: to}); err != nil {
-			return Config{}, fmt.Errorf("CPX_MIRROR: %w", err)
+			return Config{}, fmt.Errorf("KAEDE_MIRROR: %w", err)
 		}
 	}
 	if err := model.ValidateRegistryRoutes(config.Registries, nil); err != nil {

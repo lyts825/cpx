@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 

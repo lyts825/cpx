@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // MetadataFile 是环境的根元数据文件，也是发布事务最后切换的标记。
@@ -281,7 +281,7 @@ func readLimit(file string, limit int64) ([]byte, error) {
 
 // CacheDir 按环境变量、记录的缓存位置和平台默认目录的顺序定位缓存。
 func (m Metadata) CacheDir() string {
-	if dir := os.Getenv("CPX_CACHE_DIR"); dir != "" {
+	if dir := os.Getenv("KAEDE_CACHE_DIR"); dir != "" {
 		return dir
 	}
 	if m.Toolchain.CacheDir != "" {

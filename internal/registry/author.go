@@ -14,8 +14,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // Publication 汇总一次配方发布的仓库、快照、包身份与可选的修改后源码树摘要，
@@ -112,7 +112,7 @@ func prepareAuthorPort(ctx context.Context, work, recipeDir, source string, pack
 	}
 	var prepared preparedPort
 	if pack == nil && (draft.Build.Driver == "prebuilt" || len(draft.Artifacts) != 0) {
-		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with cpx registry pack")
+		return preparedPort{}, fmt.Errorf("USAGE: publish prebuilt recipes with kaede registry pack")
 	}
 	if pack != nil && (draft.Build.Driver == "prebuilt" || len(draft.Artifacts) != 0) {
 		if draft.Build.Driver == "native" && pack.key == nil {
@@ -398,7 +398,7 @@ func writeDirectoryZIP(ctx context.Context, source, destination string) error {
 		}
 		// 这里比较相对根目录的完整路径，只排除顶层的版本库与构建状态，
 		// 避免无意打包开发机的本地状态。
-		if name == ".git" || name == ".cpx" {
+		if name == ".git" || name == ".kaede" {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

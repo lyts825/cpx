@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // YankOptions 指定要撤回或恢复的精确配方修订。未传 Apply 时只计算预览，

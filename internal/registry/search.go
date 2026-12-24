@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // SearchPage 以包名为分页单位。同一仓库同一包下的所有匹配修订保留在同一页，

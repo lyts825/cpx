@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"time"
 
-	"cpx/internal/platform"
-	"cpx/internal/version"
+	"kaede/internal/platform"
+	"kaede/internal/version"
 )
 
 // daemonCommand 按缓存目录选取本机服务端点。serve 在当前进程监听，
@@ -33,7 +33,7 @@ func daemonCommand(ctx context.Context, parent command, args []string, inv Invoc
 		return nil
 	}
 	if len(o.positional) > 0 {
-		return usageError("用法 cpx %s", sub.usage)
+		return usageError("用法 kaede %s", sub.usage)
 	}
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {
@@ -134,10 +134,10 @@ func (e daemonEndpoint) start(ctx context.Context, exe string) (daemonStatus, er
 			if active, err := e.status(ctx, "status"); err == nil && active.Running {
 				return active, nil
 			}
-			return status, fmt.Errorf("常驻服务启动失败（%v），可执行 cpx daemon serve 查看原因", reason)
+			return status, fmt.Errorf("常驻服务启动失败（%v），可执行 kaede daemon serve 查看原因", reason)
 		case <-timer.C:
 			_ = cmd.Process.Kill()
-			return status, fmt.Errorf("常驻服务启动超时，请执行 cpx daemon serve 查看原因")
+			return status, fmt.Errorf("常驻服务启动超时，请执行 kaede daemon serve 查看原因")
 		case <-ctx.Done():
 			_ = cmd.Process.Kill()
 			return status, ctx.Err()
@@ -167,7 +167,7 @@ func daemonBuildCommand(ctx context.Context, inv Invocation, o options, out, err
 	req := daemonRequest{Operation: "build", Args: inv.Args[1:], Dir: dir, Environment: daemonEnvironment(), Identity: identity, Color: inv.Color, DiagnosticJSON: inv.JSON, ResultJSON: inv.ResultJSON}
 	r, err := e.call(ctx, req, out, errOut)
 	if errors.Is(err, errDaemonStopped) {
-		return withHint(phase("DAEMON_UNAVAILABLE", err), "先用相同的缓存目录运行 cpx daemon start，或去掉 --daemon 进行普通构建")
+		return withHint(phase("DAEMON_UNAVAILABLE", err), "先用相同的缓存目录运行 kaede daemon start，或去掉 --daemon 进行普通构建")
 	}
 	if r.Code == "" && err != nil {
 		return phase("DAEMON_UNAVAILABLE", err)

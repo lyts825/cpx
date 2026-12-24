@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
-	"cpx/internal/timings"
+	"kaede/internal/platform"
+	"kaede/internal/timings"
 )
 
 // Input 表示原生命令的一个输入。LogicalPath 让临时文件能以稳定名称参与计算，

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
@@ -53,7 +53,7 @@ func (m *migrationRequest) edits(root string, data, originalLock []byte) (*manif
 		return nil, err
 	}
 	if w.hash != lock.ManifestSHA256 || !hasSolutions(lock, w.jobs) {
-		return nil, fmt.Errorf("LOCK_STALE: refresh cpx.lock with the original registry before migration")
+		return nil, fmt.Errorf("LOCK_STALE: refresh kaede.lock with the original registry before migration")
 	}
 	for name := range w.manifest.Patches {
 		if strings.HasPrefix(name, m.from+"/") {
@@ -63,7 +63,7 @@ func (m *migrationRequest) edits(root string, data, originalLock []byte) (*manif
 	origins := lockedOrigins(lock)
 	var first *manifestEdit
 	for _, dir := range sortedKeys(w.members) {
-		name := relative(root, filepath.Join(dir, "cpx.toml"))
+		name := relative(root, filepath.Join(dir, "kaede.toml"))
 		path, err := checkedEditPath(root, name)
 		if err != nil {
 			return nil, err

@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // cABIPlan 保存 C ABI 合约的公开头路径、规范化摘要、预期导出符号和分配函数对应的释放函数。

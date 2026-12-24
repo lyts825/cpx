@@ -14,8 +14,8 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/platform"
-	"cpx/internal/sbom"
+	"kaede/internal/platform"
+	"kaede/internal/sbom"
 )
 
 // 导出根目录用独立标记声明归属，每个安装代再用清单逐项记录文件。
@@ -180,9 +180,9 @@ func (s *exportSnapshot) destination(prefix string) (string, error) {
 			return "", err
 		}
 		if dir == s.opt.Root {
-			managedExport = exportWithin(filepath.Join(root, ".cpx", "export"), abs)
+			managedExport = exportWithin(filepath.Join(root, ".kaede", "export"), abs)
 		}
-		if exportWithin(abs, root) || (!managedExport && exportWithin(filepath.Join(root, ".cpx"), abs)) || exportWithin(filepath.Join(root, ".git"), abs) {
+		if exportWithin(abs, root) || (!managedExport && exportWithin(filepath.Join(root, ".kaede"), abs)) || exportWithin(filepath.Join(root, ".git"), abs) {
 			return "", fmt.Errorf("export prefix %q would replace a source directory or enter its managed state", prefix)
 		}
 	}

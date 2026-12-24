@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // 复用平台层的目标三元组，让清单条件、求解矩阵与工具链选择使用同一套平台标识。

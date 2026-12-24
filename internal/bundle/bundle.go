@@ -17,9 +17,9 @@ import (
 	"sort"
 	"strings"
 
-	"cpx/internal/build"
-	platformfs "cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/build"
+	platformfs "kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // binaryInfo 保存从本机二进制格式提取的导入、装载搜索路径、库标识、glibc 版本需求及签名存在标志。

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // ZigCacheDir 按工具链身份划分受相同租约保护的 Zig 缓存。非标准摘要形式的 ID 先散列，

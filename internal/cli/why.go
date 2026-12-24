@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // whyStep 描述引入路径上的一步，保留来源节点和完整依赖边，以便追溯每一层声明的要求。

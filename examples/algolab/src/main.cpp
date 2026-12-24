@@ -1,4 +1,5 @@
 // algolab 将日程、列表和网络事件转换为 cpx 各算法库的输入。
+// algolab converts schedules, lists, and network events into inputs for various cpx algorithm libraries.
 #include <cpx/algorithms.hpp>
 #include <cpx/process_args.hpp>
 #include <charconv>
@@ -16,6 +17,8 @@ using arguments = std::vector<std::string>;
 using cpx::errc;
 using cpx::result;
 
+// 命令行帮助与用法说明。
+// Command-line usage text printed on invalid arguments.
 constexpr auto usage =
     "Usage: algolab rooms [--] START:END ...\n"
     "       algolab gap [--] START:END WIDTH [BUSY_START:BUSY_END ...]\n"
@@ -26,6 +29,8 @@ constexpr auto usage =
     "       algolab rect BINARY_ROW ...\n"
     "       algolab links N [add:U:V|del:U:V|ask:U:V|size:U|count] ...\n";
 
+// integer 使用 std::from_chars 严格解析完整 token 为整数类型 T，不接受尾随字符或空白。
+// Strictly parses the entire token into integer type T via std::from_chars, rejecting trailing characters or whitespace.
 template<class T>
 bool integer(std::string_view token, T& value) {
     if (token.empty()) return false;
@@ -35,6 +40,8 @@ bool integer(std::string_view token, T& value) {
 }
 
 // 保留空字段，以便拒绝尾随分隔符和缺失的数字。
+// split 按指定分隔符切分字符串并保留空字段，便于检测尾随分隔符或缺失数值。
+// Splits a string on separator while keeping empty fields so trailing delimiters and missing numbers are rejected.
 std::vector<std::string_view> split(std::string_view s, char separator = ':') {
     std::vector<std::string_view> fields;
     for (;;) {
@@ -45,12 +52,16 @@ std::vector<std::string_view> split(std::string_view s, char separator = ':') {
     }
 }
 
+// bounds 解析形如 "FIRST:LAST" 的二元整数区间边界。
+// Parses a two-field integer bound pair formatted as "FIRST:LAST".
 template<class T>
 bool bounds(std::string_view text, T& first, T& last) {
     const auto fields = split(text);
     return fields.size() == 2 && integer(fields[0], first) && integer(fields[1], last);
 }
 
+// rooms 解析会议/任务时间区间并计算所需最少房间数及各任务分配的房间编号。
+// Parses job intervals and computes the minimum number of rooms plus assigned room IDs.
 result<void> rooms(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<cpx::schedule::interval> jobs(args.size() - 1);
@@ -64,6 +75,8 @@ result<void> rooms(const arguments& args) {
     return {};
 }
 
+// gap 在指定时间范围和已占用区间集合中查找首个长度为 WIDTH 的空闲槽位。
+// Finds the earliest free slot of length WIDTH within [start, end) avoiding busy intervals.
 result<void> gap(const arguments& args) {
     std::int64_t start, end;
     std::uint64_t width;
@@ -80,6 +93,8 @@ result<void> gap(const arguments& args) {
     return {};
 }
 
+// plan 解析任务工期与带可选滞后时间的依赖关系，求解关键路径、总工期与各任务松弛时间。
+// Parses task durations and dependency edges (with optional lag) to compute the critical path, finish time, and slack.
 result<void> plan(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<std::int64_t> duration;
@@ -88,6 +103,8 @@ result<void> plan(const arguments& args) {
         if (!integer(field, value)) return errc::invalid_argument;
         duration.push_back(value);
     }
+    // 解析 BEFORE:AFTER[:LAG] 形式的依赖边。
+    // Parse dependency constraints formatted as BEFORE:AFTER[:LAG].
     std::vector<cpx::schedule::dependency> deps;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto f = split(args[i]);
@@ -107,6 +124,8 @@ result<void> plan(const arguments& args) {
     return {};
 }
 
+// window 在整数序列中查找元素之和至少达到 TARGET 的最短连续子数组。
+// Finds the shortest contiguous subarray whose sum is at least TARGET.
 result<void> window(const arguments& args) {
     std::int64_t target;
     if (args.size() < 3 || !integer(args[1], target)) return errc::invalid_argument;
@@ -119,6 +138,8 @@ result<void> window(const arguments& args) {
     return {};
 }
 
+// move_items 使用支持区间剪切/插入的索引序列将 [FIRST, LAST) 移动到目标位置 DEST。
+// Moves the slice [FIRST, LAST) to destination index DEST using an indexed sequence structure.
 result<void> move_items(const arguments& args) {
     std::size_t first, last, dest;
     if (args.size() < 4 || !bounds(args[1], first, last) || !integer(args[2], dest))
@@ -133,6 +154,7 @@ result<void> move_items(const arguments& args) {
 }
 
 // 每个参数是一个完整的词条，中文及含空格的条目都可以作为一个单位比较。
+// diff 计算旧列表与新列表之间的最小编辑脚本；每个 CLI 参数都视作独立的完整条目（支持中文和空格）。
 result<void> diff(const arguments& args) {
     std::size_t count;
     if (args.size() < 2 || !integer(args[1], count) || count > args.size() - 2)
@@ -148,6 +170,8 @@ result<void> diff(const arguments& args) {
     return {};
 }
 
+// rect 解析 0/1 字符矩阵并计算全为 1 的最大子矩形及其行列范围。
+// Parses a binary 0/1 matrix and finds the largest all-1s rectangle with its row/column bounds.
 result<void> rect(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     cpx::matrix::mask cells(args.size() - 1);
@@ -165,11 +189,14 @@ result<void> rect(const arguments& args) {
     return {};
 }
 
+// links 离线处理动态图的加边、删边与连通性查询事件序列并输出查询结果。
+// Evaluates an offline timeline of dynamic-graph edge additions, removals, and connectivity queries.
 result<void> links(const arguments& args) {
     using namespace cpx::timeline;
     std::size_t vertices;
     if (args.size() < 3 || !integer(args[1], vertices)) return errc::invalid_argument;
     // 限制命令行输入可触发的内存分配。
+    // Cap vertex count to bound memory allocation triggered by CLI input.
     if (vertices > 1'000'000) return errc::too_large;
     std::vector<event> events;
     for (std::size_t i = 2; i < args.size(); ++i) {
@@ -194,6 +221,8 @@ result<void> links(const arguments& args) {
     return {};
 }
 
+// run 分发各算法子命令；无参调用时运行内置 rooms 示例以便快速演示。
+// Dispatches subcommands; runs a built-in rooms example when invoked without arguments.
 result<void> run(const arguments& args) {
     if (args.empty()) return rooms({"rooms", "1:4", "2:5", "4:7", "7:9"});
     if (args[0] == "rooms") return rooms(args);
@@ -207,8 +236,10 @@ result<void> run(const arguments& args) {
     return errc::invalid_argument;
 }
 
-} // namespace
+} // namespace (匿名命名空间结束 / end anonymous namespace)
 
+// main 解析参数并将业务错误（无解、超限、环/无效删边）映射到退出码 1，语法错误映射到退出码 2。
+// Entry point mapping infeasible/limit/invalid-data errors to exit code 1 and CLI syntax errors to exit code 2.
 int main(int argc, char** argv) {
     auto args = cpx::args::parse_main(argc, argv, {});
     if (args) {

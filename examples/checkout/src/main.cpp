@@ -18,24 +18,24 @@ amount parse_amount(const char* field, const char* input) {
     if (!input) return cpx::fail(checkout_errc::missing_discount);
     auto value = cpx::fault::from_result(money::parse(input));
     if (!value) {
-        return CPX_FAIL(checkout_errc::invalid_amount)
+        return KAEDE_FAIL(checkout_errc::invalid_amount)
             .context("Expected an exact amount in cents").field("argument", field)
             .cause(value.error());
     }
     if (value->units() < 0) {
-        return CPX_FAIL(checkout_errc::invalid_amount)
+        return KAEDE_FAIL(checkout_errc::invalid_amount)
             .context("Amount must be nonnegative").field("argument", field);
     }
     return *value;
 }
 
 cpx::outcome<money, checkout_errc, cpx::errc> total(const char* price, const char* discount) {
-    CPX_TRY(base, parse_amount("price", price));
-    CPX_TRY(off, parse_amount("discount", discount)
+    KAEDE_TRY(base, parse_amount("price", price));
+    KAEDE_TRY(off, parse_amount("discount", discount)
         .recover<checkout_errc::missing_discount>([] { return money{}; }));
     if (off.units() > base.units())
-        return CPX_FAIL(checkout_errc::excessive_discount).context("Discount exceeds price");
-    CPX_TRY(due, cpx::fault::from_result(base.subtract(off)));
+        return KAEDE_FAIL(checkout_errc::excessive_discount).context("Discount exceeds price");
+    KAEDE_TRY(due, cpx::fault::from_result(base.subtract(off)));
     return due;
 }
 

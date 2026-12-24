@@ -16,8 +16,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // PackOptions 指定发布到静态稀疏仓库的本地配方、源码、预编译产物、目录和可选签名密钥位置。
@@ -60,7 +60,7 @@ type sparsePack struct {
 // 调用结束后清理工作目录与本次读取的私钥。
 func PackPort(ctx context.Context, options PackOptions) (_ PackPublication, resultErr error) {
 	if options.RegistryDir == "" || options.Directory == "" {
-		return PackPublication{}, fmt.Errorf("USAGE: packing a port requires a recipe and --registry-dir or CPX_REGISTRY_DIR")
+		return PackPublication{}, fmt.Errorf("USAGE: packing a port requires a recipe and --registry-dir or KAEDE_REGISTRY_DIR")
 	}
 	if options.RegistryName != "" && !isRegistryName(options.RegistryName) {
 		return PackPublication{}, fmt.Errorf("USAGE: invalid registry name %q", options.RegistryName)

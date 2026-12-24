@@ -15,16 +15,16 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // 使用保留宏区分基线探测与依赖扫描，缺失头文件的探测另设依赖目标名，
 // 便于读取扫描结果时识别。
 const (
-	probeBaseline      = "CPX_INTERNAL_PROBE_BASELINE"
-	probeScan          = "CPX_INTERNAL_PROBE_SCAN"
+	probeBaseline      = "KAEDE_INTERNAL_PROBE_BASELINE"
+	probeScan          = "KAEDE_INTERNAL_PROBE_SCAN"
 	probeMissingTarget = "cpx-probe-missing"
 )
 

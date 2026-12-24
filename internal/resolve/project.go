@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
 )
 
 // BuildCommit 在同一工作区写锁内发布求解结果和构建视图。传入 nil 只提交锁文件，
@@ -139,10 +139,10 @@ func AddDependency(root, spec string, opt Options, dep DependencyOptions) error 
 // 只读或冻结模式无法同步更新锁文件，因此在编辑前拒绝。
 func AddDependencies(root string, specs []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked || opt.Frozen {
-		return fmt.Errorf("LOCK_INVALID: cpx add requires a writable lock file")
+		return fmt.Errorf("LOCK_INVALID: kaede add requires a writable lock file")
 	}
 	if len(specs) == 0 && edit.Path == "" {
-		return fmt.Errorf("USAGE: cpx add requires at least one package or --path")
+		return fmt.Errorf("USAGE: kaede add requires at least one package or --path")
 	}
 	if len(specs) > 1 && edit.Path != "" {
 		return fmt.Errorf("USAGE: --path can add only one dependency")
@@ -165,10 +165,10 @@ func RemoveDependencies(root string, names []string, opt Options, pkg string) er
 // 先确认请求非空并且允许更新锁文件。
 func RemoveDependenciesWithOptions(root string, names []string, opt Options, edit DependencyOptions) error {
 	if opt.Locked || opt.Frozen {
-		return fmt.Errorf("LOCK_INVALID: cpx remove requires a writable lock file")
+		return fmt.Errorf("LOCK_INVALID: kaede remove requires a writable lock file")
 	}
 	if len(names) == 0 {
-		return fmt.Errorf("USAGE: cpx remove requires at least one dependency name")
+		return fmt.Errorf("USAGE: kaede remove requires at least one dependency name")
 	}
 	_, err := run(root, opt, removeDependency, dependencyMutation{specs: names, opt: edit})
 	return err
@@ -197,7 +197,7 @@ func run(root string, opt Options, action projectAction, mutation dependencyMuta
 	upgrades := upgradeTargets(opt)
 	if opt.Upgrade || len(upgrades) != 0 {
 		if action != refreshProject || opt.Locked || opt.Frozen || opt.Upgrade && len(upgrades) != 0 {
-			return nil, fmt.Errorf("USAGE: choose either --upgrade or --upgrade-package with cpx lock without --locked or --frozen")
+			return nil, fmt.Errorf("USAGE: choose either --upgrade or --upgrade-package with kaede lock without --locked or --frozen")
 		}
 		for _, pkg := range upgrades {
 			if !model.ValidName(pkg) {
@@ -235,8 +235,8 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	if err := checkTransaction(root, readOnly || allowTemporary); err != nil {
 		return nil, err
 	}
-	manifestPath := filepath.Join(root, "cpx.toml")
-	lockPath := filepath.Join(root, "cpx.lock")
+	manifestPath := filepath.Join(root, "kaede.toml")
+	lockPath := filepath.Join(root, "kaede.lock")
 	beforeManifest, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return nil, err
@@ -274,7 +274,7 @@ func runOnce(root string, opt Options, action projectAction, mutation dependency
 	oldLock, lockErr := parseLock(beforeLock)
 	// 冻结模式不凭当前清单摘要直接判定过期，后面仍要核对锁定方案与可信元数据。
 	if lockErr == nil && oldLock.ManifestSHA256 != w.hash && !opt.Frozen {
-		lockErr = fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx lock")
+		lockErr = fmt.Errorf("LOCK_STALE: kaede.lock does not match resolution inputs; run kaede lock")
 	}
 	jobs := w.jobs
 	temporary := false
@@ -510,11 +510,11 @@ func confirmWorkspaceInputs(w *workspace, manifest []byte, edit *manifestEdit) e
 	return confirmWorkspacePatchFiles(w)
 }
 
-// registryCacheDir 依次采用调用方显式设置、CPX_CACHE_DIR 和系统默认目录。
+// registryCacheDir 依次采用调用方显式设置、KAEDE_CACHE_DIR 和系统默认目录。
 func registryCacheDir(opt Options) (string, error) {
 	cache := opt.CacheDir
 	if cache == "" {
-		if supplied := os.Getenv("CPX_CACHE_DIR"); supplied != "" {
+		if supplied := os.Getenv("KAEDE_CACHE_DIR"); supplied != "" {
 			cache = supplied
 		} else {
 			return platform.DefaultCacheDir()
@@ -592,7 +592,7 @@ func resolveJobs(w *workspace, store *registry.Store, jobs []job, old *lockFile,
 		previous := old.matching(j)
 		if locked {
 			if previous == nil {
-				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run cpx lock", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
+				return nil, nil, fmt.Errorf("LOCK_SOLUTION_MISSING: %s host=%s target=%s features=%v conditions=%v; run kaede lock", j.domain, j.row.Host, j.row.Target, j.row.RootFeatures, j.row.Conditions)
 			}
 			s.pinned = old
 		}

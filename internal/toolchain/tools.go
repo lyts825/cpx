@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // 安装完成标记与租约标记都绑定发行摘要。关键文件按固定大小分块校验，工具索引另设大小上限。
@@ -267,7 +267,7 @@ func OpenFrom(ctx context.Context, cacheDir, target string, verifyFull bool, sou
 		return nil, fmt.Errorf("toolchain target %q is unavailable on %s", target, host)
 	}
 	if target == host && embeddedBundle == "" && embeddedIndex == "" && embeddedTree == "" {
-		return nil, errors.New("this cpx build has no embedded C/C++ toolchain. Use the cpx release executable for your platform")
+		return nil, errors.New("this kaede build has no embedded C/C++ toolchain. Use the Kaede release executable for your platform")
 	}
 	metadata, err := readIndex(target)
 	if err != nil {
@@ -328,7 +328,7 @@ func OpenFrom(ctx context.Context, cacheDir, target string, verifyFull bool, sou
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %v. Run cpx compiler repair --target %s to reinstall %s", ErrUntrusted, err, target, root)
+			return nil, fmt.Errorf("%w: %v. Run kaede compiler repair --target %s to reinstall %s", ErrUntrusted, err, target, root)
 		}
 		tools := metadata.tools(root)
 		if metadata.Flavor == "llvm-mingw" && tools.ClangResourceDir == "" {

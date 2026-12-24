@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // offlineIndex 汇总一个已锁定仓库的快照身份和实际需要导出的版本，

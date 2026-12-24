@@ -1,4 +1,4 @@
-//go:build cpx_bundle
+//go:build kaede_bundle
 
 package toolchain
 

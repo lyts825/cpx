@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"cpx/internal/timings"
+	"kaede/internal/timings"
 	"golang.org/x/sys/unix"
 )
 

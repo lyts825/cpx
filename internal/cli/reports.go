@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 
-	"cpx/internal/build"
-	"cpx/internal/resolve"
-	"cpx/internal/toolchain"
+	"kaede/internal/build"
+	"kaede/internal/resolve"
+	"kaede/internal/toolchain"
 )
 
 // writeJSON 以带结尾换行的一条 JSON 值输出命令结果，并将编码或写入失败返回给命令入口。
@@ -101,7 +101,7 @@ func writeLockResult(out, errOut io.Writer, o options, path string, report resol
 		writeResolutionSummary(errOut, o.color, report, checkOnly)
 		if o.values["dry-run"] != "" {
 			if report.LockChanged {
-				fmt.Fprintln(errOut, "预演发现锁文件变更，未写入 cpx.lock")
+				fmt.Fprintln(errOut, "预演发现锁文件变更，未写入 kaede.lock")
 			} else {
 				fmt.Fprintln(errOut, "预演未发现锁文件变更")
 			}

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // crossBundleSHA256 分别固定交叉编译归档、工具索引和完整目录树的 SHA-256，
@@ -70,7 +70,7 @@ type Source struct {
 // 返回的读取流由调用方关闭。
 func (s Source) open(ctx context.Context, target string, size int64) (io.ReadCloser, error) {
 	name := archiveName(target)
-	location := cmp.Or(s.Location, os.Getenv("CPX_TOOLCHAIN_SOURCE"))
+	location := cmp.Or(s.Location, os.Getenv("KAEDE_TOOLCHAIN_SOURCE"))
 	if location == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -80,7 +80,7 @@ func (s Source) open(ctx context.Context, target string, size int64) (io.ReadClo
 	}
 	if strings.Contains(location, "://") {
 		if !s.Fetch {
-			return nil, fmt.Errorf("OFFLINE_OBJECT_MISSING: %s requires cpx compiler prepare --target %s --fetch", name, target)
+			return nil, fmt.Errorf("OFFLINE_OBJECT_MISSING: %s requires kaede compiler prepare --target %s --fetch", name, target)
 		}
 		base, err := url.Parse(location)
 		if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
@@ -114,7 +114,7 @@ func (s Source) open(ctx context.Context, target string, size int64) (io.ReadClo
 	}
 	info, err := os.Stat(location)
 	if err != nil {
-		return nil, fmt.Errorf("TOOLCHAIN_MISSING: %s. Use cpx compiler prepare --target %s --source <directory> or --source <https-url> --fetch: %w", name, target, err)
+		return nil, fmt.Errorf("TOOLCHAIN_MISSING: %s. Use kaede compiler prepare --target %s --source <directory> or --source <https-url> --fetch: %w", name, target, err)
 	}
 	if !info.Mode().IsRegular() || info.Size() != size {
 		return nil, fmt.Errorf("%w: expected a %d-byte toolchain archive at %s", ErrUntrusted, size, location)

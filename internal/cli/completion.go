@@ -9,7 +9,7 @@ import (
 // completionCommand 按指定 Shell 生成补全脚本并写入输出流，由用户选择安装位置或加载方式。
 func completionCommand(args []string, out io.Writer) error {
 	if len(args) != 1 {
-		return usageError("用法  cpx generate-shell-completion <powershell|bash|zsh|fish>")
+		return usageError("用法  kaede generate-shell-completion <powershell|bash|zsh|fish>")
 	}
 	switch strings.ToLower(args[0]) {
 	case "powershell", "pwsh":
@@ -45,8 +45,8 @@ func commandOptionList(cmd command) []string {
 // 按命令名或“命令 子命令”组合查找当前可用的选项。
 func writePowerShellCompletion(w io.Writer) error {
 	var b strings.Builder
-	b.WriteString("# cpx PowerShell completion\n")
-	b.WriteString("Register-ArgumentCompleter -Native -CommandName cpx -ScriptBlock {\n")
+	b.WriteString("# kaede PowerShell completion\n")
+	b.WriteString("Register-ArgumentCompleter -Native -CommandName kaede -ScriptBlock {\n")
 	b.WriteString("    param($wordToComplete, $commandAst, $cursorPosition)\n")
 	b.WriteString("    $tokens = $commandAst.CommandElements | ForEach-Object { $_.Extent.Text }\n")
 	b.WriteString("    $topCommands = @(\n")
@@ -88,7 +88,7 @@ func writePowerShellCompletion(w io.Writer) error {
 	}
 	b.WriteString("    }\n")
 	// 命令表和选项表已嵌入脚本。补全时直接读取 PowerShell 解析出的命令元素，
-	// 无需另起 cpx 进程。
+	// 无需另起 kaede 进程。
 	b.WriteString(`    if ($tokens.Count -le 1 -or ($tokens.Count -eq 2 -and $wordToComplete -ne '')) {
         $topCommands | Where-Object { $_.Name -like "$wordToComplete*" } | ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_.Name, $_.Name, 'ParameterValue', $_.Desc)
@@ -125,8 +125,8 @@ func writeBashCompletion(w io.Writer) error {
 	for _, cmd := range commands {
 		topNames = append(topNames, cmd.name)
 	}
-	b.WriteString("# cpx Bash completion\n")
-	b.WriteString("_cpx_completions() {\n")
+	b.WriteString("# kaede Bash completion\n")
+	b.WriteString("_kaede_completions() {\n")
 	b.WriteString("    local cur prev cmd sub\n")
 	b.WriteString("    cur=\"${COMP_WORDS[COMP_CWORD]}\"\n")
 	b.WriteString("    cmd=\"${COMP_WORDS[1]}\"\n")
@@ -154,7 +154,7 @@ func writeBashCompletion(w io.Writer) error {
 		}
 		fmt.Fprintf(&b, "        %s) COMPREPLY=($(compgen -W \"%s\" -- \"$cur\")) ;;\n", cmd.name, strings.Join(commandOptionList(cmd), " "))
 	}
-	b.WriteString("    esac\n}\ncomplete -F _cpx_completions -o default cpx\n")
+	b.WriteString("    esac\n}\ncomplete -F _kaede_completions -o default kaede\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -162,7 +162,7 @@ func writeBashCompletion(w io.Writer) error {
 // writeZshCompletion 生成 Zsh 的分层补全状态机，命令和子命令都带有来自帮助表的描述。
 func writeZshCompletion(w io.Writer) error {
 	var b strings.Builder
-	b.WriteString("#compdef cpx\n\n_cpx() {\n")
+	b.WriteString("#compdef kaede\n\n_kaede() {\n")
 	b.WriteString("    local -a commands\n    commands=(\n")
 	for _, cmd := range commands {
 		fmt.Fprintf(&b, "        '%s:%s'\n", cmd.name, strings.ReplaceAll(cmd.description, "'", "''"))
@@ -193,7 +193,7 @@ func writeZshCompletion(w io.Writer) error {
 		}
 		fmt.Fprintf(&b, "                %s) %s ;;\n", cmd.name, zshArguments(cmd))
 	}
-	b.WriteString("            esac ;;\n    esac\n}\n_cpx \"$@\"\n")
+	b.WriteString("            esac ;;\n    esac\n}\n_kaede \"$@\"\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -222,17 +222,17 @@ func zshArguments(cmd command) string {
 // 仅在相应命令和子命令已经出现时提供其专属选项。
 func writeFishCompletion(w io.Writer) error {
 	var b strings.Builder
-	b.WriteString("# cpx Fish completion\n")
-	b.WriteString("complete -c cpx -s h -l help\n")
-	b.WriteString("complete -c cpx -n '__fish_use_subcommand' -s V -l version\n")
-	b.WriteString("complete -c cpx -n '__fish_use_subcommand' -l licenses\n")
-	b.WriteString("complete -c cpx -l color -r -a 'auto always never'\n")
-	b.WriteString("complete -c cpx -l diagnostic-format -r -a json\n")
+	b.WriteString("# kaede Fish completion\n")
+	b.WriteString("complete -c kaede -s h -l help\n")
+	b.WriteString("complete -c kaede -n '__fish_use_subcommand' -s V -l version\n")
+	b.WriteString("complete -c kaede -n '__fish_use_subcommand' -l licenses\n")
+	b.WriteString("complete -c kaede -l color -r -a 'auto always never'\n")
+	b.WriteString("complete -c kaede -l diagnostic-format -r -a json\n")
 	for _, cmd := range commands {
-		fmt.Fprintf(&b, "complete -c cpx -n '__fish_use_subcommand' -a %s -d %q\n", cmd.name, cmd.description)
+		fmt.Fprintf(&b, "complete -c kaede -n '__fish_use_subcommand' -a %s -d %q\n", cmd.name, cmd.description)
 		if len(cmd.subcommands) != 0 {
 			for _, sub := range cmd.subcommands {
-				fmt.Fprintf(&b, "complete -c cpx -n '__fish_seen_subcommand_from %s; and not __fish_seen_subcommand_from %s' -a %s -d %q\n",
+				fmt.Fprintf(&b, "complete -c kaede -n '__fish_seen_subcommand_from %s; and not __fish_seen_subcommand_from %s' -a %s -d %q\n",
 					cmd.name, strings.Join(subcommandNames(cmd), " "), sub.name, sub.description)
 				for key := range strings.FieldsSeq(sub.flags) {
 					spec := optionSpecs[key]
@@ -243,7 +243,7 @@ func writeFishCompletion(w io.Writer) error {
 					if optionTakesValue(sub, key) {
 						short += " -r"
 					}
-					fmt.Fprintf(&b, "complete -c cpx -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s'%s -l %s -d %q\n",
+					fmt.Fprintf(&b, "complete -c kaede -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s'%s -l %s -d %q\n",
 						cmd.name, sub.name, short, key, spec.description)
 				}
 			}
@@ -258,7 +258,7 @@ func writeFishCompletion(w io.Writer) error {
 			if optionTakesValue(cmd, key) {
 				short += " -r"
 			}
-			fmt.Fprintf(&b, "complete -c cpx -n '__fish_seen_subcommand_from %s'%s -l %s -d %q\n",
+			fmt.Fprintf(&b, "complete -c kaede -n '__fish_seen_subcommand_from %s'%s -l %s -d %q\n",
 				cmd.name, short, key, spec.description)
 		}
 	}

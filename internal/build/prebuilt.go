@@ -12,9 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/toolchain"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/toolchain"
 )
 
 // prebuiltUnit 将单个预编译组件与 SDK 文件清单、消费方要求的 C ABI 合约绑定。

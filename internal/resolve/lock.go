@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 	"github.com/Masterminds/semver/v3"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -97,13 +97,13 @@ type edgeLock struct {
 func parseLock(data []byte) (*lockFile, error) {
 	var lock lockFile
 	if len(data) == 0 {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock is absent or empty; run cpx lock")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: kaede.lock is absent or empty; run kaede lock")
 	}
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&lock); err != nil {
-		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock: %w", err)
+		return nil, fmt.Errorf("LOCK_INVALID: kaede.lock: %w", err)
 	}
 	if (lock.Format != 1 && lock.Format != lockFormat) || !digestValid(lock.ManifestSHA256) {
-		return nil, fmt.Errorf("LOCK_INVALID: cpx.lock has an unsupported format or invalid manifest SHA-256")
+		return nil, fmt.Errorf("LOCK_INVALID: kaede.lock has an unsupported format or invalid manifest SHA-256")
 	}
 	registries := make(map[string]registryLock)
 	for _, snapshot := range lock.Registries {

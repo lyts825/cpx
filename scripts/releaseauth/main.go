@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"cpx/internal/registry"
-	"cpx/internal/version"
+	"kaede/internal/registry"
+	"kaede/internal/version"
 )
 
 // main 按子命令区分密钥来源。签名读取外部私钥文件，验签要求调用方独立提供公钥，

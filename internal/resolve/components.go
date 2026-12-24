@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // checkDependencyTargets 按每条入边的组件要求核对候选，

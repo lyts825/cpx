@@ -17,20 +17,20 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/build"
-	"cpx/internal/bundle"
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/notices"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
-	"cpx/internal/resolve"
-	"cpx/internal/timings"
-	"cpx/internal/toolchain"
-	"cpx/internal/version"
-	"cpx/internal/wasirun"
+	"kaede/internal/actioncache"
+	"kaede/internal/build"
+	"kaede/internal/bundle"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/notices"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
+	"kaede/internal/resolve"
+	"kaede/internal/timings"
+	"kaede/internal/toolchain"
+	"kaede/internal/version"
+	"kaede/internal/wasirun"
 )
 
 // phaseError 为底层未带诊断码的错误记录失败阶段。保留原始错误链，
@@ -264,7 +264,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	}
 	if name == "version" {
 		if len(o.positional) != 0 {
-			return usageError("用法  cpx %s", cmd.usage)
+			return usageError("用法  kaede %s", cmd.usage)
 		}
 		if o.values["json"] != "" {
 			return writeJSON(out, map[string]string{
@@ -273,7 +273,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 				"host":    toolchain.HostTarget(),
 			})
 		}
-		_, err := fmt.Fprintf(out, "cpx %s (%s)\n", version.String(), toolchain.HostTarget())
+		_, err := fmt.Fprintf(out, "kaede %s (%s)\n", version.String(), toolchain.HostTarget())
 		return err
 	}
 	switch name {
@@ -302,13 +302,13 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	// 脚本自带依赖声明。先分流脚本的编辑与运行命令，避免要求脚本所在目录必须有工程清单。
 	if (name == "add" || name == "remove") && o.values["script"] != "" {
 		if name == "add" && len(o.positional) == 0 && o.values["path"] == "" {
-			return usageError("用法  cpx %s", cmd.usage)
+			return usageError("用法  kaede %s", cmd.usage)
 		}
 		if name == "add" && o.values["path"] != "" && len(o.positional) > 1 {
 			return usageError("--path 一次只能添加一个本地包")
 		}
 		if name == "remove" && len(o.positional) == 0 {
-			return usageError("用法  cpx %s", cmd.usage)
+			return usageError("用法  kaede %s", cmd.usage)
 		}
 		return editScriptDependenciesCommand(name, o, out, errOut)
 	}
@@ -324,7 +324,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		if len(o.with) != 0 || o.values["edition"] != "" {
 			return withHint(
 				usageError("--with 和 --edition 仅用于单文件 C/C++ 脚本模式"),
-				"示例：`cpx run --with curated/fmt hello.cpp`",
+				"示例：`kaede run --with curated/fmt hello.cpp`",
 			)
 		}
 	}
@@ -351,7 +351,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		}
 	}
 	if !valid {
-		return usageError("用法  cpx %s", cmd.usage)
+		return usageError("用法  kaede %s", cmd.usage)
 	}
 
 	switch name {
@@ -366,7 +366,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 		return usageError("metadata 需要 --format-version 1 或 2")
 	}
 	if name == "build" && o.values["sbom"] != "" && o.values["bundle"] == "" {
-		return usageError("--sbom 需要同时指定 --bundle（导出库物料清单请使用 cpx export -o <目录> --sbom）")
+		return usageError("--sbom 需要同时指定 --bundle（导出库物料清单请使用 kaede export -o <目录> --sbom）")
 	}
 	if name == "lock" {
 		if err := validateLockOptions(o); err != nil {
@@ -422,8 +422,8 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 			}
 			return buildCMakeProject(ctx, name, entry.source, inv.Executable, o, out, errOut)
 		case model.BuildSystemCMakeExternal:
-			return withHint(usageError("cpx %s 仅支持 cpx 和 cmake-native", name),
-				"用 `cpx compiler configure --mode cmake-external` 配置外部构建，或本次加 `--cmake` 由 cpx 原生构建")
+			return withHint(usageError("kaede %s 仅支持 cpx 和 cmake-native", name),
+				"用 `kaede compiler configure --mode cmake-external` 配置外部构建，或本次加 `--cmake` 由 cpx 原生构建")
 		}
 		root, activeMember = entry.root, entry.member
 	} else {
@@ -432,18 +432,18 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 
 	if err != nil {
 		// 仅在没有显式工程且确实未发现工程时回退到激活的独立环境。损坏的工程不能被环境回退掩盖。
-		if dependencyEdit && o.values["project"] == "" && errors.Is(err, errNoProject) && os.Getenv("CPX_ENV") != "" {
-			return standaloneEnvDependencyCommand(ctx, os.Getenv("CPX_ENV"), name, o, inv.Executable, out, errOut)
+		if dependencyEdit && o.values["project"] == "" && errors.Is(err, errNoProject) && os.Getenv("KAEDE_ENV") != "" {
+			return standaloneEnvDependencyCommand(ctx, os.Getenv("KAEDE_ENV"), name, o, inv.Executable, out, errOut)
 		}
 		return err
 	}
 	if len(o.cmakeDefinitions) != 0 {
 		return usageError("-D 仅用于 CMake 原生构建；同时存在两种工程文件时请加 --cmake")
 	}
-	if active := os.Getenv("CPX_ENV"); dependencyEdit && active != "" && o.showProgress() {
+	if active := os.Getenv("KAEDE_ENV"); dependencyEdit && active != "" && o.showProgress() {
 		m, err := envshim.LoadMetadata(active)
 		if err == nil && (m.Kind != "project" || !strings.EqualFold(filepath.Join(active, filepath.FromSlash(m.ProjectRoot)), root)) {
-			fmt.Fprintf(errOut, "warning[ENV_STALE]: 本次操作使用工程清单 %s\n", filepath.Join(root, "cpx.toml"))
+			fmt.Fprintf(errOut, "warning[ENV_STALE]: 本次操作使用工程清单 %s\n", filepath.Join(root, "kaede.toml"))
 		}
 	}
 	// 未指定命名环境的 explain 直接读取历史记录，即使当前清单损坏也应能解释上次构建。
@@ -512,7 +512,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 	if opt.Target != "" && !model.SupportedTarget(opt.Target) {
 		return fmt.Errorf("TARGET_UNSUPPORTED: %s", opt.Target)
 	}
-	lock := filepath.Join(root, "cpx.lock")
+	lock := filepath.Join(root, "kaede.lock")
 	switch name {
 	case "fetch":
 		return checkInputs(ctx, root, "", opt, o, out)
@@ -608,7 +608,7 @@ func (inv Invocation) RunContext(ctx context.Context, out, errOut io.Writer) (re
 // resolveOptions 将 CLI 选项转换为解析器输入。显式仓库目录优先于环境变量，
 // 进入解析器之前固定成绝对路径。
 func (o options) resolveOptions(ctx context.Context, cache string) (resolve.Options, error) {
-	dir := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
+	dir := cmp.Or(o.values["registry-dir"], os.Getenv("KAEDE_REGISTRY_DIR"))
 	if dir != "" {
 		absolute, err := filepath.Abs(dir)
 		if err != nil {
@@ -695,7 +695,7 @@ func initCommand(o options, out, errOut io.Writer) error {
 			if rel == "" {
 				rel = filepath.Base(file)
 			}
-			fmt.Fprintf(errOut, "  %s 运行 `cpx run %s` 即可直接编译执行\n", ui.boldCyan("hint:"), rel)
+			fmt.Fprintf(errOut, "  %s 运行 `kaede run %s` 即可直接编译执行\n", ui.boldCyan("hint:"), rel)
 		}
 		return nil
 	}
@@ -712,9 +712,9 @@ func initCommand(o options, out, errOut io.Writer) error {
 		return err
 	}
 	if o.showProgress() {
-		next := "cpx run"
+		next := "kaede run"
 		if template.kind != "bin" {
-			next = "cpx test"
+			next = "kaede test"
 		}
 		if template.portable {
 			next += " --env-name portable"
@@ -758,7 +758,7 @@ func validateExportOptions(o options) (string, error) {
 	if output == "" && offlineMirror == "" {
 		return "", withHint(
 			usageError("export 需要指定 -o/--output <目录> 或 --offline-mirror <路径>"),
-			"导出库 SDK：`cpx export -o ../sdk`；导出离线注册表镜像：`cpx export --offline-mirror ./offline.zip`",
+			"导出库 SDK：`kaede export -o ../sdk`；导出离线注册表镜像：`kaede export --offline-mirror ./offline.zip`",
 		)
 	}
 	if output != "" && offlineMirror != "" {
@@ -1032,7 +1032,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 			targets = append(targets, pkg+"/"+graph.TargetName)
 		}
 		slices.Sort(targets)
-		return usageError("多个目标匹配（%s），请指定完整目标名，例如 cpx %s %s", strings.Join(slices.Compact(targets), "、"), name, targets[0])
+		return usageError("多个目标匹配（%s），请指定完整目标名，例如 kaede %s %s", strings.Join(slices.Compact(targets), "、"), name, targets[0])
 	}
 	target := graphs[0].Target
 	defer func() {
@@ -1044,7 +1044,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		return fmt.Errorf("TARGET_RESOURCE_MISSING: 当前发行文件提供 %s 工具链，请在 %s 主机上构建", toolchain.HostTarget(), target)
 	}
 	if toolchain.IsCross(target) && (name == "run" || name == "test" && o.values["no-run"] == "") {
-		return fmt.Errorf("TARGET_UNSUPPORTED: %s 产物无法在当前主机上运行，请使用 cpx build 或 cpx test --no-run", target)
+		return fmt.Errorf("TARGET_UNSUPPORTED: %s 产物无法在当前主机上运行，请使用 kaede build 或 kaede test --no-run", target)
 	}
 	if err := ctx.Err(); err != nil {
 		return phase("BUILD_FAILED", err)
@@ -1153,7 +1153,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		_, err = fmt.Fprintln(out, installed)
 		return err
 	case "deps-only":
-		idePath := filepath.Join(root, ".cpx", "ide", "compile_commands.json")
+		idePath := filepath.Join(root, ".kaede", "ide", "compile_commands.json")
 		if autoIDE {
 			report.Path = idePath
 		}
@@ -1170,7 +1170,7 @@ func buildCommand(ctx context.Context, name, mode, root, executable string, o op
 		}
 		return nil
 	case "ide-only":
-		report.Path = filepath.Join(root, ".cpx", "ide", "compile_commands.json")
+		report.Path = filepath.Join(root, ".kaede", "ide", "compile_commands.json")
 		if jsonOutput {
 			return writeJSON(out, report)
 		}
@@ -1369,7 +1369,7 @@ func nativeFailureCode(name string) string {
 // 沿用当前目标、工具链和解析约束，按名称排序条件以保持结果稳定。
 func ideReplayCommand(executable, root, target, selected string, o options, opt resolve.Options) []string {
 	if executable == "" {
-		executable = "cpx"
+		executable = "kaede"
 	}
 	args := []string{executable, "sync"}
 	if selected != "" {

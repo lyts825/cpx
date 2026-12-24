@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // windowsASanDLL 指定 Windows 上 AddressSanitizer 使用的动态运行库名，供构建和分发时定位配套 DLL。

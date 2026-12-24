@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/bininspect"
-	"cpx/internal/model"
-	"cpx/internal/toolchain"
+	"kaede/internal/actioncache"
+	"kaede/internal/bininspect"
+	"kaede/internal/model"
+	"kaede/internal/toolchain"
 )
 
 // CheckCompiler 使用与原生构建相同的隔离环境和固定源码，

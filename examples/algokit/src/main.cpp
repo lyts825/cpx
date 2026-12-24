@@ -1,3 +1,5 @@
+// algokit 示例汇总演示 cpx::algorithms 套件中各子库的典型命令行用法。
+// algokit example showcases typical CLI usage across sub-libraries in the cpx::algorithms suite.
 #include <cpx/algorithms.hpp>
 #include <cpx/process_args.hpp>
 #include <charconv>
@@ -18,6 +20,8 @@ using arguments = std::vector<std::string>;
 using cpx::errc;
 using cpx::result;
 
+// 命令行帮助与用法说明。
+// Command-line usage text printed for invalid invocations.
 constexpr auto usage =
     "Usage: algokit [series [--] N ...]\n"
     "       algokit route START END FROM:TO:COST ...\n"
@@ -30,6 +34,8 @@ constexpr auto usage =
     "       algokit subset TARGET N ...\n"
     "       algokit grid ROW ...\n";
 
+// integer 使用 std::from_chars 严格解析完整 token 为整数类型 T，不接受尾随字符或空白。
+// Strictly parses the entire token into integer type T using std::from_chars, rejecting trailing characters or whitespace.
 template<class T>
 bool integer(std::string_view token, T& value) {
     if (token.empty()) return false;
@@ -38,6 +44,8 @@ bool integer(std::string_view token, T& value) {
     return parsed.ec == std::errc{} && parsed.ptr == end;
 }
 
+// series 统计整数序列的去重数量、总和、均值、最大子数组、前 3 大元素和最长递增子序列。
+// Computes distinct count, sum, mean, maximum subarray, top-3 elements, and longest increasing subsequence for an integer series.
 result<void> series(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<std::int64_t> values;
@@ -51,6 +59,8 @@ result<void> series(const arguments& args) {
         auto status = stats.add(static_cast<double>(x));
         if (!status) return status.error();
     }
+    // 构建前缀和并计算总和、均值与最大子数组和。
+    // Build prefix sums and compute total, mean, and maximum subarray sum.
     auto sums = cpx::range::prefix_sums::build(values);
     if (!sums) return sums.error();
     auto total = sums->sum(0, values.size());
@@ -69,16 +79,22 @@ result<void> series(const arguments& args) {
     return {};
 }
 
+// route 将命名顶点映射为连续整数编号，构建非负权有向图并用 Dijkstra 求解最短路径。
+// Maps named vertices to contiguous IDs, builds a non-negative weighted directed graph, and runs Dijkstra's shortest path.
 result<void> route(const arguments& args) {
     if (args.size() < 4) return errc::invalid_argument;
     std::map<std::string, std::size_t> ids;
     arguments labels;
+    // 为首次出现的顶点名分配连续整数编号并保存反向标签。
+    // Assign a contiguous integer ID to each vertex name on first sight and store its label.
     auto vertex = [&](const std::string& name) {
         auto [it, added] = ids.emplace(name, labels.size());
         if (added) labels.push_back(name);
         return it->second;
     };
 
+    // 解析每条 FROM:TO:COST 边，要求端点非空且权值为非负整数。
+    // Parse each FROM:TO:COST edge, requiring non-empty endpoints and a non-negative integer weight.
     std::vector<cpx::graph::edge> edges;
     for (std::size_t i = 3; i < args.size(); ++i) {
         const auto& s = args[i];
@@ -108,6 +124,8 @@ result<void> route(const arguments& args) {
     return {};
 }
 
+// find_matches 使用多模式自动机在一次扫描中定位文本里所有模式串的字节偏移。
+// Uses a multi-pattern automaton to locate byte offsets of all patterns in a single pass over the text.
 result<void> find_matches(const arguments& args) {
     if (args.size() < 3) return errc::invalid_argument;
     auto matcher = cpx::match::multi_pattern::build(arguments(args.begin() + 2, args.end()));
@@ -120,12 +138,16 @@ result<void> find_matches(const arguments& args) {
     return {};
 }
 
+// parse_point 解析形如 "X:Y" 的二维整数坐标。
+// Parses a 2D integer coordinate formatted as "X:Y".
 bool parse_point(std::string_view token, cpx::geometry::point& point) {
     const auto split = token.find(':');
     return split != token.npos && integer(token.substr(0, split), point.x) &&
            integer(token.substr(split + 1), point.y);
 }
 
+// hull 计算输入点集的凸包及其面积。
+// Computes the convex hull of the input points and prints its area and ordered vertices.
 result<void> hull(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<cpx::geometry::point> points;
@@ -141,6 +163,8 @@ result<void> hull(const arguments& args) {
     return {};
 }
 
+// factor 对正整数进行质因数分解并按 prime^exponent 形式输出。
+// Factorizes a positive integer into primes and outputs terms in prime^exponent form.
 result<void> factor(const arguments& args) {
     std::uint64_t n;
     if (args.size() != 2 || !integer(args[1], n) || !n) return errc::invalid_argument;
@@ -159,6 +183,8 @@ result<void> factor(const arguments& args) {
     return {};
 }
 
+// median 维护固定宽度的滑动窗口中位数；偶数宽度时同时输出下中位数和上中位数。
+// Tracks sliding-window medians for a fixed width; outputs both lower and upper medians for even widths.
 result<void> median(const arguments& args) {
     std::size_t width;
     if (args.size() < 3 || !integer(args[1], width) || !width || width > args.size() - 2)
@@ -180,6 +206,8 @@ result<void> median(const arguments& args) {
     return {};
 }
 
+// assign 解析逗号分隔的代价矩阵行并求解最小代价指派方案。
+// Parses comma-separated cost matrix rows and solves the minimum-cost assignment problem.
 result<void> assign(const arguments& args) {
     if (args.size() < 2) return errc::invalid_argument;
     std::vector<std::vector<std::int64_t>> costs;
@@ -203,6 +231,8 @@ result<void> assign(const arguments& args) {
     return {};
 }
 
+// nearest 基于 KD 树查询距离指定坐标最近的 K 个点索引。
+// Queries the K nearest point indices to a target coordinate using a KD-tree.
 result<void> nearest(const arguments& args) {
     cpx::geometry::point query;
     std::size_t count;
@@ -218,6 +248,8 @@ result<void> nearest(const arguments& args) {
     return {};
 }
 
+// subset 使用位集动态规划判定是否存在元素之和恰好等于 TARGET 的子集。
+// Uses bitset dynamic programming to check whether any subset sums exactly to TARGET.
 result<void> subset(const arguments& args) {
     std::size_t target;
     if (args.size() < 2 || !integer(args[1], target)) return errc::invalid_argument;
@@ -230,6 +262,8 @@ result<void> subset(const arguments& args) {
     return {};
 }
 
+// grid 解析字符网格（S 起点、G 终点、. 代价 1、# 障碍 -1、0-9 对应数字代价）并求解最短路径。
+// Parses a character grid (S start, G goal, '.' cost 1, '#' wall -1, '0'-'9' digit cost) and finds the shortest path.
 result<void> grid(const arguments& args) {
     std::optional<cpx::grid::cell> start, goal;
     std::vector<std::vector<std::int64_t>> costs;
@@ -238,6 +272,8 @@ result<void> grid(const arguments& args) {
         for (char c : args[i]) {
             if (c == 'S' || c == 'G') {
                 auto& endpoint = c == 'S' ? start : goal;
+                // 起点和终点各只允许出现一次。
+                // Allow exactly one start cell and one goal cell.
                 if (endpoint) return errc::invalid_argument;
                 endpoint = cpx::grid::cell{i - 1, row.size()};
                 row.push_back(1);
@@ -258,6 +294,8 @@ result<void> grid(const arguments& args) {
     return {};
 }
 
+// run 分发子命令；不带参数时运行一组内置示例数据以便直接体验输出。
+// Dispatches subcommands; runs a built-in series sample when invoked with no arguments.
 result<void> run(const arguments& args) {
     if (args.empty()) return series({"series", "4", "-2", "7", "2", "-1", "3"});
     if (args[0] == "series") return series(args);
@@ -273,8 +311,10 @@ result<void> run(const arguments& args) {
     return errc::invalid_argument;
 }
 
-} // namespace
+} // namespace (匿名命名空间结束 / end anonymous namespace)
 
+// main 统一将业务无解/超限映射到退出码 1，将参数格式错误映射到退出码 2 并打印用法。
+// Entry point mapping infeasible or limit errors to exit code 1 and malformed arguments to exit code 2 with usage text.
 int main(int argc, char** argv) {
     auto args = cpx::args::parse_main(argc, argv, {});
     if (args) {

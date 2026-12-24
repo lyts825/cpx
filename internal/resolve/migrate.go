@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // RegistryMigration 描述一次可复核的注册表迁移。计划绑定原始与拟提交的文件字节，
@@ -87,7 +87,7 @@ func (m *migrationRequest) review(edit *manifestEdit, before, after []byte, old,
 	for _, change := range edit.all() {
 		plan.Files = append(plan.Files, MigrationFile{change.path, migrationDigest(change.before), migrationDigest(change.after)})
 	}
-	plan.Files = append(plan.Files, MigrationFile{"cpx.lock", migrationDigest(before), migrationDigest(after)})
+	plan.Files = append(plan.Files, MigrationFile{"kaede.lock", migrationDigest(before), migrationDigest(after)})
 	remaining := map[string]packageLock{}
 	for _, pkg := range next.Packages {
 		if strings.HasPrefix(pkg.ID, m.from+"/") {
@@ -141,7 +141,7 @@ func (m *migrationRequest) review(edit *manifestEdit, before, after []byte, old,
 	plan.AddedEdges = migrationDifference(right, left)
 	plan.PlanSHA256 = migrationDigest([]byte(canonical(plan)))
 	if m.apply != "" && m.apply != plan.PlanSHA256 {
-		return fmt.Errorf("WORKSPACE_CHANGED: migration plan no longer matches the reviewed digest; run cpx registry migrate again")
+		return fmt.Errorf("WORKSPACE_CHANGED: migration plan no longer matches the reviewed digest; run kaede registry migrate again")
 	}
 	m.plan = plan
 	return nil

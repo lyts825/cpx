@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/wasirun"
+	"kaede/internal/wasirun"
 )
 
 // vmOptions 检查是否设置运行时限制或 WASI 专属选项，
@@ -31,7 +31,7 @@ func (o options) hasGrants() bool {
 func runWASI(ctx context.Context, file string, o options, out, errOut io.Writer) error {
 	target, err := wasirun.RunTarget(ctx, file, wasirun.Options{
 		Engine: wasirun.Engine(o.values["engine"]),
-		Args:   o.forward, Stdin: os.Stdin, Stdout: out, Stderr: errOut, Timeout: o.timeout, MaxThreads: o.maxThreads, Grants: o.grants, PolicyFile: os.Getenv("CPX_WASI_POLICY"),
+		Args:   o.forward, Stdin: os.Stdin, Stdout: out, Stderr: errOut, Timeout: o.timeout, MaxThreads: o.maxThreads, Grants: o.grants, PolicyFile: os.Getenv("KAEDE_WASI_POLICY"),
 	})
 	if err != nil {
 		return &TargetError{Triple: target, Subject: filepath.Base(file), cause: err}

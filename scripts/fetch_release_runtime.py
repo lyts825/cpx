@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from package import ROOT, fetch_archive, sha256
 
-REPOSITORY = "lyts825/cpx"
+REPOSITORY = "lyts825/kaede"
 RUNTIME_RELEASE_TAG = "linux-runtime-v1"
 
 
@@ -33,7 +33,7 @@ def main():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 fetch_archive({**pin, "url": url}, destination)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            parser.exit(1, f"{error}\nSee docs/release.md for the pinned runtime inputs.\n")
+            parser.exit(1, f"{error}\nSee the root README for release preparation.\n")
         print(f"Verified {destination.relative_to(ROOT)}")
 
 

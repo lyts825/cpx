@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 	"github.com/Masterminds/semver/v3"
 )
 

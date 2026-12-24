@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // maxConfigureTemplateSize 限制配置模板的原始字节数，打开前后均检查文件大小或实际读取量。

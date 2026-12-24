@@ -13,12 +13,12 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/sdk"
-	"cpx/internal/sdkglue"
-	"cpx/internal/toolchain"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/sdk"
+	"kaede/internal/sdkglue"
+	"kaede/internal/toolchain"
 )
 
 // CMakeCapture 汇总包作者侧探测到的已安装 CMake 目标、消费接口、依赖环境和构建参数，

@@ -14,7 +14,7 @@ import (
 // 清理暂存区与所有权标记使用固定的版本化名称，以便中断后识别未完成的操作。
 const (
 	purgeStageName  = ".cpx-purge-v1"
-	purgeMarkerName = ".cpx-cache-purge-v1.owner"
+	purgeMarkerName = ".kaede-cache-purge-v1.owner"
 )
 
 // purgeEntry 保存已识别条目的原始名称和类型。删除时据此选择目录清理器或单文件删除。

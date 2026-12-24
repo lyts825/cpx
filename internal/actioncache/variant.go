@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // FileRecord 是环境清单和组件凭据共用的文件记录。组件变体只允许普通文件，

@@ -6,10 +6,10 @@ import (
 	"runtime"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/sdkglue"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/sdkglue"
 )
 
 // writeGlue 在环境的 lib 目录生成工具链入口和组件适配文件，

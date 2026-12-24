@@ -14,12 +14,12 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/build"
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/build"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // exportFromCMake 在独立环境中配置、构建并安装外部 CMake 工程，
@@ -110,8 +110,8 @@ func exportFromCMake(ctx context.Context, o options, executable string, out, err
 	// 移除会改变编译器选择、编译参数或安装目的地的宿主变量。
 	// 外部工具在临时目录中通过受限的进程入口执行。
 	childEnv := envshim.UpdateEnvironment(env.BuildChildEnv(destination, m, os.Environ(), true),
-		map[string]string{"CPX_CACHE_DIR": opt.CacheDir},
-		[]string{"CPX_SHIM_ENV", "CPX_SHIM_TOOL", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
+		map[string]string{"KAEDE_CACHE_DIR": opt.CacheDir},
+		[]string{"KAEDE_SHIM_ENV", "KAEDE_SHIM_TOOL", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
 			"CMAKE_GENERATOR_PLATFORM", "CMAKE_GENERATOR_TOOLSET", "CMAKE_GENERATOR_INSTANCE", "CMAKE_PROJECT_TOP_LEVEL_INCLUDES", "DESTDIR"})
 	run := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, cmake.executable, args...)
@@ -224,7 +224,7 @@ func cmakeCaptureTarget(manifest *model.Manifest, selector []string) (model.Targ
 		candidates = append(candidates, target)
 	}
 	if len(candidates) != 1 {
-		return model.Target{}, usageError("--from-cmake 需要在 cpx.toml 中选择一个库目标")
+		return model.Target{}, usageError("--from-cmake 需要在 kaede.toml 中选择一个库目标")
 	}
 	target := candidates[0]
 	if target.Export == nil || target.Export.CMakePackage == "" || len(target.Export.CMakeTargets) == 0 ||
@@ -371,20 +371,20 @@ func capturePkgConfig(capture *build.CMakeCapture) error {
 const cmakeInstalledTargetProbe = `cmake_minimum_required(VERSION 3.20)
 project(cpx_sdk_probe LANGUAGES C CXX)
 
-find_package(${CPX_CAPTURE_PACKAGE} CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${CPX_CAPTURE_PREFIX}")
-if(NOT TARGET "${CPX_CAPTURE_TARGET}")
-  message(FATAL_ERROR "Installed package did not export ${CPX_CAPTURE_TARGET}")
+find_package(${KAEDE_CAPTURE_PACKAGE} CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${KAEDE_CAPTURE_PREFIX}")
+if(NOT TARGET "${KAEDE_CAPTURE_TARGET}")
+  message(FATAL_ERROR "Installed package did not export ${KAEDE_CAPTURE_TARGET}")
 endif()
 
-get_target_property(kind "${CPX_CAPTURE_TARGET}" TYPE)
+get_target_property(kind "${KAEDE_CAPTURE_TARGET}" TYPE)
 file(WRITE "${CMAKE_BINARY_DIR}/kind" "${kind}")
 if(NOT kind STREQUAL "INTERFACE_LIBRARY")
-  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/binary" CONTENT "$<TARGET_FILE:${CPX_CAPTURE_TARGET}>")
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/binary" CONTENT "$<TARGET_FILE:${KAEDE_CAPTURE_TARGET}>")
 endif()
 foreach(property IN ITEMS
     INTERFACE_INCLUDE_DIRECTORIES INTERFACE_COMPILE_DEFINITIONS
     INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_OPTIONS INTERFACE_LINK_DIRECTORIES INTERFACE_LINK_LIBRARIES)
-  get_target_property(value "${CPX_CAPTURE_TARGET}" "${property}")
+  get_target_property(value "${KAEDE_CAPTURE_TARGET}" "${property}")
   if(value STREQUAL "value-NOTFOUND")
     set(value "")
   endif()

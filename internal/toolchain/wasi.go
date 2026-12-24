@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // wasiSpec 固定各宿主的 SDK 归档摘要、目标选择规则及安装清单身份。
@@ -87,10 +87,10 @@ func DigestForTarget(target string) string {
 	return distributionFor(target).digest
 }
 
-// read 优先读取 CPX_WASI_SDK 或程序旁的归档。仅默认位置缺失且允许下载时才联网。
+// read 优先读取 KAEDE_WASI_SDK 或程序旁的归档。仅默认位置缺失且允许下载时才联网。
 // 返回前核实长度与摘要并回到文件开头，布尔值表示调用方是否需要删除临时文件。
 func (pin wasiArchive) read(ctx context.Context, version, target string, download bool) (*os.File, bool, error) {
-	source := os.Getenv("CPX_WASI_SDK")
+	source := os.Getenv("KAEDE_WASI_SDK")
 	explicit := source != ""
 	if !explicit {
 		exe, err := os.Executable()
@@ -105,7 +105,7 @@ func (pin wasiArchive) read(ctx context.Context, version, target string, downloa
 	case err == nil:
 		in = file
 	case explicit || !download || !errors.Is(err, os.ErrNotExist):
-		return nil, false, fmt.Errorf("TOOLCHAIN_MISSING: set CPX_WASI_SDK to %s or run cpx fetch --target %s: %w", pin.Filename, target, err)
+		return nil, false, fmt.Errorf("TOOLCHAIN_MISSING: set KAEDE_WASI_SDK to %s or run kaede fetch --target %s: %w", pin.Filename, target, err)
 	default:
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-"+version+"/"+pin.Filename, nil)
 		if err != nil {

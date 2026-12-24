@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // configureTasks 为具有相同配置键的单元共享生成目录和任务，

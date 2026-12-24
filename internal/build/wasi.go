@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
-	"cpx/internal/wasirun"
+	"kaede/internal/platform"
+	"kaede/internal/wasirun"
 )
 
 // stageApplications 为 WASI 程序或测试模块生成随同一代视图发布的描述文件。

@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"strings"
 
-	"cpx/internal/platform"
-	"cpx/internal/version"
+	"kaede/internal/platform"
+	"kaede/internal/version"
 )
 
 // maxSums 限制发行校验清单的原文大小，签名信封按编码后的额外开销另行计算上限。
@@ -18,7 +18,7 @@ const maxSums = 16 << 10
 
 // releaseAsset 只允许发行流程约定的文件名，
 // 避免清单中的任意路径被当作待签名或待验证的资产。
-var releaseAsset = regexp.MustCompile(`^(?:cpx(?:-vm|-light)?-(?:windows-amd64\.exe|linux-amd64)|cpx-toolchain-(?:windows|linux)-amd64(?:-cross)?\.tar\.zst|cpx-(?:offline-)?registry\.zip|wasi-sdk-[0-9]+\.[0-9]+-x86_64-(?:windows|linux)\.tar\.gz)$`)
+var releaseAsset = regexp.MustCompile(`^(?:kaede(?:-vm|-light)?-(?:windows-amd64\.exe|linux-amd64)|cpx-toolchain-(?:windows|linux)-amd64(?:-cross)?\.tar\.zst|kaede-windows-amd64\.zip|kaede-linux-amd64\.tar\.gz|kaede-(?:offline-)?registry\.zip|wasi-sdk-[0-9]+\.[0-9]+-x86_64-(?:windows|linux)\.tar\.gz)$`)
 
 // releaseSubject 将校验清单绑定到验证程序自身的发行版本。
 // 其他发行版的签名或普通仓库签名即使有效也不能混用。
@@ -75,7 +75,7 @@ func VerifyRelease(dir, encoded, only string) (string, error) {
 	}
 	payload, signed, err := VerifyEnvelope(releaseSubject(), data, policy, maxSums)
 	if err != nil || !signed {
-		return "", fmt.Errorf("release signature invalid for cpx %s and key %s", version.String(), id)
+		return "", fmt.Errorf("release signature invalid for Kaede %s and key %s", version.String(), id)
 	}
 	sums, err := readMetadataFile(dir, "SHA256SUMS", maxSums)
 	if err != nil {
@@ -122,18 +122,18 @@ func checkReleaseFiles(dir string, sums []byte, only string) error {
 	if only != "" && !seen[only] {
 		return fmt.Errorf("asset %q is not signed", only)
 	}
-	if !seen["cpx-linux-amd64"] && !seen["cpx-windows-amd64.exe"] {
-		return fmt.Errorf("SHA256SUMS has no cpx executable")
+	if !seen["kaede-linux-amd64"] && !seen["kaede-windows-amd64.exe"] {
+		return fmt.Errorf("SHA256SUMS has no kaede executable")
 	}
 	// 每个平台的主程序与虚拟机必须配对，精简程序必须有独立工具链，
 	// 交叉编译归档也须对应一个主程序。
 	for _, host := range []string{"linux-amd64", "windows-amd64.exe"} {
-		if seen["cpx-"+host] != seen["cpx-vm-"+host] {
-			return fmt.Errorf("missing cpx or cpx-vm counterpart for %s", host)
+		if seen["kaede-"+host] != seen["kaede-vm-"+host] {
+			return fmt.Errorf("missing kaede or kaede-vm counterpart for %s", host)
 		}
 		base := "cpx-toolchain-" + strings.TrimSuffix(host, ".exe")
-		if seen["cpx-light-"+host] != seen[base+".tar.zst"] ||
-			!seen["cpx-"+host] && (seen["cpx-light-"+host] || seen[base+"-cross.tar.zst"]) {
+		if seen["kaede-light-"+host] != seen[base+".tar.zst"] ||
+			!seen["kaede-"+host] && (seen["kaede-light-"+host] || seen[base+"-cross.tar.zst"]) {
 			return fmt.Errorf("incomplete toolchain release for %s", host)
 		}
 	}

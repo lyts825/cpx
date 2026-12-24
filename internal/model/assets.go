@@ -102,7 +102,7 @@ func validateAssetPath(value string, glob bool) error {
 		return fmt.Errorf("expected a clean relative asset path, got %q", value)
 	}
 	for part := range strings.SplitSeq(value, "/") {
-		if strings.EqualFold(part, ".cpx") || strings.EqualFold(part, ".git") {
+		if strings.EqualFold(part, ".kaede") || strings.EqualFold(part, ".git") {
 			return fmt.Errorf("asset path %q enters a reserved directory", value)
 		}
 	}

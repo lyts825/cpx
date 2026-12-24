@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // install 在独占安装租约下获取并验证归档及目录树。所有成员都在独立暂存目录内写入，

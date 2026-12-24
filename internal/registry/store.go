@@ -20,8 +20,8 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // Store 保存一次调用使用的缓存根、可选离线输入、拉取策略和信任配置。稀疏快照延迟加载，

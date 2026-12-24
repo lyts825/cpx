@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // validateTargets 分两遍校验。先收集所有库目标并检查名称冲突，再验证引用，

@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // SourceFileReference 以逻辑路径和原始内容摘要标识经配方认证的逐文件来源，不依赖下载地址。

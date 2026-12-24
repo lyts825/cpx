@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // usage 保存头文件目录、预处理宏和最低语言标准，同一结构分别表示自身与消费方的需求。

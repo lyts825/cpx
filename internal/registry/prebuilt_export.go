@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // verifyMirrorPrebuilt 查找镜像实际携带的预编译变体并逐项核验。允许镜像只带部分目标，

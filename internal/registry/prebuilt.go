@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/model"
-	"cpx/internal/sdk"
+	"kaede/internal/model"
+	"kaede/internal/sdk"
 )
 
 // ArtifactPin 提取锁文件所需的变体与各层摘要，不把可替换的下载地址当作产物身份。

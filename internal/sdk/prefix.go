@@ -17,8 +17,8 @@ import (
 	"strings"
 	"unicode"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // maxMetadata 限制需完整读入内存的单份元数据大小。

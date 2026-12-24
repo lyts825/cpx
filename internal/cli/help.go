@@ -1,3 +1,10 @@
+// help.go 定义命令行选项的共享规格表以及总览/命令级帮助文本渲染逻辑，
+// 供参数解析、帮助输出与 shell 补全脚本共用同一份声明。
+//
+// help.go defines the shared CLI option specification table and the rendering logic
+// for index and per-command help pages, keeping argument parsing, help output, and
+// shell completion scripts driven by a single source of truth.
+
 package cli
 
 import (
@@ -8,13 +15,18 @@ import (
 
 // optionSpec 同时描述短选项、取值占位符和默认说明。短名称为零表示没有别名，
 // 空占位符表示通常无需取值。
+// optionSpec describes a flag's short alias, value placeholder, and default help text.
+// A zero short byte means there is no short alias, and an empty value normally means the flag takes no argument.
 type optionSpec struct {
-	short              byte
-	value, description string
+	short       byte   // 单字符短选项名，0 表示没有短选项别名。 / Single-character short flag name; 0 means no short alias.
+	value       string // 取值占位符（非空通常表示需要参数值，特例见 optionTakesValue）。 / Value placeholder (non-empty usually means a value is required; see optionTakesValue for exceptions).
+	description string // 帮助页与补全脚本共用的默认说明文本。 / Default description shared by help pages and shell completion scripts.
 }
 
 // optionSpecs 以不含连字符的长名称为键，为解析、帮助和补全提供统一规格。
 // 每个命令支持的子集与显示顺序由 commands 规定。
+// optionSpecs maps each long option name (without leading dashes) to its unified specification
+// for parsing, help rendering, and completions. The subset and display order per command live in commands.
 var optionSpecs = map[string]optionSpec{
 	"compiler":            {value: "SELECTOR", description: "本次选择 auto、gcc、clang、clang-msvc、msvc、候选编号或绝对路径，default 忽略绑定"},
 	"mode":                {value: "MODE", description: "选择 auto、cpx、cmake-native（也可写 cmake）、cmake-external 或 env"},
@@ -41,8 +53,8 @@ var optionSpecs = map[string]optionSpec{
 	"workspace":           {description: "生成包含示例成员包的工作区"},
 	"script":              {value: "FILE", description: "单文件 C/C++ 脚本路径（读写 // /// cpx 内联元数据）"},
 	"edition":             {value: "STANDARD", description: "选择语言标准，例如 c++17、c++20；--c 可选 c11、c17 等"},
-	"project":             {value: "PATH", description: "指定工程目录或 cpx.toml 路径"},
-	"cache-dir":           {value: "DIR", description: "指定本地缓存目录（默认优先读取 CPX_CACHE_DIR）"},
+	"project":             {value: "PATH", description: "指定工程目录或 kaede.toml 路径"},
+	"cache-dir":           {value: "DIR", description: "指定本地缓存目录（默认优先读取 KAEDE_CACHE_DIR）"},
 	"registry-dir":        {value: "PATH", description: "指定本地注册表目录或离线归档 ZIP"},
 	"target":              {short: 't', value: "TRIPLE", description: "选择目标平台三元组"},
 	"prebuilt":            {value: "POLICY", description: "预编译策略 auto（默认）、only 或 never"},
@@ -53,9 +65,9 @@ var optionSpecs = map[string]optionSpec{
 	"no-default-features": {description: "关闭工作区根的默认特性"},
 	"condition":           {value: "KEY=VALUE", description: "设置矩阵条件，可重复指定不同的键"},
 	"when":                {value: "KEY=VALUE", description: "写入依赖条件，如 --when os=linux。可重复指定不同的键，已有条件按键更新"},
-	"check":               {description: "校验现有 cpx.lock 是否与清单匹配而不修改文件"},
-	"locked":              {description: "要求现有 cpx.lock 完整匹配清单且不改写锁文件"},
-	"frozen":              {description: "离线使用现有 cpx.lock，跳过刷新检查（与 --fetch 互斥）"},
+	"check":               {description: "校验现有 kaede.lock 是否与清单匹配而不修改文件"},
+	"locked":              {description: "要求现有 kaede.lock 完整匹配清单且不改写锁文件"},
+	"frozen":              {description: "离线使用现有 kaede.lock，跳过刷新检查（与 --fetch 互斥）"},
 	"offline":             {description: "严格离线模式，禁止一切网络请求"},
 	"fetch":               {description: "显式联网补齐缺失的缓存对象（与 --offline 互斥）"},
 	"release":             {description: "使用 release 构建配置，与 --profile 互斥"},
@@ -73,7 +85,7 @@ var optionSpecs = map[string]optionSpec{
 	"jobs":                {short: 'j', value: "N", description: "限制并行任务数，须为正整数"},
 	"upgrade":             {short: 'U', description: "根据当前注册表索引升级全部依赖版本与修订"},
 	"upgrade-package":     {short: 'P', value: "PACKAGE", description: "只升级指定依赖包，可重复指定"},
-	"no-ide":              {description: "跳过自动维护 .cpx/ide/compile_commands.json"},
+	"no-ide":              {description: "跳过自动维护 .kaede/ide/compile_commands.json"},
 	"timings":             {description: "显示各阶段累计耗时，配合 --json 输出 timings_ms"},
 	"daemon":              {description: "将构建交给已启动的本机常驻服务"},
 	"ide-only":            {description: "仅生成/刷新 IDE 编译数据库与调试路径映射"},
@@ -107,36 +119,46 @@ var optionSpecs = map[string]optionSpec{
 	"allow-dir":           {value: "SLOT=DIR", description: "将目录只读映射至 WASI 应用的 /SLOT，可重复"},
 	"allow-write-dir":     {value: "SLOT=DIR", description: "允许 WASI 应用读写 /SLOT 下的文件，不含重命名和删除，可重复"},
 	"allow-manage-dir":    {value: "SLOT=DIR", description: "允许 WASI 应用读写、重命名和删除 /SLOT 下的文件及空目录，可重复"},
-	"dist":                {description: "只清理当前工程的 .cpx/dist 分发目录"},
+	"dist":                {description: "只清理当前工程的 .kaede/dist 分发目录"},
 	"dry-run":             {description: "预演操作并报告结果"},
 	"max-age":             {value: "DURATION", description: "指定缓存回收时限，默认 30d"},
 }
 
 // initAllowsBareScript 判断 --script 是否只切换创建模式。
 // init 的脚本路径是可选的位置参数，其他命令从选项本身取路径。
+// initAllowsBareScript reports whether --script merely toggles script creation mode.
+// For init the script path is an optional positional argument, whereas other commands read it from the flag value.
 func initAllowsBareScript(cmd command) bool {
 	return cmd.name == "init"
 }
 
 // optionTakesValue 在通用规格上处理 init --script 和 clean --env 两个无值开关，
 // 保证解析器、帮助页和补全脚本采用同一规则。
+// optionTakesValue applies the boolean-switch exceptions for init --script and clean --env
+// on top of the shared optionSpecs so the parser, help text, and completion scripts agree.
 func optionTakesValue(cmd command, key string) bool {
 	return optionSpecs[key].value != "" && !(key == "script" && initAllowsBareScript(cmd)) &&
 		!(key == "env" && cmd.name == "clean")
 }
 
-// diagnosticOption 全局选项的拼写与说明在总览和各命令帮助中共用，
+// diagnosticOption 等全局选项的拼写与说明在总览和各命令帮助中共用，
 // 实际解析发生在 ParseInvocation。
-const diagnosticOption = "--diagnostic-format json"
-const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"
-const colorOption = "--color <auto|always|never>"
-const colorDescription = "控制终端颜色输出（默认 auto，遵循 NO_COLOR）"
+// diagnosticOption and the related global option labels/descriptions are shared between index and command help;
+// actual parsing happens in ParseInvocation.
+const diagnosticOption = "--diagnostic-format json"      // 启用 JSON 错误诊断的全局选项写法。 / Global option syntax for JSON error diagnostics.
+const diagnosticDescription = "以 JSON 输出错误，可放在命令前后"      // diagnosticOption 的默认中文说明。 / Default description for diagnosticOption.
+const colorOption = "--color <auto|always|never>"        // 控制终端着色的全局选项写法。 / Global option syntax for terminal color control.
+const colorDescription = "控制终端颜色输出（默认 auto，遵循 NO_COLOR）" // colorOption 的默认中文说明。 / Default description for colorOption.
 
 // indexHelp 按固定分组输出命令总览和全局选项，详细模式额外提供从初始化到运行的示例。
+// indexHelp writes the top-level command overview and global options in fixed groups;
+// long mode additionally prints quick-start examples from init to run.
 func indexHelp(w io.Writer, colorMode string, long bool) {
 	ui := newTerminalUI(w, colorMode)
-	fmt.Fprintf(w, "%s  %s\n\n", ui.bold("cpx"), ui.dim("极速、确定性的 C/C++ 包管理与构建工具"))
-	fmt.Fprintf(w, "%s  cpx <命令> [选项]\n      cpx [全局选项]\n", ui.bold("用法"))
+	fmt.Fprintf(w, "%s  %s\n\n", ui.bold("kaede"), ui.dim("极速、确定性的 C/C++ 包管理与构建工具"))
+	fmt.Fprintf(w, "%s  kaede <命令> [选项]\n      kaede [全局选项]\n", ui.bold("用法"))
+	// 按预设顺序分组打印命令，保证总览结构稳定易读。
+	// Emit commands in a fixed group order so the overview layout stays stable.
 	groups := []string{"项目与依赖", "构建与运行", "注册表与缓存", "虚拟环境", "工具"}
 	for _, group := range groups {
 		fmt.Fprintf(w, "\n%s\n", ui.bold(group))
@@ -153,20 +175,24 @@ func indexHelp(w io.Writer, colorMode string, long bool) {
 	fmt.Fprintf(w, "  %-31s %s\n", "--licenses", "显示内置组件的第三方许可")
 	fmt.Fprintf(w, "  %-31s %s\n", colorOption, colorDescription)
 	fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
+	// 仅在 --help 详细模式下展示快速开始示例。
+	// Show quick-start examples only in long (--help) mode.
 	if long {
 		fmt.Fprintf(w, "\n%s\n", ui.bold("快速开始"))
-		fmt.Fprintln(w, "  cpx init hello && cd hello && cpx run")
-		fmt.Fprintln(w, "  cpx run hello.cpp")
-		fmt.Fprintln(w, "  cpx run --with curated/fmt hello.cpp")
+		fmt.Fprintln(w, "  kaede init hello && cd hello && kaede run")
+		fmt.Fprintln(w, "  kaede run hello.cpp")
+		fmt.Fprintln(w, "  kaede run --with curated/fmt hello.cpp")
 	}
-	fmt.Fprintf(w, "\n%s\n", ui.dim("使用 cpx <命令> -h 查看精简用法，cpx <命令> --help 或 cpx help <命令> 查看完整说明。"))
+	fmt.Fprintf(w, "\n%s\n", ui.dim("使用 kaede <命令> -h 查看精简用法，kaede <命令> --help 或 kaede help <命令> 查看完整说明。"))
 }
 
 // commandHelp 根据命令声明依次列出用法、子命令和可用选项。长帮助展示说明，
 // 带子命令的简短帮助也保留调用示例。
+// commandHelp renders usage, subcommands, and supported flags from a command definition.
+// Long help adds notes; commands with subcommands also keep examples in short help.
 func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 	ui := newTerminalUI(w, colorMode)
-	fmt.Fprintf(w, "%s  cpx %s\n\n%s\n", ui.bold("用法"), cmd.usage, cmd.description)
+	fmt.Fprintf(w, "%s  kaede %s\n\n%s\n", ui.bold("用法"), cmd.usage, cmd.description)
 	if len(cmd.subcommands) != 0 {
 		fmt.Fprintf(w, "\n%s\n", ui.bold("子命令"))
 		for _, sub := range cmd.subcommands {
@@ -175,6 +201,8 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 	}
 	if cmd.flags != "" {
 		fmt.Fprintf(w, "\n%s\n", ui.bold("选项"))
+		// 严格按 cmd.flags 声明的顺序渲染选项标签、取值占位符及命令专属说明。
+		// Render option labels, value placeholders, and command-specific descriptions in cmd.flags order.
 		for key := range strings.FieldsSeq(cmd.flags) {
 			spec := optionSpecs[key]
 			label := "--" + key
@@ -195,6 +223,8 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 		fmt.Fprintf(w, "  %-31s %s\n", colorOption, colorDescription)
 		fmt.Fprintf(w, "  %-31s %s\n", diagnosticOption, diagnosticDescription)
 	}
+	// notes 仅在 --help 详版展示；带子命令的命令即使使用 -h 也保留 examples 以便快速上手。
+	// notes are shown only in long (--help) output; commands with subcommands keep examples even in -h for quick discovery.
 	if long && cmd.notes != "" {
 		fmt.Fprintf(w, "\n%s\n", ui.bold("说明"))
 		for line := range strings.SplitSeq(cmd.notes, "\n") {
@@ -210,6 +240,8 @@ func commandHelp(w io.Writer, cmd command, colorMode string, long bool) {
 }
 
 // optionDescription 根据当前操作解释同名选项的不同用途，其余场景直接使用共享规格表的说明。
+// optionDescription returns command-specific help text when a flag has a specialized meaning,
+// falling back to the shared description from optionSpecs otherwise.
 func optionDescription(cmdName, key, fallback string) string {
 	switch {
 	case (cmdName == "prepare" || cmdName == "repair") && key == "source":
@@ -231,7 +263,7 @@ func optionDescription(cmdName, key, fallback string) string {
 	case key == "fetch" && (cmdName == "add" || cmdName == "remove"):
 		return "显式联网补齐缺失缓存对象（配置在线注册表后默认启用）"
 	case key == "cache-dir" && (cmdName == "dir" || cmdName == "prune" || cmdName == "clean"):
-		return "指定要操作的缓存目录（覆盖 CPX_CACHE_DIR）"
+		return "指定要操作的缓存目录（覆盖 KAEDE_CACHE_DIR）"
 	default:
 		return fallback
 	}

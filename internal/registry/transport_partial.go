@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // 检查点按已写入的新增字节数触发，恢复记录有独立的读取上限。

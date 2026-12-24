@@ -17,8 +17,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
-	"cpx/internal/version"
+	"kaede/internal/platform"
+	"kaede/internal/version"
 )
 
 // 应用发行包和 SDK 共用物料清单文件名与固定节点标识。缺少声明时使用 SPDX 的 NOASSERTION，
@@ -201,8 +201,8 @@ func (inventory Inventory) document(output Output) document {
 	distribution.Analyzed = true
 	distribution.LicenseInfo = []string{noAssertion}
 	distribution.SourceInfo = fmt.Sprintf("cpx target %s, profile %s", inventory.Target, inventory.Profile)
-	toolchain := newPackage(toolchainID, "cpx toolchain", noAssertion, "APPLICATION")
-	toolchain.SourceInfo = fmt.Sprintf("Private cpx toolchain for %s (%s)", inventory.Target, cmp.Or(inventory.ToolchainFlavor, noAssertion))
+	toolchain := newPackage(toolchainID, "kaede toolchain", noAssertion, "APPLICATION")
+	toolchain.SourceInfo = fmt.Sprintf("Private kaede toolchain for %s (%s)", inventory.Target, cmp.Or(inventory.ToolchainFlavor, noAssertion))
 	if digest := inventory.Toolchain; len(digest) == sha256.Size*2 && strings.Trim(digest, "0123456789abcdef") == "" {
 		toolchain.Checksums = []checksum{{"SHA256", digest}}
 	} else {

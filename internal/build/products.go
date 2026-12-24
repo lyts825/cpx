@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
 )
 
 // pendingProduct 描述待发布文件从哪里读取、在视图中放到哪里，以及可选的权限和预期摘要。

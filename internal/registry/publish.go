@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // indexDocument 是传统离线仓库使用的完整索引，同一个文档包含该仓库所有包的版本和修订记录。

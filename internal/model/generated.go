@@ -82,7 +82,7 @@ func validateGeneratedPath(name string) error {
 		return err
 	}
 	for segment := range strings.SplitSeq(name, "/") {
-		if strings.EqualFold(segment, ".cpx") || strings.EqualFold(segment, ".git") {
+		if strings.EqualFold(segment, ".kaede") || strings.EqualFold(segment, ".git") {
 			return fmt.Errorf("reserved path %q", name)
 		}
 	}

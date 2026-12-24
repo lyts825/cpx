@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -96,9 +96,9 @@ func cLiteral(value string) string {
 func (p *plan) applicationHeader(triple string) string {
 	var out strings.Builder
 	u := p.root
-	fmt.Fprintf(&out, "#pragma once\n#define CPX_APP_NAME %s\n#define CPX_APP_VERSION %s\n#define CPX_APP_TARGET %s\n#define CPX_APP_PROFILE %s\n",
+	fmt.Fprintf(&out, "#pragma once\n#define KAEDE_APP_NAME %s\n#define KAEDE_APP_VERSION %s\n#define KAEDE_APP_TARGET %s\n#define KAEDE_APP_PROFILE %s\n",
 		cLiteral(u.pkg), cLiteral(u.packageVersion), cLiteral(triple), cLiteral(p.profile.Name))
-	out.WriteString("CPX_APP_DATA const cpx_dependency cpx_app_dependencies[] = {\n")
+	out.WriteString("KAEDE_APP_DATA const cpx_dependency cpx_app_dependencies[] = {\n")
 	deps := make(map[string]*unit)
 	for _, dep := range p.units {
 		if dep.nodeID != u.nodeID {

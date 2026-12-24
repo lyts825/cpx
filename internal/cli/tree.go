@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // treeOptions 控制依赖树的展开方向和深度。hasDepth 单独记录用户是否指定深度，

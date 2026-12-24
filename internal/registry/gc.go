@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // 清单记录尚未确定归属的旧对象。待删除前缀标识已从内容地址移开的对象，供后续回收继续处理。
@@ -279,14 +279,14 @@ func readLegacyInventory(root string) ([]string, error) {
 // workspaceLock 从工作区磁盘状态提取有效引用。存在解析事务标记时返回 pending，
 // 留给调用方同时保护新旧两组引用。
 func workspaceLock(workspace string) (objects []string, pending bool, err error) {
-	_, err = os.Lstat(filepath.Join(workspace, ".cpx", "resolve-transaction.json"))
+	_, err = os.Lstat(filepath.Join(workspace, ".kaede", "resolve-transaction.json"))
 	if err == nil {
 		return nil, true, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, false, err
 	}
-	data, err := readRegular(workspace, "cpx.lock")
+	data, err := readRegular(workspace, "kaede.lock")
 	if err != nil {
 		return nil, false, err
 	}

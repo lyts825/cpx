@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/model"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/toolchain"
 )
 
 // compilerInfo 不运行编译器或安装工具链，

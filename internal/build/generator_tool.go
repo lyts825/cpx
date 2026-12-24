@@ -11,10 +11,10 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // nativeGeneratorTool 记录已准许的宿主程序及其运行库，

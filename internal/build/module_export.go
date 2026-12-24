@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // sdkModuleProviders 从公开库模块出发递归收集安装时需要的全部导入，

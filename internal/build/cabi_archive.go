@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // checkCABIArchive 比对静态归档实际定义的完整符号集合，

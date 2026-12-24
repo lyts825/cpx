@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
 )
 
 // dependency 描述构建单元之间的边。public 控制编译接口传播，wholeArchive 要求整库链接，

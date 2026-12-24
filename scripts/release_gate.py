@@ -54,7 +54,7 @@ def metadata(data, names):
     if not names or len(data) > MAX_BYTES or len(names) != len({n.casefold() for n in names}):
         raise ValueError("empty, too large or ambiguous verification archive")
     return {"format": 1, "version": VERSION, "sha256": hashlib.sha256(data).hexdigest(),
-            "files": len(names), "packages": sorted({"cpx/" + n.rsplit("/", 1)[0] for n in names if PATH.fullmatch(n)})}
+            "files": len(names), "packages": sorted({"kaede/" + n.rsplit("/", 1)[0] for n in names if PATH.fullmatch(n)})}
 
 
 # 按固定顺序将本地回归输入写入无压缩 ZIP，统一时间与权限。
@@ -93,7 +93,7 @@ def pack(dest, update):
 
 # 在打包与恢复时同时检查必要包是否齐全，避免缺失整个模块的测试却仍产生看似有效的清单。
 def require_core(pin):
-    missing = {"cpx/internal/" + p for p in CORE} - set(pin["packages"])
+    missing = {"kaede/internal/" + p for p in CORE} - set(pin["packages"])
     if missing:
         raise ValueError(f"missing mandatory suites: {sorted(missing)}")
 
@@ -171,7 +171,7 @@ def upload(archive, repo):
     if rules["total_count"] != len(actual) or ("branch", BRANCH) not in actual or not actual <= allowed:
         raise ValueError(f"unexpected branch or tag access to {ENVIRONMENT}")
     for index, part in enumerate(parts, 1):
-        key = f"CPX_VERIFY_{pin['sha256'].upper()}_{index:02d}"
+        key = f"KAEDE_VERIFY_{pin['sha256'].upper()}_{index:02d}"
         # 通过标准输入将分片交给 gh 加密并上传，避免把分片内容放在命令行中。
         subprocess.run(["gh", "secret", "set", key, "--env", ENVIRONMENT, "--repo", repo],
                        input=part, check=True, capture_output=True)
@@ -181,7 +181,7 @@ def upload(archive, repo):
 # 依次恢复运行环境中的验证分片，拒绝中间缺片、过长、截断和附有额外数据的归档。
 def restore():
     # 启动任何子进程前移除所有分片变量，防止 Go 和测试程序继承这些内容。
-    parts = [os.environ.pop(f"CPX_VERIFY_{i:02d}", "") for i in range(1, MAX_PARTS + 1)]
+    parts = [os.environ.pop(f"KAEDE_VERIFY_{i:02d}", "") for i in range(1, MAX_PARTS + 1)]
     while parts and not parts[-1]:
         parts.pop()
     if not parts or any(len(p) != PART_SIZE for p in parts[:-1]) or len(parts[-1]) > PART_SIZE:
@@ -228,7 +228,7 @@ def verify(archive, race):
         hints = collections.defaultdict(set)
         # 本地失败时只回放相应包的末尾输出，避免长时间运行把完整日志留在内存中。
         tails = collections.defaultdict(lambda: collections.deque(maxlen=40))
-        env = dict(os.environ, CPX_VERIFICATION_FIXTURES=str(config.parent / ".qa"))
+        env = dict(os.environ, KAEDE_VERIFICATION_FIXTURES=str(config.parent / ".qa"))
         # 流水线的公开日志不能包含编译器摘录或私有测试的原始输出。
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL if private else None,

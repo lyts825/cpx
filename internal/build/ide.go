@@ -14,10 +14,10 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/timings"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/timings"
 )
 
 // compileCommand 对应编译数据库中的一条记录。参数逐项保存，以免调用方再次解释引号和空格。

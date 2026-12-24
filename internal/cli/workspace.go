@@ -10,12 +10,12 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // errNoProject 区分未发现工程和发现工程后读取失败的情况，
 // 只有前者可以继续尝试独立环境等入口。
-var errNoProject = errors.New("未发现 cpx.toml")
+var errNoProject = errors.New("未发现 kaede.toml")
 
 // projectRoot 复用工作区发现规则，只返回共享清单和锁文件所在的根目录。
 func projectRoot(start string) (string, error) {
@@ -23,7 +23,7 @@ func projectRoot(start string) (string, error) {
 	return root, err
 }
 
-// projectContext 从目录或指定的 cpx.toml 向上查找工程根。最近的清单若属于上层工作区，
+// projectContext 从目录或指定的 kaede.toml 向上查找工程根。最近的清单若属于上层工作区，
 // 返回工作区根。只有未传 --project 时才推断成员包名，便于在子目录执行 add 等命令。
 func projectContext(start string) (string, string, error) {
 	explicit := start != ""
@@ -39,17 +39,17 @@ func projectContext(start string) (string, string, error) {
 		return "", "", err
 	}
 	if !info.IsDir() {
-		if !info.Mode().IsRegular() || !strings.EqualFold(filepath.Base(dir), "cpx.toml") {
-			return "", "", usageError("项目路径 %q 应指向目录或 cpx.toml", start)
+		if !info.Mode().IsRegular() || !strings.EqualFold(filepath.Base(dir), "kaede.toml") {
+			return "", "", usageError("项目路径 %q 应指向目录或 kaede.toml", start)
 		}
 		dir = filepath.Dir(dir)
 		// 文件名的大小写比较只是初筛，还要核实用户指定的文件与实际会打开的清单是同一个文件。
-		canonical, err := os.Stat(filepath.Join(dir, "cpx.toml"))
+		canonical, err := os.Stat(filepath.Join(dir, "kaede.toml"))
 		if err != nil {
 			return "", "", err
 		}
 		if !os.SameFile(info, canonical) {
-			return "", "", usageError("项目路径 %q 应指向 cpx.toml", start)
+			return "", "", usageError("项目路径 %q 应指向 kaede.toml", start)
 		}
 	}
 
@@ -58,7 +58,7 @@ func projectContext(start string) (string, string, error) {
 	// 保留首次找到的工程作为候选，继续向上检查是否有清单将它明确列为成员，
 	// 避免无关的上级工程截获请求。
 	for current := dir; ; current = filepath.Dir(current) {
-		manifest := filepath.Join(current, "cpx.toml")
+		manifest := filepath.Join(current, "kaede.toml")
 		info, err := os.Stat(manifest)
 		if nearest == "" {
 			switch {
@@ -77,7 +77,7 @@ func projectContext(start string) (string, string, error) {
 		} else if err == nil && info.Mode().IsRegular() && listsMember(current, manifest, nearestInfo) {
 			member := ""
 			if !explicit {
-				member = readPackageName(filepath.Join(nearest, "cpx.toml"))
+				member = readPackageName(filepath.Join(nearest, "kaede.toml"))
 			}
 			return current, member, nil
 		}
@@ -137,16 +137,16 @@ func listsMember(dir, file string, member os.FileInfo) bool {
 	return false
 }
 
-// cacheDirectory 依次采用命令行参数、CPX_CACHE_DIR 或平台默认缓存目录，
+// cacheDirectory 依次采用命令行参数、KAEDE_CACHE_DIR 或平台默认缓存目录，
 // 并在交给后续阶段前转成绝对路径。
 func cacheDirectory(value string) (string, error) {
 	if value == "" {
-		value = os.Getenv("CPX_CACHE_DIR")
+		value = os.Getenv("KAEDE_CACHE_DIR")
 	}
 	if value == "" {
 		base, err := platform.DefaultCacheDir()
 		if err != nil {
-			return "", fmt.Errorf("无法定位用户缓存，可用 --cache-dir 或 CPX_CACHE_DIR 指定目录: %w", err)
+			return "", fmt.Errorf("无法定位用户缓存，可用 --cache-dir 或 KAEDE_CACHE_DIR 指定目录: %w", err)
 		}
 		value = base
 	}

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // Entry 保存环境注册表条目，记录目录、平台、工具链和被该环境引用的组件构建身份。
@@ -242,7 +242,7 @@ func Inspect(root, bundle string) (Info, error) {
 	}
 	if m.Kind == "project" {
 		project := filepath.Join(root, filepath.FromSlash(m.ProjectRoot))
-		if found, _ := exists(filepath.Join(project, "cpx.toml")); !found {
+		if found, _ := exists(filepath.Join(project, "kaede.toml")); !found {
 			info.ProjectStatus = "未找到（只读）"
 			return info, nil
 		}
@@ -269,11 +269,11 @@ func (tx Transaction) PrepareState(target, name string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if err := writeChanged(filepath.Join(dir, "cpx.toml"), manifest); err != nil {
+	if err := writeChanged(filepath.Join(dir, "kaede.toml"), manifest); err != nil {
 		return "", err
 	}
 	lock, err := os.ReadFile(filepath.Join(tx.Root, "cpx-env.lock"))
-	dest := filepath.Join(dir, "cpx.lock")
+	dest := filepath.Join(dir, "kaede.lock")
 	if errors.Is(err, os.ErrNotExist) {
 		if err := platform.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err

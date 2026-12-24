@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // derive 从当前根包重新计算可达图。新入边可能启用更多特性和组件，

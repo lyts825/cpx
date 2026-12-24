@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // MaterializeGeneratedTree 从内存文件集合构造确定的逻辑树并按摘要封存到 base 下。

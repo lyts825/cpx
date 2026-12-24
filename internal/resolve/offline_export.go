@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
 )
 
 // ExportOffline 按现有锁导出全部求解任务需要的注册表材料。
@@ -41,11 +41,11 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	if err := checkTransaction(root, true); err != nil {
 		return "", err
 	}
-	manifest, err := os.ReadFile(filepath.Join(root, "cpx.toml"))
+	manifest, err := os.ReadFile(filepath.Join(root, "kaede.toml"))
 	if err != nil {
 		return "", err
 	}
-	lockData, err := readOptional(filepath.Join(root, "cpx.lock"))
+	lockData, err := readOptional(filepath.Join(root, "kaede.lock"))
 	if err != nil {
 		return "", err
 	}
@@ -58,7 +58,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		return "", err
 	}
 	if locked.ManifestSHA256 != w.hash && !opt.Frozen {
-		return "", fmt.Errorf("LOCK_STALE: cpx.lock does not match resolution inputs; run cpx lock")
+		return "", fmt.Errorf("LOCK_STALE: kaede.lock does not match resolution inputs; run kaede lock")
 	}
 	jobs, err := offlineJobs(w, locked)
 	if err != nil {
@@ -67,7 +67,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 	// 始终使用已锁定的目录。传输选项只决定能否按摘要补取本机缺少的对象。
 	input := opt.RegistryDir
 	if input == "" {
-		input = os.Getenv("CPX_REGISTRY_DIR")
+		input = os.Getenv("KAEDE_REGISTRY_DIR")
 	}
 	resolution := Options{
 		Context: ctx, CacheDir: cache, RegistryDir: input, Progress: opt.Progress,
@@ -141,9 +141,9 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 		}
 		return checkTransaction(root, true)
 	}
-	protected := []string{input, filepath.Join(root, "cpx.lock")}
+	protected := []string{input, filepath.Join(root, "kaede.lock")}
 	for _, dir := range sortedKeys(w.locals) {
-		protected = append(protected, filepath.Join(dir, ".git"), filepath.Join(dir, ".cpx"), filepath.Join(dir, "cpx.toml"))
+		protected = append(protected, filepath.Join(dir, ".git"), filepath.Join(dir, ".kaede"), filepath.Join(dir, "kaede.toml"))
 	}
 	return store.ExportOfflineWithArtifacts(ctx, destination, closure.Registries, recipes, directs, artifacts, confirm, protected...)
 }
@@ -152,7 +152,7 @@ func ExportOffline(root, destination string, opt Options) (_ string, resultErr e
 // 不能只验证当前主机上的活动解。
 func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 	if len(lock.Solutions) == 0 {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock contains no solutions; run cpx lock")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: kaede.lock contains no solutions; run kaede lock")
 	}
 	jobs := w.jobs
 	if len(w.manifest.Workspace.ResolveTargets) == 0 && lock.Solutions[0].Host != model.HostTarget() {
@@ -168,7 +168,7 @@ func offlineJobs(w *workspace, lock *lockFile) ([]job, error) {
 		}
 	}
 	if len(jobs) != len(lock.Solutions) || !hasSolutions(lock, jobs) {
-		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: cpx.lock does not match the complete resolution matrix; run cpx lock")
+		return nil, fmt.Errorf("LOCK_SOLUTION_MISSING: kaede.lock does not match the complete resolution matrix; run kaede lock")
 	}
 	return jobs, nil
 }

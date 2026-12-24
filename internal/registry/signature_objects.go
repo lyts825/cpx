@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // SignatureProofPath 将有效摘要转换成不可变签名信封的分片路径，格式无效时返回空串。

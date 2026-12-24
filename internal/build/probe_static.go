@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // staticProbe 判断能否从目标数据布局或编译期常量得到结果，无需链接或运行程序。

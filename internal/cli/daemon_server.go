@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
-	"cpx/internal/version"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
+	"kaede/internal/version"
 )
 
 // daemonServer 保存一次服务进程的监听器、认证密钥和跨请求复用的头文件缓存。
@@ -58,7 +58,7 @@ func daemonIdentity(exe string) (string, error) {
 func daemonEnvironment() string {
 	h := sha256.New()
 	for _, key := range []string{"PATH", "CC", "CXX", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-		"CPX_REGISTRY_CONFIG", "CPX_REGISTRY_DIR", "CPX_MIRROR", "CPX_TOOLCHAIN_SOURCE", "CPX_WASI_SDK", "SSL_CERT_FILE", "SSL_CERT_DIR",
+		"KAEDE_REGISTRY_CONFIG", "KAEDE_REGISTRY_DIR", "KAEDE_MIRROR", "KAEDE_TOOLCHAIN_SOURCE", "KAEDE_WASI_SDK", "SSL_CERT_FILE", "SSL_CERT_DIR",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
 		fmt.Fprintf(h, "%s=%s\x00", key, os.Getenv(key))
 	}
@@ -190,7 +190,7 @@ type daemonBuild struct{ dir, cache string }
 // 其他执行逻辑仍由普通命令入口处理。
 func (s *daemonServer) build(ctx context.Context, req daemonRequest, conn net.Conn) error {
 	if req.Identity != s.identity || req.Environment != daemonEnvironment() {
-		return fmt.Errorf("DAEMON_UNAVAILABLE: 常驻服务使用的发行文件或编译环境已变化，请先执行 cpx daemon stop 和 cpx daemon start")
+		return fmt.Errorf("DAEMON_UNAVAILABLE: 常驻服务使用的发行文件或编译环境已变化，请先执行 kaede daemon stop 和 kaede daemon start")
 	}
 	if !filepath.IsAbs(req.Dir) {
 		return usageError("常驻构建需要绝对工作目录")
@@ -241,7 +241,7 @@ func (b daemonBuild) apply(o *options) error {
 	for _, name := range []string{"project", "registry-dir"} {
 		value := o.values[name]
 		if name == "registry-dir" && value == "" {
-			value = os.Getenv("CPX_REGISTRY_DIR")
+			value = os.Getenv("KAEDE_REGISTRY_DIR")
 			if value == "" {
 				continue
 			}
@@ -256,9 +256,9 @@ func (b daemonBuild) apply(o *options) error {
 	}
 	// 这些环境变量在常驻进程内读取，无法靠客户端目录安全还原相对路径。
 	// 工具链源还允许明确的 HTTPS 地址。
-	for _, name := range []string{"CPX_REGISTRY_CONFIG", "CPX_WASI_SDK", "CPX_TOOLCHAIN_SOURCE"} {
+	for _, name := range []string{"KAEDE_REGISTRY_CONFIG", "KAEDE_WASI_SDK", "KAEDE_TOOLCHAIN_SOURCE"} {
 		value := os.Getenv(name)
-		if value != "" && !filepath.IsAbs(value) && !(name == "CPX_TOOLCHAIN_SOURCE" && strings.HasPrefix(value, "https://")) {
+		if value != "" && !filepath.IsAbs(value) && !(name == "KAEDE_TOOLCHAIN_SOURCE" && strings.HasPrefix(value, "https://")) {
 			return usageError("使用常驻服务时请将 %s 设为绝对路径", name)
 		}
 	}

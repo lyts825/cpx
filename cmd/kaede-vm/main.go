@@ -1,4 +1,4 @@
-// Command cpx-vm 直接检查或运行可移植模块，无需工程、缓存或编译器。
+// Command kaede-vm 直接检查或运行可移植模块，无需工程、缓存或编译器。
 package main
 
 import (
@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"cpx/internal/notices"
-	"cpx/internal/version"
-	"cpx/internal/wasirun"
+	"kaede/internal/notices"
+	"kaede/internal/version"
+	"kaede/internal/wasirun"
 )
 
 // main 等 run 释放信号监听后再退出，避免 os.Exit 跳过清理。
@@ -23,7 +23,7 @@ func main() { os.Exit(run()) }
 // run 解析宿主选项并限制执行时间和线程数。检查模式只输出模块清单，
 // 执行模式再把授权和程序参数交给 WASI 运行时。
 func run() int {
-	opt := wasirun.Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PolicyFile: os.Getenv("CPX_WASI_POLICY")}
+	opt := wasirun.Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PolicyFile: os.Getenv("KAEDE_WASI_POLICY")}
 	inspect := flag.Bool("inspect", false, "print module requirements without invoking it")
 	engine := flag.String("engine", string(wasirun.Auto), "WASI execution engine: auto, interpreter or compiler")
 	showVersion := flag.Bool("version", false, "print version")
@@ -48,7 +48,7 @@ func run() int {
 		return 0
 	}
 	if *showVersion {
-		fmt.Println("cpx-vm", version.String(), wasirun.Target, wasirun.ThreadsTarget)
+		fmt.Println("kaede-vm", version.String(), wasirun.Target, wasirun.ThreadsTarget)
 		return 0
 	}
 	opt.Engine = wasirun.Engine(*engine)
@@ -65,7 +65,7 @@ func run() int {
 		return 2
 	}
 	if flag.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, "usage: cpx-vm [flags] FILE.wasm [--] [arguments...]")
+		fmt.Fprintln(os.Stderr, "usage: kaede-vm [flags] FILE.wasm [--] [arguments...]")
 		return 2
 	}
 	// 文件名之后的选项属于模块，最多去掉一个用于分隔的双连字符。

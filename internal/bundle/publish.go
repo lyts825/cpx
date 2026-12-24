@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	platformfs "cpx/internal/platform"
+	platformfs "kaede/internal/platform"
 )
 
 // publish 按应用名取得独占锁，恢复可能中断的发布，写好完整暂存目录后再替换目标。

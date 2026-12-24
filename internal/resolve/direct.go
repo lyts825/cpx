@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 )
 
 // directKind 在锁中标记按地址和内容摘要引入的包，区别于由注册表快照定位的包。
@@ -191,7 +191,7 @@ func readArchivedManifest(root, dir string) (*model.Manifest, error) {
 			}
 		}
 	}
-	path := filepath.Join(current, "cpx.toml")
+	path := filepath.Join(current, "kaede.toml")
 	info, err := base.Lstat(path)
 	if err != nil {
 		return nil, err

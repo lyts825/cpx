@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // appliedPatch 保存补丁后的实际目录和可写入依赖图的摘要信息。

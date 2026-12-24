@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/cmakeproject"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/resolve"
-	"cpx/internal/timings"
-	"cpx/internal/toolchain"
+	"kaede/internal/cmakeproject"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/resolve"
+	"kaede/internal/timings"
+	"kaede/internal/toolchain"
 )
 
 // errNoCMake 让自动探测流程区分缺少 CMake 工程和已有入口无法访问这两种情况。
@@ -33,7 +33,7 @@ func findCMakeSource(start, boundary string) (string, error) {
 		return "", err
 	}
 	if !info.IsDir() {
-		if !info.Mode().IsRegular() || !(strings.EqualFold(filepath.Base(dir), "cpx.toml") || filepath.Base(dir) == "CMakeLists.txt") {
+		if !info.Mode().IsRegular() || !(strings.EqualFold(filepath.Base(dir), "kaede.toml") || filepath.Base(dir) == "CMakeLists.txt") {
 			return "", usageError("项目路径应指向目录或工程文件")
 		}
 		dir = filepath.Dir(dir)

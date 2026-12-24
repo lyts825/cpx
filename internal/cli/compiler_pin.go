@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // writeCompilerPin 在工程独占租约内只替换当前宿主与指定目标的一项约束。
 // 传入 nil 表示移除，其他宿主和目标的记录保持不变。
 func writeCompilerPin(ctx context.Context, root, target string, pin *model.ToolchainPin) (resultErr error) {
-	work := filepath.Join(root, ".cpx", "compiler")
+	work := filepath.Join(root, ".kaede", "compiler")
 	if err := makeCompilerDirectory(root, work); err != nil {
 		return err
 	}

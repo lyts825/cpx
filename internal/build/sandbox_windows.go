@@ -16,10 +16,10 @@ import (
 	"sync"
 	"unicode/utf16"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
-	"cpx/internal/timings"
-	"cpx/internal/toolchain"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
+	"kaede/internal/timings"
+	"kaede/internal/toolchain"
 )
 
 // nativeToolSandbox 管理本次原生构建共用的 Windows 工具沙箱和只读工具目录，
@@ -290,7 +290,7 @@ func (s *sandboxInvocation) readTree(path string) error {
 		return nil
 	}
 	err := mirrorWindowsTree(s.ctx, path, s.shadow(path), func(candidate string) bool {
-		if strings.EqualFold(filepath.Base(candidate), ".git") || strings.EqualFold(filepath.Base(candidate), ".cpx") {
+		if strings.EqualFold(filepath.Base(candidate), ".git") || strings.EqualFold(filepath.Base(candidate), ".kaede") {
 			return true
 		}
 		return slices.ContainsFunc(s.excluded, func(excluded string) bool {

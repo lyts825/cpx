@@ -170,12 +170,12 @@ func validateProject(m *Manifest) error {
 // validatePort 校验可分发配方的身份和构建输入，防止配方依赖调用方的本地工作区设置。
 func validatePort(m *Manifest) error {
 	if m.Project != nil {
-		return fmt.Errorf("project section is reserved for cpx.toml")
+		return fmt.Errorf("project section is reserved for kaede.toml")
 	}
 	if m.Package.declared() || m.Workspace.Members != nil || m.Workspace.ResolveTargets != nil ||
 		m.Workspace.DefaultTarget != "" || m.Workspace.Dependencies != nil || m.DevDependencies != nil ||
 		m.Profiles != nil || m.Overrides != nil || m.Patches != nil || m.Registries != nil || m.Mirrors != nil {
-		return fmt.Errorf("package, workspace, profiles, overrides, patches, registries and mirrors sections are reserved for cpx.toml")
+		return fmt.Errorf("package, workspace, profiles, overrides, patches, registries and mirrors sections are reserved for kaede.toml")
 	}
 	if err := validatePackageID("port", m.Port.Name, m.Port.Version); err != nil {
 		return err

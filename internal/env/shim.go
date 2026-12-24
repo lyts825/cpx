@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/envshim"
-	"cpx/internal/platform"
+	"kaede/internal/envshim"
+	"kaede/internal/platform"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -35,12 +35,12 @@ func SetShimBinary(path string) {
 // 开发构建从本地复制。
 func installShims(stage, executable, flavor string) error {
 	const limit = 32 << 20
-	base := envshim.Program(stage, "cpx-shim")
+	base := envshim.Program(stage, "kaede-shim")
 	shimSource.RLock()
 	override := shimSource.path
 	shimSource.RUnlock()
 	if override == "" {
-		override = os.Getenv("CPX_SHIM_BINARY")
+		override = os.Getenv("KAEDE_SHIM_BINARY")
 	}
 	if len(shimBundle) == 0 {
 		if override == "" {

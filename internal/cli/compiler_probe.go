@@ -11,11 +11,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"cpx/internal/build"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
-	"cpx/internal/version"
+	"kaede/internal/build"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
+	"kaede/internal/version"
 )
 
 // localProfile 优先使用命令入口已计算的自检配置，普通构建则从当前工程和成员重新选择。
@@ -33,7 +33,7 @@ func compilerProfile(root, name, member string) (model.Profile, error) {
 	if root == "" {
 		return model.EffectiveProfile(name, nil)
 	}
-	if _, err := os.Stat(filepath.Join(root, "cpx.toml")); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, "kaede.toml")); errors.Is(err, os.ErrNotExist) {
 		return model.EffectiveProfile(name, nil)
 	}
 	m, err := model.LoadManifest(root)

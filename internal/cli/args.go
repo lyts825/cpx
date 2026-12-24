@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/model"
-	"cpx/internal/toolchain"
-	"cpx/internal/wasirun"
+	"kaede/internal/model"
+	"kaede/internal/toolchain"
+	"kaede/internal/wasirun"
 )
 
 // command 为命令解析、帮助页和 Shell 补全提供同一份声明。flags 只列允许的选项键，
@@ -50,54 +50,54 @@ var commands = []command{
 		description: "创建或初始化 C/C++ 工程、工作区或单文件脚本",
 		flags:       "lib c shared header-only workspace portable threads script edition quiet",
 		notes:       "省略目录时在当前目录初始化工程并保留已有文件；传入 --script 时创建带 // /// cpx 内联元数据的单文件脚本。",
-		examples:    "cpx init hello\ncpx init hello --portable\ncpx init workers --threads\ncpx init --lib\ncpx init math --c --shared\ncpx init --script demo.cpp",
+		examples:    "kaede init hello\nkaede init hello --portable\nkaede init workers --threads\nkaede init --lib\nkaede init math --c --shared\nkaede init --script demo.cpp",
 	},
 	{
 		name: "add", group: "项目与依赖",
-		usage:       "add <[注册表/]包名[@约束]>... [选项]\n      cpx add [包名[@约束]] --path <目录> [选项]\n      cpx add --script <文件> <[注册表/]包名[@约束]>... [选项]",
+		usage:       "add <[注册表/]包名[@约束]>... [选项]\n      kaede add [包名[@约束]] --path <目录> [选项]\n      kaede add --script <文件> <[注册表/]包名[@约束]>... [选项]",
 		description: "添加或更新直接依赖并刷新锁文件（默认幂等）",
 		flags:       projectFlags + " package public optional features when path dev script offline fetch quiet json env no-sync-env",
 		notes:       "默认幂等：重复添加已有依赖时直接更新其约束、特性或来源。在工作区子目录运行时自动识别当前成员包。\n支持 pkg@^1.2、pkg>=1.2、pkg==1.2.0 等约束写法。传入 --script 时直接编辑源码顶部的 // /// cpx 块。",
-		examples:    "cpx add spdlog\ncpx add zlib --when os=linux\ncpx add curated/fmt curated/zlib --registry-dir ./offline-registry\ncpx add util --path ../util\ncpx add --dev doctest\ncpx add --script demo.cpp fmt@^12.2.0",
+		examples:    "kaede add spdlog\nkaede add zlib --when os=linux\nkaede add curated/fmt curated/zlib --registry-dir ./offline-registry\nkaede add util --path ../util\nkaede add --dev doctest\nkaede add --script demo.cpp fmt@^12.2.0",
 	},
 	{
 		name: "remove", group: "项目与依赖",
-		usage:       "remove <包名>... [选项]\n      cpx remove --script <文件> <包名>... [选项]",
+		usage:       "remove <包名>... [选项]\n      kaede remove --script <文件> <包名>... [选项]",
 		description: "移除直接依赖并更新工作区锁文件",
 		flags:       projectFlags + " package dev script offline fetch quiet json env no-sync-env",
 		notes:       "在工作区子目录运行时自动识别当前成员包。传入 --script 时移除源码顶部 // /// cpx 中的依赖。",
-		examples:    "cpx remove fmt zlib\ncpx remove fmt -p app --dev\ncpx remove --script demo.cpp fmt",
+		examples:    "kaede remove fmt zlib\nkaede remove fmt -p app --dev\nkaede remove --script demo.cpp fmt",
 	},
 	{
 		name: "lock", group: "项目与依赖",
 		usage:       "lock [选项]",
-		description: "生成、检查或升级工作区通用锁文件 cpx.lock",
+		description: "生成、检查或升级工作区通用锁文件 kaede.lock",
 		flags:       "project cache-dir registry-dir check dry-run locked frozen offline fetch upgrade upgrade-package quiet json env no-sync-env",
 		notes:       "--check（或 --locked）仅校验锁文件是否最新而不改写磁盘；--frozen 跳过刷新检查。\n-U/--upgrade 升级全部依赖，-P/--upgrade-package <包名> 可重复指定定向升级的包。",
-		examples:    "cpx lock\ncpx lock --check\ncpx lock --dry-run --offline --json\ncpx lock -P fmt\ncpx lock --upgrade\ncpx lock --locked --fetch",
+		examples:    "kaede lock\nkaede lock --check\nkaede lock --dry-run --offline --json\nkaede lock -P fmt\nkaede lock --upgrade\nkaede lock --locked --fetch",
 	},
 	{
 		name: "fetch", group: "项目与依赖", usage: "fetch [选项]",
 		description: "按现有锁文件准备依赖输入，不编译或改写工程",
 		flags:       projectFlags + matrixFlags + " locked frozen offline all-targets profile release prebuilt workspace-package env-name quiet json",
 		notes:       "默认校验清单与锁的一致性。--all-targets 准备整份锁中的目标和特性组合。--offline 只用本地材料。",
-		examples:    "cpx fetch --locked\ncpx fetch --all-targets --locked\ncpx fetch --offline --registry-dir ../deps.zip",
+		examples:    "kaede fetch --locked\nkaede fetch --all-targets --locked\nkaede fetch --offline --registry-dir ../deps.zip",
 	},
 	{
 		name: "sync", group: "项目与依赖",
 		usage:       "sync [目标] [选项]",
 		description: "同步依赖构建产物并更新 IDE 编译数据库（compile_commands.json）",
 		flags:       buildFlags + " compiler no-ide ide-only json no-sync-env",
-		notes:       "默认准备全部适用目标的依赖并同步 .cpx/ide/compile_commands.json 与 debug-maps.json。\n使用 --ide-only 仅刷新编译数据库，使用 --no-ide 仅构建依赖。",
-		examples:    "cpx sync\ncpx sync --locked\ncpx sync --ide-only\ncpx sync 'app/*' --release",
+		notes:       "默认准备全部适用目标的依赖并同步 .kaede/ide/compile_commands.json 与 debug-maps.json。\n使用 --ide-only 仅刷新编译数据库，使用 --no-ide 仅构建依赖。",
+		examples:    "kaede sync\nkaede sync --locked\nkaede sync --ide-only\nkaede sync 'app/*' --release",
 	},
 	{
 		name: "run", group: "构建与运行",
-		usage:       "run [目标|脚本文件] [选项] [-- 参数...]\n      cpx run <应用.wasm> [选项] [-- 参数...]",
+		usage:       "run [目标|脚本文件] [选项] [-- 参数...]\n      kaede run <应用.wasm> [选项] [-- 参数...]",
 		description: "构建并运行工程目标，或直接运行 C/C++ 文件和 WASI 应用",
 		flags:       buildFlags + " compiler with script edition no-ide cmake cmake-define timeout engine max-threads allow-dir allow-write-dir allow-manage-dir allow-env",
-		notes:       "工程入口由 cpx.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
-		examples:    "cpx run\ncpx run app -- --help\ncpx run hello.cpp\ncpx run --with fmt hello.cpp -- arg1\ncpx run --env-name portable\ncpx run ./demo.wasm -- arg1",
+		notes:       "工程入口由 kaede.toml 的 project.build-system 决定，可用 --cmake 临时切换到原生 CMake 读取。\n热缓存命中且无编译动作时静默启动程序。传入 .cpp/.c 等源文件（或 --script）进入单文件脚本模式，支持 -w/--with 临时依赖。",
+		examples:    "kaede run\nkaede run app -- --help\nkaede run hello.cpp\nkaede run --with fmt hello.cpp -- arg1\nkaede run --env-name portable\nkaede run ./demo.wasm -- arg1",
 	},
 	{
 		name: "test", group: "构建与运行",
@@ -105,15 +105,15 @@ var commands = []command{
 		description: "构建并运行选中的测试目标，按目标汇总结果",
 		flags:       buildFlags + " compiler fail-fast no-run timeout engine max-threads no-ide json allow-dir allow-write-dir allow-manage-dir allow-env",
 		notes:       "在多包工作区可用 '包名/*' 选择该成员的所有测试目标。",
-		examples:    "cpx test\ncpx test app-test --locked\ncpx test --jobs 4 --timeout 30s --json",
+		examples:    "kaede test\nkaede test app-test --locked\nkaede test --jobs 4 --timeout 30s --json",
 	},
 	{
 		name: "build", group: "构建与运行",
 		usage:       "build [目标] [选项]",
 		description: "构建项目目标，可选生成独立应用分发目录",
 		flags:       buildFlags + " compiler bundle sbom no-ide timings daemon json cmake cmake-define",
-		notes:       "构建成功后自动维护 .cpx/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
-		examples:    "cpx build\ncpx build app --release --bundle --sbom\ncpx build 'app/*' --locked",
+		notes:       "构建成功后自动维护 .kaede/ide/compile_commands.json（可用 --no-ide 关闭）。\n在多包工作区可用 '包名/*' 选择该成员的所有适用目标。\n优先按 kaede.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，--cmake 可临时选择原生读取。",
+		examples:    "kaede build\nkaede build app --release --bundle --sbom\nkaede build 'app/*' --locked",
 	},
 	{
 		name: "tree", group: "构建与运行",
@@ -121,22 +121,22 @@ var commands = []command{
 		description: "显示依赖树、限制深度或反查依赖引入路径",
 		flags:       graphFlags + " depth invert json",
 		notes:       "省略包名时展开各根目标的依赖树；指定包名时显示其引入路径、版本约束和特性。\n-d/--depth 限制展开层数，--invert 以叶子包或指定包为根反查依赖方。",
-		examples:    "cpx tree\ncpx tree --depth 2\ncpx tree --invert\ncpx tree fmt --locked",
+		examples:    "kaede tree\nkaede tree --depth 2\nkaede tree --invert\nkaede tree fmt --locked",
 	},
 	{
 		name: "metadata", group: "构建与运行",
 		usage:       "metadata --format-version <1|2> [选项]",
 		description: "以版本化 JSON 输出工作区、目标、依赖和 SDK 元数据",
 		flags:       graphFlags + " format-version prebuilt profile release",
-		examples:    "cpx metadata --format-version 1 --locked --offline\ncpx metadata --format-version 2 --env-name ci --frozen",
+		examples:    "kaede metadata --format-version 1 --locked --offline\nkaede metadata --format-version 2 --env-name ci --frozen",
 	},
 	{
 		name: "export", group: "构建与运行",
-		usage:       "export [目标] -o <目录> [选项]\n      cpx export --offline-mirror <目录或ZIP> [选项]",
+		usage:       "export [目标] -o <目录> [选项]\n      kaede export --offline-mirror <目录或ZIP> [选项]",
 		description: "导出库 SDK 安装前缀（含可选 CMake 桥接与 SBOM）或离线注册表镜像",
 		flags:       buildFlags + " compiler output cmake sbom offline-mirror from-cmake cmake-define generator json",
 		notes:       "导出 SDK 使用 -o/--output <目录>；导出当前锁文件的离线镜像使用 --offline-mirror <目录或ZIP>（两者互斥）。",
-		examples:    "cpx export -o ../sdk\ncpx export lib -o ../sdk --cmake --sbom --locked\ncpx export lib -o ../sdk --from-cmake -DBUILD_TESTING=OFF\ncpx export --offline-mirror ../hello-offline.zip",
+		examples:    "kaede export -o ../sdk\nkaede export lib -o ../sdk --cmake --sbom --locked\nkaede export lib -o ../sdk --from-cmake -DBUILD_TESTING=OFF\nkaede export --offline-mirror ../hello-offline.zip",
 	},
 	{
 		name: "explain", group: "构建与运行",
@@ -144,87 +144,87 @@ var commands = []command{
 		description: "查看指定包或目标的动作缓存命中和重编译原因",
 		flags:       "project cache-dir target profile release env-name json",
 		notes:       "可按 --target、--profile 或 --release 筛选本地缓存诊断记录。",
-		examples:    "cpx explain app\ncpx explain fmt --release",
+		examples:    "kaede explain app\nkaede explain fmt --release",
 	},
 	{
 		name: "clean", group: "构建与运行",
 		usage:       "clean [选项]",
 		description: "清理当前工程构建视图、工作目录、IDE 输出或分发目录",
 		flags:       "project dist env env-name quiet",
-		notes:       "默认清理 .cpx/ 下的构建视图、工作目录与 IDE 数据；--dist 仅清理 .cpx/dist/ 应用分发目录。\n全局共享缓存请使用 cpx cache prune 或 cpx cache clean 管理。",
-		examples:    "cpx clean\ncpx clean --dist",
+		notes:       "默认清理 .kaede/ 下的构建视图、工作目录与 IDE 数据；--dist 仅清理 .kaede/dist/ 应用分发目录。\n全局共享缓存请使用 kaede cache prune 或 kaede cache clean 管理。",
+		examples:    "kaede clean\nkaede clean --dist",
 	},
 	{
 		name: "package", group: "注册表与缓存", usage: "package [-o 目录] [选项]",
 		description: "从原生清单制包并在独立消费工程中离线验证",
 		flags:       "project package output registry-dir registry-name sign-key quiet json",
-		examples:    "cpx package -o ../release --registry-dir ../dependencies",
+		examples:    "kaede package -o ../release --registry-dir ../dependencies",
 	},
 	{
 		name: "publish", group: "注册表与缓存", usage: "publish --registry-dir 目录 [--dry-run] [选项]",
 		description: "验证原生库后将它写入静态稀疏注册表",
 		flags:       "project package registry-dir registry-name sign-key dry-run quiet json",
-		examples:    "cpx publish --dry-run --registry-dir ../site\ncpx publish --registry-dir ../site --sign-key ../publisher.pem",
+		examples:    "kaede publish --dry-run --registry-dir ../site\nkaede publish --registry-dir ../site --sign-key ../publisher.pem",
 	},
 	{
 		name: "search", group: "注册表与缓存", usage: "search [包名片段] [选项]",
 		description: "按包名和目标查询索引摘要，同一包的修订在同一页显示",
 		flags:       "project cache-dir registry-dir registry-name target page limit offline quiet json",
-		examples:    "cpx search fmt\ncpx search --target wasm32-wasip1 --limit 10 --page 1\ncpx search --offline --registry-dir ./mirror",
+		examples:    "kaede search fmt\nkaede search --target wasm32-wasip1 --limit 10 --page 1\nkaede search --offline --registry-dir ./mirror",
 	},
 	{
 		name: "info", group: "注册表与缓存", usage: "info <[注册表/]包名> [选项]",
 		description: "查询包的版本、特性、支持条件和已发布 ABI 产物",
 		flags:       "project cache-dir registry-dir offline quiet json",
-		examples:    "cpx info fmt\ncpx info curated/fmt --json --offline",
+		examples:    "kaede info fmt\nkaede info curated/fmt --json --offline",
 	},
 	{
 		name: "registry", group: "注册表与缓存",
 		usage:       "registry <list|verify|publish|pack|migrate|yank> [选项]",
 		description: "查询与校验注册表，写入旧版离线镜像或生成静态稀疏注册表",
-		examples:    "cpx registry list fmt\ncpx registry verify --registry-dir ./mirror\ncpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\ncpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
+		examples:    "kaede registry list fmt\nkaede registry verify --registry-dir ./mirror\nkaede registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror\nkaede registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site",
 		subcommands: []command{
 			{
 				name: "list", usage: "registry list [[注册表/]包名] [选项]",
 				description: "查询本地或在线注册表中的包、版本、修订、特性和支持平台",
 				flags:       "project cache-dir registry-dir locked frozen offline fetch quiet json",
 				notes:       "支持在工程外直接配合 --registry-dir 查询；--offline 或 --frozen 仅查本地目录与缓存。",
-				examples:    "cpx registry list\ncpx registry list curated/fmt --registry-dir ./offline-registry.zip",
+				examples:    "kaede registry list\nkaede registry list curated/fmt --registry-dir ./offline-registry.zip",
 			},
 			{
 				name: "yank", usage: "registry yank <包名@版本#修订> --registry-dir <目录> [选项]",
 				description: "预览撤回或恢复本地稀疏源的一项修订，按预览摘要写入",
 				flags:       "registry-dir registry-name sign-key undo apply quiet json",
 				notes:       "普通撤回排除新求解，保留旧锁和历史对象。已签名目录需要对应的签名密钥。",
-				examples:    "cpx registry yank 'fmt@12.2.0#6' --registry-dir ./site --json\ncpx registry yank 'fmt@12.2.0#6' --registry-dir ./site --apply <SHA256>",
+				examples:    "kaede registry yank 'fmt@12.2.0#6' --registry-dir ./site --json\nkaede registry yank 'fmt@12.2.0#6' --registry-dir ./site --apply <SHA256>",
 			},
 			{
 				name: "migrate", usage: "registry migrate [选项]",
 				description: "预览注册表迁移，用预览摘要确认后统一更新成员清单和锁",
 				flags:       "project cache-dir registry-dir from to apply offline quiet json",
 				notes:       "默认从 curated 迁往 cpx。预览可填充缓存。确认时需沿用相同的源和选项。",
-				examples:    "cpx registry migrate --offline --json\ncpx registry migrate --offline --apply <SHA256>",
+				examples:    "kaede registry migrate --offline --json\nkaede registry migrate --offline --apply <SHA256>",
 			},
 			{
 				name: "verify", usage: "registry verify [选项]",
 				description: "使用临时空缓存校验本地注册表目录或离线 ZIP 的全部快照与对象",
 				flags:       "registry-dir quiet json",
-				notes:       "需要通过 --registry-dir 或 CPX_REGISTRY_DIR 指定注册表路径。",
-				examples:    "cpx registry verify --registry-dir ./mirror",
+				notes:       "需要通过 --registry-dir 或 KAEDE_REGISTRY_DIR 指定注册表路径。",
+				examples:    "kaede registry verify --registry-dir ./mirror",
 			},
 			{
 				name: "publish", usage: "registry publish <注册表> --recipe <目录> --source <路径> [选项]",
 				description: "将配方和源码写入旧版离线镜像",
 				flags:       "registry-dir recipe source quiet json",
 				notes:       "旧版离线镜像兼容命令。原料和配方校验通过后才更新当前索引，保留历史快照。使用 registry pack 生成静态稀疏注册表。",
-				examples:    "cpx registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror",
+				examples:    "kaede registry publish local --recipe ./recipe --source ./source --registry-dir ./mirror",
 			},
 			{
 				name: "pack", usage: "registry pack <配方目录> [选项]",
 				description: "校验配方、源码或预编译产物，生成静态稀疏注册表并支持 Ed25519 签名",
 				flags:       "source registry-dir registry-name artifacts-dir sign-key quiet json",
-				notes:       "用 --registry-dir 或 CPX_REGISTRY_DIR 指定输出目录，可选 --sign-key <PEM> 签名。",
-				examples:    "cpx registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site\ncpx registry pack ./recipe --artifacts-dir ./artifacts --registry-dir ./site --sign-key ./key.pem",
+				notes:       "用 --registry-dir 或 KAEDE_REGISTRY_DIR 指定输出目录，可选 --sign-key <PEM> 签名。",
+				examples:    "kaede registry pack ./recipe --source ./upstream.tar.gz --registry-dir ./site\nkaede registry pack ./recipe --artifacts-dir ./artifacts --registry-dir ./site --sign-key ./key.pem",
 			},
 		},
 	},
@@ -232,33 +232,33 @@ var commands = []command{
 		name: "cache", group: "注册表与缓存",
 		usage:       "cache <dir|variants|prune|clean> [选项]",
 		description: "查看、回收或清空全局本地缓存",
-		examples:    "cpx cache dir\ncpx cache prune --dry-run --max-age 30d\ncpx cache clean --dry-run",
+		examples:    "kaede cache dir\nkaede cache prune --dry-run --max-age 30d\nkaede cache clean --dry-run",
 		subcommands: []command{
 			{
 				name: "dir", usage: "cache dir [--cache-dir <DIR>]",
 				description: "打印当前生效的全局缓存目录路径",
 				flags:       "cache-dir",
-				examples:    "cpx cache dir",
+				examples:    "kaede cache dir",
 			},
 			{
 				name: "variants", usage: "cache variants [选项]",
 				description: "列出按构建身份保存的组件变体，--verify 复核关联对象",
 				flags:       "cache-dir verify json",
-				examples:    "cpx cache variants --verify --json",
+				examples:    "kaede cache variants --verify --json",
 			},
 			{
 				name: "prune", usage: "cache prune [选项]",
 				description: "按保留时限回收过期的动作缓存、注册表对象和历史工具链",
 				flags:       "project cache-dir dry-run max-age quiet",
 				notes:       "存在其他活动 cpx 进程时跳过本次回收，不会中断正在运行的构建。",
-				examples:    "cpx cache prune --dry-run --max-age 30d\ncpx cache prune --max-age 7d",
+				examples:    "kaede cache prune --dry-run --max-age 30d\nkaede cache prune --max-age 7d",
 			},
 			{
 				name: "clean", usage: "cache clean [选项]",
 				description: "清空指定或默认的本地缓存目录",
 				flags:       "cache-dir dry-run quiet",
 				notes:       "保留缓存根目录本身；活动命令占用缓存时返回 WORKSPACE_BUSY。",
-				examples:    "cpx cache clean --dry-run --cache-dir ./cpx-cache\ncpx cache clean --cache-dir ./cpx-cache",
+				examples:    "kaede cache clean --dry-run --cache-dir ./kaede-cache\nkaede cache clean --cache-dir ./kaede-cache",
 			},
 		},
 	},
@@ -266,12 +266,12 @@ var commands = []command{
 		name: "venv", group: "虚拟环境", usage: "venv [路径] [选项]",
 		description: "创建或刷新项目、命名或独立 C/C++ 环境",
 		flags:       buildFlags + " name no-dev include-self layout isolation prompt clear json",
-		examples:    "cpx venv\ncpx venv --name ci\ncpx venv --layout isolated\ncpx venv ./lab",
+		examples:    "kaede venv\nkaede venv --name ci\nkaede venv --layout isolated\nkaede venv ./lab",
 	},
 	{
 		name: "env", group: "虚拟环境", usage: "env <use|info|list|check|repair|hook> [选项]",
 		description: "查看、修复或激活环境",
-		examples:    "cpx env info\ncpx env list\ncpx env repair --verify",
+		examples:    "kaede env info\nkaede env list\nkaede env repair --verify",
 		subcommands: []command{
 			{name: "use", usage: "env use <名称> [选项]", description: "设置本机交互终端的工作区默认环境", flags: "project json"},
 			{name: "info", usage: "env info [选项]", description: "显示环境、依赖和工具链状态", flags: "env env-name project json"},
@@ -284,45 +284,45 @@ var commands = []command{
 	{
 		name: "shell", group: "虚拟环境", usage: "shell [--env DIR | --env-name NAME]",
 		description: "用虚拟环境启动一个子 Shell", flags: "env env-name project",
-		examples: "cpx shell\ncpx shell --env ./lab",
+		examples: "kaede shell\nkaede shell --env ./lab",
 	},
 	{
 		name: "exec", group: "虚拟环境", usage: "exec [--env DIR | --env-name NAME | --with PKG...] -- <命令> [参数 ...]",
 		description: "在已创建或临时依赖环境中执行命令",
 		flags:       buildFlags + " env with no-dev layout isolation",
-		examples:    "cpx exec -- cmake -S . -B build -G Ninja\ncpx exec --with curated/fmt -- pkg-config --libs fmt",
+		examples:    "kaede exec -- cmake -S . -B build -G Ninja\nkaede exec --with curated/fmt -- pkg-config --libs fmt",
 	},
 	{
 		name: "compiler", group: "工具", usage: "compiler <list|bind|info|unbind|configure|check|prepare|repair|pin|unpin> [选项]",
 		description: "搜索和绑定本机 C/C++ 编译器，检查工具链并配置工程",
-		examples:    "cpx compiler list\ncpx compiler bind\ncpx compiler configure\ncpx compiler unbind",
+		examples:    "kaede compiler list\nkaede compiler bind\nkaede compiler configure\nkaede compiler unbind",
 		subcommands: []command{
 			{name: "list", usage: "compiler list [选项]", description: "列出本机 C/C++ 编译器组合，不运行候选编译器", flags: "project target json"},
 			{name: "info", usage: "compiler info [选项]", description: "查看当前工程的绑定、版本、路径与安装状态，不安装或执行编译器", flags: "project target cache-dir env-name json"},
 			{name: "check", usage: "compiler check [选项]", description: "重新执行 C 和 C++ 编译、归档与链接检查", flags: compilerFlags},
 			{name: "prepare", usage: "compiler prepare [选项]", description: "安装并校验工具链，预热当前配置的编译与链接检查", flags: compilerFlags + " fetch source"},
 			{name: "repair", usage: "compiler repair [选项]", description: "从验证过的发行包恢复工具链并重新自检，本机安装只检查不改写", flags: compilerFlags + " fetch source"},
-			{name: "pin", usage: "compiler pin [选项]", description: "自检后把当前主机与目标的工具链版本和摘要写入 cpx-toolchain.toml", flags: compilerFlags,
+			{name: "pin", usage: "compiler pin [选项]", description: "自检后把当前主机与目标的工具链版本和摘要写入 kaede-toolchain.toml", flags: compilerFlags,
 				notes: "只记录版本约束，不会在其他机器上安装程序或修改本机绑定。再次执行可更新当前组合。"},
 			{name: "unpin", usage: "compiler unpin [选项]", description: "解除当前主机与目标的工具链版本限制，保留本机绑定", flags: "project target env-name quiet json"},
 			{name: "bind", usage: "compiler bind [auto|类型|编号|编译器绝对路径] [选项]", description: "搜索并试编译，成功后为本机当前工程保存绑定", flags: "project target cache-dir quiet json",
-				notes: "默认按搜索顺序尝试兼容组合，可用 compiler list 查看编号。类型包括 gcc、clang、clang-msvc 和 msvc。\n绑定保存在当前用户配置目录。请只选择可信的本机安装。", examples: "cpx compiler bind\ncpx compiler bind gcc\ncpx compiler bind msvc"},
+				notes: "默认按搜索顺序尝试兼容组合，可用 compiler list 查看编号。类型包括 gcc、clang、clang-msvc 和 msvc。\n绑定保存在当前用户配置目录。请只选择可信的本机安装。", examples: "kaede compiler bind\nkaede compiler bind gcc\nkaede compiler bind msvc"},
 			{name: "unbind", usage: "compiler unbind [选项]", description: "解除当前工程的本机编译器绑定，恢复默认选择", flags: "project json"},
 			{
 				name: "configure", usage: "compiler configure [选项]",
 				description: "验证 C/C++ 编译和链接，自动配置 cpx、CMake 或独立环境",
 				flags:       buildFlags + " compiler mode generator cmake-define json",
-				notes: "优先按 cpx.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，其他目录会获得独立环境。\n" +
+				notes: "优先按 kaede.toml 的 project.build-system 选择入口。没有清单时读取支持的 CMakeLists.txt，其他目录会获得独立环境。\n" +
 					"用 --mode 临时覆盖。显式 --mode cmake-external 可调用已安装的 CMake，离线或冻结调用只生成工具链环境。",
-				examples: "cpx compiler configure\ncpx compiler configure --release --json\ncpx compiler configure --mode cpx",
+				examples: "kaede compiler configure\nkaede compiler configure --release --json\nkaede compiler configure --mode cpx",
 			},
 		},
 	},
 	{
 		name: "daemon", group: "工具", usage: "daemon <start|status|stop|serve> [选项]",
 		description: "管理当前用户的本机常驻构建服务",
-		notes:       "服务按版本系列和本地缓存目录隔离。只有 cpx build --daemon 会使用服务。更换编译环境或发行文件后请重启服务。",
-		examples:    "cpx daemon start\ncpx build --daemon --timings\ncpx daemon status\ncpx daemon stop",
+		notes:       "服务按版本系列和本地缓存目录隔离。只有 kaede build --daemon 会使用服务。更换编译环境或发行文件后请重启服务。",
+		examples:    "kaede daemon start\nkaede build --daemon --timings\nkaede daemon status\nkaede daemon stop",
 		subcommands: []command{
 			{name: "start", usage: "daemon start [选项]", description: "在后台启动本地服务", flags: "cache-dir json"},
 			{name: "status", usage: "daemon status [选项]", description: "显示进程与预处理缓存的复用情况", flags: "cache-dir json"},
@@ -335,19 +335,19 @@ var commands = []command{
 		usage:       "version [选项]",
 		description: "显示 cpx 版本号和主机目标三元组",
 		flags:       "json",
-		examples:    "cpx version\ncpx --version",
+		examples:    "kaede version\nkaede --version",
 	},
 	{
 		name: "help", group: "工具",
 		usage:       "help [命令 [子命令]]",
 		description: "显示全局帮助或指定命令的详细帮助",
-		examples:    "cpx help\ncpx help run\ncpx help cache prune",
+		examples:    "kaede help\nkaede help run\nkaede help cache prune",
 	},
 	{
 		name: "generate-shell-completion", group: "工具",
 		usage:       "generate-shell-completion <powershell|bash|zsh|fish>",
 		description: "生成指定 Shell 的自动补全脚本",
-		examples:    "cpx generate-shell-completion powershell | Out-String | Invoke-Expression\ncpx generate-shell-completion bash > ~/.local/share/bash-completion/completions/cpx",
+		examples:    "kaede generate-shell-completion powershell | Out-String | Invoke-Expression\nkaede generate-shell-completion bash > ~/.local/share/bash-completion/completions/kaede",
 	},
 }
 
@@ -527,14 +527,14 @@ func parse(cmd command, args []string) (options, error) {
 		}
 		a = shortOption(cmd, a)
 		if !strings.HasPrefix(a, "--") {
-			return o, withHint(usageError("未知选项 %s", a), fmt.Sprintf("运行 `cpx %s --help` 查看可用选项", cmd.name))
+			return o, withHint(usageError("未知选项 %s", a), fmt.Sprintf("运行 `kaede %s --help` 查看可用选项", cmd.name))
 		}
 		k, v, assigned := strings.Cut(a[2:], "=")
 		if !slices.Contains(allowed, k) {
 			if (k == "frozen" || k == "locked") && (cmd.name == "add" || cmd.name == "remove") {
 				return o, withHint(
 					usageError("%s 不支持选项 --%s", cmd.name, k),
-					"编辑依赖需要更新锁文件；若需按现有锁补齐缓存，请运行 `cpx lock --locked --fetch`",
+					"编辑依赖需要更新锁文件；若需按现有锁补齐缓存，请运行 `kaede lock --locked --fetch`",
 				)
 			}
 			return o, withHint(usageError("%s 不支持选项 --%s", cmd.name, k), suggestFlag(cmd.name, k, allowed))

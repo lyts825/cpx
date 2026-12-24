@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"cpx/internal/registry"
+	"kaede/internal/registry"
 )
 
 // packPortCommand 将配方、源码、预编译产物和签名选项交给稀疏仓库打包流程。
@@ -15,7 +15,7 @@ import (
 func packPortCommand(ctx context.Context, recipeDir string, o options, out io.Writer) error {
 	destination := o.values["registry-dir"]
 	if destination == "" {
-		destination = os.Getenv("CPX_REGISTRY_DIR")
+		destination = os.Getenv("KAEDE_REGISTRY_DIR")
 	}
 	result, err := registry.PackPort(ctx, registry.PackOptions{
 		Directory: recipeDir, RegistryDir: destination, RegistryName: o.values["registry-name"],

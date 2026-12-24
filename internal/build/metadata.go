@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // ActiveArtifactPaths 查询上次发布的构建视图，分别返回主产物与导入库路径。
@@ -14,7 +14,7 @@ func ActiveArtifactPaths(root string, graph model.Graph, nodeID, name, kind, pro
 	if !model.SupportedTarget(graph.Target) || !model.ValidName(profile) || !model.ValidName(name) {
 		return "", ""
 	}
-	mode := filepath.Join(root, ".cpx", "view", graph.Target, profile)
+	mode := filepath.Join(root, ".kaede", "view", graph.Target, profile)
 	generation, err := readCurrentView(mode)
 	if err != nil || generation == "" {
 		return "", ""

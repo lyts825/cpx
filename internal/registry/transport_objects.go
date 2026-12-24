@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // importPort 优先导入离线镜像中已展开的配方目录。目录不存在时才按索引取得压缩配方，

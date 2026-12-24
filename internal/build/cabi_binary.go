@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
 )
 
 // cABIImage 记录可见定义及其是否符合函数要求，同时保留共享库导入的运行时依赖。

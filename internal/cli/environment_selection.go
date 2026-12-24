@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // environmentSelection 保存生效的环境设置、环境名及各字段的来源。
@@ -26,10 +26,10 @@ type environmentSelection struct {
 }
 
 // projectEnv 定位工作区环境。空名称与 default 共用默认目录，
-// 其他环境分别放在 .cpx/envs 下。
+// 其他环境分别放在 .kaede/envs 下。
 func projectEnv(root, name string) string {
 	if name != "" && name != "default" {
-		return filepath.Join(root, ".cpx", "envs", name)
+		return filepath.Join(root, ".kaede", "envs", name)
 	}
 	return defaultEnv(root)
 }
@@ -43,13 +43,13 @@ func (o options) selectedEnv(root string) string {
 }
 
 // preferencePath 返回工作区内保存本机交互偏好的文件路径，项目清单本身无需改动。
-func preferencePath(root string) string { return filepath.Join(root, ".cpx", "selected-env") }
+func preferencePath(root string) string { return filepath.Join(root, ".kaede", "selected-env") }
 
 // useEnvironment 先通过正式环境选择流程核实名称和配置，再写入交互偏好。
 // 此操作不创建或重建环境。
 func useEnvironment(o options, out io.Writer) error {
 	if len(o.positional) != 1 || !model.ValidEnvironmentName(o.positional[0]) {
-		return usageError("用法 cpx env use <名称>")
+		return usageError("用法 kaede env use <名称>")
 	}
 	root, err := projectRoot(o.values["project"])
 	if err != nil {
@@ -75,7 +75,7 @@ func (o *options) selectEnvironment(root string) error {
 	n := o.values["env-name"]
 	if root == "" {
 		if n != "" {
-			return usageError("--env-name 需要包含 cpx.toml 的工作区")
+			return usageError("--env-name 需要包含 kaede.toml 的工作区")
 		}
 		return nil
 	}
@@ -97,7 +97,7 @@ func (o *options) selectEnvironment(root string) error {
 			if err == nil {
 				n, source = strings.TrimSpace(string(data)), "local"
 				if !model.ValidEnvironmentName(n) {
-					return fmt.Errorf("ENV_MISMATCH: 本机环境偏好无效，请运行 cpx env use default")
+					return fmt.Errorf("ENV_MISMATCH: 本机环境偏好无效，请运行 kaede env use default")
 				}
 			}
 		}

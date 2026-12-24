@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 	"github.com/Masterminds/semver/v3"
 )
 
@@ -86,13 +86,13 @@ func editDependency(root string, rootData []byte, overrides map[string]model.Dep
 func selectManifest(root string, data []byte, packageName string) (*manifestEdit, error) {
 	manifest, err := model.ParseManifest(data)
 	if err != nil {
-		return nil, fmt.Errorf("MANIFEST_INVALID: %s: %w", filepath.Join(root, "cpx.toml"), err)
+		return nil, fmt.Errorf("MANIFEST_INVALID: %s: %w", filepath.Join(root, "kaede.toml"), err)
 	}
 	if manifest.Package.Name != "" && (packageName == "" || packageName == manifest.Package.Name) {
-		if _, err := checkedEditPath(root, "cpx.toml"); err != nil {
+		if _, err := checkedEditPath(root, "kaede.toml"); err != nil {
 			return nil, err
 		}
-		return &manifestEdit{path: "cpx.toml", before: data}, nil
+		return &manifestEdit{path: "kaede.toml", before: data}, nil
 	}
 	if packageName == "" {
 		return nil, fmt.Errorf("USAGE: specify --package for a virtual workspace")
@@ -105,7 +105,7 @@ func selectManifest(root string, data []byte, packageName string) (*manifestEdit
 		if err != nil {
 			return nil, err
 		}
-		path := filepath.Join(dir, "cpx.toml")
+		path := filepath.Join(dir, "kaede.toml")
 		before, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("MANIFEST_INVALID: workspace member %q: %w", member, err)
@@ -147,7 +147,7 @@ func (e *manifestEdit) all() []*manifestEdit {
 
 // rootData 只有根清单也在本批修改中时才用新内容替代原始字节。
 func (e *manifestEdit) rootData(before []byte) []byte {
-	if first := e.find("cpx.toml"); first != nil {
+	if first := e.find("kaede.toml"); first != nil {
 		return first.after
 	}
 	return before

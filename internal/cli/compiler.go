@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
 )
 
 // compilerResult 汇总编译器操作的实际工具链身份、自检复用情况和驱动参数。
@@ -66,7 +66,7 @@ func compilerCommand(ctx context.Context, cmd command, args []string, inv Invoca
 		return localCompilerCommand(ctx, sub.name, o, out, errOut)
 	}
 	if len(o.positional) != 0 {
-		return usageError("用法 cpx %s", sub.usage)
+		return usageError("用法 kaede %s", sub.usage)
 	}
 	return configureCompiler(ctx, sub.name, o, inv.Executable, out, errOut)
 }
@@ -238,7 +238,7 @@ func configureCompiler(ctx context.Context, operation string, o options, executa
 		}
 		driver := tools.WithCompilerDefaults()
 		result.CCArgs, result.CXXArgs = driver.CCArgs, driver.CXXArgs
-		result.CompileCommands = filepath.Join(root, ".cpx", "ide", "compile_commands.json")
+		result.CompileCommands = filepath.Join(root, ".kaede", "ide", "compile_commands.json")
 	} else if err := configureExternalCompiler(ctx, o, opt, source, root, executable, cmake, &result, errOut); err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func compilerProject(o options) (projectEntry, error) {
 // compilerWorkDir 按目标、配置和可选工作区成员隔离编译器配置目录，
 // 避免不同组合共用 CMake 缓存。
 func compilerWorkDir(root, target, profile, member string) string {
-	dir := filepath.Join(root, ".cpx", "compiler", target, profile)
+	dir := filepath.Join(root, ".kaede", "compiler", target, profile)
 	if member != "" {
 		dir = filepath.Join(dir, "members", member)
 	}

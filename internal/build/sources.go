@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // sourceLanguage 由扩展名选择编译语言。先区分 .C、.S 和 .s，再处理不区分大小写的其他后缀。
@@ -157,7 +157,7 @@ func expandSources(dir, pattern string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if file != base && (entry.Name() == ".cpx" || entry.Name() == ".git") {
+			if file != base && (entry.Name() == ".kaede" || entry.Name() == ".git") {
 				return filepath.SkipDir
 			}
 			return nil

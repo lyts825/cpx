@@ -1,4 +1,4 @@
-// Command cpx 管理工程依赖、构建和运行。入口统一处理信号、诊断格式和进程退出码。
+// Command kaede 管理工程依赖、构建和运行。入口统一处理信号、诊断格式和进程退出码。
 package main
 
 import (
@@ -10,10 +10,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"cpx/internal/cli"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/wasirun"
+	"kaede/internal/cli"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/wasirun"
 )
 
 // main 先根据启动文件名识别环境代理。代理需要完整的 argv，

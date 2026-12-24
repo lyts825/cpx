@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
-	"cpx/internal/wasigen"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
+	"kaede/internal/wasigen"
 )
 
 // maxGeneratorFile 限制单个声明输入或输出的字节数，读取时多检查一个字节以发现超限。

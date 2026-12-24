@@ -56,7 +56,7 @@ func (s *PreparedModules) Close() error {
 }
 
 // retain 在数量和字节预算内保留摘要唯一的模块。预算与工作区测试数量无关，
-// 未保留的模块下次执行时走与独立 cpx-vm 相同的校验路径。
+// 未保留的模块下次执行时走与独立 kaede-vm 相同的校验路径。
 func (s *PreparedModules) retain(p *program, size int) bool {
 	if s == nil {
 		return false

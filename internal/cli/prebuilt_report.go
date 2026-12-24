@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // compatibilityRecord 为 explain 保留预编译不兼容的具体原因、所属目标与配置、处理决定及可执行建议。
@@ -39,7 +39,7 @@ func recordCompatibility(root, target, profile, decision string, err error) {
 	// 用空字节分隔各身份字段再散列为文件名，
 	// 避免不同字段拼接后产生相同键或把组件路径带入文件名。
 	key := sha256.Sum256([]byte(strings.Join([]string{target, profile, mismatch.Component}, "\x00")))
-	output := filepath.Join(root, ".cpx", "compatibility", fmt.Sprintf("%x.json", key))
+	output := filepath.Join(root, ".kaede", "compatibility", fmt.Sprintf("%x.json", key))
 	_ = platform.WriteFile(output, append(body, '\n'), 0o600)
 }
 
@@ -48,7 +48,7 @@ func recordCompatibility(root, target, profile, decision string, err error) {
 func readCompatibility(root, name, target, profile string) []compatibilityRecord {
 	var records []compatibilityRecord
 	name = strings.TrimPrefix(name, "host:")
-	dir := filepath.Join(root, ".cpx", "compatibility")
+	dir := filepath.Join(root, ".kaede", "compatibility")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil

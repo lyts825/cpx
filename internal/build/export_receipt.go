@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
 )
 
 // exportReceiptPath 指定 SDK 中构建记录的安装位置，供消费方与安装清单交叉核对。

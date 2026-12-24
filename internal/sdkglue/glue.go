@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
 )
 
 // legacyJSON 保存未显式声明导出元数据的旧包所使用的兼容名称。

@@ -43,15 +43,15 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $cpx = Join-Path $env:RUNNER_TEMP 'cpx-smoke.exe'
-          $project = Join-Path $env:RUNNER_TEMP 'cpx-smoke'
-          $cache = Join-Path $env:RUNNER_TEMP 'cpx-cache'
-          go build -o $cpx ./cmd/cpx
-          go build -o (Join-Path $env:RUNNER_TEMP 'cpx-vm.exe') ./cmd/cpx-vm
-          & $cpx init $project
-          & $cpx lock --project $project --cache-dir $cache
-          & $cpx lock --check --offline --project $project --cache-dir $cache
-          & $cpx tree --frozen --project $project --cache-dir $cache
+          $cpx = Join-Path $env:RUNNER_TEMP 'kaede-smoke.exe'
+          $project = Join-Path $env:RUNNER_TEMP 'kaede-smoke'
+          $cache = Join-Path $env:RUNNER_TEMP 'kaede-cache'
+          go build -o $cpx ./cmd/kaede
+          go build -o (Join-Path $env:RUNNER_TEMP 'kaede-vm.exe') ./cmd/kaede-vm
+          & $kaede init $project
+          & $kaede lock --project $project --cache-dir $cache
+          & $kaede lock --check --offline --project $project --cache-dir $cache
+          & $kaede tree --frozen --project $project --cache-dir $cache
 
   regression:
     name: Pinned regression (${{ matrix.os }})
@@ -86,26 +86,26 @@ jobs:
           go mod verify
           $digest = (Get-Content -Raw release/verification.json | ConvertFrom-Json).sha256
           if ($digest -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid verification digest' }
-          "prefix=CPX_VERIFY_$($digest.ToUpperInvariant())" >> $env:GITHUB_OUTPUT
+          "prefix=KAEDE_VERIFY_$($digest.ToUpperInvariant())" >> $env:GITHUB_OUTPUT
       - name: Verify the archive and enforce actual regression counts
         shell: pwsh
         env:
-          CPX_VERIFY_01: ${{ secrets[format('{0}_01', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_02: ${{ secrets[format('{0}_02', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_03: ${{ secrets[format('{0}_03', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_04: ${{ secrets[format('{0}_04', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_05: ${{ secrets[format('{0}_05', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_06: ${{ secrets[format('{0}_06', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_07: ${{ secrets[format('{0}_07', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_08: ${{ secrets[format('{0}_08', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_09: ${{ secrets[format('{0}_09', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_10: ${{ secrets[format('{0}_10', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_11: ${{ secrets[format('{0}_11', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_12: ${{ secrets[format('{0}_12', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_13: ${{ secrets[format('{0}_13', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_14: ${{ secrets[format('{0}_14', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_15: ${{ secrets[format('{0}_15', steps.pin.outputs.prefix)] }}
-          CPX_VERIFY_16: ${{ secrets[format('{0}_16', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_01: ${{ secrets[format('{0}_01', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_02: ${{ secrets[format('{0}_02', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_03: ${{ secrets[format('{0}_03', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_04: ${{ secrets[format('{0}_04', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_05: ${{ secrets[format('{0}_05', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_06: ${{ secrets[format('{0}_06', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_07: ${{ secrets[format('{0}_07', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_08: ${{ secrets[format('{0}_08', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_09: ${{ secrets[format('{0}_09', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_10: ${{ secrets[format('{0}_10', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_11: ${{ secrets[format('{0}_11', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_12: ${{ secrets[format('{0}_12', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_13: ${{ secrets[format('{0}_13', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_14: ${{ secrets[format('{0}_14', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_15: ${{ secrets[format('{0}_15', steps.pin.outputs.prefix)] }}
+          KAEDE_VERIFY_16: ${{ secrets[format('{0}_16', steps.pin.outputs.prefix)] }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ($IsWindows) {
@@ -126,39 +126,39 @@ jobs:
           python scripts/fetch_posix.py linux-amd64
           python -B scripts/fetch_release_runtime.py
           python scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --platform windows-amd64 --dist $output
-          $cpx = Join-Path $output 'cpx-windows-amd64.exe'
-          $env:CPX_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
+          $cpx = Join-Path $output 'kaede-windows-amd64.exe'
+          $env:KAEDE_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'release-cache'
           $project = Join-Path $env:RUNNER_TEMP 'native-app'
-          & $cpx init $project --c --edition c17
-          & $cpx lock --project $project
-          & $cpx sync --project $project --frozen --ide-only
-          $bundle = & $cpx build --project $project --frozen --release --bundle --sbom --json | ConvertFrom-Json
+          & $kaede init $project --c --edition c17
+          & $kaede lock --project $project
+          & $kaede sync --project $project --frozen --ide-only
+          $bundle = & $kaede build --project $project --frozen --release --bundle --sbom --json | ConvertFrom-Json
           & ($bundle.products[0].path)
-          & $cpx test --project $project --frozen --timeout 30s --json
-          & $cpx run --project $project --frozen
+          & $kaede test --project $project --frozen --timeout 30s --json
+          & $kaede run --project $project --frozen
           $portable = Join-Path $env:RUNNER_TEMP 'portable-app'
-          & $cpx init $portable --portable
-          & $cpx add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $portable --offline
-          $lock = Join-Path $portable 'cpx.lock'
+          & $kaede init $portable --portable
+          & $kaede add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $portable --offline
+          $lock = Join-Path $portable 'kaede.lock'
           $digest = (Get-FileHash $lock).Hash
-          & $cpx fetch --all-targets --project $portable --frozen
-          & $cpx env check --offline --env-name portable --project $portable
-          & $cpx test --env-name portable --project $portable --frozen
-          $app = & $cpx build --env-name portable --project $portable --frozen --bundle --sbom --json | ConvertFrom-Json
-          $vm = Join-Path $output 'cpx-vm-windows-amd64.exe'
+          & $kaede fetch --all-targets --project $portable --frozen
+          & $kaede env check --offline --env-name portable --project $portable
+          & $kaede test --env-name portable --project $portable --frozen
+          $app = & $kaede build --env-name portable --project $portable --frozen --bundle --sbom --json | ConvertFrom-Json
+          $vm = Join-Path $output 'kaede-vm-windows-amd64.exe'
           & $vm --inspect $app.products[0].path
           if ((& $vm $app.products[0].path) -ne 'Hello from portable-app!' -or (Get-FileHash $lock).Hash -ne $digest) {
             throw 'Portable replay failed or changed the lock'
           }
           $threaded = Join-Path $env:RUNNER_TEMP 'threaded-app'
-          & $cpx init $threaded --threads
-          & $cpx add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $threaded --offline
-          $lock = Join-Path $threaded 'cpx.lock'
+          & $kaede init $threaded --threads
+          & $kaede add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --project $threaded --offline
+          $lock = Join-Path $threaded 'kaede.lock'
           $digest = (Get-FileHash $lock).Hash
           $options = @('--env-name', 'portable', '--project', $threaded, '--frozen')
-          & $cpx run @options --max-threads 3
-          & $cpx test @options --max-threads 3
-          $app = & $cpx build @options --bundle --json | ConvertFrom-Json
+          & $kaede run @options --max-threads 3
+          & $kaede test @options --max-threads 3
+          $app = & $kaede build @options --bundle --json | ConvertFrom-Json
           $module = $app.products[0].path
           $info = & $vm --inspect $module | ConvertFrom-Json
           if ($info.target -ne 'wasm32-wasip1-threads' -or $info.threads.entry -ne 'wasi_thread_start' -or
@@ -168,8 +168,8 @@ jobs:
           }
           $library = Join-Path $env:RUNNER_TEMP 'native-library'
           $sdk = Join-Path $env:RUNNER_TEMP 'native-sdk'
-          & $cpx init $library --c --lib --edition c17
-          & $cpx lock --project $library
+          & $kaede init $library --c --lib --edition c17
+          & $kaede lock --project $library
           $prefix = & $cpx export --project $library --frozen -o $sdk
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'share/cpx/install.json') -PathType Leaf)) {
             throw 'The packaged cpx SDK export did not create an installation manifest'
@@ -202,8 +202,8 @@ jobs:
           mkdir -p "$output"
           python3 scripts/fetch_posix.py linux-amd64
           python3 -B scripts/fetch_release_runtime.py
-          python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/cpx-offline-registry.zip"
-          python3 scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --dist "$output"
+          python3 scripts/make_registry.py --fetch --output-dir "$RUNNER_TEMP/cpx-registry" --bundle "$output/kaede-offline-registry.zip"
+          python3 scripts/package.py --fetch-windows --fetch-registry --fetch-wasi --with-wasi-sdk --with-light --with-cross --portable --dist "$output"
           cd "$output"
           sha256sum -c SHA256SUMS
       - name: Run the packaged Linux binary with the offline registry
@@ -216,38 +216,38 @@ jobs:
           cpx_offline() {
             sudo unshare --net -- setpriv --reuid "$qa_uid" --regid "$qa_gid" \
               --clear-groups --no-new-privs /usr/bin/env -i PATH="$project/empty-bin" LANG=C.UTF-8 \
-              "$output/cpx-linux-amd64" "$@"
+              "$output/kaede-linux-amd64" "$@"
           }
           cpx_offline init "$project/portable-app" --portable
           cd "$project/portable-app"
           portable=(--cache-dir "$project/cache" --env-name portable --frozen)
           cpx_offline add fmt cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
-          cp cpx.lock "$project/portable.lock"
+          cp kaede.lock "$project/portable.lock"
           cpx_offline fetch --cache-dir "$project/cache" --all-targets --frozen
           cpx_offline env check --offline --cache-dir "$project/cache" --env-name portable
           cpx_offline test "${portable[@]}"
           cpx_offline build --bundle --sbom "${portable[@]}"
-          vm="$output/cpx-vm-linux-amd64"
-          module=".cpx/dist/wasm32-wasip1/release/portable-app/portable-app.wasm"
+          vm="$output/kaede-vm-linux-amd64"
+          module=".kaede/dist/wasm32-wasip1/release/portable-app/portable-app.wasm"
           "$vm" --inspect "$module"
           "$vm" "$module" | grep -Fx 'Hello from portable-app!'
-          cmp cpx.lock "$project/portable.lock"
+          cmp kaede.lock "$project/portable.lock"
           cpx_offline init "$project/threaded-app" --threads
           cd "$project/threaded-app"
           cpx_offline add cjson doctest eigen gtest libpng spdlog sqlite3 utf8cpp zlib zstd --cache-dir "$project/cache" --offline
-          cp cpx.lock "$project/threaded.lock"
+          cp kaede.lock "$project/threaded.lock"
           cpx_offline run "${portable[@]}" --max-threads 3
           cpx_offline test "${portable[@]}" --max-threads 3
           cpx_offline build --bundle "${portable[@]}"
-          module=".cpx/dist/wasm32-wasip1-threads/release/threaded-app/threaded-app.wasm"
+          module=".kaede/dist/wasm32-wasip1-threads/release/threaded-app/threaded-app.wasm"
           "$vm" --inspect "$module" | python3 -c 'import json, sys
           info = json.load(sys.stdin)
           assert info["target"] == "wasm32-wasip1-threads" and info["threads"]["entry"] == "wasi_thread_start"'
           "$vm" --max-threads 3 "$module" | grep -Fx 'Hello from threaded-app! answer=42'
-          cmp cpx.lock "$project/threaded.lock"
+          cmp kaede.lock "$project/threaded.lock"
           cpx_offline init "$project/smoke"
           cd "$project/smoke"
-          registry=(--cache-dir "$project/cache" --registry-dir "$output/cpx-offline-registry.zip")
+          registry=(--cache-dir "$project/cache" --registry-dir "$output/kaede-offline-registry.zip")
           cpx_offline add 'curated/fmt@=12.2.0' 'curated/zstd@=1.5.7' 'curated/nlohmann-json@=3.12.0' \
             'curated/zlib@=1.4.0' 'curated/cjson@=1.7.19' "${registry[@]}"
           cat > src/main.cpp <<'CPP'
@@ -310,10 +310,10 @@ jobs:
           cd "$RUNNER_TEMP/cpx-release"
           sha256sum -c SHA256SUMS
           tar -cf "$RUNNER_TEMP/cpx-release.tar" \
-            cpx-linux-amd64 cpx-windows-amd64.exe cpx-vm-linux-amd64 cpx-vm-windows-amd64.exe \
-            cpx-light-linux-amd64 cpx-light-windows-amd64.exe cpx-toolchain-*.tar.zst \
-            cpx-offline-registry.zip cpx-registry.zip wasi-sdk-*-linux.tar.gz \
-            wasi-sdk-*-windows.tar.gz SHA256SUMS
+            kaede-linux-amd64 kaede-windows-amd64.exe kaede-vm-linux-amd64 kaede-vm-windows-amd64.exe \
+            kaede-light-linux-amd64 kaede-light-windows-amd64.exe cpx-toolchain-*.tar.zst \
+            kaede-offline-registry.zip kaede-registry.zip wasi-sdk-*-linux.tar.gz \
+            wasi-sdk-*-windows.tar.gz kaede-windows-amd64.zip kaede-linux-amd64.tar.gz SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cpx-release

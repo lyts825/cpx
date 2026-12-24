@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from make_registry import build_site
+from portable_cli import portable_name, write_portable_cli
 
 ROOT = Path(__file__).resolve().parent.parent
 # 发行工具链版本还用于核对第三方许可说明，开发机的引导脚本也从这里读取同一版本。
@@ -33,7 +34,7 @@ ENCODER = ROOT / "scripts" / "packzstd"
 PAYLOAD_NAME = "toolchain.tar.zst"
 INDEX_NAME = "cpx-toolchain.json"
 TREE_NAME = "cpx-toolchain-tree.json.zst"
-SHIM_NAME = "cpx-shim.zst"
+SHIM_NAME = "kaede-shim.zst"
 READY_NAME = ".cpx-complete"
 LEASE_NAME = ".cpx-lease-v1"
 CRITICAL_CHUNK_SIZE = 4 * 1024 * 1024
@@ -490,7 +491,7 @@ def normalize_archive(upstream, workspace, platform, provenance, supplements, ru
 
 
 # 用程序名和宿主平台生成统一的发行文件名，仅 Windows 产物带可执行文件后缀。
-def artifact_name(platform, program="cpx"):
+def artifact_name(platform, program="kaede"):
     return f"{program}-{platform}" + (".exe" if platform.startswith("windows-") else "")
 
 
@@ -653,10 +654,10 @@ def package(platform, bundle, digests, encoder, args, cross=None):
         overlay = work / "overlay.json"
         env = go_environment()
         env.update(GOOS=go_os, GOARCH=go_arch)
-        shim = work / ("cpx-shim.exe" if go_os == "windows" else "cpx-shim")
+        shim = work / ("kaede-shim.exe" if go_os == "windows" else "kaede-shim")
         subprocess.run(
             [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-             "-ldflags=-s -w", "-o", str(shim), "./cmd/cpx-shim"],
+             "-ldflags=-s -w", "-o", str(shim), "./cmd/kaede-shim"],
             cwd=ROOT, env=env, check=True,
         )
         packed_shim = work / SHIM_NAME
@@ -666,31 +667,31 @@ def package(platform, bundle, digests, encoder, args, cross=None):
         # 避免将大型生成物写入源码目录。
         replacements = {str(virtual / name): str(bundle / name) for name in digests}
         replacements[str(ROOT / "internal" / "env" / "bundles" / SHIM_NAME)] = str(packed_shim)
-        tags = ["cpx_bundle"]
+        tags = ["kaede_bundle"]
         if args.seed:
-            replacements[str(ROOT / "internal/registry/bundles/cpx-registry.zip")] = str(args.seed)
-            tags.append("cpx_registry")
+            replacements[str(ROOT / "internal/registry/bundles/kaede-registry.zip")] = str(args.seed)
+            tags.append("kaede_registry")
         print(f"Linking {platform} with embedded SHA-256 {digests[PAYLOAD_NAME]}...", flush=True)
         # 通过链接参数注入各项资源的预期摘要，运行时可以对照同一组摘要校验内嵌或单独分发的内容。
         link_flags = [
             "-s", "-w",
-            "-X", f"cpx/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]}",
-            "-X", f"cpx/internal/toolchain.indexSHA256={digests[INDEX_NAME]}",
-            "-X", f"cpx/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
-            "-X", f"cpx/internal/env.shimSHA256={sha256(packed_shim)}",
+            "-X", f"kaede/internal/toolchain.bundleSHA256={digests[PAYLOAD_NAME]}",
+            "-X", f"kaede/internal/toolchain.indexSHA256={digests[INDEX_NAME]}",
+            "-X", f"kaede/internal/toolchain.treeSHA256={digests[TREE_NAME]}",
+            "-X", f"kaede/internal/env.shimSHA256={sha256(packed_shim)}",
         ]
         if cross:
             # 交叉编译只嵌入索引和压缩树，载荷作为独立文件复制。三项摘要都需要传给运行时。
             directory, hashes = cross
-            tags.append("cpx_cross")
+            tags.append("kaede_cross")
             for name in (INDEX_NAME, TREE_NAME):
                 replacements[str(virtual / ("cross-" + name))] = str(directory / name)
             for field, name in (("Bundle", PAYLOAD_NAME), ("Tree", TREE_NAME), ("Index", INDEX_NAME)):
-                link_flags.extend(["-X", f"cpx/internal/toolchain.cross{field}SHA256={hashes[name]}"])
+                link_flags.extend(["-X", f"kaede/internal/toolchain.cross{field}SHA256={hashes[name]}"])
         if args.official_registry_url:
             link_flags.extend([
-                "-X", f"cpx/internal/registry.officialRegistryURL={args.official_registry_url}",
-                "-X", f"cpx/internal/registry.officialRegistryKey={args.official_registry_key}",
+                "-X", f"kaede/internal/registry.officialRegistryURL={args.official_registry_url}",
+                "-X", f"kaede/internal/registry.officialRegistryKey={args.official_registry_key}",
             ])
         with tempfile.TemporaryDirectory(prefix=f".package-{platform}-", dir=args.dist) as out:
             # 每次链接前按当前资源映射重写 overlay，保证完整程序与轻量版各自看到正确的嵌入内容。
@@ -700,20 +701,23 @@ def package(platform, bundle, digests, encoder, args, cross=None):
                 subprocess.run(
                     [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=" + ",".join(tags),
                      f"-overlay={overlay}", "-ldflags=" + " ".join(link_flags),
-                     "-o", str(artifact), "./cmd/cpx"],
+                     "-o", str(artifact), "./cmd/kaede"],
                     cwd=ROOT, env=env, check=True,
                 )
                 artifact.chmod(0o755)
                 return artifact
 
-            artifact = link("cpx")
-            extras = []
+            artifact = link("kaede")
+            if args.portable:
+                extras = [write_portable_cli(artifact, platform, Path(out))]
+            else:
+                extras = []
             if args.with_light:
                 # 在完整程序链接完成后才用空文件替换内嵌载荷。轻量版仍保留实际工具链的校验信息。
                 empty = work / "empty.tar.zst"
                 empty.write_bytes(b"")
                 replacements[str(virtual / PAYLOAD_NAME)] = str(empty)
-                extras.append(link("cpx-light"))
+                extras.append(link("kaede-light"))
             for is_cross, source in ((False, (bundle, digests) if args.with_light else None), (True, cross)):
                 if source is None:
                     continue
@@ -722,10 +726,10 @@ def package(platform, bundle, digests, encoder, args, cross=None):
                 if sha256(archive) != source[1][PAYLOAD_NAME]:
                     raise ValueError(f"toolchain payload changed during packaging: {archive.name}")
                 extras.append(archive)
-            runner = Path(out) / artifact_name(platform, "cpx-vm")
+            runner = Path(out) / artifact_name(platform, "kaede-vm")
             subprocess.run(
                 [args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-                 "-ldflags=-s -w", "-o", str(runner), "./cmd/cpx-vm"],
+                 "-ldflags=-s -w", "-o", str(runner), "./cmd/kaede-vm"],
                 cwd=ROOT, env=env, check=True,
             )
             runner.chmod(0o755)
@@ -762,11 +766,12 @@ def build_encoder(go, work):
 # 最后一次替换 SHA256SUMS。
 def write_checksums(dist):
     paths = [dist / artifact_name(platform, program)
-             for platform in PLATFORMS for program in ("cpx", "cpx-light", "cpx-vm")]
+             for platform in PLATFORMS for program in ("kaede", "kaede-light", "kaede-vm")]
+    paths.extend(dist / portable_name(platform) for platform in PLATFORMS)
     paths.extend(dist / payload_name(platform, cross) for platform in PLATFORMS for cross in (False, True))
     paths.extend(dist / pin["filename"] for pin in wasi_release()["hosts"].values())
-    paths.append(dist / "cpx-offline-registry.zip")
-    paths.append(dist / "cpx-registry.zip")
+    paths.append(dist / "kaede-offline-registry.zip")
+    paths.append(dist / "kaede-registry.zip")
     with tempfile.TemporaryDirectory(prefix=".checksums-", dir=dist) as directory:
         checksums = Path(directory) / "SHA256SUMS"
         with checksums.open("w", encoding="ascii", newline="\n") as stream:
@@ -789,10 +794,11 @@ def main():
     parser.add_argument("--fetch-wasi", action="store_true", help="cache and verify missing WASI SDK archives")
     parser.add_argument("--with-wasi-sdk", action="store_true", help="copy verified WASI SDK archives next to cpx")
     parser.add_argument("--with-light", action="store_true", help="also build the small CLI and its verified native payload")
+    parser.add_argument("--portable", action="store_true", help="also archive the full CLI with the kae alias")
     parser.add_argument("--with-cross", action="store_true", help="pin and ship the cross driver and target sysroot per host")
     parser.add_argument("--no-bundled-registry", action="store_true", help="build a CLI with no embedded package snapshot")
     parser.add_argument("--cache", type=Path, default=ROOT / ".bootstrap", help="upstream archive directory")
-    parser.add_argument("--official-registry-url", help="official HTTPS base URL for the cpx registry")
+    parser.add_argument("--official-registry-url", help="official HTTPS base URL for the kaede registry")
     parser.add_argument("--official-registry-key", help="official raw Ed25519 public key encoded as standard base64")
     version = (ROOT / "internal/version/VERSION").read_text(encoding="ascii").strip()
     parser.add_argument("--dist", type=Path, default=ROOT / "dist" / version, help="artifact output directory")
@@ -847,13 +853,13 @@ def main():
             if not (args.prepare or args.official_registry_url or args.no_bundled_registry):
                 host = Path(directory) / ("cpx-host.exe" if os.name == "nt" else "cpx-host")
                 subprocess.run([args.go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-                                "-o", str(host), "./cmd/cpx"], cwd=ROOT, env=go_environment(), check=True)
-                args.seed = Path(directory) / "cpx-registry.zip"
+                                "-o", str(host), "./cmd/kaede"], cwd=ROOT, env=go_environment(), check=True)
+                args.seed = Path(directory) / "kaede-registry.zip"
                 build_site(host, args.cache / "registry-downloads", args.fetch_registry, args.seed)
                 publish(args.seed, args.dist / args.seed.name)
                 args.seed = args.dist / args.seed.name
         except (KeyError, ValueError, tarfile.TarError) as error:
-            parser.error(f"cannot build cpx registry: {error}")
+            parser.error(f"cannot build kaede registry: {error}")
         except (OSError, subprocess.CalledProcessError) as error:
             parser.error(f"cannot prepare release tools or registry: {error}")
         # 保留命令行首次指定平台的顺序并去重。单个平台失败时继续处理其他平台，

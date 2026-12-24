@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"cpx/internal/bininspect"
-	osplatform "cpx/internal/platform"
+	"kaede/internal/bininspect"
+	osplatform "kaede/internal/platform"
 )
 
 // platform 将编译目标归并为使用相同分发布局、装载规则和命名规则的平台。

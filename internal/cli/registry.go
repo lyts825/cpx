@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
 )
 
 // registryCommand 分派仓库查询、校验、迁移、撤回和发布操作。
@@ -46,13 +46,13 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 	}
 	mirror := o.values["registry-dir"]
 	if mirror == "" {
-		mirror = os.Getenv("CPX_REGISTRY_DIR")
+		mirror = os.Getenv("KAEDE_REGISTRY_DIR")
 	}
 	switch sub.name {
 	case "yank":
 		// 撤回和恢复会改变索引，要求显式指定操作目录。没有 --apply 时仅输出计划及确认所需的摘要。
 		if len(o.positional) != 1 || o.values["registry-dir"] == "" {
-			return usageError("用法  cpx %s", sub.usage)
+			return usageError("用法  kaede %s", sub.usage)
 		}
 		plan, err := registry.Yank(ctx, registry.YankOptions{
 			RegistryDir: mirror, RegistryName: o.values["registry-name"], SignKey: o.values["sign-key"],
@@ -81,7 +81,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		return migrateRegistry(ctx, o, out, errOut)
 	case "list":
 		if len(o.positional) > 1 {
-			return usageError("用法  cpx %s", sub.usage)
+			return usageError("用法  kaede %s", sub.usage)
 		}
 		if len(o.positional) == 1 && strings.TrimSpace(o.positional[0]) == "" {
 			return usageError("registry list 需要非空包名")
@@ -100,10 +100,10 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		return printRegistryCatalog(out, report, false)
 	case "verify":
 		if len(o.positional) != 0 {
-			return usageError("用法  cpx %s", sub.usage)
+			return usageError("用法  kaede %s", sub.usage)
 		}
 		if mirror == "" {
-			return usageError("registry verify 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+			return usageError("registry verify 需要 --registry-dir 或 KAEDE_REGISTRY_DIR")
 		}
 		config, configErr := registry.LoadConfig(nil)
 		if configErr != nil {
@@ -119,14 +119,14 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		return printRegistryCatalog(out, report, true)
 	case "publish":
 		if len(o.positional) != 1 || strings.TrimSpace(o.positional[0]) == "" {
-			return usageError("用法  cpx %s", sub.usage)
+			return usageError("用法  kaede %s", sub.usage)
 		}
 		if o.values["recipe"] == "" || o.values["source"] == "" {
 			return withHint(usageError("registry publish 写入旧版离线镜像，需要 --recipe 和 --source"),
-				"用 `cpx registry pack` 生成可签名的静态稀疏注册表")
+				"用 `kaede registry pack` 生成可签名的静态稀疏注册表")
 		}
 		if mirror == "" {
-			return usageError("registry publish 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+			return usageError("registry publish 需要 --registry-dir 或 KAEDE_REGISTRY_DIR")
 		}
 		// 旧版离线镜像使用配方与源码两个独立输入，返回历史快照和各源码对象的身份，
 		// 便于核对发布结果。
@@ -155,7 +155,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 		return err
 	case "pack":
 		if len(o.positional) != 1 || strings.TrimSpace(o.positional[0]) == "" {
-			return usageError("用法  cpx %s", sub.usage)
+			return usageError("用法  kaede %s", sub.usage)
 		}
 		return packPortCommand(ctx, o.positional[0], o, out)
 	default:
@@ -168,7 +168,7 @@ func registryCommand(ctx context.Context, parent command, args []string, inv Inv
 func indexRegistryCommand(ctx context.Context, cmd command, o options, out, errOut io.Writer) error {
 	count := len(o.positional)
 	if count > 1 || cmd.name == "info" && count != 1 || count == 1 && strings.TrimSpace(o.positional[0]) == "" {
-		return usageError("用法  cpx %s", cmd.usage)
+		return usageError("用法  kaede %s", cmd.usage)
 	}
 	report, err := queryRegistry(ctx, cmd.name, o, errOut)
 	if err != nil {
@@ -273,7 +273,7 @@ func printRegistryCatalog(out io.Writer, report registry.Catalog, verified bool)
 			case "target-unsupported":
 				message = fmt.Sprintf("找到匹配的包，但索引中没有支持 %s 的版本。", p.Target)
 			case "coverage-unknown":
-				message = fmt.Sprintf("匹配的包缺少 %s 目标信息，请用 cpx info 核对配方。", p.Target)
+				message = fmt.Sprintf("匹配的包缺少 %s 目标信息，请用 kaede info 核对配方。", p.Target)
 			}
 		}
 		_, err := fmt.Fprintln(out, message)

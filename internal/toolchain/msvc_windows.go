@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )

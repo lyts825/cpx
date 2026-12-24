@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // Description 用于低成本列出工具链状态。查询不会安装或启动编译器，

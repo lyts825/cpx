@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
 )
 
 // nativePCH 保存共享的预编译头任务、下游输入与复核函数。使用后还要检查生成时的依赖。

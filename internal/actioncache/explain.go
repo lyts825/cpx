@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // diagnosticAction 记录一次动作采用的输入证据和缓存决策。
@@ -147,7 +147,7 @@ func legacyConfiguration(candidate diagnosticAction) diagnosticConfiguration {
 		if arg != "-o" && arg != "rcsD" || i+1 == len(args) {
 			continue
 		}
-		output, ok := strings.CutPrefix(args[i+1], "\x00"+WorkspacePath+"/.cpx/work/actions/")
+		output, ok := strings.CutPrefix(args[i+1], "\x00"+WorkspacePath+"/.kaede/work/actions/")
 		if ok {
 			target, rest, _ := strings.Cut(output, "/")
 			profile, _, _ := strings.Cut(rest, "/")

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // project 保存同一项目的目标、别名、缓存变量和解析预算。

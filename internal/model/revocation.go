@@ -36,24 +36,24 @@ func RegistryRevision(spec string) (name, version string, revision int, ok bool)
 // 注册表、工程清单和先前签名的锁文件都不能覆盖此策略。
 type Revocations map[string]string
 
-// LoadRevocations 从 CPX_REVOCATIONS 指定的绝对路径读取有大小限制的撤销表。
+// LoadRevocations 从 KAEDE_REVOCATIONS 指定的绝对路径读取有大小限制的撤销表。
 // 未设置时不启用，已指定但无法完整读取或校验时必须报告错误。
 func LoadRevocations() (Revocations, error) {
-	path := os.Getenv("CPX_REVOCATIONS")
+	path := os.Getenv("KAEDE_REVOCATIONS")
 	if path == "" {
 		return nil, nil
 	}
 	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("CONFIG_INVALID: CPX_REVOCATIONS requires an absolute path")
+		return nil, fmt.Errorf("CONFIG_INVALID: KAEDE_REVOCATIONS requires an absolute path")
 	}
 	const maxBytes = 1 << 20
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
-		return nil, fmt.Errorf("CONFIG_INVALID: CPX_REVOCATIONS requires a regular file up to 1 MiB")
+		return nil, fmt.Errorf("CONFIG_INVALID: KAEDE_REVOCATIONS requires a regular file up to 1 MiB")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("CONFIG_INVALID: cannot open CPX_REVOCATIONS: %w", err)
+		return nil, fmt.Errorf("CONFIG_INVALID: cannot open KAEDE_REVOCATIONS: %w", err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
@@ -62,13 +62,13 @@ func LoadRevocations() (Revocations, error) {
 		Revoked Revocations `toml:"revoked"`
 	}
 	if err != nil || int64(len(data)) != st.Size() || toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&policy) != nil || policy.Format != 1 || policy.Revoked == nil {
-		return nil, fmt.Errorf("CONFIG_INVALID: CPX_REVOCATIONS requires format = 1 and [revoked]")
+		return nil, fmt.Errorf("CONFIG_INVALID: KAEDE_REVOCATIONS requires format = 1 and [revoked]")
 	}
 	for id, reason := range policy.Revoked {
 		registry, spec, found := strings.Cut(id, "/")
 		_, _, _, ok := RegistryRevision(spec)
 		if !found || !ValidName(registry) || !ok || strings.TrimSpace(reason) == "" || len(reason) > 512 || strings.ContainsFunc(reason, unicode.IsControl) {
-			return nil, fmt.Errorf("CONFIG_INVALID: invalid CPX_REVOCATIONS entry %q", id)
+			return nil, fmt.Errorf("CONFIG_INVALID: invalid KAEDE_REVOCATIONS entry %q", id)
 		}
 	}
 	return policy.Revoked, nil

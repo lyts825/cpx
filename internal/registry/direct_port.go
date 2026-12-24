@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // directPortManifest 是直接依赖的工作区配方进入缓存后统一使用的清单名称。

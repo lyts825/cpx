@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // nativeStage 管理一次原生构建的临时目录与工具沙箱。缓存全部命中时可以省去目录创建。

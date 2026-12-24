@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // hasRowSelection 区分没有提供选择条件和显式要求空特性列表。后者也需要参与矩阵匹配。

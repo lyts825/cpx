@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // gccMissingInclude 匹配 GCC 带源码位置的头文件缺失诊断，

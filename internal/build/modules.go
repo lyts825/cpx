@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
 )
 
 // builtModule 关联模块声明、构建任务和二进制模块接口（BMI）。
@@ -93,7 +93,7 @@ func (b executor) prepareModules(ctx context.Context, plans []*plan) (bool, erro
 		}
 	}
 	if b.opt.SyncOnly {
-		work := filepath.Join(b.opt.Root, ".cpx", "work")
+		work := filepath.Join(b.opt.Root, ".kaede", "work")
 		if err := syncGeneratedHeaders(ctx, b.opt, work, plans, make(map[string]string)); err != nil {
 			return false, err
 		}
@@ -329,7 +329,7 @@ func (b executor) retainBMI(ctx context.Context, input *actioncache.Input, leaf 
 			return err
 		}
 	}
-	dir := filepath.Join(b.opt.Root, ".cpx", "work", "bmi", b.opt.Target, digest)
+	dir := filepath.Join(b.opt.Root, ".kaede", "work", "bmi", b.opt.Target, digest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

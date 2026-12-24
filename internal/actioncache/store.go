@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // digestPrefix 是缓存内摘要的算法标记，落盘时只用后面的十六进制部分作为文件名。

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 	"github.com/Masterminds/semver/v3"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
@@ -166,7 +166,7 @@ func prepareDependencyAdd(data []byte, store *registry.Store, specs []string, op
 		return nil, nil, err
 	}
 	if m.Package.Name == "" {
-		return nil, nil, fmt.Errorf("MANIFEST_INVALID: cpx add requires a named package")
+		return nil, nil, fmt.Errorf("MANIFEST_INVALID: kaede add requires a named package")
 	}
 	group := dependencyGroup(m, opt.Dev)
 	field := dependencyTable(opt.Dev)

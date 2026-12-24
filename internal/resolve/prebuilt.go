@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/registry"
+	"kaede/internal/model"
+	"kaede/internal/registry"
 )
 
 // prebuiltSelectionKey 以配方实例、变体和目标为键复用已准备的 SDK，

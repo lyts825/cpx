@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/envshim"
-	"cpx/internal/platform"
+	"kaede/internal/envshim"
+	"kaede/internal/platform"
 )
 
 // leaseFile 与独立工具入口共用同一个文件锁，使环境更新不会替换当前命令正在读取的内容。

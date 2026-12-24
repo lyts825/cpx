@@ -7,9 +7,9 @@ import (
 	"path"
 	"path/filepath"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // ideGeneratorAction 描述 IDE 中可追溯的一次生成操作，
@@ -111,7 +111,7 @@ func generatorIDEReplay(opt Options, p *plan) []string {
 	if len(opt.IDEReplay) != 0 {
 		return opt.IDEReplay
 	}
-	args := []string{"cpx", "sync", p.root.pkg + "/" + p.root.name, "--ide-only",
+	args := []string{"kaede", "sync", p.root.pkg + "/" + p.root.name, "--ide-only",
 		"--project", opt.Root, "--target", opt.Target, "--profile", opt.Profile, "--cache-dir", opt.CacheDir}
 	if opt.AllowNativeTools {
 		args = append(args, "--allow-native-tools")

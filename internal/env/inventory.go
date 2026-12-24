@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/envshim"
+	"kaede/internal/actioncache"
+	"kaede/internal/envshim"
 )
 
 // inventoryPath 指向当前代的文件归属清单，其摘要单独保存在环境元数据中。
@@ -198,7 +198,7 @@ func checkOwnership(ctx context.Context, root, stage string, old, next envshim.M
 		// 旧环境没有完整的归属清单，迁移时只认可新暂存区能够重建的路径，其他内容一律保留。
 		files, err = knownFiles(stage, next)
 	default:
-		return fmt.Errorf("ENV_UNOWNED: 旧环境缺少文件归属清单，请先用 cpx venv 迁移或备份 %s", root)
+		return fmt.Errorf("ENV_UNOWNED: 旧环境缺少文件归属清单，请先用 kaede venv 迁移或备份 %s", root)
 	}
 	if err != nil {
 		return err

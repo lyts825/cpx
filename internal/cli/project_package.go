@@ -16,12 +16,12 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
-	"cpx/internal/sdk"
-	"cpx/internal/toolchain"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
+	"kaede/internal/sdk"
+	"kaede/internal/toolchain"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -74,14 +74,14 @@ func (p packageConsumer) write(dir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "cpx.toml"), data, 0o600)
+	return os.WriteFile(filepath.Join(dir, "kaede.toml"), data, 0o600)
 }
 
 // projectPackageCommand 先将工程整理为发布草稿，在临时仓库中打包并完成离线消费验证。
 // 只有验证通过且未选择预演时才向正式输出目录写入。
 func projectPackageCommand(ctx context.Context, cmd command, o options, executable string, out, errOut io.Writer) (resultErr error) {
 	if len(o.positional) != 0 {
-		return usageError("用法  cpx %s", cmd.usage)
+		return usageError("用法  kaede %s", cmd.usage)
 	}
 	if executable == "" {
 		return usageError("制包验证需要当前 cpx 可执行文件路径")
@@ -98,7 +98,7 @@ func projectPackageCommand(ctx context.Context, cmd command, o options, executab
 	if err != nil {
 		return err
 	}
-	input := cmp.Or(o.values["registry-dir"], os.Getenv("CPX_REGISTRY_DIR"))
+	input := cmp.Or(o.values["registry-dir"], os.Getenv("KAEDE_REGISTRY_DIR"))
 	if input != "" {
 		input, err = filepath.Abs(input)
 		if err != nil {
@@ -107,17 +107,17 @@ func projectPackageCommand(ctx context.Context, cmd command, o options, executab
 	}
 	output := input
 	if cmd.name == "package" {
-		output = cmp.Or(o.values["output"], filepath.Join(root, ".cpx", "package"))
+		output = cmp.Or(o.values["output"], filepath.Join(root, ".kaede", "package"))
 	}
 	if output == "" {
-		return usageError("publish 需要 --registry-dir 或 CPX_REGISTRY_DIR")
+		return usageError("publish 需要 --registry-dir 或 KAEDE_REGISTRY_DIR")
 	}
 	output, err = registry.ProjectOutputPath(output)
 	if err != nil {
 		return err
 	}
 	// 输出不能覆盖工程或落入待打包的源码树。工程内只允许使用单独的 .cpx 工作目录存放输出。
-	if inside(dir, output) && !inside(filepath.Join(dir, ".cpx"), output) || inside(output, dir) {
+	if inside(dir, output) && !inside(filepath.Join(dir, ".kaede"), output) || inside(output, dir) {
 		return usageError("输出目录须位于工程外或工程的 .cpx 目录下")
 	}
 	// 规范化私钥路径后确认它位于整个工作区之外，避免把签名材料一并收入源码包。
@@ -190,8 +190,8 @@ func publicationProject(o options) (root, dir string, shared map[string]model.De
 	selected := cmp.Or(o.values["package"], active)
 	if selected == "" && o.values["project"] != "" {
 		entry := o.values["project"]
-		if filepath.Base(entry) != "cpx.toml" {
-			entry = filepath.Join(entry, "cpx.toml")
+		if filepath.Base(entry) != "kaede.toml" {
+			entry = filepath.Join(entry, "kaede.toml")
 		}
 		selected = readPackageName(entry)
 	}
@@ -214,7 +214,7 @@ func publicationProject(o options) (root, dir string, shared map[string]model.De
 // publicationVerificationEnv 为验证子进程指定独立缓存和临时镜像，
 // 清除当前激活环境的入口变量，避免沿用开发环境中的依赖。
 func publicationVerificationEnv(stage, mirror string, p registry.PackPublication) ([]string, error) {
-	override := map[string]string{"CPX_CACHE_DIR": filepath.Join(stage, "cache"), "CPX_REGISTRY_DIR": mirror}
+	override := map[string]string{"KAEDE_CACHE_DIR": filepath.Join(stage, "cache"), "KAEDE_REGISTRY_DIR": mirror}
 	if p.SigningKey != "" {
 		// 以本地签名器按指定私钥给出的指纹为准，只把对应的公钥写入临时信任配置，
 		// 不直接采纳镜像声明的全部密钥。
@@ -244,9 +244,9 @@ func publicationVerificationEnv(stage, mirror string, p registry.PackPublication
 		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 			return nil, err
 		}
-		override["CPX_REGISTRY_CONFIG"] = file
+		override["KAEDE_REGISTRY_CONFIG"] = file
 	}
-	return envshim.UpdateEnvironment(os.Environ(), override, []string{"CPX_ENV", "CPX_SHIM_ENV", "CPX_SHIM_TOOL"}), nil
+	return envshim.UpdateEnvironment(os.Environ(), override, []string{"KAEDE_ENV", "KAEDE_SHIM_ENV", "KAEDE_SHIM_TOOL"}), nil
 }
 
 // verifyProjectPackage 逐个验证当前宿主可用的库组件，再运行作者声明的消费端测试。
@@ -398,7 +398,7 @@ func verifyPublishedComponent(ctx context.Context, executable string, env []stri
 // checkPublicationPin 同时比较仓库、版本、修订及归档、源码树和配方树摘要，
 // 防止验证时误选同版本的其他修订。
 func checkPublicationPin(dir string, p registry.PackPublication) error {
-	data, err := os.ReadFile(filepath.Join(dir, "cpx.lock"))
+	data, err := os.ReadFile(filepath.Join(dir, "kaede.lock"))
 	if err != nil {
 		return err
 	}
@@ -458,7 +458,7 @@ func runPackageCheck(ctx context.Context, executable string, env []string, dir s
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := platform.RunCommand(ctx, cmd); err != nil {
-		return "", phase("BUILD_FAILED", fmt.Errorf("cpx %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String())))
+		return "", phase("BUILD_FAILED", fmt.Errorf("kaede %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String())))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

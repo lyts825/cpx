@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/build"
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/resolve"
-	"cpx/internal/toolchain"
-	"cpx/internal/version"
+	"kaede/internal/build"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/resolve"
+	"kaede/internal/toolchain"
+	"kaede/internal/version"
 )
 
 // openToolchainForEnv 统一环境创建时使用的工具链打开入口，
@@ -29,10 +29,10 @@ import (
 var openToolchainForEnv = toolchain.OpenContextWithProgress
 
 // defaultEnv 返回项目默认环境目录，和命名环境的独立子目录分开管理。
-func defaultEnv(root string) string { return filepath.Join(root, ".cpx", "env") }
+func defaultEnv(root string) string { return filepath.Join(root, ".kaede", "env") }
 
 // locateEnv 按显式路径、当前工程选择、已激活环境的顺序定位环境。
-// 只有未指定工程和环境名且未发现工程时才使用 CPX_ENV。
+// 只有未指定工程和环境名且未发现工程时才使用 KAEDE_ENV。
 func locateEnv(o *options) (string, error) {
 	if name := o.values["env"]; name != "" {
 		return filepath.Abs(name)
@@ -47,7 +47,7 @@ func locateEnv(o *options) (string, error) {
 	if o.values["project"] != "" || o.values["env-name"] != "" || !errors.Is(err, errNoProject) {
 		return "", err
 	}
-	if active := os.Getenv("CPX_ENV"); active != "" {
+	if active := os.Getenv("KAEDE_ENV"); active != "" {
 		return filepath.Abs(active)
 	}
 	return "", fmt.Errorf("ENV_NOT_FOUND: 当前目录未选择环境")
@@ -193,9 +193,9 @@ func validateEnvDestination(path, project, cache string, m envshim.Metadata) err
 		inside(path, cache) || project != "" && (inside(path, project) || inside(filepath.Join(project, ".git"), path)) {
 		return usageError("环境目录 %q 与工程根、Git 或共享缓存重叠", path)
 	}
-	if m.Kind == "project" && inside(filepath.Join(project, ".cpx"), path) && path != projectEnv(project, m.Environment) &&
+	if m.Kind == "project" && inside(filepath.Join(project, ".kaede"), path) && path != projectEnv(project, m.Environment) &&
 		path != filepath.Join(compilerWorkDir(project, m.Target, m.Profile, m.Member), "env") {
-		return usageError("请使用工程的 .cpx/env、venv --name 或在 .cpx 外指定环境目录")
+		return usageError("请使用工程的 .kaede/env、venv --name 或在 .cpx 外指定环境目录")
 	}
 	return nil
 }
@@ -320,7 +320,7 @@ func materializeEnvFromWorkspace(ctx context.Context, tx env.Transaction, root s
 	// 相同类型的工具链也可能已更换内容。除非明确升级，否则不能悄悄替换环境中登记的摘要。
 	if m.Toolchain.Flavor == tools.Flavor && m.Toolchain.Digest != "" && m.Toolchain.Digest != tools.ID && o.values["upgrade-toolchain"] == "" {
 		return withHint(fmt.Errorf("ENV_TOOLCHAIN_MISSING: 已登记工具链 %s 与当前工具链 %s 不符", m.Toolchain.Digest, tools.ID),
-			"恢复原工具链，或运行 cpx env repair --upgrade-toolchain")
+			"恢复原工具链，或运行 kaede env repair --upgrade-toolchain")
 	}
 	m.RegistryDir = opt.RegistryDir
 	var activate func() error
@@ -419,7 +419,7 @@ func writeEnvResult(ctx context.Context, path string, o options, out, errOut io.
 		return writeJSON(out, info)
 	}
 	if o.showProgress() {
-		fmt.Fprintf(errOut, "已同步 %d 个库组件（%s / %s），可运行 cpx shell 或 cpx exec -- <命令>\n",
+		fmt.Fprintf(errOut, "已同步 %d 个库组件（%s / %s），可运行 kaede shell 或 kaede exec -- <命令>\n",
 			info.Components, info.Target, info.Profile)
 	}
 	_, err = fmt.Fprintln(out, path)
@@ -434,7 +434,7 @@ func refreshEnvironment(ctx context.Context, dest string, m envshim.Metadata, op
 	root := ""
 	if m.Kind == "project" {
 		root = filepath.Join(dest, filepath.FromSlash(m.ProjectRoot))
-		if _, err := os.Stat(filepath.Join(root, "cpx.toml")); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "kaede.toml")); err != nil {
 			return fmt.Errorf("ENV_NOT_FOUND: 原工程已移动或不存在 %s", root)
 		}
 		if err := refreshDeclaration(root, &m); err != nil {
@@ -482,7 +482,7 @@ func standaloneEnvDependencyCommand(ctx context.Context, dest, name string, o op
 		return err
 	}
 	if m.Kind != "standalone" {
-		return usageError("只有独立环境可以通过 --env 或 CPX_ENV 修改依赖")
+		return usageError("只有独立环境可以通过 --env 或 KAEDE_ENV 修改依赖")
 	}
 	opt, err := environmentOptions(ctx, o)
 	if err != nil {

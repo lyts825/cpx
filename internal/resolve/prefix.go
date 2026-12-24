@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/sdk"
+	"kaede/internal/model"
+	"kaede/internal/sdk"
 )
 
 // prefixSource 标记直接引用的 SDK 安装前缀，避免与注册表名或路径依赖混淆。

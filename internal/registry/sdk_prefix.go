@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"cpx/internal/model"
-	"cpx/internal/sdk"
+	"kaede/internal/model"
+	"kaede/internal/sdk"
 )
 
 // OpenSDKPrefix 在当前缓存中隔离并验证本地 SDK。

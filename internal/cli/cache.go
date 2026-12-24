@@ -7,12 +7,12 @@ import (
 	"io"
 	"time"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/build"
-	"cpx/internal/env"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
-	"cpx/internal/toolchain"
+	"kaede/internal/actioncache"
+	"kaede/internal/build"
+	"kaede/internal/env"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
+	"kaede/internal/toolchain"
 )
 
 // cacheCommand 解析全局缓存子命令，区分路径查询、变体核验、按时间回收与整库清空，
@@ -44,7 +44,7 @@ func cacheCommand(ctx context.Context, parent command, args []string, inv Invoca
 		return nil
 	}
 	if len(o.positional) != 0 {
-		return usageError("用法  cpx %s", sub.usage)
+		return usageError("用法  kaede %s", sub.usage)
 	}
 	cache, err := cacheDirectory(o.values["cache-dir"])
 	if err != nil {

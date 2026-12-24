@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 	"github.com/pelletier/go-toml/v2"
 )
 

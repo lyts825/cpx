@@ -11,7 +11,7 @@ import (
 	"io"
 	"os"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // 模块和描述文件分别限制大小。内存上限以 WebAssembly 页为单位，每页 64 KiB。

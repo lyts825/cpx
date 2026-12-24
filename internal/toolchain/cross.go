@@ -1,4 +1,4 @@
-//go:build cpx_cross
+//go:build kaede_cross
 
 package toolchain
 
@@ -14,7 +14,7 @@ var crossIndex string
 //go:embed bundles/cross-cpx-toolchain-tree.json.zst
 var crossTree string
 
-// init 只在启用 cpx_cross 的构建中将嵌入索引与链接时注入的三个摘要配对。
+// init 只在启用 kaede_cross 的构建中将嵌入索引与链接时注入的三个摘要配对。
 func init() {
 	crossRelease = distribution{index: crossIndex, tree: crossTree, digest: crossBundleSHA256,
 		indexDigest: crossIndexSHA256, treeDigest: crossTreeSHA256}

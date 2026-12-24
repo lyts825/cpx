@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // workspace 保存一次求解所见的工作区。members 是可作为根的成员，
@@ -52,7 +52,7 @@ type job struct {
 func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, error) {
 	manifest, err := model.ParseManifest(data)
 	if err != nil {
-		return nil, fmt.Errorf("MANIFEST_INVALID: %s: %w", filepath.Join(root, "cpx.toml"), err)
+		return nil, fmt.Errorf("MANIFEST_INVALID: %s: %w", filepath.Join(root, "kaede.toml"), err)
 	}
 	w := &workspace{
 		root:     root,
@@ -75,7 +75,7 @@ func loadWorkspace(root string, data []byte, edit *manifestEdit) (*workspace, er
 		}
 		var m *model.Manifest
 		// 成员可能正由 add、remove 或迁移命令编辑。优先使用暂存内容，避免把新锁解到旧清单上。
-		if edit := edit.find(relative(root, filepath.Join(dir, "cpx.toml"))); edit != nil {
+		if edit := edit.find(relative(root, filepath.Join(dir, "kaede.toml"))); edit != nil {
 			m, err = model.ParseManifest(edit.after)
 		} else {
 			m, err = model.LoadManifest(dir)
@@ -386,7 +386,7 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 	if err != nil && opt.CrossCompile && host != target &&
 		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
 		if opt.Locked || opt.Frozen {
-			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 host = %q, target = %q 后运行 cpx lock）", err, host, target)
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 host = %q, target = %q 后运行 kaede lock）", err, host, target)
 		}
 		// 交叉构建可沿用目标平台原生行的特性，但构建工具必须在实际主机上运行。
 		// 这个临时组合不能覆盖原生锁。
@@ -398,7 +398,7 @@ func (w *workspace) active(opt Options, allowTemporary bool) ([]job, bool, error
 	if err != nil && opt.LocalMSVC && host == model.WindowsTarget && target == model.MSVCTarget &&
 		!slices.ContainsFunc(w.rows, func(r model.ResolveTarget) bool { return r.Host == host && r.Target == target }) {
 		if opt.Locked || opt.Frozen {
-			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 %s 后运行 cpx lock，或使用 --compiler default）", err, target)
+			return nil, false, fmt.Errorf("%w（请在 workspace.resolve-targets 声明 %s 后运行 kaede lock，或使用 --compiler default）", err, target)
 		}
 		// 本机 VS 可以沿用 Windows 行的特性，改用 MSVC ABI 单独求解。
 		if native, _, nativeErr := w.activeRow(host, host, opt, allowTemporary); nativeErr == nil {

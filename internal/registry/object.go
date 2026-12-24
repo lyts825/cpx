@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // digestBytes 返回仓库索引和内容寻址路径统一使用的小写十六进制 SHA-256。

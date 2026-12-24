@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
+	"kaede/internal/actioncache"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
 )
 
 // generatedPath 是生成目录在动作键中的逻辑前缀，不随工作区或缓存目录移动。

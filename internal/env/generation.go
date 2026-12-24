@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
+	"kaede/internal/actioncache"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
 )
 
 // variantInput 界定组件构建身份的输入范围，避免把本次二进制输出纳入自身身份。

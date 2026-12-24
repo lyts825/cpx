@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"cpx/internal/toolchain"
+	"kaede/internal/toolchain"
 )
 
 // validateLocalPlan 提前拒绝本机 GNU 或 CL 驱动无法支持的组合，

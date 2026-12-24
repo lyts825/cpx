@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/build"
-	"cpx/internal/env"
-	"cpx/internal/envshim"
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/resolve"
-	"cpx/internal/toolchain"
+	"kaede/internal/build"
+	"kaede/internal/env"
+	"kaede/internal/envshim"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/resolve"
+	"kaede/internal/toolchain"
 )
 
 // inputReport 汇总锁文件摘要、所选解和去重后的依赖。
@@ -59,7 +59,7 @@ func checkEnvironment(ctx context.Context, dest string, o options, out io.Writer
 			return err
 		}
 		if info.Stale {
-			return fmt.Errorf("ENV_STALE: %s 的锁或环境配置已变化，请运行 cpx env repair", dest)
+			return fmt.Errorf("ENV_STALE: %s 的锁或环境配置已变化，请运行 kaede env repair", dest)
 		}
 		if err := envshim.RequireCurrent(dest, info.Metadata); err != nil {
 			return err
@@ -144,7 +144,7 @@ func checkInputs(ctx context.Context, root, mode string, opt resolve.Options, o 
 		var err error
 		graphs, err = resolve.Fetch(root, opt, all)
 		if err != nil {
-			return withHint(err, "核对锁和离线源，或在联网环境运行 cpx fetch --locked")
+			return withHint(err, "核对锁和离线源，或在联网环境运行 kaede fetch --locked")
 		}
 		if !check {
 			if err = inputs.prepareTools(ctx, opt, graphs, all); err != nil {

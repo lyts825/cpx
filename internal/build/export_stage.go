@@ -7,7 +7,7 @@ import (
 	"os"
 	"slices"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // ExportHandle 允许在构建视图的租约有效期内读取导出信息并将安装树写入外部暂存目录。

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // moduleSource 标识某个构建单元内的一份源码，路径相同但编译环境不同的文件分别扫描。

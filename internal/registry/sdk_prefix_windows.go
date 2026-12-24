@@ -1,6 +1,6 @@
 package registry
 
-import "cpx/internal/model"
+import "kaede/internal/model"
 
 // holdSDKPrefix 固定 SDK 根及其子项，核对权限和清单内容。任一步失败都关闭已获取的句柄，
 // 成功后移交统一释放函数。

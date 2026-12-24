@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	platformfs "cpx/internal/platform"
+	platformfs "kaede/internal/platform"
 )
 
 // distLeaseName 是整个工作区分发目录共用的锁文件名，与各应用自己的发布锁分离。
@@ -15,7 +15,7 @@ const distLeaseName = "dist.lock"
 
 // distributionPath 取得共享分发租约后逐级准备平台和配置目录，检测与旧版平铺布局的冲突。
 func distributionPath(ctx context.Context, root, target, profile string) (_ string, release func() error, resultErr error) {
-	state, err := filepath.Abs(filepath.Join(root, ".cpx"))
+	state, err := filepath.Abs(filepath.Join(root, ".kaede"))
 	if err != nil {
 		return "", nil, err
 	}
@@ -44,7 +44,7 @@ func distributionPath(ctx context.Context, root, target, profile string) (_ stri
 		}
 		// 旧版用普通文件 bundle.json 标识发行根目录，新版允许存在同名的应用目录。
 		if entry.Mode().Type() != os.ModeDir {
-			return "", nil, fmt.Errorf("bundle profile directory %s overlaps an existing distribution; run cpx clean --dist", base)
+			return "", nil, fmt.Errorf("bundle profile directory %s overlaps an existing distribution; run kaede clean --dist", base)
 		}
 	}
 	return base, unlock, nil
@@ -56,7 +56,7 @@ func CleanDist(ctx context.Context, root string) (busy bool, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	state, err := filepath.Abs(filepath.Join(root, ".cpx"))
+	state, err := filepath.Abs(filepath.Join(root, ".kaede"))
 	if err != nil {
 		return false, err
 	}

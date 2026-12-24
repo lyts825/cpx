@@ -12,19 +12,19 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // journalName 位于工作区的 .cpx 目录，记录清单与锁文件联合更新的恢复信息。
 const journalName = "resolve-transaction.json"
 
 // errWorkspaceChanged 是上层重试的依据，专指求解后读到的工作区输入或锁内容发生变化。
-var errWorkspaceChanged = errors.New("WORKSPACE_CHANGED: resolution inputs or cpx.lock changed during resolution")
+var errWorkspaceChanged = errors.New("WORKSPACE_CHANGED: resolution inputs or kaede.lock changed during resolution")
 
 // lockWorkspace 为修改操作申请独占锁，读取操作只共享已有锁。
 // 工作区尚无锁文件时，只读命令不创建目录或文件，调用方仍可统一释放。
 func lockWorkspace(root string, readOnly bool) (func(), error) {
-	dir := filepath.Join(root, ".cpx")
+	dir := filepath.Join(root, ".kaede")
 	if !readOnly {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
@@ -77,13 +77,13 @@ func checkTransaction(root string, readOnly bool) error {
 // recoverTransaction 比对日志中的前后快照。完整提交只需清除日志，部分提交应恢复到原状态。
 // 显式回滚用于写入流程已发现失败的情况，即使所有文件都已替换也要尝试恢复。
 func recoverTransaction(root string, readOnly, rollback bool) error {
-	path := filepath.Join(root, ".cpx", journalName)
+	path := filepath.Join(root, ".kaede", journalName)
 	data, err := readOptional(path)
 	if err != nil || data == nil {
 		return err
 	}
 	if readOnly {
-		return fmt.Errorf("WORKSPACE_TRANSACTION_PENDING: run cpx lock to recover the interrupted dependency update")
+		return fmt.Errorf("WORKSPACE_TRANSACTION_PENDING: run kaede lock to recover the interrupted dependency update")
 	}
 	var record journal
 	if err := json.Unmarshal(data, &record); err != nil {
@@ -95,7 +95,7 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 	// 先把旧版的单清单记录转换成列表。两种记录同时出现时无法判断恢复范围，必须拒绝。
 	if len(record.Manifests) == 0 {
 		if record.ManifestPath == "" {
-			record.ManifestPath = "cpx.toml"
+			record.ManifestPath = "kaede.toml"
 		}
 		record.Manifests = []manifestChange{{record.ManifestPath, record.BeforeManifest, record.AfterManifest}}
 	} else if record.BeforeManifest != nil || record.AfterManifest != nil || record.ManifestPath != "" {
@@ -118,7 +118,7 @@ func recoverTransaction(root string, readOnly, rollback bool) error {
 		change.Path = name
 		files = append(files, change)
 	}
-	files = append(files, manifestChange{filepath.Join(root, "cpx.lock"), record.BeforeLock, record.AfterLock})
+	files = append(files, manifestChange{filepath.Join(root, "kaede.lock"), record.BeforeLock, record.AfterLock})
 	complete := true
 	var restore []manifestChange
 	for _, change := range files {
@@ -176,11 +176,11 @@ func commitBoth(root string, edit *manifestEdit, beforeLock, afterLock []byte) e
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(root, ".cpx", journalName)
+	path := filepath.Join(root, ".kaede", journalName)
 	if err := atomicWrite(path, data); err != nil {
 		return err
 	}
-	lockPath := filepath.Join(root, "cpx.lock")
+	lockPath := filepath.Join(root, "kaede.lock")
 	if err := requireContent(lockPath, beforeLock); err != nil {
 		return errors.Join(err, platform.Remove(path))
 	}
@@ -223,12 +223,12 @@ func commitBoth(root string, edit *manifestEdit, beforeLock, afterLock []byte) e
 	return platform.Remove(path)
 }
 
-// checkedEditPath 限制编辑对象为根或成员下的 cpx.toml。
+// checkedEditPath 限制编辑对象为根或成员下的 kaede.toml。
 // 已有目录解析链接后仍须对应原相对位置，
 // 已有清单本身也必须是普通文件。
 func checkedEditPath(root, name string) (string, error) {
 	local := filepath.FromSlash(name)
-	if !fs.ValidPath(name) || !filepath.IsLocal(local) || filepath.Base(local) != "cpx.toml" || strings.ContainsAny(name, "\\:") {
+	if !fs.ValidPath(name) || !filepath.IsLocal(local) || filepath.Base(local) != "kaede.toml" || strings.ContainsAny(name, "\\:") {
 		return "", fmt.Errorf("MANIFEST_INVALID: editable member manifest must be inside the workspace: %q", name)
 	}
 	destination := filepath.Join(root, local)
@@ -262,7 +262,7 @@ func checkedEditPath(root, name string) (string, error) {
 
 // unchanged 重读根清单与锁文件，确认它们仍对应开始求解时的快照。
 func unchanged(root string, beforeManifest, beforeLock []byte) error {
-	return unchangedFiles(filepath.Join(root, "cpx.toml"), filepath.Join(root, "cpx.lock"), beforeManifest, beforeLock)
+	return unchangedFiles(filepath.Join(root, "kaede.toml"), filepath.Join(root, "kaede.lock"), beforeManifest, beforeLock)
 }
 
 // unchangedFiles 逐一比较指定清单和锁文件的原始内容，任一变化都使本次结果失效。
@@ -298,7 +298,7 @@ func deferredBuildLock(w *workspace, manifest, before, after []byte, register fu
 		if err := checkTransaction(w.root, true); err != nil {
 			return err
 		}
-		path := filepath.Join(w.root, "cpx.lock")
+		path := filepath.Join(w.root, "kaede.lock")
 		current, err := readOptional(path)
 		if err != nil {
 			return err

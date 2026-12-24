@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/platform"
+	"kaede/internal/platform"
 )
 
 // LeaseFile 是工具入口与环境更新事务共用的锁文件名，独立于记录解析结果的依赖锁。
@@ -63,7 +63,7 @@ func ReadLease(root string) (func() error, error) {
 		if suffix, found := strings.CutPrefix(entry.Name(), ".backup-"); found && entry.IsDir() && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
 			if _, err := os.Lstat(filepath.Join(root, entry.Name(), "journal.json")); !os.IsNotExist(err) {
 				_ = release()
-				return nil, fmt.Errorf("ENV_BUSY: 未完成的环境事务，请先运行 cpx env repair --verify")
+				return nil, fmt.Errorf("ENV_BUSY: 未完成的环境事务，请先运行 kaede env repair --verify")
 			}
 		}
 	}
@@ -87,17 +87,17 @@ func roleOf(arg string) string {
 // IsShimInvocation 识别多名称共用的工具入口，Windows 还识别 MSVC 的专用角色。
 func IsShimInvocation(arg string) bool {
 	role := roleOf(arg)
-	return role == "cpx-shim" || slices.Contains(Roles, role) || runtime.GOOS == "windows" && slices.Contains(MSVCRoles, role)
+	return role == "kaede-shim" || slices.Contains(Roles, role) || runtime.GOOS == "windows" && slices.Contains(MSVCRoles, role)
 }
 
 // Main 根据调用名定位环境与真实工具。先确认环境有效并取得缓存租约，
 // 再合并默认参数、用户参数和依赖接口。
 func Main(argv []string) int {
 	role := roleOf(argv[0])
-	if override := os.Getenv("CPX_SHIM_TOOL"); override != "" {
+	if override := os.Getenv("KAEDE_SHIM_TOOL"); override != "" {
 		role = roleOf(override)
 	}
-	root := os.Getenv("CPX_SHIM_ENV")
+	root := os.Getenv("KAEDE_SHIM_ENV")
 	if root == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -258,7 +258,7 @@ func failure(w io.Writer, code string, err error) int {
 		fmt.Fprintln(w, "  hint: 使用与当前环境匹配的目标和运行库，或选择相应环境")
 		return 2
 	}
-	fmt.Fprintln(w, "  hint: 运行 `cpx env repair --verify` 修复环境")
+	fmt.Fprintln(w, "  hint: 运行 `kaede env repair --verify` 修复环境")
 	if code == "ENV_STALE" {
 		return 2
 	}

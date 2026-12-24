@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"cpx/internal/build"
-	"cpx/internal/bundle"
-	"cpx/internal/platform"
-	"cpx/internal/toolchain"
-	"cpx/internal/wasirun"
+	"kaede/internal/build"
+	"kaede/internal/bundle"
+	"kaede/internal/platform"
+	"kaede/internal/toolchain"
+	"kaede/internal/wasirun"
 )
 
 // productRunner 汇集运行程序和测试共用的工具链、参数、WASI 授权及已准备模块。
@@ -53,7 +53,7 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 		err := wasirun.Run(ctx, path, wasirun.Options{
 			Args: r.args, Stdin: stdin, Stdout: out, Stderr: errOut,
 			Grants: r.grants, Timeout: timeout, MaxThreads: r.maxThreads,
-			PolicyFile: os.Getenv("CPX_WASI_POLICY"), RequireManifest: true,
+			PolicyFile: os.Getenv("KAEDE_WASI_POLICY"), RequireManifest: true,
 			Engine: r.engine, Prepared: r.prepared, CompilerWorkers: r.compilerWorkers,
 		})
 		return path, time.Since(started), err
@@ -62,10 +62,10 @@ func (r productRunner) execute(ctx context.Context, name string, p build.Product
 	child.Dir, child.Stdin = dir, stdin
 	child.Stdout, child.Stderr = out, errOut
 	child.Env = bundle.RunEnvironment(child.Environ(), r.target)
-	// 在 PATH 之外启动的 cpx 也能由宿主脚本通过 CPX_EXECUTABLE 找回。WASI 分支已提前返回，
+	// 在 PATH 之外启动的 cpx 也能由宿主脚本通过 KAEDE_EXECUTABLE 找回。WASI 分支已提前返回，
 	// 只接收显式授权的环境变量。
 	if r.executable != "" {
-		child.Env = append(child.Env, "CPX_EXECUTABLE="+r.executable)
+		child.Env = append(child.Env, "KAEDE_EXECUTABLE="+r.executable)
 	}
 	releasePaths, err := platform.PrepareProcessPaths(child, "")
 	if err != nil {

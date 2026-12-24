@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/build"
-	"cpx/internal/model"
-	platformfs "cpx/internal/platform"
+	"kaede/internal/build"
+	"kaede/internal/model"
+	platformfs "kaede/internal/platform"
 )
 
 // bundleAssetSource 保存打开的包根、根内相对路径和首次读取的文件身份，

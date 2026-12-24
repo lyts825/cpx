@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"cpx/internal/resolve"
+	"kaede/internal/resolve"
 )
 
 // ANSI 样式可以组合使用，输出每个字段后由 style 统一复位，避免影响终端后续显示。

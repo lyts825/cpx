@@ -11,7 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"cpx/internal/model"
+	"kaede/internal/model"
 )
 
 // WorkspaceDigest 对实际使用的工作区、成员声明和工具链固定信息取摘要，
@@ -77,10 +77,10 @@ func StaleReasons(root string, m Metadata) []string {
 	lock := filepath.Join(root, "cpx-env.lock")
 	if m.Kind == "project" {
 		project := filepath.Join(root, filepath.FromSlash(m.ProjectRoot))
-		if _, err := os.Stat(filepath.Join(project, "cpx.toml")); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(project, "kaede.toml")); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		lock = filepath.Join(project, "cpx.lock")
+		lock = filepath.Join(project, "kaede.lock")
 		if m.Environment != "" {
 			declaration, err := model.LoadManifest(project)
 			if err != nil {
@@ -118,7 +118,7 @@ func RequireCurrent(root string, m Metadata) error {
 		}
 		for _, component := range index.Components {
 			if component.Origin == "" {
-				return fmt.Errorf("ENV_STALE: 无法核验旧环境组件来源，请运行 cpx env repair --verify")
+				return fmt.Errorf("ENV_STALE: 无法核验旧环境组件来源，请运行 kaede env repair --verify")
 			}
 			if err := policy.Check(component.Origin); err != nil {
 				return err
@@ -129,7 +129,7 @@ func RequireCurrent(root string, m Metadata) error {
 		return nil
 	}
 	if reasons := StaleReasons(root, m); len(reasons) != 0 {
-		return fmt.Errorf("ENV_STALE: %s (%s)，请运行 cpx env repair --verify", root, strings.Join(reasons, ", "))
+		return fmt.Errorf("ENV_STALE: %s (%s)，请运行 kaede env repair --verify", root, strings.Join(reasons, ", "))
 	}
 	return nil
 }

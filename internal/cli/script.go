@@ -16,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 
-	"cpx/internal/model"
-	"cpx/internal/platform"
-	"cpx/internal/registry"
-	"cpx/internal/resolve"
-	"cpx/internal/toolchain"
+	"kaede/internal/model"
+	"kaede/internal/platform"
+	"kaede/internal/registry"
+	"kaede/internal/resolve"
+	"kaede/internal/toolchain"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -596,7 +596,7 @@ func runScriptCommand(ctx context.Context, scriptArg string, forwarded []string,
 	if err != nil {
 		return err
 	}
-	manifestFile := filepath.Join(scriptWorkDir, "cpx.toml")
+	manifestFile := filepath.Join(scriptWorkDir, "kaede.toml")
 	if err := writeFileIfChanged(manifestFile, manifestBytes, 0o644); err != nil {
 		return err
 	}

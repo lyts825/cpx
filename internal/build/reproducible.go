@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpx/internal/actioncache"
-	"cpx/internal/model"
+	"kaede/internal/actioncache"
+	"kaede/internal/model"
 )
 
 // translationUnitPrefix 同时用于对象文件命名和 ELF 链接脚本对项目编译单元的识别。
